@@ -1,6 +1,6 @@
 ---
 name: xf-checks
-description: Check a Dataform or dbt branch before it merges, with the xf CLI. `xf cost` gives what its changed actions would scan and cost (BigQuery dry runs, or a Databricks or Snowflake model's last run); `xf impact` gives the columns and tables it drops or retypes that something downstream still reads, from Dataplex, Unity Catalog or Snowflake column-level lineage. Use when asked what a branch or pull request will cost, how much a query or model scans, whether a change breaks downstream tables (a dropped, renamed or retyped column), or to review a Dataform or dbt change on BigQuery, Databricks or Snowflake before merging.
+description: Check a Dataform or dbt branch before it merges, with the xf CLI. `xf cost` gives what its changed actions would scan and cost (BigQuery dry runs, or a Databricks or Snowflake model's last run); `xf impact` gives the columns and tables it drops or retypes that something downstream still reads, from Dataplex, Unity Catalog or Snowflake column-level lineage. Use when asked what a branch or pull request will cost, how much a query or model scans, whether a change breaks downstream tables (a dropped, renamed or retyped column), or to review a Dataform or dbt change on BigQuery, Databricks or Snowflake before merging. Also use after editing a Dataform or dbt model in a way that drops, renames or retypes an output column, or deletes or renames a model, before reporting the task done.
 ---
 
 # xf checks
@@ -21,16 +21,24 @@ Both commands compare the checked-out branch (uncommitted files included) with i
    - `git fetch origin <base>`, the default branch or the base the user chose: xf never fetches, and needs the merge-base.
    - A `403` or `Access Denied` later is usually the wrong Google account: `xf config --auth` names the one xf signs in with.
 
-2. **Run** each check the question needs, JSON on stdout and progress on stderr:
+2. **Run** only the check(s) the question asks for, JSON on stdout and progress on stderr (`xf impact --json` for downstream impact or merge safety; add `xf cost --json` when query cost/bytes are asked for or in a full pre-merge review):
 
    ```bash
    xf cost --json 2>cost.err >cost.json; echo $?
    xf impact --json 2>impact.err >impact.json; echo $?
    ```
 
-   Each compiles the project and its merge-base, and can take minutes. Exit `0` is a report; `2` is a failed check, with the reason in the `.err` file. Exit `1` comes only with a `--fail-…` flag (`--fail-on`, `--fail-over` and the like), which are for CI gates.
+   Each compiles the project and its merge-base, and can take minutes. Exit `0` is a report; `2` is a failed check, with the reason in the `.err` file. Exit `1` comes only with a `--fail-…` flag (`--fail-on`, `--fail-over` and the like), which are for CI gates. If `xf cost` fails, report its error rather than redoing its dry runs manually.
 
-3. **Read** the JSON with the fields below. Done when every `critical` and `warning` in `impact.json`, every `warnings` entry and every `error` in `cost.json`, and both totals are accounted for.
+3. **Read** the JSON with the fields below. Done when every `critical` and `warning` in `impact.json`, every `warnings` entry, and (when `xf cost` was run) every `error` and total in `cost.json` are accounted for.
+
+   **Do not repeat checks `coverage` already proved.** `impact.json` includes a `coverage` object showing which channels ran (`lineage`, `projectReaders`, `views`, `queryHistory`), run-specific gaps (`notChecked`), and structural boundaries (`limits`).
+   - Do **not** manually re-query Dataplex (`searchLinks`) unless a table or column has `readersError` (`severity: "unknown"`).
+   - Do **not** manually query `INFORMATION_SCHEMA.VIEWS` for projects listed in `coverage.views.projects` when `coverage.views.status` is `"ok"`.
+   - Do **not** manually query `INFORMATION_SCHEMA.JOBS` for projects listed in `coverage.queryHistory.projects` when `status` is `"ok"` and `warnings` is empty (note: `queryHistory` covers only those listed projects and the table's own region).
+   - Do **not** run whole-repo `git grep` or `dataform compile` sweeps just to re-verify a clean `xf impact` report.
+   - Check manually **only** what `coverage.notChecked`, `unknown`, `readersError`, `unset`, `unchecked`, or `warnings` name — and only for the changed table(s).
+   - Quote `coverage.limits` as caveats in the report; do **not** run manual queries just to check `coverage.limits` on an otherwise clean report. For everything else, inspect `git diff` on the changed file(s) and each flagged reader's `filePath`, then report directly.
 
 4. **Grill** the user on each `critical` risk before changing anything, as [Grilling critical risks](#grilling-critical-risks) says. Done when every `critical` column and table has a decision the user gave and confirmed, or, with no one to answer, is in the report as an open decision.
 
@@ -52,6 +60,7 @@ Give each question 2 to 4 options with your recommendation first, drawn from the
 - `totalBytes`, `totalUsd`: one run of every changed action. `totalBound` `upper` means the real figure is that much or less (clustered tables); `lower`, that much or more.
 - `deltaTotalBytes`: how many more bytes the branch scans than the merge-base, both read against today's tables. `null` when the merge-base couldn't be estimated (`baseError` says why).
 - `unsetSetting`: the dry runs read default targets (step 1).
+- `dryRunIn` / `billedIn`: `dryRunIn` is the project whose tables were dry run; `billedIn` (when present) is the separate billing project the dry-run jobs fell back to (e.g. read-only prod IAM).
 - Per action in `actions`:
   - `bytes`, `usd`: one run. `null` (never 0) means no estimate, and `error` says why; it is left out of the totals.
   - `deltaBytes`: the change against the merge-base; `new: true` when the merge-base has no such action.
@@ -67,12 +76,18 @@ Give each question 2 to 4 options with your recommendation first, drawn from the
 
   | `severity` | Means | Act |
   |---|---|---|
-  | `critical` | a dropped column or deleted table that something still reads | grill the user (step 4) |
-  | `warning` | a retyped column that something still reads, or a drop/deletion read only by external query-history consumers | check each reader or coordinate with external/BI owners |
+  | `critical` | a dropped column or deleted table that something still reads, or a retype proven to break an in-repo reader (`checked: "breaks"`) | grill the user (step 4) |
+  | `warning` | a retyped column that something still reads (or propagates output type changes via `propagates`), or a drop/deletion read only by external query-history consumers | check each reader or coordinate with external/BI owners |
   | `unknown` | its readers couldn't be looked up (`readersError`) | report it as unchecked: it is not safe |
-  | `low` | nothing still reads it, or the base branch made the change (`change.onBase`) | nothing |
+  | `low` | nothing still reads it, lossless widening, or the base branch made the change (`change.onBase`) | nothing |
 
-- `readers[]`: who reads the column, from Dataplex/Unity Catalog/Snowflake lineage and (when configured) external `SELECT`-only query history. `filePath` is the reader's file when it is in this project; a reader without one is outside the project, so name its `table` (or `consumer.tool` / `consumer.asset` / `consumer.user` when `consumer` is present) to the user. `probablyUpdated` means the branch changed the reader and it no longer names the column; `stillNamed` means it changed it and still does.
-- `warnings`: report-level notes from optional query-history lookups (e.g. missing `roles/bigquery.resourceViewer`, scan cap or row cap). On Databricks, non-admin principals need `CAN MONITOR` or `CAN MANAGE` on BI SQL warehouses to see other users' queries.
+- `readers[]`: who reads the column, from Dataplex/Unity Catalog/Snowflake lineage, `INFORMATION_SCHEMA.VIEWS`, compile-graph verification, and (when configured) external `SELECT`-only query history. `filePath` is the reader's file when it is in this project; a reader without one is outside the project, so name its `table` (or `consumer.tool` / `consumer.asset` / `consumer.user` when `consumer` is present) to the user. `probablyUpdated` means the branch changed the reader and it no longer names the column; `stillNamed` means it changed it and still does; `gone: true` means the warehouse confirmed the external reader table no longer exists (404, excluded from severity); `passThrough: true` marks a pure `SELECT *` hop (changes output schema rather than failing directly), and `via: [...]` lists one shortest path of intermediate `SELECT *` hops leading to a downstream reader. `checked` records in-repo dry-run verification: `"clear"` (passes with unchanged output types), `"reads"` (fails on dropped column), `"breaks"` (retype fails dry run or changes an incremental table's output type), or `"propagates"` (passes on retype, with `propagates: [{column, from, to}]` listing output columns whose types change).
+- `warnings`: report-level notes from optional query-history or view-definition lookups (e.g. missing `roles/bigquery.resourceViewer`, `roles/bigquery.metadataViewer`, scan cap or row cap). On Databricks, non-admin principals need `CAN MONITOR` or `CAN MANAGE` on BI SQL warehouses to see other users' queries.
 - `unchecked`: changed tables the check couldn't compare, each with its `reason`.
+- `coverage`: machine-readable summary of what ran:
+  - `lineage` (`source`, `projects`, `status`), `views` (`projects`, `billedIn`, `status`), `queryHistory` (`projects`, `days`, `billedIn`, `status`): `status` is `"ok"` (ran cleanly), `"partial"` (some projects/lookups failed), `"failed"` (could not run), `"skipped"` (nothing was at risk, so nothing needed to run), or `"off"` (not configured). `status` decides whether a channel ran; `views.projects` and `queryHistory.projects` list only the projects actually scanned.
+  - `projectReaders` (`candidates`, `verified`): counts `(column, reader)` in-repo dry-run verification checks on dropped and retyped columns (capped at 50 per run; when capped or inconclusive, `notChecked` names the skipped or inconclusive checks).
+  - `notChecked`: run-specific gaps to check manually or flag (e.g. unset prod targets, query history off/failed/partial, inconclusive reader dry runs).
+  - `limits`: structural limits xf never covers (e.g. views without Dataplex lineage, non-BigQuery consumers, other regions/projects) — quote as caveats rather than re-querying.
+- `billedIn`: when present, the separate billing project dry-run jobs fell back to after a `bigquery.jobs.create` 403 on `dryRunIn`.
 - `unset`: the comparison was with default targets (step 1). It is spelled `unsetSetting` in `xf cost`.
