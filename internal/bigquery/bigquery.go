@@ -102,6 +102,16 @@ func (c *Client) QuotaProject() string {
 	return c.quotaProject
 }
 
+// BillingProject is the ADC's quota_project_id, else its credential project_id
+// (e.g. a service account key's home project), for billing fallback jobs
+// without setting X-Goog-User-Project on every API call.
+func (c *Client) BillingProject() string {
+	if c.creds != nil {
+		return c.creds.Project()
+	}
+	return c.quotaProject
+}
+
 // Table fetches the metadata of project.dataset.table.
 func (c *Client) Table(ctx context.Context, project, dataset, table string) (*warehouse.Table, error) {
 	u := fmt.Sprintf("%s/bigquery/v2/projects/%s/datasets/%s/tables/%s?fields=%s",

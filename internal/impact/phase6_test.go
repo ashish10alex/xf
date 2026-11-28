@@ -124,27 +124,66 @@ func TestStaticDAGMultiHopSelectStarAndExcept(t *testing.T) {
 	}
 	g := project.NewGraph([]*project.Action{base, vPass, vExcept, consumer, downstreamOfExcept, dbtImportCTE, sfExclude})
 	links := StaticDAGReaders(g, "p.stg.orders", "discount")
-	got := map[string]lineage.DependencyType{}
+	got := map[string]lineage.ColumnLink{}
 	for _, l := range links {
-		got[l.Table] = l.DependencyType
+		got[l.Table] = l
 	}
-	if got["p.int.v_orders"] != lineage.ExactCopy {
-		t.Errorf("v_orders link = %q, want EXACT_COPY; all=%+v", got["p.int.v_orders"], links)
+	if l := got["p.int.v_orders"]; l.DependencyType != lineage.ExactCopy || !l.PassThrough || len(l.Via) != 0 {
+		t.Errorf("v_orders link = %+v, want EXACT_COPY with PassThrough=true, Via=nil", l)
 	}
-	if got["p.marts.rpt_margins"] != lineage.Other {
-		t.Errorf("rpt_margins multi-hop link = %q, want OTHER; all=%+v", got["p.marts.rpt_margins"], links)
+	if l := got["p.marts.rpt_margins"]; l.DependencyType != lineage.Other || l.PassThrough || len(l.Via) != 1 || l.Via[0] != "p.int.v_orders" {
+		t.Errorf("rpt_margins multi-hop link = %+v, want OTHER with PassThrough=false, Via=[p.int.v_orders]", l)
 	}
-	if got["p.int.v_clean"] != lineage.Other {
-		t.Errorf("v_clean uses SELECT * EXCEPT (discount) and should be OTHER (breaks on drop): %+v", links)
+	if got["p.int.v_clean"].DependencyType != lineage.Other || got["p.int.v_clean"].PassThrough {
+		t.Errorf("v_clean uses SELECT * EXCEPT (discount) and should be OTHER without PassThrough: %+v", links)
 	}
-	if got["p.int.sf_clean"] != lineage.Other {
-		t.Errorf("sf_clean uses SELECT * EXCLUDE (discount) and should be OTHER (breaks on drop): %+v", links)
+	if got["p.int.sf_clean"].DependencyType != lineage.Other || got["p.int.sf_clean"].PassThrough {
+		t.Errorf("sf_clean uses SELECT * EXCLUDE (discount) and should be OTHER without PassThrough: %+v", links)
 	}
 	if _, ok := got["p.marts.rpt_clean"]; ok {
 		t.Errorf("rpt_clean downstream of EXCEPT(discount) should not be reported: %+v", links)
 	}
 	if _, ok := got["p.marts.dbt_cte"]; ok {
 		t.Errorf("dbt_cte (import CTE + arithmetic *) must NOT be reported as reading discount: %+v", links)
+	}
+
+	// SELECT * with explicit WHERE on the dropped column is NOT a pure pass-through,
+	// though it still forwards via SELECT * to downstream consumers.
+	vFilter := &project.Action{
+		ID:                "p.int.v_filter",
+		Target:            project.Target{Database: "p", Schema: "int", Name: "v_filter"},
+		Kind:              project.KindView,
+		DependencyTargets: []project.Target{base.Target},
+		Query:             "SELECT * FROM `p.stg.orders` WHERE discount > 0",
+	}
+	vHop2 := &project.Action{
+		ID:                "p.int.v_hop2",
+		Target:            project.Target{Database: "p", Schema: "int", Name: "v_hop2"},
+		Kind:              project.KindView,
+		DependencyTargets: []project.Target{vPass.Target},
+		Query:             "SELECT * FROM `p.int.v_orders`",
+	}
+	rptHop3 := &project.Action{
+		ID:                "p.marts.rpt_hop3",
+		Target:            project.Target{Database: "p", Schema: "marts", Name: "rpt_hop3"},
+		Kind:              project.KindTable,
+		DependencyTargets: []project.Target{vHop2.Target},
+		Query:             "SELECT discount FROM `p.int.v_hop2`",
+	}
+	g2 := project.NewGraph([]*project.Action{base, vPass, vFilter, vHop2, rptHop3})
+	links2 := StaticDAGReaders(g2, "p.stg.orders", "discount")
+	got2 := map[string]lineage.ColumnLink{}
+	for _, l := range links2 {
+		got2[l.Table] = l
+	}
+	if got2["p.int.v_filter"].PassThrough {
+		t.Errorf("v_filter explicitly references discount in WHERE; PassThrough should be false: %+v", got2["p.int.v_filter"])
+	}
+	if l := got2["p.int.v_hop2"]; !l.PassThrough || len(l.Via) != 1 || l.Via[0] != "p.int.v_orders" {
+		t.Errorf("v_hop2 = %+v, want PassThrough=true, Via=[p.int.v_orders]", l)
+	}
+	if l := got2["p.marts.rpt_hop3"]; l.PassThrough || len(l.Via) != 2 || l.Via[0] != "p.int.v_orders" || l.Via[1] != "p.int.v_hop2" {
+		t.Errorf("rpt_hop3 = %+v, want PassThrough=false, Via=[p.int.v_orders p.int.v_hop2]", l)
 	}
 }
 

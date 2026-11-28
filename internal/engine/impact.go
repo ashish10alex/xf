@@ -107,10 +107,9 @@ func (e *Engine) ColumnImpact(ctx context.Context, req ImpactRequest, progress f
 		return nil, err
 	}
 	// The report is kept for callers with other settings: say it of a copy.
-	r := *report
-	r.Unset = req.Unset
+	r := report.WithUnset(req.Unset)
 	r.Stale = report.Signature != sig
-	return &r, nil
+	return r, nil
 }
 
 // startImpact starts checking the impact of res and makes it key's run.

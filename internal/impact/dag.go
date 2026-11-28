@@ -1,6 +1,7 @@
 package impact
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/ashish10alex/xf/internal/lineage"
@@ -36,6 +37,7 @@ func StaticDAGReaders(g *project.Graph, table, column string) []lineage.ColumnLi
 	type hop struct {
 		id    project.ActionID
 		depth int
+		via   []string
 	}
 	queue := []hop{{id: project.ActionID(table), depth: 0}}
 	visited := map[project.ActionID]bool{project.ActionID(table): true}
@@ -66,6 +68,7 @@ func StaticDAGReaders(g *project.Graph, table, column string) []lineage.ColumnLi
 			if strings.TrimSpace(sql) == "" {
 				continue
 			}
+			mentionsCol := Mentions(sql, column) || (leaf != column && Mentions(sql, leaf))
 			propagates, excluded := outerSelectStar(sql, leaf)
 			if propagates {
 				visited[dep.ID] = true
@@ -75,9 +78,12 @@ func StaticDAGReaders(g *project.Graph, table, column string) []lineage.ColumnLi
 						Table:          string(dep.ID),
 						Column:         column,
 						DependencyType: lineage.ExactCopy,
+						PassThrough:    !mentionsCol,
+						Via:            slices.Clone(cur.via),
 					})
 				}
-				queue = append(queue, hop{id: dep.ID, depth: cur.depth + 1})
+				nextVia := append(slices.Clone(cur.via), string(dep.ID))
+				queue = append(queue, hop{id: dep.ID, depth: cur.depth + 1, via: nextVia})
 				continue
 			}
 			if excluded {
@@ -88,11 +94,12 @@ func StaticDAGReaders(g *project.Graph, table, column string) []lineage.ColumnLi
 						Table:          string(dep.ID),
 						Column:         "",
 						DependencyType: lineage.Other,
+						Via:            slices.Clone(cur.via),
 					})
 				}
 				continue
 			}
-			if (cur.depth > 0 || dep.Kind == project.KindView) && (Mentions(sql, column) || (leaf != column && Mentions(sql, leaf))) {
+			if (cur.depth > 0 || dep.Kind == project.KindView) && mentionsCol {
 				visited[dep.ID] = true
 				if !emitted[string(dep.ID)] {
 					emitted[string(dep.ID)] = true
@@ -100,11 +107,47 @@ func StaticDAGReaders(g *project.Graph, table, column string) []lineage.ColumnLi
 						Table:          string(dep.ID),
 						Column:         "",
 						DependencyType: lineage.Other,
+						Via:            slices.Clone(cur.via),
 					})
 				}
 			}
 		}
 	}
+	return out
+}
+
+// DirectMentionCandidates returns direct (hop-1) dependents of table in g that
+// produce a table/view/incremental/materialized-view and whose SQL mentions
+// column (or its leaf name for nested STRUCT fields). Unlike StaticDAGReaders,
+// this includes hop-1 tables and incremental models so dry-run verification can
+// prove whether they break even when warehouse lineage fails or lags.
+func DirectMentionCandidates(g *project.Graph, table, column string) []string {
+	if g == nil || table == "" || column == "" {
+		return nil
+	}
+	leaf := column
+	if dot := strings.LastIndexByte(column, '.'); dot >= 0 {
+		leaf = column[dot+1:]
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, dep := range g.Dependents(project.ActionID(table)) {
+		if dep == nil || dep.NoRun || dep.Disabled || string(dep.ID) == table || seen[string(dep.ID)] {
+			continue
+		}
+		if !producesTable(dep) || dep.Kind == project.KindOperation {
+			continue
+		}
+		sql := actionSQL(dep)
+		if strings.TrimSpace(sql) == "" {
+			continue
+		}
+		if Mentions(sql, column) || (leaf != column && Mentions(sql, leaf)) {
+			seen[string(dep.ID)] = true
+			out = append(out, string(dep.ID))
+		}
+	}
+	slices.Sort(out)
 	return out
 }
 

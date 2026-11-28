@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 )
 
 // ErrAuth means there are no usable credentials: none are set up, the login
@@ -37,4 +38,19 @@ func IsNotFound(err error) bool {
 func IsForbidden(err error) bool {
 	var api *APIError
 	return errors.As(err, &api) && api.Status == http.StatusForbidden
+}
+
+// IsJobsCreateDenied reports whether err is a 403 refusal to create a job or
+// bill API usage in a project (bigquery.jobs.create or serviceusage), as
+// opposed to a table-level read/write denial (tables.getData,
+// tables.updateData) or a 401 credential error.
+func IsJobsCreateDenied(err error) bool {
+	var api *APIError
+	if !errors.As(err, &api) || api.Status != http.StatusForbidden {
+		return false
+	}
+	low := strings.ToLower(api.Message)
+	return strings.Contains(low, "bigquery.jobs.create") ||
+		strings.Contains(low, "serviceusage.services.use") ||
+		strings.Contains(low, "has not been used in project")
 }

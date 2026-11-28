@@ -428,10 +428,17 @@ func dataformCost(bq func(context.Context) (warehouse.Warehouse, error), dryRun 
 				return nil, fmt.Errorf("the compile of %s: %w", res.HeadRef, err)
 			}
 		}
-		deps := cost.Deps{DryRun: dryRun, Partition: partitionLookup(bq)}
+		dr := newBillingDryRunner(dryRun, func(ctx context.Context) string {
+			return billingProject(ctx, bq, g.DefaultDatabase)
+		})
+		deps := cost.Deps{DryRun: dr.run, Partition: partitionLookup(bq)}
 		if req.ProdCompilerOptions == "" {
 			deps.Base = func(ctx context.Context) (*project.Graph, error) { return parse(plain.Commit(ctx, res.MergeBase)) }
-			return cost.Run(ctx, res, cost.Head{Graph: g}, deps, progress)
+			report, err := cost.Run(ctx, res, cost.Head{Graph: g}, deps, progress)
+			if report != nil {
+				report.BilledIn = dr.billedIn()
+			}
+			return report, err
 		}
 
 		args, err := dataform.SplitOptions(req.ProdCompilerOptions)
@@ -461,7 +468,11 @@ func dataformCost(bq func(context.Context) (warehouse.Warehouse, error), dryRun 
 		if req.StandIns && lookups != nil {
 			deps.InDev = inDev(g, lookups, logger)
 		}
-		return cost.Run(ctx, res, head, deps, progress)
+		report, err := cost.Run(ctx, res, head, deps, progress)
+		if report != nil {
+			report.BilledIn = dr.billedIn()
+		}
+		return report, err
 	}
 }
 
@@ -505,10 +516,17 @@ func dbtCost(pw *projectWarehouse, dryRun dryRunFunc, targets *dbtTargets) engin
 			return pw.snowflakeCost(ctx, res, g, req.DbtProdTarget, progress)
 		}
 		target := req.DbtProdTarget
-		deps := cost.Deps{DryRun: dryRun, Partition: partitionLookup(bq)}
+		dr := newBillingDryRunner(dryRun, func(ctx context.Context) string {
+			return billingProject(ctx, bq, pw.dbtTarget().Database)
+		})
+		deps := cost.Deps{DryRun: dr.run, Partition: partitionLookup(bq)}
 		deps.Base = func(ctx context.Context) (*project.Graph, error) { return targets.commit(ctx, target, res.MergeBase) }
 		if !targets.other(target) {
-			return cost.Run(ctx, res, cost.Head{Graph: g}, deps, progress)
+			report, err := cost.Run(ctx, res, cost.Head{Graph: g}, deps, progress)
+			if report != nil {
+				report.BilledIn = dr.billedIn()
+			}
+			return report, err
 		}
 		progress(cost.Progress{Phase: "Compiling with " + config.KeyDbtProdTarget})
 		prod, err := targets.worktree(ctx, target, impact.Signature(res, g))
@@ -525,7 +543,11 @@ func dbtCost(pw *projectWarehouse, dryRun dryRunFunc, targets *dbtTargets) engin
 		if req.StandIns {
 			deps.InDev = dbtInDev(g, bq)
 		}
-		return cost.Run(ctx, res, head, deps, progress)
+		report, err := cost.Run(ctx, res, head, deps, progress)
+		if report != nil {
+			report.BilledIn = dr.billedIn()
+		}
+		return report, err
 	}
 }
 

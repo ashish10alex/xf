@@ -271,6 +271,9 @@ type Report struct {
 	// DryRunIn is the project the dry runs ran in, with their location:
 	// "acme-prod (EU)". It is "" when they ran in more than one.
 	DryRunIn string `json:"dryRunIn,omitempty"`
+	// BilledIn is the billing project dry-run jobs were submitted to when it
+	// differs from DryRunIn (e.g. after a bigquery.jobs.create 403 on prod).
+	BilledIn string `json:"billedIn,omitempty"`
 	// Unset is the setting that picks the tables the dry runs read,
 	// "prodCompilerOptions" or "dbtProdTarget", when it isn't set anywhere, not
 	// even to "": they read what the defaults resolve to, which may be dev

@@ -453,3 +453,93 @@ func TestIsPermanentLineageErrorNeedsEveryPartPermanent(t *testing.T) {
 		t.Error("nested joins of 403s should be permanent")
 	}
 }
+
+func TestSourceMarks404GoneNever403OrFoldedDev(t *testing.T) {
+	tables := NewTables(func(_ context.Context, project, dataset, table string) (*warehouse.Table, error) {
+		fqn := project + "." + dataset + "." + table
+		switch fqn {
+		case "p.marts.orders", "p.fin.live":
+			return &warehouse.Table{Location: "EU", Schema: []warehouse.Column{{Name: "DISCOUNT"}}}, nil
+		case "999999.stale.gone", "dev.marts_ashish.rpt":
+			return nil, &warehouse.APIError{Status: http.StatusNotFound, Message: "Not found: Table " + fqn}
+		case "ext.secret.denied":
+			return nil, &warehouse.APIError{Status: http.StatusForbidden, Message: "Access Denied"}
+		}
+		return nil, &warehouse.APIError{Status: http.StatusNotFound, Message: "Not found"}
+	})
+	search := stubSearcher{
+		links: []Link{
+			{Source: &EntityReference{FullyQualifiedName: FQN("p.marts.orders"), Field: []string{"discount"}}, Target: &EntityReference{FullyQualifiedName: FQN("999999.stale.gone"), Field: []string{"discount"}}},
+			{Source: &EntityReference{FullyQualifiedName: FQN("p.marts.orders"), Field: []string{"discount"}}, Target: &EntityReference{FullyQualifiedName: FQN("ext.secret.denied"), Field: []string{"discount"}}},
+			{Source: &EntityReference{FullyQualifiedName: FQN("p.marts.orders"), Field: []string{"discount"}}, Target: &EntityReference{FullyQualifiedName: FQN("p.fin.live"), Field: []string{"discount"}}},
+			{Source: &EntityReference{FullyQualifiedName: FQN("p.marts.orders"), Field: []string{"discount"}}, Target: &EntityReference{FullyQualifiedName: FQN("dev.marts_ashish.rpt"), Field: []string{"discount"}}},
+		},
+	}
+	toProd := func(tbl string) string {
+		if tbl == "dev.marts_ashish.rpt" {
+			return "p.marts.rpt"
+		}
+		return tbl
+	}
+	// Live project action whose table returns 404 (not built in prod yet) must
+	// NEVER be marked gone.
+	g := project.NewGraph([]*project.Action{
+		{ID: "p.marts.unbuilt", Kind: project.KindTable, Target: project.Target{Database: "p", Schema: "marts", Name: "unbuilt"}},
+	})
+	search.links = append(search.links, Link{
+		Source: &EntityReference{FullyQualifiedName: FQN("p.marts.orders"), Field: []string{"discount"}},
+		Target: &EntityReference{FullyQualifiedName: FQN("p.marts.unbuilt"), Field: []string{"discount"}},
+	})
+	s := NewSource(search, tables, g, toProd)
+	ctx := context.Background()
+
+	links, err := s.ColumnLinks(ctx, "p.marts.orders", "discount")
+	if err != nil {
+		t.Fatal(err)
+	}
+	byTable := map[string]ColumnLink{}
+	for _, l := range links {
+		byTable[l.Table] = l
+	}
+	if !byTable["999999.stale.gone"].Gone {
+		t.Errorf("404 reader should be marked Gone: %+v", byTable["999999.stale.gone"])
+	}
+	if byTable["ext.secret.denied"].Gone {
+		t.Errorf("403 reader must NEVER be marked Gone: %+v", byTable["ext.secret.denied"])
+	}
+	if byTable["p.fin.live"].Gone || byTable["p.fin.live"].Column != "DISCOUNT" {
+		t.Errorf("live reader = %+v, want Gone=false and cased column DISCOUNT", byTable["p.fin.live"])
+	}
+	if byTable["dev.marts_ashish.rpt"].Gone {
+		t.Errorf("folded dev run must NEVER be marked Gone: %+v", byTable["dev.marts_ashish.rpt"])
+	}
+	if byTable["p.marts.unbuilt"].Gone {
+		t.Errorf("live project action must NEVER be marked Gone: %+v", byTable["p.marts.unbuilt"])
+	}
+
+	// TableOnlyReaders also marks 404 external readers gone and never 403/live/project actions.
+	onlyLinks, err := s.TableOnlyReaders(ctx, "p.marts.orders", map[string]bool{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	onlyByTable := map[string]ColumnLink{}
+	for _, l := range onlyLinks {
+		onlyByTable[l.Table] = l
+	}
+	if !onlyByTable["999999.stale.gone"].Gone || onlyByTable["ext.secret.denied"].Gone || onlyByTable["p.fin.live"].Gone || onlyByTable["dev.marts_ashish.rpt"].Gone || onlyByTable["p.marts.unbuilt"].Gone {
+		t.Errorf("TableOnlyReaders gone flags unexpected: %+v", onlyByTable)
+	}
+
+	// TableReaders (deleted table path) also marks 404 gone and never 403/folded dev/project actions.
+	tLinks, err := s.TableReaders(ctx, "p.marts.orders")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tByTable := map[string]ColumnLink{}
+	for _, l := range tLinks {
+		tByTable[l.Table] = l
+	}
+	if !tByTable["999999.stale.gone"].Gone || tByTable["ext.secret.denied"].Gone || tByTable["p.fin.live"].Gone || tByTable["dev.marts_ashish.rpt"].Gone || tByTable["p.marts.unbuilt"].Gone {
+		t.Errorf("TableReaders gone flags unexpected: %+v", tByTable)
+	}
+}

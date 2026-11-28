@@ -383,6 +383,9 @@ func DryRunLine(r *Report, code func(string) string) string {
 	if r.DryRunIn != "" {
 		parts = append(parts, "dry run in "+code(r.DryRunIn))
 	}
+	if r.BilledIn != "" {
+		parts = append(parts, "billed to "+code(r.BilledIn))
+	}
 	if r.Compiled != "" {
 		parts = append(parts, "compiled with "+code(r.Compiled))
 	}
@@ -1165,6 +1168,9 @@ type jsonReport struct {
 	Compiled   string             `json:"compiledWith,omitempty"`
 	// DryRunIn is the project the dry runs ran in, with their location.
 	DryRunIn string `json:"dryRunIn,omitempty"`
+	// BilledIn is the billing project dry-run jobs were submitted to when it
+	// differs from DryRunIn (e.g. read-only prod fallback).
+	BilledIn string `json:"billedIn,omitempty"`
 	// Unset is the setting that would pick prod's tables, when it isn't
 	// set: the dry runs read what the defaults resolve to.
 	Unset      string       `json:"unsetSetting,omitempty"`
@@ -1223,7 +1229,7 @@ func JSON(r *Report, o Options) ([]byte, error) {
 		return &jsonEstimate{Bytes: e.Bytes, Accuracy: e.Accuracy, USD: o.USD(e.Bytes)}
 	}
 	total, bound := r.Total()
-	out := jsonReport{Version: JSONVersion, Comparison: r.Comparison, Compiled: r.Compiled, DryRunIn: r.DryRunIn, Unset: r.Unset, Actions: []jsonAction{},
+	out := jsonReport{Version: JSONVersion, Comparison: r.Comparison, Compiled: r.Compiled, DryRunIn: r.DryRunIn, BilledIn: r.BilledIn, Unset: r.Unset, Actions: []jsonAction{},
 		TotalBytes: total, TotalBound: boundName(bound), TotalUSD: o.USD(total), USDPerTiB: o.price(),
 		EstimatedActions: r.Estimated(), ChangedActions: len(r.Actions), Unestimated: r.Unestimated(),
 		StandIns: r.StandIns, Prerequisites: r.Prerequisites, ProdRisks: r.ProdRisks, BlockingRoots: r.BlockingRoots, ProdUnbuiltNote: r.ProdUnbuiltNote,

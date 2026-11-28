@@ -102,6 +102,10 @@ type Result struct {
 	New       []Table
 	Unchecked []Unchecked
 	Warnings  []string
+
+	lineageOK      int
+	lineagePartial int
+	lineageFailed  int
 }
 
 // inBatches runs run on every item with up to size workers running at once,
@@ -143,6 +147,18 @@ type preloader interface {
 // without turning individual columns into SeverityUnknown.
 type warner interface {
 	Warnings() []string
+}
+
+type extraProjectLister interface {
+	ExtraProjects() []string
+}
+
+type queryHistoryCoverageReporter interface {
+	QueryHistoryCoverage() *lineage.JobHistoryCoverageInfo
+}
+
+type viewsCoverageReporter interface {
+	ViewsCoverage() *lineage.ViewsCoverageInfo
 }
 
 func hasNonConsumerLinks(links []lineage.ColumnLink) bool {
@@ -204,6 +220,7 @@ func Build(ctx context.Context, candidates []Candidate, src Readers, rctx Reader
 	var unchecked []Unchecked
 	var safe, atRisk, added []*Table
 	var lookups []func()
+	var lineageOK, lineagePartial, lineageFailed atomic.Int64
 	var preloadTables []string
 	preloadSeen := map[string]bool{}
 	addPreload := func(t string) {
@@ -232,6 +249,13 @@ func Build(ctx context.Context, candidates []Candidate, src Readers, rctx Reader
 				links, err := src.TableReaders(ctx, c.target())
 				if err != nil {
 					entry.ReadersError = err.Error()
+					if hasNonConsumerLinks(links) {
+						lineagePartial.Add(1)
+					} else {
+						lineageFailed.Add(1)
+					}
+				} else {
+					lineageOK.Add(1)
 				}
 				links = append(links, rctx.projectReaders(entry.Table, "")...)
 				if len(links) > 0 || err == nil {
@@ -293,23 +317,41 @@ func Build(ctx context.Context, candidates []Candidate, src Readers, rctx Reader
 				links, err := columnReaders(ctx, src, c.target(), col.Column)
 				if err != nil {
 					col.ReadersError = err.Error()
+					if hasNonConsumerLinks(links) {
+						lineagePartial.Add(1)
+					} else {
+						lineageFailed.Add(1)
+					}
+				} else {
+					lineageOK.Add(1)
 				}
-				warehouseTables := map[string]bool{}
-				for _, l := range links {
+				warehouseIdx := map[string][]int{}
+				for idx, l := range links {
 					t := l.Table
 					if rctx.ToProd != nil {
 						t = rctx.ToProd(t)
 					}
-					warehouseTables[t] = true
+					warehouseIdx[t] = append(warehouseIdx[t], idx)
 				}
 				for _, pl := range rctx.projectReaders(entry.Table, col.Column) {
 					t := pl.Table
 					if rctx.ToProd != nil {
 						t = rctx.ToProd(t)
 					}
-					if !warehouseTables[t] {
-						links = append(links, pl)
+					if idxs, ok := warehouseIdx[t]; ok {
+						// Enrich existing warehouse links with static SELECT *
+						// pass-through and hop-chain metadata without adding duplicates.
+						for _, idx := range idxs {
+							if pl.PassThrough && links[idx].DependencyType == lineage.ExactCopy {
+								links[idx].PassThrough = true
+							}
+							if len(links[idx].Via) == 0 && len(pl.Via) > 0 {
+								links[idx].Via = slices.Clone(pl.Via)
+							}
+						}
+						continue
 					}
+					links = append(links, pl)
 				}
 				if len(links) > 0 || err == nil {
 					var also []string
@@ -339,7 +381,15 @@ func Build(ctx context.Context, candidates []Candidate, src Readers, rctx Reader
 		return nil, err
 	}
 
-	res := &Result{AtRisk: []Table{}, Safe: []Table{}, New: []Table{}, Unchecked: []Unchecked{}}
+	res := &Result{
+		AtRisk:         []Table{},
+		Safe:           []Table{},
+		New:            []Table{},
+		Unchecked:      []Unchecked{},
+		lineageOK:      int(lineageOK.Load()),
+		lineagePartial: int(lineagePartial.Load()),
+		lineageFailed:  int(lineageFailed.Load()),
+	}
 	for _, t := range atRisk {
 		t.Columns = SortColumns(t.Columns)
 		res.AtRisk = append(res.AtRisk, *t)
@@ -610,7 +660,8 @@ func Run(ctx context.Context, res *changes.Result, g *project.Graph, deps Deps, 
 		result.New[i].ReadBy = readBy(g, result.New[i].Table)
 	}
 	markGraphs(result.AtRisk, g)
-	verifyReaders(ctx, result.AtRisk, g, branchChanged, deps, func(done, total int) {
+	wh := cmp.Or(deps.Warehouse, g.Warehouse, project.BigQuery)
+	prCandidates, prVerified, prCapped := verifyReaders(ctx, result.AtRisk, g, branchChanged, rctx, wh, deps, func(done, total int) {
 		progress(Progress{Phase: "Dry running readers", Done: done, Total: total})
 	})
 	if err := ctx.Err(); err != nil {
@@ -624,6 +675,7 @@ func Run(ctx context.Context, res *changes.Result, g *project.Graph, deps Deps, 
 			pairs++
 		}
 	}
+	against := projectsOf(candidates, deps.ProdTarget != nil)
 	report := &Report{
 		Comparison:   ComparisonOf(res),
 		ChangedCount: len(changed) + len(deleted) - pairs,
@@ -632,7 +684,8 @@ func Run(ctx context.Context, res *changes.Result, g *project.Graph, deps Deps, 
 		New:          result.New,
 		Unchecked:    result.Unchecked,
 		Warnings:     result.Warnings,
-		Against:      projectsOf(candidates, deps.ProdTarget != nil),
+		Coverage:     buildCoverage(wh, against, result, deps, prCandidates, prVerified, prCapped),
+		Against:      against,
 		DryRunIn:     dryRunIn(g, changed),
 		CheckedAt:    deps.Now(),
 		Signature:    Signature(res, g),
@@ -641,6 +694,135 @@ func Run(ctx context.Context, res *changes.Result, g *project.Graph, deps Deps, 
 		toProdTables(report, deps.ProdTarget)
 	}
 	return report, nil
+}
+
+func buildCoverage(wh string, against []string, res *Result, deps Deps, prCandidates, prVerified int, prCapped []string) *Coverage {
+	lineageSource := "dataplex"
+	switch wh {
+	case project.Databricks:
+		lineageSource = "unity_catalog"
+	case project.Snowflake:
+		lineageSource = "account_usage"
+	}
+	lineageProjects := slices.Clone(against)
+	if ep, ok := deps.Readers.(extraProjectLister); ok {
+		for _, p := range ep.ExtraProjects() {
+			if p != "" && !slices.Contains(lineageProjects, p) {
+				lineageProjects = append(lineageProjects, p)
+			}
+		}
+	}
+	slices.Sort(lineageProjects)
+
+	var lineageStatus string
+	total := res.lineageOK + res.lineagePartial + res.lineageFailed
+	switch {
+	case total == 0:
+		lineageStatus = "skipped"
+		lineageProjects = nil
+	case res.lineagePartial == 0 && res.lineageFailed == 0:
+		lineageStatus = "ok"
+	case res.lineageOK == 0 && res.lineagePartial == 0:
+		lineageStatus = "failed"
+	default:
+		lineageStatus = "partial"
+	}
+
+	cov := &Coverage{
+		Lineage: &LineageCoverage{
+			Source:   lineageSource,
+			Projects: lineageProjects,
+			Status:   lineageStatus,
+		},
+	}
+	if !deps.OnDemand {
+		cov.ProjectReaders = &ProjectReadersCoverage{
+			Candidates: prCandidates,
+			Verified:   prVerified,
+		}
+		if len(prCapped) > 0 {
+			shown := prCapped
+			suffix := ""
+			if len(shown) > 5 {
+				suffix = fmt.Sprintf(", +%d more", len(shown)-5)
+				shown = shown[:5]
+			}
+			cov.NotChecked = append(cov.NotChecked,
+				fmt.Sprintf("%d in-repo reader check(s) skipped due to %d-run cap (%s%s)", len(prCapped), maxVerifyReaders, strings.Join(shown, ", "), suffix))
+		}
+		if inconclusive := prCandidates - len(prCapped) - prVerified; inconclusive > 0 {
+			cov.NotChecked = append(cov.NotChecked,
+				fmt.Sprintf("%d in-repo reader dry-run check(s) were inconclusive (see readers without checked)", inconclusive))
+		}
+	}
+	if qh, ok := deps.Readers.(queryHistoryCoverageReporter); ok {
+		if info := qh.QueryHistoryCoverage(); info != nil {
+			cov.QueryHistory = &QueryHistoryCoverage{
+				Projects: info.Projects,
+				Days:     info.Days,
+				BilledIn: info.BilledIn,
+				Status:   info.Status,
+			}
+		} else {
+			cov.QueryHistory = &QueryHistoryCoverage{Status: "off"}
+		}
+	}
+	if vr, ok := deps.Readers.(viewsCoverageReporter); ok {
+		if info := vr.ViewsCoverage(); info != nil {
+			cov.Views = &ViewsCoverage{
+				Projects: info.Projects,
+				BilledIn: info.BilledIn,
+				Status:   info.Status,
+			}
+		} else {
+			cov.Views = &ViewsCoverage{Status: "off"}
+		}
+	}
+
+	switch wh {
+	case project.Databricks:
+		cov.Limits = append(cov.Limits, "non-Databricks consumers")
+		if deps.OnDemand && len(res.AtRisk) > 0 {
+			cov.NotChecked = append(cov.NotChecked, "in-repo reader dry-run verification (skipped on on-demand warehouse)")
+		}
+	case project.Snowflake:
+		cov.Limits = append(cov.Limits, "non-Snowflake consumers")
+		if deps.OnDemand && len(res.AtRisk) > 0 {
+			cov.NotChecked = append(cov.NotChecked, "in-repo reader dry-run verification (skipped on on-demand warehouse)")
+		}
+	default:
+		viewsCovered := cov.Views != nil && (cov.Views.Status == "ok" || cov.Views.Status == "skipped")
+		if !viewsCovered {
+			if cov.Views != nil && cov.Views.Status == "failed" {
+				cov.NotChecked = append(cov.NotChecked, "BigQuery view definitions without Dataplex lineage (failed; see warnings)")
+			} else if cov.Views != nil && cov.Views.Status == "partial" {
+				cov.NotChecked = append(cov.NotChecked, "some BigQuery view definitions (partial; see warnings)")
+				cov.Limits = append(cov.Limits, "BigQuery views in projects outside views.projects")
+			} else {
+				cov.Limits = append(cov.Limits, "views without Dataplex lineage (e.g. created outside DDL jobs)")
+			}
+		} else if cov.Views.Status == "ok" {
+			cov.Limits = append(cov.Limits, "BigQuery views in projects outside views.projects")
+		}
+		cov.Limits = append(cov.Limits,
+			"non-BigQuery consumers",
+			"readers two or more hops downstream of a propagated type change",
+		)
+		if cov.QueryHistory != nil {
+			switch cov.QueryHistory.Status {
+			case "off":
+				cov.NotChecked = append(cov.NotChecked, "BigQuery query history (queryHistoryProjects is not set)")
+			case "failed":
+				cov.NotChecked = append(cov.NotChecked, "BigQuery query history (failed; see warnings)")
+			case "partial":
+				cov.NotChecked = append(cov.NotChecked, "some BigQuery query-history projects (partial; see warnings)")
+			}
+			if cov.QueryHistory.Status != "off" {
+				cov.Limits = append(cov.Limits, "BigQuery query history in other regions or projects outside queryHistory.projects")
+			}
+		}
+	}
+	return cov
 }
 
 // markGraphs sets Graph on the readers that are property graphs of g.
@@ -734,6 +916,9 @@ func toProdTables(r *Report, prodTarget func(string) string) {
 			rename(&rs[i].Table)
 			if rs[i].RenamedFrom != "" {
 				rename(&rs[i].RenamedFrom)
+			}
+			for k := range rs[i].Via {
+				rename(&rs[i].Via[k])
 			}
 		}
 	}

@@ -75,3 +75,57 @@ func TestJSON(t *testing.T) {
 		t.Errorf("worst with nothing at risk: %s", data)
 	}
 }
+
+func TestJSONCoverageAndWithUnset(t *testing.T) {
+	base := &Report{
+		BilledIn: "acme-dev",
+		Coverage: &Coverage{
+			Lineage:        &LineageCoverage{Source: "dataplex", Projects: []string{"acme-prod"}, Status: "ok"},
+			ProjectReaders: &ProjectReadersCoverage{Candidates: 2, Verified: 2},
+			QueryHistory:   &QueryHistoryCoverage{Projects: []string{"acme-prod"}, Days: 14, BilledIn: []string{"acme-dev"}, Status: "ok"},
+			Limits:         []string{"views without Dataplex lineage (e.g. created outside DDL jobs)", "non-BigQuery consumers"},
+		},
+	}
+
+	withUnset := base.WithUnset("prodCompilerOptions")
+	if withUnset.Unset != "prodCompilerOptions" || base.Unset != "" {
+		t.Fatalf("WithUnset mutated base: base=%q copy=%q", base.Unset, withUnset.Unset)
+	}
+	if len(base.Coverage.NotChecked) != 0 {
+		t.Fatalf("WithUnset mutated base Coverage.NotChecked: %v", base.Coverage.NotChecked)
+	}
+	if len(withUnset.Coverage.NotChecked) != 1 || !strings.Contains(withUnset.Coverage.NotChecked[0], "prodCompilerOptions") {
+		t.Fatalf("copy Coverage.NotChecked = %v", withUnset.Coverage.NotChecked)
+	}
+	if len(withUnset.Coverage.Limits) != 2 {
+		t.Fatalf("copy Coverage.Limits = %v", withUnset.Coverage.Limits)
+	}
+
+	data, err := JSON(withUnset)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(data, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got["billedIn"] != "acme-dev" {
+		t.Errorf("billedIn = %v, want acme-dev", got["billedIn"])
+	}
+	cov, ok := got["coverage"].(map[string]any)
+	if !ok {
+		t.Fatalf("missing coverage in %s", data)
+	}
+	if _, hasComplete := cov["complete"]; hasComplete {
+		t.Errorf("coverage must not have a complete boolean: %s", data)
+	}
+	if lin := cov["lineage"].(map[string]any); lin["source"] != "dataplex" || lin["status"] != "ok" {
+		t.Errorf("lineage = %v", lin)
+	}
+	if pr := cov["projectReaders"].(map[string]any); pr["candidates"] != float64(2) || pr["verified"] != float64(2) {
+		t.Errorf("projectReaders = %v", pr)
+	}
+	if qh := cov["queryHistory"].(map[string]any); qh["status"] != "ok" || qh["days"] != float64(14) {
+		t.Errorf("queryHistory = %v", qh)
+	}
+}

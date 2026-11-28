@@ -129,6 +129,15 @@ type ColumnImpact struct {
 	Change ColumnChange
 }
 
+// PropagatedType records an output column of a reader whose type changes when
+// an upstream column is retyped (proven by dry-running the reader with the
+// upstream branch query swapped in).
+type PropagatedType struct {
+	Column string `json:"column"`
+	From   string `json:"from"`
+	To     string `json:"to"`
+}
+
 // Reader is a table that reads a changed column or a deleted table.
 type Reader struct {
 	Table string `json:"table"`
@@ -146,17 +155,31 @@ type Reader struct {
 	StillNamed bool `json:"stillNamed,omitempty"`
 	// DeletedOnBranch: removed on this branch, so it stops reading anything.
 	DeletedOnBranch bool `json:"deletedOnBranch,omitempty"`
+	// Gone: the warehouse confirmed this reader table no longer exists (HTTP
+	// 404 NotFound, never 403/401). Shown for transparency and excluded from
+	// severity. Never set on live actions in this project.
+	Gone bool `json:"gone,omitempty"`
 	// RenamedFrom is set on a reader this branch renames: Table is its new
 	// name, and it is judged by its new SQL.
 	RenamedFrom string `json:"renamedFrom,omitempty"`
 	// Graph: a Dataform property graph, found in the compile, as lineage
 	// doesn't record what one reads (see GraphReaders).
 	Graph bool `json:"graph,omitempty"`
-	// Checked is what a dry run of a changed reader that still names a
-	// dropped column found, reading the changed table as the branch builds
-	// it: CheckedClear or CheckedReads; "" when it wasn't dry run or there
-	// was no telling.
+	// Checked is what a dry run of an in-repo reader found, reading the
+	// changed table as the branch builds it: CheckedClear, CheckedReads,
+	// CheckedBreaks, or CheckedPropagates; "" when it wasn't dry run or
+	// there was no telling.
 	Checked string `json:"checked,omitempty"`
+	// Propagates lists the reader's output columns whose types change due to
+	// an upstream retype (set with CheckedPropagates or incremental CheckedBreaks).
+	Propagates []PropagatedType `json:"propagates,omitempty"`
+	// PassThrough is set on a pure SELECT * hop that forwards the column
+	// without explicitly naming it in SQL. Severity is unchanged until the
+	// hop's own downstream readers are known.
+	PassThrough bool `json:"passThrough,omitempty"`
+	// Via lists one shortest path of intermediate SELECT * hop tables between
+	// the changed table and this downstream reader, in hop order.
+	Via []string `json:"via,omitempty"`
 	// Consumer is set when this reader is an external SELECT-only consumer
 	// (BI tool, reverse ETL, scheduled query or analyst) from query history.
 	Consumer *lineage.Consumer `json:"consumer,omitempty"`
@@ -284,6 +307,9 @@ type Report struct {
 	// DryRunIn is the project the branch's models were dry run in, "" when
 	// they ran in more than one.
 	DryRunIn string `json:"dryRunIn,omitempty"`
+	// BilledIn is the billing project dry-run jobs were submitted to when it
+	// differs from DryRunIn (e.g. after a bigquery.jobs.create 403 on prod).
+	BilledIn string `json:"billedIn,omitempty"`
 	// Warehouse is the warehouse that bills while it runs the branch's
 	// models were checked on (ADR 0042); nil for BigQuery, or when no model
 	// needed it.
@@ -291,7 +317,11 @@ type Report struct {
 	// Warnings are report-level notes from optional lineage sources (such as
 	// BigQuery INFORMATION_SCHEMA.JOBS access or scan caps) that shouldn't
 	// downgrade individual columns to SeverityUnknown.
-	Warnings  []string  `json:"warnings,omitempty"`
+	Warnings []string `json:"warnings,omitempty"`
+	// Coverage records which discovery channels actually ran, what they
+	// covered, and what xf did NOT check. It intentionally omits any
+	// "complete" boolean.
+	Coverage  *Coverage `json:"coverage,omitempty"`
 	CheckedAt time.Time `json:"checkedAt"`
 	// Signature is what was checked (see Signature).
 	Signature string `json:"signature"`
@@ -309,6 +339,67 @@ type WarehouseUse struct {
 	Started bool `json:"started,omitempty"`
 	// Lineage is where readers came from: "Unity Catalog".
 	Lineage string `json:"lineage,omitempty"`
+}
+
+// Coverage records which discovery channels actually ran for an impact check,
+// what projects and lookback windows they covered, any run-specific gaps
+// (NotChecked), and structural boundaries xf never covers (Limits).
+// It deliberately has no "complete" boolean: callers must check channel
+// statuses, NotChecked, Limits, Unchecked, Unset and Warnings.
+type Coverage struct {
+	Lineage        *LineageCoverage        `json:"lineage,omitempty"`
+	ProjectReaders *ProjectReadersCoverage `json:"projectReaders,omitempty"`
+	Views          *ViewsCoverage          `json:"views,omitempty"`
+	QueryHistory   *QueryHistoryCoverage   `json:"queryHistory,omitempty"`
+	NotChecked     []string                `json:"notChecked,omitempty"`
+	Limits         []string                `json:"limits,omitempty"`
+}
+
+// ViewsCoverage is the BigQuery INFORMATION_SCHEMA.VIEWS scan coverage,
+// catching views created outside DDL jobs (e.g. Terraform or BigQuery API)
+// that lack Dataplex lineage.
+type ViewsCoverage struct {
+	Projects []string `json:"projects,omitempty"`
+	BilledIn []string `json:"billedIn,omitempty"`
+	Status   string   `json:"status"` // "ok", "partial", "failed", "off", "skipped"
+}
+
+// LineageCoverage is the warehouse lineage channel's coverage.
+type LineageCoverage struct {
+	Source   string   `json:"source"`
+	Projects []string `json:"projects,omitempty"`
+	Status   string   `json:"status"` // "ok", "partial", "failed", "skipped"
+}
+
+// ProjectReadersCoverage is the in-repo compile-graph and dry-run reader
+// verification coverage.
+type ProjectReadersCoverage struct {
+	Candidates int `json:"candidates"`
+	Verified   int `json:"verified"`
+}
+
+// QueryHistoryCoverage is the external SELECT-only query-history channel's
+// coverage.
+type QueryHistoryCoverage struct {
+	Projects []string `json:"projects,omitempty"`
+	Days     int      `json:"days,omitempty"`
+	BilledIn []string `json:"billedIn,omitempty"`
+	Status   string   `json:"status"` // "ok", "partial", "failed", "off", "skipped"
+}
+
+// WithUnset returns a shallow copy of r with Unset set. When unset is
+// non-empty and r.Coverage is present, it clones Coverage so Coverage.NotChecked
+// records that default targets were compared, without mutating r.
+func (r *Report) WithUnset(unset string) *Report {
+	cp := *r
+	cp.Unset = unset
+	if unset != "" && r.Coverage != nil {
+		cov := *r.Coverage
+		cov.NotChecked = append(slices.Clone(r.Coverage.NotChecked),
+			fmt.Sprintf("production targets (%s is unset; compared default targets)", unset))
+		cp.Coverage = &cov
+	}
+	return &cp
 }
 
 // Line is the warehouse as a report's context words it.
@@ -419,7 +510,20 @@ func AnnotateReader(link lineage.ColumnLink, name string, ctx ReaderContext, als
 	if ctx.ToProd != nil {
 		table = ctx.ToProd(table)
 	}
-	r := Reader{Table: table, Column: link.Column, DependencyType: link.DependencyType}
+	r := Reader{Table: table, Column: link.Column, DependencyType: link.DependencyType, PassThrough: link.PassThrough}
+	if len(link.Via) > 0 {
+		via := make([]string, len(link.Via))
+		for i, v := range link.Via {
+			if ctx.ToProd != nil {
+				v = ctx.ToProd(v)
+			}
+			if to := ctx.Renamed[v]; to != "" {
+				v = to
+			}
+			via[i] = v
+		}
+		r.Via = via
+	}
 	if to := ctx.Renamed[table]; to != "" {
 		r.Table, r.RenamedFrom, table = to, table, to
 	}
@@ -428,6 +532,11 @@ func AnnotateReader(link lineage.ColumnLink, name string, ctx ReaderContext, als
 		return r
 	}
 	r.FilePath = ctx.ResolveFile(table)
+	// Only mark external/non-project tables as gone: a live action in this
+	// project will be rebuilt on the next run even if its table was dropped.
+	if link.Gone && r.FilePath == "" {
+		r.Gone = true
+	}
 	if ctx.Changed[table] {
 		r.ChangedOnBranch = true
 		if sql, ok := ctx.SQLOf(table); ok {
@@ -465,8 +574,11 @@ func ImpactReaders(links []lineage.ColumnLink, table, name string, ctx ReaderCon
 }
 
 // IsSettled says whether a reader needs no looking at: changed on this
-// branch so it probably no longer names what was dropped, or deleted on it.
-func IsSettled(r Reader) bool { return r.ProbablyUpdated || r.DeletedOnBranch }
+// branch so it probably no longer names what was dropped, deleted on it,
+// verified clear by dry run, or confirmed gone in the warehouse (404).
+func IsSettled(r Reader) bool {
+	return r.ProbablyUpdated || r.DeletedOnBranch || r.Checked == CheckedClear || r.Gone
+}
 
 var (
 	collatorMu sync.Mutex
@@ -486,11 +598,11 @@ var linkOrder = map[lineage.DependencyType]int{lineage.ExactCopy: 0, lineage.Oth
 
 func readerRank(r Reader) int {
 	switch {
-	case r.DeletedOnBranch:
+	case r.DeletedOnBranch || r.Gone:
 		return 4
 	case r.FilePath == "":
 		return 0 // outside this project: can't be fixed in this change
-	case r.ProbablyUpdated:
+	case r.ProbablyUpdated || r.Checked == CheckedClear:
 		return 3
 	case r.ChangedOnBranch:
 		return 2
@@ -515,9 +627,27 @@ func RankReaders(readers []Reader) []Reader {
 			out = append(out, r)
 			continue
 		}
-		// Keep first-seen entry; for external consumers upgrade TableOnly to a
-		// confirmed column link without double-counting, and keep LastSeen +
-		// SampleJobID + SampleJobURL paired atomically to the newest observation.
+		// Keep first-seen entry, except a live link always beats a gone one;
+		// for external consumers upgrade TableOnly to a confirmed column link
+		// without double-counting, and keep LastSeen + SampleJobID +
+		// SampleJobURL paired atomically to the newest observation.
+		if out[i].Gone && !r.Gone {
+			// Consumer links return early from AnnotateReader and are never marked Gone.
+			if out[i].PassThrough && !r.PassThrough && r.DependencyType == lineage.ExactCopy {
+				r.PassThrough = true
+			}
+			if len(r.Via) == 0 && len(out[i].Via) > 0 {
+				r.Via = slices.Clone(out[i].Via)
+			}
+			out[i] = r
+			continue
+		}
+		if r.PassThrough && !out[i].PassThrough && out[i].DependencyType == lineage.ExactCopy {
+			out[i].PassThrough = true
+		}
+		if len(out[i].Via) == 0 && len(r.Via) > 0 {
+			out[i].Via = slices.Clone(r.Via)
+		}
 		if r.Consumer != nil && out[i].Consumer != nil {
 			if linkOrder[r.DependencyType] < linkOrder[out[i].DependencyType] {
 				out[i].DependencyType = r.DependencyType
@@ -675,14 +805,24 @@ func hasOpenLineageReader(readers []Reader) bool {
 	return false
 }
 
+func hasBreakingReader(readers []Reader) bool {
+	for _, r := range readers {
+		if !IsSettled(r) && r.Consumer == nil && r.Checked == CheckedBreaks {
+			return true
+		}
+	}
+	return false
+}
+
 // ImpactSeverity is low for a change the base branch already made, which
 // this branch can do nothing about, unless its uniqueKey alone names the
 // dropped column (keyedHere); else critical for a drop that breaks
-// the table's own incremental run (BreaksRun); else critical for a drop or
-// deletion with an open table/view/graph lineage reader; else unknown when
-// lineage readers couldn't be looked up; else low when nothing still reads it
-// (no readers, or only ones this branch probably updated); else warning for a
-// retype or when only external query-history consumers remain.
+// the table's own incremental run (BreaksRun); else low for a lossless
+// widening; else critical for a retype proven to break an open lineage reader;
+// else critical for a drop or deletion with an open table/view/graph lineage
+// reader; else unknown when lineage readers couldn't be looked up; else low
+// when nothing still reads it (no readers, or only ones settled); else warning
+// for a retype or when only external query-history consumers remain.
 func ImpactSeverity(change ColumnChange, readers []Reader, readersError string) Severity {
 	switch {
 	case change.OnBase && !change.keyedHere():
@@ -691,6 +831,8 @@ func ImpactSeverity(change ColumnChange, readers []Reader, readersError string) 
 		return SeverityCritical
 	case change.Kind == TypeChanged && change.Widening:
 		return SeverityLow
+	case change.Kind == TypeChanged && hasBreakingReader(readers):
+		return SeverityCritical
 	case change.Kind != TypeChanged && hasOpenLineageReader(readers):
 		return SeverityCritical
 	case readersError != "":
@@ -763,10 +905,22 @@ func ReaderNote(r Reader) string {
 	switch {
 	case r.DeletedOnBranch:
 		return "deleted here"
-	case r.Checked == CheckedClear:
+	case r.Gone:
+		return "table no longer exists (404)"
+	case r.Checked == CheckedClear && r.ChangedOnBranch:
 		note = "no longer reads it (dry run passes)"
-	case r.Checked == CheckedReads:
+	case r.Checked == CheckedClear:
+		note = "safe (dry run passes)"
+	case r.Checked == CheckedReads && r.ChangedOnBranch:
 		note = "still reads it (dry run fails)"
+	case r.Checked == CheckedReads:
+		note = "reads dropped column (dry run fails)"
+	case r.Checked == CheckedBreaks && len(r.Propagates) > 0:
+		note = "output type changes on incremental table (breaks merge/insert): " + formatPropagates(r.Propagates)
+	case r.Checked == CheckedBreaks:
+		note = "breaks on retype (dry run fails)"
+	case r.Checked == CheckedPropagates && len(r.Propagates) > 0:
+		note = "output type changes: " + formatPropagates(r.Propagates)
 	case r.ProbablyUpdated:
 		note = "probably updated"
 	case r.StillNamed:
@@ -775,6 +929,8 @@ func ReaderNote(r Reader) string {
 		return "outside the project"
 	case r.RenamedFrom == "" && r.ChangedOnBranch:
 		return "changed here"
+	case r.PassThrough && r.RenamedFrom == "":
+		return "SELECT * pass-through, not changed here"
 	case r.RenamedFrom == "":
 		return "not changed here"
 	}
@@ -797,6 +953,17 @@ func ReaderMarkdownNote(r Reader) string {
 		return r.Consumer.MarkdownNote()
 	}
 	return ReaderNote(r)
+}
+
+func formatPropagates(props []PropagatedType) string {
+	parts := make([]string, 0, min(len(props), 3))
+	for _, p := range props[:min(len(props), 3)] {
+		parts = append(parts, fmt.Sprintf("%s (%s → %s)", p.Column, p.From, p.To))
+	}
+	if len(props) > 3 {
+		parts = append(parts, fmt.Sprintf("+%d more", len(props)-3))
+	}
+	return strings.Join(parts, ", ")
 }
 
 // LinkLabels is how a reader reads the column, as the extension's panel

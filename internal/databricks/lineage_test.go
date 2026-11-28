@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"sync"
 	"testing"
@@ -75,7 +76,7 @@ func TestReadersFromUnityCatalog(t *testing.T) {
 	ctx := context.Background()
 
 	links, err := r.ColumnLinks(ctx, "main.shop.orders", "discount")
-	if err != nil || len(links) != 1 || links[0] != (lineage.ColumnLink{Table: "main.shop.daily", Column: "discount", DependencyType: lineage.Other}) {
+	if err != nil || len(links) != 1 || !reflect.DeepEqual(links[0], lineage.ColumnLink{Table: "main.shop.daily", Column: "discount", DependencyType: lineage.Other}) {
 		t.Fatalf("column links = %+v, %v", links, err)
 	}
 	only, err := r.TableOnlyReaders(ctx, "main.shop.orders", map[string]bool{"main.shop.daily": true})

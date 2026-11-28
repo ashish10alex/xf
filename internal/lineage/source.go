@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -122,13 +123,41 @@ func (t *Tables) Schema(ctx context.Context, table string) ([]warehouse.Column, 
 // Casing is column as the table's schema spells it, e.g. PLAYER_ID for the
 // lowercased player_id; column itself when the table can't be read.
 func (t *Tables) Casing(ctx context.Context, table, column string) string {
-	fields, _ := t.Schema(ctx, table)
-	for _, f := range fields {
+	casing, _ := t.CasingAndGone(ctx, table, column)
+	return casing
+}
+
+// CasingAndGone resolves column as table's schema spells it and reports whether
+// the warehouse confirmed the table does not exist (HTTP 404 NotFound).
+// Permission errors (403/401), timeouts, and malformed names never set gone.
+func (t *Tables) CasingAndGone(ctx context.Context, table, column string) (string, bool) {
+	if strings.Count(table, ".") != 2 {
+		return column, false
+	}
+	md, err := t.Table(ctx, table)
+	if err != nil {
+		return column, false
+	}
+	if md == nil {
+		return column, true
+	}
+	for _, f := range md.Schema {
 		if strings.EqualFold(f.Name, column) {
-			return f.Name
+			return f.Name, false
 		}
 	}
-	return column
+	return column, false
+}
+
+// IsGone reports whether the warehouse confirmed table does not exist (HTTP 404
+// NotFound). Permission errors (403/401), timeouts, and malformed names return
+// false.
+func (t *Tables) IsGone(ctx context.Context, table string) bool {
+	if strings.Count(table, ".") != 2 {
+		return false
+	}
+	md, err := t.Table(ctx, table)
+	return err == nil && md == nil
 }
 
 // Searcher searches Data Lineage links; *Client is one.
@@ -148,6 +177,7 @@ type Source struct {
 	toProd        func(string) string
 	extraProjects []string
 	jobHistory    *jobHistorySource
+	viewReaders   *viewReadersSource
 	sem           chan struct{}
 	// tracked is whether Dataplex tracks a table's column lineage; readers
 	// are a table's table-level readers cached per (parent, table) so a failing
@@ -185,6 +215,9 @@ func (s *Source) WithProjects(projects ...string) *Source {
 	if s.jobHistory != nil {
 		s.jobHistory.extra = out
 	}
+	if s.viewReaders != nil {
+		s.viewReaders.extra = slices.Clone(out)
+	}
 	return s
 }
 
@@ -195,22 +228,61 @@ func (s *Source) WithJobHistory(exec QueryExecutor, cfg JobHistoryConfig, cache 
 	return s
 }
 
-// Preload starts batched BigQuery query-history lookups for tables so they
-// execute concurrently with Dataplex column-lineage searches.
+// WithViewDefinitions enables scanning BigQuery INFORMATION_SCHEMA.VIEWS in
+// each table's project and configured lineage projects to catch views created
+// outside DDL jobs (e.g. Terraform or BigQuery API) that lack Dataplex lineage.
+func (s *Source) WithViewDefinitions(exec QueryExecutor, cfg ViewReadersConfig, cache *ViewReadersCache) *Source {
+	s.viewReaders = newViewReadersSource(exec, s.tables, s.extraProjects, cfg, cache)
+	return s
+}
+
+// Preload starts batched BigQuery query-history and view-definition lookups
+// for tables so they execute concurrently with Dataplex column-lineage searches.
 func (s *Source) Preload(ctx context.Context, tables []string) {
 	if s.jobHistory != nil {
 		s.jobHistory.preload(ctx, tables)
 	}
+	if s.viewReaders != nil {
+		s.viewReaders.preload(ctx, tables)
+	}
 }
 
-// Warnings returns report-level warnings from optional query-history lookups
-// (such as missing roles/bigquery.resourceViewer or scan cap hits) without
-// downgrading individual columns to unknown severity.
+// Warnings returns report-level warnings from optional query-history and
+// view-definition lookups without downgrading individual columns to unknown.
 func (s *Source) Warnings() []string {
+	var out []string
+	if s.jobHistory != nil {
+		out = append(out, s.jobHistory.Warnings()...)
+	}
+	if s.viewReaders != nil {
+		out = append(out, s.viewReaders.Warnings()...)
+	}
+	return out
+}
+
+// ExtraProjects returns the additional lineage projects configured via WithProjects.
+func (s *Source) ExtraProjects() []string {
+	return slices.Clone(s.extraProjects)
+}
+
+// QueryHistoryCoverage returns the query-history configuration and runtime
+// outcome, or nil when BigQuery query history is not configured.
+func (s *Source) QueryHistoryCoverage() *JobHistoryCoverageInfo {
 	if s.jobHistory == nil {
 		return nil
 	}
-	return s.jobHistory.Warnings()
+	info := s.jobHistory.coverageInfo()
+	return &info
+}
+
+// ViewsCoverage returns the view-definition scan outcome, or nil when
+// BigQuery INFORMATION_SCHEMA.VIEWS scanning is not configured.
+func (s *Source) ViewsCoverage() *ViewsCoverageInfo {
+	if s.viewReaders == nil {
+		return nil
+	}
+	info := s.viewReaders.coverageInfo()
+	return &info
 }
 
 // kind is the kind of the project's action table is a run of.
@@ -228,6 +300,11 @@ func (s *Source) kind(table string) (project.ActionKind, bool) {
 func (s *Source) isAssertion(table string) bool {
 	k, ok := s.kind(table)
 	return ok && k == project.KindAssertion
+}
+
+func (s *Source) isProjectAction(table string) bool {
+	_, ok := s.kind(table)
+	return ok
 }
 
 func isPermanentLineageError(err error) bool {
@@ -409,11 +486,45 @@ func (s *Source) ColumnLinks(ctx context.Context, table, column string) ([]Colum
 		for i := range found {
 			wg.Go(func() {
 				// Dataplex returns lowercase names
-				found[i].Column = s.tables.Casing(ctx, found[i].Table, found[i].Column)
+				casing, gone := s.tables.CasingAndGone(ctx, found[i].Table, found[i].Column)
+				found[i].Column = casing
 				found[i].Assertion = s.isAssertion(found[i].Table)
+				// Never mark a live project action or folded dev run as gone: an
+				// action in this repo will be rebuilt on the next run even if its
+				// table is not currently present in BigQuery.
+				if gone && s.toProd(found[i].Table) == found[i].Table && !s.isProjectAction(found[i].Table) {
+					found[i].Gone = true
+				}
 			})
 		}
 		wg.Wait()
+	}
+	if s.viewReaders != nil {
+		// Dedupe against Dataplex's table-level readers (already prefetched and
+		// cached above) plus live in-repo actions so the view-definition scan
+		// only adds views Dataplex knows nothing about (e.g. Terraform/API views)
+		// and never introduces heuristic false positives on tracked views.
+		seen := map[string]bool{}
+		for _, f := range found {
+			seen[strings.ToLower(f.Table)] = true
+			seen[strings.ToLower(s.toProd(f.Table))] = true
+		}
+		// Note: if readerLinks failed (e.g. Dataplex 403), seen only holds any
+		// partial column links and viewReaders intentionally still reports
+		// matching external views (while lineage coverage reports failed/partial).
+		if tblLinks, _ := s.readerLinks(ctx, parents, table); len(tblLinks) > 0 {
+			for _, t := range TablesFromAPI(tblLinks) {
+				seen[strings.ToLower(t)] = true
+				seen[strings.ToLower(s.toProd(t))] = true
+			}
+		}
+		for _, vl := range s.viewReaders.columnLinks(ctx, table, column) {
+			if seen[strings.ToLower(vl.Table)] || seen[strings.ToLower(s.toProd(vl.Table))] || s.isProjectAction(vl.Table) {
+				continue
+			}
+			vl.Assertion = s.isAssertion(vl.Table)
+			found = append(found, vl)
+		}
 	}
 	if s.jobHistory != nil {
 		found = append(found, s.jobHistory.columnLinks(ctx, table, column)...)
@@ -449,9 +560,16 @@ func (s *Source) TableOnlyReaders(ctx context.Context, table string, linked map[
 		return s.hasColumnLineage(ctx, reader)
 	}, s.toProd)
 	out := make([]ColumnLink, len(untracked))
+	var wg sync.WaitGroup
 	for i, r := range untracked {
 		out[i] = s.tableLink(r)
+		if s.toProd(r) == r && !s.isProjectAction(r) {
+			wg.Go(func() {
+				out[i].Gone = s.tables.IsGone(ctx, r)
+			})
+		}
 	}
+	wg.Wait()
 	return out, searchErr
 }
 
@@ -465,8 +583,29 @@ func (s *Source) TableReaders(ctx context.Context, table string) ([]ColumnLink, 
 	links, searchErr := s.readerLinks(ctx, parents, table)
 	readers := TablesFromAPI(links)
 	out := make([]ColumnLink, len(readers))
+	var wg sync.WaitGroup
 	for i, r := range readers {
 		out[i] = s.tableLink(r)
+		if s.toProd(r) == r && !s.isProjectAction(r) {
+			wg.Go(func() {
+				out[i].Gone = s.tables.IsGone(ctx, r)
+			})
+		}
+	}
+	wg.Wait()
+	if s.viewReaders != nil {
+		seen := map[string]bool{}
+		for _, f := range out {
+			seen[strings.ToLower(f.Table)] = true
+			seen[strings.ToLower(s.toProd(f.Table))] = true
+		}
+		for _, vl := range s.viewReaders.tableLinks(ctx, table) {
+			if seen[strings.ToLower(vl.Table)] || seen[strings.ToLower(s.toProd(vl.Table))] || s.isProjectAction(vl.Table) {
+				continue
+			}
+			vl.Assertion = s.isAssertion(vl.Table)
+			out = append(out, vl)
+		}
 	}
 	if s.jobHistory != nil {
 		out = append(out, s.jobHistory.tableLinks(ctx, table)...)

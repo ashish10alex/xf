@@ -37,6 +37,15 @@ type ColumnLink struct {
 	// Assertion is set when the other end is an assertion, e.g. a built-in
 	// uniqueKey or nonNull check.
 	Assertion bool `json:"assertion,omitempty"`
+	// Gone is set when the warehouse confirmed the reader table no longer
+	// exists (HTTP 404 NotFound). Never set on 403/401 or transient errors.
+	Gone bool `json:"gone,omitempty"`
+	// PassThrough is set on a pure SELECT * hop that forwards the column
+	// without explicitly naming it in SQL.
+	PassThrough bool `json:"passThrough,omitempty"`
+	// Via lists intermediate SELECT * hop tables between the changed table and
+	// this downstream reader, in hop order.
+	Via []string `json:"via,omitempty"`
 	// Consumer is set when this reader is an external SELECT-only consumer
 	// (BI tool, reverse ETL, scheduled query or analyst) from query history.
 	Consumer *Consumer `json:"consumer,omitempty"`

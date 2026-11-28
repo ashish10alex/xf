@@ -80,10 +80,13 @@ type consumerBucket struct {
 }
 
 type tableConsumers struct {
-	buckets   []consumerBucket
-	warnings  []string
-	truncated bool
-	err       error
+	buckets      []consumerBucket
+	warnings     []string
+	truncated    bool
+	scanned      bool
+	viewsScanned []string
+	billedIn     []string
+	err          error
 }
 
 type cacheEntry struct {
@@ -169,6 +172,13 @@ type jobHistorySource struct {
 	calls    map[string]*jobHistoryCall
 	warnings []string
 	warnSeen map[string]bool
+
+	billingMu     sync.Mutex
+	deniedBilling map[string]bool
+	billedUsed    map[string]bool
+	viewsScanned  map[string]bool
+	batchesOK     int
+	batchesFailed int
 }
 
 func newJobHistorySource(exec QueryExecutor, tables *Tables, extraProjects []string, cfg JobHistoryConfig, cache *JobHistoryCache) *jobHistorySource {
@@ -203,18 +213,21 @@ func newJobHistorySource(exec QueryExecutor, tables *Tables, extraProjects []str
 		return nil
 	}
 	return &jobHistorySource{
-		exec:     exec,
-		tables:   tables,
-		projects: cleaned,
-		extra:    extraProjects,
-		days:     days,
-		maxBytes: cfg.MaxBytesBilled,
-		ttl:      ttl,
-		now:      nowFn,
-		cache:    cache,
-		sem:      make(chan struct{}, maxJobHistoryQueries),
-		calls:    map[string]*jobHistoryCall{},
-		warnSeen: map[string]bool{},
+		exec:          exec,
+		tables:        tables,
+		projects:      cleaned,
+		extra:         extraProjects,
+		days:          days,
+		maxBytes:      cfg.MaxBytesBilled,
+		ttl:           ttl,
+		now:           nowFn,
+		cache:         cache,
+		sem:           make(chan struct{}, maxJobHistoryQueries),
+		calls:         map[string]*jobHistoryCall{},
+		warnSeen:      map[string]bool{},
+		deniedBilling: map[string]bool{},
+		billedUsed:    map[string]bool{},
+		viewsScanned:  map[string]bool{},
 	}
 }
 
@@ -276,6 +289,7 @@ func (j *jobHistorySource) preload(ctx context.Context, tables []string) {
 			c := &jobHistoryCall{done: make(chan struct{}), res: cached}
 			close(c.done)
 			j.calls[key] = c
+			j.recordCachedOutcome(cached)
 			for _, w := range cached.warnings {
 				if !j.warnSeen[w] {
 					j.warnSeen[w] = true
@@ -312,6 +326,7 @@ func (j *jobHistorySource) forTable(ctx context.Context, table string) tableCons
 			c = &jobHistoryCall{done: make(chan struct{}), res: cached}
 			close(c.done)
 			j.calls[key] = c
+			j.recordCachedOutcome(cached)
 			for _, w := range cached.warnings {
 				if !j.warnSeen[w] {
 					j.warnSeen[w] = true
@@ -343,6 +358,13 @@ type queryBatchKey struct {
 	region         string // lowercased BigQuery region for region-<loc>.INFORMATION_SCHEMA
 	location       string // original table Location passed to BigQuery Jobs API
 	orgView        bool
+}
+
+func (bk queryBatchKey) viewLabel() string {
+	if bk.orgView {
+		return "org:" + bk.region
+	}
+	return bk.viewProject
 }
 
 func (j *jobHistorySource) fetchTables(ctx context.Context, tables []string, calls []*jobHistoryCall) {
@@ -394,6 +416,8 @@ func (j *jobHistorySource) fetchTables(ctx context.Context, tables []string, cal
 	type batchResult struct {
 		byTable   map[string][]consumerBucket
 		truncated map[string]bool
+		billedIn  string
+		viewLabel string
 		err       error
 	}
 	results := map[queryBatchKey]batchResult{}
@@ -402,9 +426,9 @@ func (j *jobHistorySource) fetchTables(ctx context.Context, tables []string, cal
 	for bk, tbls := range batches {
 		slices.Sort(tbls)
 		batchWG.Go(func() {
-			byTable, trunc, err := j.runBatch(ctx, bk, tbls)
+			byTable, trunc, billedIn, err := j.runBatch(ctx, bk, tbls)
 			resMu.Lock()
-			results[bk] = batchResult{byTable: byTable, truncated: trunc, err: err}
+			results[bk] = batchResult{byTable: byTable, truncated: trunc, billedIn: billedIn, viewLabel: bk.viewLabel(), err: err}
 			resMu.Unlock()
 		})
 	}
@@ -415,6 +439,7 @@ func (j *jobHistorySource) fetchTables(ctx context.Context, tables []string, cal
 		var out tableConsumers
 		if m.err != nil {
 			out.err = m.err
+			j.recordBatchOutcome("", "", false)
 			j.addWarning(m.err.Error())
 		} else {
 			merged := map[string]*consumerBucket{}
@@ -425,6 +450,14 @@ func (j *jobHistorySource) fetchTables(ctx context.Context, tables []string, cal
 				if br.err != nil {
 					errs = append(errs, br.err)
 					j.addWarning(br.err.Error())
+				} else {
+					out.scanned = true
+					if br.viewLabel != "" && !slices.Contains(out.viewsScanned, br.viewLabel) {
+						out.viewsScanned = append(out.viewsScanned, br.viewLabel)
+					}
+					if br.billedIn != "" && !slices.Contains(out.billedIn, br.billedIn) {
+						out.billedIn = append(out.billedIn, br.billedIn)
+					}
 				}
 				if br.truncated[m.lower] {
 					out.truncated = true
@@ -473,12 +506,109 @@ func (j *jobHistorySource) fetchTables(ctx context.Context, tables []string, cal
 	}
 }
 
+func (j *jobHistorySource) isBillingDenied(project string) bool {
+	j.billingMu.Lock()
+	defer j.billingMu.Unlock()
+	return j.deniedBilling[project]
+}
+
+func (j *jobHistorySource) markBillingDenied(project string) {
+	if project == "" {
+		return
+	}
+	j.billingMu.Lock()
+	j.deniedBilling[project] = true
+	j.billingMu.Unlock()
+}
+
+func (j *jobHistorySource) recordBatchOutcome(billingProject, viewLabel string, ok bool) {
+	j.billingMu.Lock()
+	if ok {
+		j.batchesOK++
+		if billingProject != "" {
+			j.billedUsed[billingProject] = true
+		}
+		if viewLabel != "" {
+			j.viewsScanned[viewLabel] = true
+		}
+	} else {
+		j.batchesFailed++
+	}
+	j.billingMu.Unlock()
+}
+
+// recordCachedOutcome records a cached table hit as a successful scan. Note:
+// fresh scans count per batch while cached hits count per table; batchesOK and
+// batchesFailed are used only as non-zero indicators to derive Status, never
+// exposed as raw counts.
+func (j *jobHistorySource) recordCachedOutcome(cached tableConsumers) {
+	if !cached.scanned {
+		return
+	}
+	j.billingMu.Lock()
+	j.batchesOK++
+	for _, p := range cached.billedIn {
+		if p != "" {
+			j.billedUsed[p] = true
+		}
+	}
+	for _, v := range cached.viewsScanned {
+		if v != "" {
+			j.viewsScanned[v] = true
+		}
+	}
+	j.billingMu.Unlock()
+}
+
+// JobHistoryCoverageInfo describes the configuration and runtime outcome of
+// BigQuery INFORMATION_SCHEMA.JOBS query-history scanning.
+type JobHistoryCoverageInfo struct {
+	Projects []string
+	Days     int
+	BilledIn []string
+	Status   string // "ok", "partial", "failed", "skipped"
+}
+
+func (j *jobHistorySource) coverageInfo() JobHistoryCoverageInfo {
+	j.billingMu.Lock()
+	okCount, failCount := j.batchesOK, j.batchesFailed
+	billed := make([]string, 0, len(j.billedUsed))
+	for p := range j.billedUsed {
+		billed = append(billed, p)
+	}
+	views := make([]string, 0, len(j.viewsScanned))
+	for v := range j.viewsScanned {
+		views = append(views, v)
+	}
+	j.billingMu.Unlock()
+	slices.Sort(billed)
+	slices.Sort(views)
+
+	status := "skipped"
+	switch {
+	case okCount > 0 && failCount == 0:
+		status = "ok"
+	case okCount > 0 && failCount > 0:
+		status = "partial"
+	case failCount > 0:
+		status = "failed"
+	}
+	return JobHistoryCoverageInfo{
+		Projects: views,
+		Days:     j.days,
+		BilledIn: billed,
+		Status:   status,
+	}
+}
+
 func (j *jobHistorySource) batchKeysFor(ownProject, region, location string) []queryBatchKey {
 	// If "org" is configured alongside project entries, let JOBS_BY_ORGANIZATION
 	// take precedence alone so jobs aren't double-counted across both views.
+	// Always keep ownProject first for org mode because JOBS_BY_ORGANIZATION has
+	// no project qualifier and scans the billing project's organization.
 	for _, p := range j.projects {
 		if strings.EqualFold(p, "org") {
-			billing := cmp.Or(ownProject, j.exec.DefaultProject())
+			billing := cmp.Or(ownProject, strings.TrimSpace(j.exec.DefaultProject()))
 			if billing == "" || region == "" {
 				return nil
 			}
@@ -488,8 +618,19 @@ func (j *jobHistorySource) batchKeysFor(ownProject, region, location string) []q
 
 	var out []queryBatchKey
 	seen := map[queryBatchKey]bool{}
-	add := func(bk queryBatchKey) {
-		if bk.billingProject == "" || bk.region == "" || seen[bk] {
+	add := func(viewProject string) {
+		viewProject = strings.TrimSpace(viewProject)
+		if viewProject == "" || region == "" {
+			return
+		}
+		billing := viewProject
+		if j.isBillingDenied(viewProject) {
+			if def := strings.TrimSpace(j.exec.DefaultProject()); def != "" {
+				billing = def
+			}
+		}
+		bk := queryBatchKey{billingProject: billing, viewProject: viewProject, region: region, location: location}
+		if seen[bk] {
 			return
 		}
 		seen[bk] = true
@@ -497,13 +638,13 @@ func (j *jobHistorySource) batchKeysFor(ownProject, region, location string) []q
 	}
 	for _, p := range j.projects {
 		if strings.EqualFold(p, "auto") {
-			add(queryBatchKey{billingProject: ownProject, viewProject: ownProject, region: region, location: location})
+			add(ownProject)
 			for _, ep := range j.extra {
-				add(queryBatchKey{billingProject: ep, viewProject: ep, region: region, location: location})
+				add(ep)
 			}
 			continue
 		}
-		add(queryBatchKey{billingProject: p, viewProject: p, region: region, location: location})
+		add(p)
 	}
 	return out
 }
@@ -591,31 +732,58 @@ func bqStringLiteral(s string) string {
 	return "'" + esc + "'"
 }
 
-func (j *jobHistorySource) runBatch(ctx context.Context, bk queryBatchKey, lowerTables []string) (map[string][]consumerBucket, map[string]bool, error) {
+func (j *jobHistorySource) runBatch(ctx context.Context, bk queryBatchKey, lowerTables []string) (map[string][]consumerBucket, map[string]bool, string, error) {
 	sql, err := buildJobHistorySQL(bk, lowerTables, j.days)
 	if err != nil {
-		return nil, nil, err
+		j.recordBatchOutcome(bk.billingProject, bk.viewLabel(), false)
+		return nil, nil, "", err
 	}
 	select {
 	case j.sem <- struct{}{}:
 	case <-ctx.Done():
-		return nil, nil, j.formatQueryError(bk, ctx.Err())
+		j.recordBatchOutcome(bk.billingProject, bk.viewLabel(), false)
+		return nil, nil, "", j.formatQueryError(bk, ctx.Err())
 	}
 	defer func() { <-j.sem }()
 
 	qctx, cancel := context.WithTimeout(ctx, jobHistoryTimeout)
 	defer cancel()
 
-	ref, err := j.exec.StartQuery(qctx, warehouse.QueryOptions{
+	startOpts := warehouse.QueryOptions{
 		Project:            bk.billingProject,
 		Location:           bk.location,
 		SQL:                sql,
 		Labels:             map[string]string{"app": "xf"},
 		JobPrefix:          "xf_impact_",
 		MaximumBytesBilled: j.maxBytes,
-	})
+	}
+	ref, err := j.exec.StartQuery(qctx, startOpts)
+	if err != nil && !bk.orgView && warehouse.IsJobsCreateDenied(err) {
+		// Sticky fallback for read-only prod/BI projects: if viewProject denies
+		// bigquery.jobs.create, switch billing to the caller's default/dev project.
+		fallbackProj := strings.TrimSpace(j.exec.DefaultProject())
+		if fallbackProj != "" && fallbackProj != bk.billingProject {
+			firstBilling := bk.billingProject
+			j.markBillingDenied(firstBilling)
+			fallback := bk
+			fallback.billingProject = fallbackProj
+			startOpts.Project = fallbackProj
+			retryRef, retryErr := j.exec.StartQuery(qctx, startOpts)
+			if retryErr == nil {
+				bk, ref, err = fallback, retryRef, nil
+			} else if warehouse.IsJobsCreateDenied(retryErr) {
+				j.recordBatchOutcome(fallbackProj, bk.viewLabel(), false)
+				return nil, nil, "", fmt.Errorf("no access to run BigQuery query-history job in %s or %s (needs roles/bigquery.jobUser)", firstBilling, fallbackProj)
+			} else {
+				// Surface the fallback's real error (e.g. missing resourceViewer on viewProject).
+				j.recordBatchOutcome(fallbackProj, bk.viewLabel(), false)
+				return nil, nil, "", j.formatQueryError(fallback, retryErr)
+			}
+		}
+	}
 	if err != nil {
-		return nil, nil, j.formatQueryError(bk, err)
+		j.recordBatchOutcome(bk.billingProject, bk.viewLabel(), false)
+		return nil, nil, "", j.formatQueryError(bk, err)
 	}
 
 	finished := false
@@ -631,18 +799,21 @@ func (j *jobHistorySource) runBatch(ctx context.Context, bk queryBatchKey, lower
 	for {
 		st, err := j.exec.QueryJob(qctx, ref)
 		if err != nil {
-			return nil, nil, j.formatQueryError(bk, err)
+			j.recordBatchOutcome(bk.billingProject, bk.viewLabel(), false)
+			return nil, nil, "", j.formatQueryError(bk, err)
 		}
 		if st.State == "DONE" {
 			finished = true
 			if st.Error != "" {
-				return nil, nil, j.formatQueryError(bk, errors.New(st.Error))
+				j.recordBatchOutcome(bk.billingProject, bk.viewLabel(), false)
+				return nil, nil, "", j.formatQueryError(bk, errors.New(st.Error))
 			}
 			break
 		}
 		select {
 		case <-qctx.Done():
-			return nil, nil, j.formatQueryError(bk, qctx.Err())
+			j.recordBatchOutcome(bk.billingProject, bk.viewLabel(), false)
+			return nil, nil, "", j.formatQueryError(bk, qctx.Err())
 		case <-time.After(delay):
 			if delay < time.Second {
 				delay = min(delay*2, time.Second)
@@ -656,7 +827,8 @@ func (j *jobHistorySource) runBatch(ctx context.Context, bk queryBatchKey, lower
 	for len(rows) < maxTotal {
 		page, err := j.exec.Rows(qctx, ref, token, maxTotal-len(rows))
 		if err != nil {
-			return nil, nil, j.formatQueryError(bk, err)
+			j.recordBatchOutcome(bk.billingProject, bk.viewLabel(), false)
+			return nil, nil, "", j.formatQueryError(bk, err)
 		}
 		rows = append(rows, page.Rows...)
 		if page.NextToken == "" || len(page.Rows) == 0 {
@@ -665,8 +837,9 @@ func (j *jobHistorySource) runBatch(ctx context.Context, bk queryBatchKey, lower
 		token = page.NextToken
 	}
 
+	j.recordBatchOutcome(bk.billingProject, bk.viewLabel(), true)
 	byTable, trunc := decodeJobHistoryRows(rows, j.days, cmp.Or(bk.viewProject, bk.billingProject), bk.location)
-	return byTable, trunc, nil
+	return byTable, trunc, bk.billingProject, nil
 }
 
 func (j *jobHistorySource) formatQueryError(bk queryBatchKey, err error) error {
@@ -676,6 +849,9 @@ func (j *jobHistorySource) formatQueryError(bk queryBatchKey, err error) error {
 	scope := bk.viewProject
 	if bk.orgView {
 		scope = "organization (" + bk.region + ")"
+	}
+	if warehouse.IsJobsCreateDenied(err) {
+		return fmt.Errorf("no access to run BigQuery query-history job in %s (needs roles/bigquery.jobUser)", bk.billingProject)
 	}
 	var api *warehouse.APIError
 	if errors.As(err, &api) && (api.Status == http.StatusForbidden || api.Status == http.StatusUnauthorized) {

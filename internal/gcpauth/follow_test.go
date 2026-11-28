@@ -1,6 +1,11 @@
 package gcpauth
 
 import (
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"os"
@@ -91,4 +96,53 @@ func TestNewCredentialsFailsWithNone(t *testing.T) {
 	if _, err := NewCredentials(scope); !errors.Is(err, ErrNoCredentials) {
 		t.Fatalf("got %v, want ErrNoCredentials", err)
 	}
+}
+
+// A service account key without quota_project_id must keep QuotaProject()
+// empty (so X-Goog-User-Project is never forced onto every API call), while
+// Project() exposes its project_id for BigQuery job billing fallback.
+func TestServiceAccountKeySeparatesQuotaAndProject(t *testing.T) {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pemBytes := pem.EncodeToMemory(&pem.Block{
+		Type:  "PRIVATE KEY",
+		Bytes: mustPKCS8(t, key),
+	})
+	raw, err := json.Marshal(map[string]string{
+		"type":         "service_account",
+		"project_id":   "sa-home-proj",
+		"private_key":  string(pemBytes),
+		"client_email": "bench@sa-home-proj.iam.gserviceaccount.com",
+		"token_uri":    "https://oauth2.googleapis.com/token",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "sa.json")
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(EnvFile, path)
+
+	c, err := NewCredentials(scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if q := c.QuotaProject(); q != "" {
+		t.Fatalf("QuotaProject() = %q, want empty for SA key without quota_project_id", q)
+	}
+	if p := c.Project(); p != "sa-home-proj" {
+		t.Fatalf("Project() = %q, want sa-home-proj", p)
+	}
+}
+
+func mustPKCS8(t *testing.T, key *rsa.PrivateKey) []byte {
+	t.Helper()
+	b, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
 }

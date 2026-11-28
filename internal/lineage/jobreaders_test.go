@@ -429,3 +429,198 @@ func TestJobHistoryTTLCache(t *testing.T) {
 		t.Fatalf("expected fresh query after TTL expiry, calls = %d", exec.calls.Load())
 	}
 }
+
+type projectFilterExec struct {
+	fakeExec
+	denyBilling map[string]error
+}
+
+func (p *projectFilterExec) StartQuery(ctx context.Context, o warehouse.QueryOptions) (warehouse.JobRef, error) {
+	p.calls.Add(1)
+	p.mu.Lock()
+	p.starts = append(p.starts, o)
+	p.mu.Unlock()
+	if err := p.denyBilling[o.Project]; err != nil {
+		return warehouse.JobRef{}, err
+	}
+	return warehouse.JobRef{Project: o.Project, Location: o.Location, ID: o.JobPrefix + "ok"}, nil
+}
+
+func TestJobHistoryBillsToDefaultProjectWithFallback(t *testing.T) {
+	tables := fakeTables(map[string]string{
+		"acme-prod.marts.orders":    "EU",
+		"acme-prod.marts.customers": "EU",
+	})
+
+	// 1. Tries viewProject first; on bigquery.jobs.create 403, switches stickily to DefaultProject (acme-dev).
+	fb := &projectFilterExec{
+		fakeExec: fakeExec{
+			defaultProject: "acme-dev",
+			pages: map[string][]*warehouse.Page{
+				"acme-dev": {{
+					Complete: true,
+					Rows: [][]any{{
+						"acme-prod.marts.orders", "looker@acme.iam.gserviceaccount.com", "3", "2026-11-28T09:00:00Z",
+						"SELECT tier FROM acme-prod.marts.orders", "[]", "job_prod_1", "acme-prod",
+					}},
+				}},
+			},
+		},
+		denyBilling: map[string]error{
+			"acme-prod": &warehouse.APIError{Status: http.StatusForbidden, Message: "Access Denied: User does not have bigquery.jobs.create permission in project acme-prod."},
+		},
+	}
+	src := NewSource(stubSearcher{}, tables, nil, nil).
+		WithJobHistory(fb, JobHistoryConfig{Projects: []string{"acme-prod"}}, nil)
+	links, err := src.ColumnLinks(context.Background(), "acme-prod.marts.orders", "tier")
+	if err != nil {
+		t.Fatalf("ColumnLinks error: %v", err)
+	}
+	if len(links) != 1 || links[0].Consumer == nil || links[0].Consumer.Tool != "Looker" {
+		t.Fatalf("expected Looker consumer, got %+v", links)
+	}
+	if len(fb.starts) != 2 || fb.starts[0].Project != "acme-prod" || fb.starts[1].Project != "acme-dev" {
+		t.Fatalf("expected prod->dev sticky fallback, got %+v", fb.starts)
+	}
+	if !strings.Contains(fb.starts[1].SQL, "`acme-prod.region-eu.INFORMATION_SCHEMA.JOBS_BY_PROJECT`") {
+		t.Errorf("SQL should scan acme-prod JOBS_BY_PROJECT:\n%s", fb.starts[1].SQL)
+	}
+
+	// Second table on same source skips acme-prod stickily and bills directly to acme-dev.
+	_, err = src.ColumnLinks(context.Background(), "acme-prod.marts.customers", "tier")
+	if err != nil {
+		t.Fatalf("second table error: %v", err)
+	}
+	if len(fb.starts) != 3 || fb.starts[2].Project != "acme-dev" {
+		t.Fatalf("expected sticky direct bill to acme-dev on 2nd table, got %+v", fb.starts)
+	}
+
+	// 2. Fallback error is surfaced verbatim: if prod denies jobs.create and dev hits missing resourceViewer on prod, report resourceViewer.
+	fbRV := &projectFilterExec{
+		fakeExec: fakeExec{defaultProject: "acme-dev"},
+		denyBilling: map[string]error{
+			"acme-prod": &warehouse.APIError{Status: http.StatusForbidden, Message: "Access Denied: User does not have bigquery.jobs.create permission in project acme-prod."},
+			"acme-dev":  &warehouse.APIError{Status: http.StatusForbidden, Message: "Access Denied: Table acme-prod:region-eu.INFORMATION_SCHEMA.JOBS_BY_PROJECT"},
+		},
+	}
+	srcRV := NewSource(stubSearcher{}, tables, nil, nil).
+		WithJobHistory(fbRV, JobHistoryConfig{Projects: []string{"acme-prod"}}, nil)
+	_, _ = srcRV.ColumnLinks(context.Background(), "acme-prod.marts.orders", "tier")
+	if w := srcRV.Warnings(); len(w) != 1 || !strings.Contains(w[0], "roles/bigquery.resourceViewer") {
+		t.Errorf("expected resourceViewer warning from fallback error, got %v", w)
+	}
+
+	// 3. When both viewProject and DefaultProject deny jobs.create, name both projects.
+	fbBoth := &projectFilterExec{
+		fakeExec: fakeExec{defaultProject: "acme-dev"},
+		denyBilling: map[string]error{
+			"acme-prod": &warehouse.APIError{Status: http.StatusForbidden, Message: "bigquery.jobs.create denied in acme-prod"},
+			"acme-dev":  &warehouse.APIError{Status: http.StatusForbidden, Message: "bigquery.jobs.create denied in acme-dev"},
+		},
+	}
+	srcBoth := NewSource(stubSearcher{}, tables, nil, nil).
+		WithJobHistory(fbBoth, JobHistoryConfig{Projects: []string{"acme-prod"}}, nil)
+	_, _ = srcBoth.ColumnLinks(context.Background(), "acme-prod.marts.orders", "tier")
+	if w := srcBoth.Warnings(); len(w) != 1 || !strings.Contains(w[0], "acme-prod") || !strings.Contains(w[0], "acme-dev") || !strings.Contains(w[0], "roles/bigquery.jobUser") {
+		t.Errorf("expected dual-project jobUser warning, got %v", w)
+	}
+
+	// 4. 401 Unauthorized must NOT retry.
+	exec401 := &fakeExec{
+		defaultProject: "acme-dev",
+		startErr:       &warehouse.APIError{Status: http.StatusUnauthorized, Message: "Invalid Credentials"},
+	}
+	src401 := NewSource(stubSearcher{}, tables, nil, nil).
+		WithJobHistory(exec401, JobHistoryConfig{Projects: []string{"acme-prod"}}, nil)
+	_, _ = src401.ColumnLinks(context.Background(), "acme-prod.marts.orders", "tier")
+	if exec401.calls.Load() != 1 {
+		t.Fatalf("401 should not retry, calls = %d", exec401.calls.Load())
+	}
+
+	// 5. Org mode keeps ownProject first (never silently switches to a different org's quota project).
+	execOrg := &fakeExec{defaultProject: "personal-sandbox"}
+	srcOrg := NewSource(stubSearcher{}, tables, nil, nil).
+		WithJobHistory(execOrg, JobHistoryConfig{Projects: []string{"org"}}, nil)
+	_, _ = srcOrg.TableReaders(context.Background(), "acme-prod.marts.orders")
+	if len(execOrg.starts) != 1 || execOrg.starts[0].Project != "acme-prod" {
+		t.Fatalf("org mode billed project = %+v, want acme-prod (not personal-sandbox)", execOrg.starts)
+	}
+}
+
+func TestJobHistoryCoverageInfo(t *testing.T) {
+	tables := fakeTables(map[string]string{
+		"acme-prod.marts.orders": "EU",
+	})
+
+	// 1. Unconfigured returns nil.
+	srcOff := NewSource(stubSearcher{}, tables, nil, nil)
+	if got := srcOff.QueryHistoryCoverage(); got != nil {
+		t.Fatalf("unconfigured coverage = %+v, want nil", got)
+	}
+
+	// 2. Configured but unused reports "skipped" with days set.
+	srcSkip := NewSource(stubSearcher{}, tables, nil, nil).
+		WithJobHistory(&fakeExec{}, JobHistoryConfig{Projects: []string{"auto"}, Days: 21}, nil)
+	if got := srcSkip.QueryHistoryCoverage(); got == nil || got.Status != "skipped" || got.Days != 21 || len(got.Projects) != 0 {
+		t.Fatalf("skipped coverage = %+v", got)
+	}
+
+	// 3. Auto with fallback billing records concrete viewProject & fallback billedIn, and cache hits preserve them.
+	cache := NewJobHistoryCache()
+	fb := &projectFilterExec{
+		fakeExec: fakeExec{defaultProject: "acme-dev"},
+		denyBilling: map[string]error{
+			"acme-prod": &warehouse.APIError{Status: http.StatusForbidden, Message: "bigquery.jobs.create denied in acme-prod"},
+		},
+	}
+	src := NewSource(stubSearcher{}, tables, nil, nil).
+		WithProjects("acme-bi").
+		WithJobHistory(fb, JobHistoryConfig{Projects: []string{"auto"}, Days: 14}, cache)
+	if _, err := src.ColumnLinks(context.Background(), "acme-prod.marts.orders", "tier"); err != nil {
+		t.Fatalf("ColumnLinks error: %v", err)
+	}
+	got := src.QueryHistoryCoverage()
+	if got == nil || got.Status != "ok" || got.Days != 14 {
+		t.Fatalf("ok coverage = %+v", got)
+	}
+	if strings.Join(got.Projects, ",") != "acme-bi,acme-prod" {
+		t.Errorf("projects = %v, want [acme-bi acme-prod]", got.Projects)
+	}
+	if strings.Join(got.BilledIn, ",") != "acme-bi,acme-dev" {
+		t.Errorf("billedIn = %v, want [acme-bi acme-dev]", got.BilledIn)
+	}
+
+	// Fresh source sharing cache gets cache hit and still reports ok + concrete projects/billedIn.
+	srcCached := NewSource(stubSearcher{}, tables, nil, nil).
+		WithProjects("acme-bi").
+		WithJobHistory(&fakeExec{}, JobHistoryConfig{Projects: []string{"auto"}, Days: 14}, cache)
+	if _, err := srcCached.ColumnLinks(context.Background(), "acme-prod.marts.orders", "tier"); err != nil {
+		t.Fatalf("cached ColumnLinks error: %v", err)
+	}
+	gotCached := srcCached.QueryHistoryCoverage()
+	if gotCached == nil || gotCached.Status != "ok" || strings.Join(gotCached.Projects, ",") != "acme-bi,acme-prod" || strings.Join(gotCached.BilledIn, ",") != "acme-bi,acme-dev" {
+		t.Fatalf("cached coverage = %+v", gotCached)
+	}
+
+	// 4. Partial failure (one project OK, one 403) reports "partial" and lists only the succeeded project.
+	fbPartial := &projectFilterExec{
+		fakeExec: fakeExec{},
+		denyBilling: map[string]error{
+			"acme-bi": &warehouse.APIError{Status: http.StatusForbidden, Message: "Access Denied: Table acme-bi:region-eu.INFORMATION_SCHEMA.JOBS_BY_PROJECT"},
+		},
+	}
+	srcPartial := NewSource(stubSearcher{}, tables, nil, nil).
+		WithJobHistory(fbPartial, JobHistoryConfig{Projects: []string{"acme-prod", "acme-bi"}}, nil)
+	_, _ = srcPartial.ColumnLinks(context.Background(), "acme-prod.marts.orders", "tier")
+	if cov := srcPartial.QueryHistoryCoverage(); cov == nil || cov.Status != "partial" || strings.Join(cov.Projects, ",") != "acme-prod" {
+		t.Fatalf("partial coverage = %+v", cov)
+	}
+
+	// 5. Full failure reports "failed" with no covered projects.
+	srcFail := NewSource(stubSearcher{}, tables, nil, nil).
+		WithJobHistory(&fakeExec{startErr: errors.New("boom")}, JobHistoryConfig{Projects: []string{"acme-prod"}}, nil)
+	_, _ = srcFail.ColumnLinks(context.Background(), "acme-prod.marts.orders", "tier")
+	if cov := srcFail.QueryHistoryCoverage(); cov == nil || cov.Status != "failed" || len(cov.Projects) != 0 {
+		t.Fatalf("failed coverage = %+v", cov)
+	}
+}

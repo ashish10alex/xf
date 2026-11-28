@@ -203,12 +203,12 @@ func groupReaders(t Table, of string) []*readerGroup {
 			g = &readerGroup{reader: r, whole: whole, of: of}
 			byTable[r.Table] = g
 			groups = append(groups, g)
-		} else if !IsSettled(r) && IsSettled(g.reader) {
+		} else if (!IsSettled(r) && IsSettled(g.reader)) || (r.Checked == CheckedBreaks && g.reader.Checked != CheckedBreaks) {
 			if r.Consumer != nil {
 				cp := *r.Consumer
 				r.Consumer = &cp
 			}
-			g.reader = r // the column it still has to stop reading speaks for it
+			g.reader = r // the column it still has to stop reading (or breaks on) speaks for it
 		} else if g.reader.Consumer != nil && r.Consumer != nil {
 			if linkOrder[r.DependencyType] < linkOrder[g.reader.DependencyType] {
 				g.reader.DependencyType = r.DependencyType

@@ -15,13 +15,14 @@ import (
 
 // fakeImpact counts checks; each waits for release before reporting.
 type fakeImpact struct {
-	mu      sync.Mutex
-	calls   int
-	graphs  []*project.Graph
-	reqs    []ImpactRequest
-	results []*changes.Result
-	release chan struct{}
-	err     error
+	mu       sync.Mutex
+	calls    int
+	graphs   []*project.Graph
+	reqs     []ImpactRequest
+	results  []*changes.Result
+	release  chan struct{}
+	coverage *impact.Coverage
+	err      error
 }
 
 func (f *fakeImpact) run(ctx context.Context, req ImpactRequest, res *changes.Result, g *project.Graph, progress func(impact.Progress)) (*impact.Report, error) {
@@ -31,7 +32,7 @@ func (f *fakeImpact) run(ctx context.Context, req ImpactRequest, res *changes.Re
 	n := f.calls
 	f.graphs = append(f.graphs, g)
 	f.results = append(f.results, res)
-	release, err := f.release, f.err
+	release, cov, err := f.release, f.coverage, f.err
 	f.mu.Unlock()
 	progress(impact.Progress{Phase: "Dry running", Total: 1})
 	if release != nil {
@@ -44,7 +45,7 @@ func (f *fakeImpact) run(ctx context.Context, req ImpactRequest, res *changes.Re
 	if err != nil {
 		return nil, err
 	}
-	return &impact.Report{ChangedCount: n, Comparison: impact.ComparisonOf(res)}, nil
+	return &impact.Report{ChangedCount: n, Comparison: impact.ComparisonOf(res), Coverage: cov}, nil
 }
 
 func (f *fakeImpact) count() int {
@@ -245,7 +246,11 @@ func TestColumnImpactKeepsAReportPerCompilerOptions(t *testing.T) {
 // Whether prodCompilerOptions is set is the caller's to say, and no part of
 // what was checked: the kept report serves callers either way.
 func TestColumnImpactSaysTheSettingIsUnsetOnlyToTheCallerWhoSaidSo(t *testing.T) {
-	fi := &fakeImpact{}
+	fi := &fakeImpact{
+		coverage: &impact.Coverage{
+			NotChecked: []string{"non-BigQuery consumers"},
+		},
+	}
 	e, ctx := impactEngine(t, loadGraph(t, "basic.json"), &sameChanges{}, fi)
 	unset := worktree
 	unset.Unset = "prodCompilerOptions"
@@ -253,8 +258,14 @@ func TestColumnImpactSaysTheSettingIsUnsetOnlyToTheCallerWhoSaidSo(t *testing.T)
 	if err != nil || r.Unset != "prodCompilerOptions" {
 		t.Fatalf("%+v, %v", r, err)
 	}
+	if r.Coverage == nil || len(r.Coverage.NotChecked) != 2 {
+		t.Fatalf("unset coverage.notChecked = %+v, want 2 entries", r.Coverage)
+	}
 	r, err = e.ColumnImpact(ctx, worktree, nil)
 	if err != nil || r.Unset != "" || fi.count() != 1 {
 		t.Fatalf("set: %+v, %v, %d checks", r, err, fi.count())
+	}
+	if r.Coverage == nil || len(r.Coverage.NotChecked) != 1 {
+		t.Fatalf("cached coverage.notChecked mutated: %+v", r.Coverage)
 	}
 }

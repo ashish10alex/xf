@@ -1,42 +1,87 @@
 package impact
 
 import (
+	"cmp"
 	"context"
+	"errors"
+	"net/http"
 	"regexp"
 	"slices"
 	"strings"
 	"sync"
 
+	"github.com/ashish10alex/xf/internal/lineage"
 	"github.com/ashish10alex/xf/internal/project"
+	"github.com/ashish10alex/xf/internal/warehouse"
 )
 
-// What a dry run of a reader found, reading the changed table as the
+// What a dry run of an in-repo reader found, reading the changed table as the
 // branch builds it (see Reader.Checked).
 const (
-	// CheckedClear: the dry run passed, so the reader doesn't read the
-	// column any more, whatever its SQL still names.
+	// CheckedClear: the dry run passed (and for retypes, output types were
+	// unchanged on a non-incremental reader), so the reader is settled.
 	CheckedClear = "clear"
-	// CheckedReads: BigQuery couldn't find the column, so the reader still
-	// reads it.
+	// CheckedReads: BigQuery couldn't find the dropped column, so the reader
+	// still reads it.
 	CheckedReads = "reads"
+	// CheckedBreaks: the dry run failed with a type/signature error on a
+	// retype, or an incremental reader's output column type changed (breaking
+	// MERGE/INSERT into the existing typed table).
+	CheckedBreaks = "breaks"
+	// CheckedPropagates: the dry run passed on a retype for a non-incremental
+	// reader, but one or more of the reader's output columns changed type.
+	CheckedPropagates = "propagates"
+
+	// maxVerifyReaders caps how many in-repo reader dry runs execute per
+	// impact check to stay within BigQuery API rate limits on large repos.
+	maxVerifyReaders = 50
+	// maxVerifySQLLen skips swapping/dry-running huge generated queries that
+	// risk hitting BigQuery query-length or nesting limits.
+	maxVerifySQLLen = 256 * 1024
 )
 
-// verifyReaders settles the readers that a text search can't: those this
-// branch changes whose new SQL still names a dropped column. Each is dry
-// run with every reference to the changed table swapped for that table's
-// own query on the branch, so BigQuery resolves the names: a pass means it
-// no longer reads the column, "Unrecognized name" that it does. Any other
-// failure leaves the reader as it was. progress is told after each run.
-func verifyReaders(ctx context.Context, tables []Table, g *project.Graph, branchChanged map[project.ActionID]bool, deps Deps, progress func(done, total int)) {
+type verifyTask struct {
+	ti          int
+	ci          int
+	ris         []int // row indices in col.Readers for readerTable; nil for a newly discovered candidate
+	readerTable string
+	column      string
+	kind        string // Dropped or TypeChanged
+	table       *project.Action
+	tableOnly   bool // existing unchanged TableOnly reader on a Dropped column
+	stillNamed  bool // existing changed StillNamed reader on a Dropped column
+}
+
+type verifyOutcome struct {
+	checked    string
+	propagates []PropagatedType
+}
+
+// verifyReaders dry-runs in-repo readers of dropped and retyped columns with
+// the changed table swapped for its branch query:
+//   - Priority 1: changed in-repo readers that still name a dropped column
+//     (existing StillNamed verification).
+//   - Priority 2: open in-repo readers of non-widening retyped columns, plus
+//     unchanged TableOnly in-repo readers of dropped columns. External readers
+//     are never downgraded by dry runs.
+//   - Priority 3: direct compile-graph dependents whose SQL mentions a dropped
+//     or retyped column and are not yet in col.Readers (covering Dataplex
+//     failures and the ~2h lineage lag on newly created models).
+//
+// At most maxVerifyReaders dry runs execute per check. Returns (candidates,
+// verified, cappedTables) for coverage.projectReaders and coverage.notChecked.
+func verifyReaders(ctx context.Context, tables []Table, g *project.Graph, branchChanged map[project.ActionID]bool, rctx ReaderContext, wh string, deps Deps, progress func(done, total int)) (int, int, []string) {
 	if deps.OnDemand {
-		return // only the changed models wake a warehouse that bills
+		return 0, 0, nil // only the changed models wake a warehouse that bills
 	}
-	type check struct {
-		reader *Reader
-		column string
-		table  *project.Action
+	var p1, p2, p3 []*verifyTask
+	type taskKey struct {
+		ti     int
+		ci     int
+		reader string
 	}
-	var checks []check
+	queued := map[taskKey]*verifyTask{}
+
 	for ti := range tables {
 		t := &tables[ti]
 		changed := g.Actions[project.ActionID(t.Table)]
@@ -45,40 +90,291 @@ func verifyReaders(ctx context.Context, tables []Table, g *project.Graph, branch
 		}
 		for ci := range t.Columns {
 			col := &t.Columns[ci]
-			if col.Change.Kind != Dropped || col.Change.OnBase {
+			if col.Change.OnBase {
 				continue
 			}
+			isDrop := col.Change.Kind == Dropped
+			isRetype := col.Change.Kind == TypeChanged && !col.Change.Widening
+			if !isDrop && !isRetype {
+				continue
+			}
+			existingReaders := map[string]bool{}
+			hasNonTableOnly := map[string]bool{}
 			for ri := range col.Readers {
-				if r := &col.Readers[ri]; r.StillNamed {
-					checks = append(checks, check{r, col.Column, changed})
+				r := &col.Readers[ri]
+				existingReaders[r.Table] = true
+				if r.RenamedFrom != "" {
+					existingReaders[r.RenamedFrom] = true
 				}
+				if r.Consumer == nil && r.DependencyType != lineage.TableOnly {
+					hasNonTableOnly[r.Table] = true
+				}
+			}
+			for ri := range col.Readers {
+				r := &col.Readers[ri]
+				if r.Consumer != nil || r.FilePath == "" || r.DeletedOnBranch || r.ProbablyUpdated || r.Gone {
+					continue
+				}
+				k := taskKey{ti, ci, r.Table}
+				if existing := queued[k]; existing != nil {
+					// A reader table can appear on multiple column-link rows;
+					// dry-run it once and apply the verdict to every row.
+					existing.ris = append(existing.ris, ri)
+					if isDrop && r.StillNamed {
+						existing.stillNamed = true
+						existing.tableOnly = false
+					}
+					continue
+				}
+				if isDrop && r.StillNamed {
+					task := &verifyTask{
+						ti: ti, ci: ci, ris: []int{ri},
+						readerTable: r.Table, column: col.Column, kind: Dropped,
+						table: changed, stillNamed: true,
+					}
+					queued[k] = task
+					p1 = append(p1, task)
+				} else if isRetype {
+					task := &verifyTask{
+						ti: ti, ci: ci, ris: []int{ri},
+						readerTable: r.Table, column: col.Column, kind: TypeChanged,
+						table: changed,
+					}
+					queued[k] = task
+					p2 = append(p2, task)
+				} else if isDrop && r.DependencyType == lineage.TableOnly && !r.ChangedOnBranch && !hasNonTableOnly[r.Table] {
+					task := &verifyTask{
+						ti: ti, ci: ci, ris: []int{ri},
+						readerTable: r.Table, column: col.Column, kind: Dropped,
+						table: changed, tableOnly: true,
+					}
+					queued[k] = task
+					p2 = append(p2, task)
+				}
+			}
+			// Priority 3: direct compile-graph dependents mentioning the column
+			// that aren't already in col.Readers (handles Dataplex errors / lag).
+			for _, cand := range DirectMentionCandidates(g, t.Table, col.Column) {
+				if cand == t.Table || rctx.Deleted[cand] || existingReaders[cand] {
+					continue
+				}
+				k := taskKey{ti, ci, cand}
+				if queued[k] != nil {
+					continue
+				}
+				task := &verifyTask{
+					ti: ti, ci: ci,
+					readerTable: cand, column: col.Column, kind: col.Change.Kind,
+					table: changed,
+				}
+				queued[k] = task
+				p3 = append(p3, task)
 			}
 		}
 	}
-	if len(checks) == 0 {
-		return
+
+	checks := slices.Concat(p1, p2, p3)
+	totalCandidates := len(checks)
+	if totalCandidates == 0 {
+		return 0, 0, nil
+	}
+	toRun := checks
+	var cappedTables []string
+	if len(toRun) > maxVerifyReaders {
+		cappedSeen := map[string]bool{}
+		for _, c := range toRun[maxVerifyReaders:] {
+			name := c.readerTable
+			if deps.ProdTarget != nil {
+				name = cmp.Or(deps.ProdTarget(name), name)
+			}
+			short := ShortTable(name)
+			if !cappedSeen[short] {
+				cappedSeen[short] = true
+				cappedTables = append(cappedTables, short)
+			}
+		}
+		toRun = toRun[:maxVerifyReaders]
+	}
+
+	// Deduplicate identical retype dry runs when one table retypes multiple
+	// columns read by the same reader.
+	type retypeMemoKey struct {
+		changed project.ActionID
+		reader  string
+	}
+	type retypeMemoCall struct {
+		done chan struct{}
+		out  verifyOutcome
+	}
+	var retypeMemoMu sync.Mutex
+	retypeMemo := map[retypeMemoKey]*retypeMemoCall{}
+	runRetype := func(c *verifyTask) verifyOutcome {
+		mk := retypeMemoKey{changed: c.table.ID, reader: c.readerTable}
+		retypeMemoMu.Lock()
+		call := retypeMemo[mk]
+		if call == nil {
+			call = &retypeMemoCall{done: make(chan struct{})}
+			retypeMemo[mk] = call
+			retypeMemoMu.Unlock()
+			checked, props := checkRetypeReader(ctx, c.readerTable, c.table, g, branchChanged, wh, deps)
+			call.out = verifyOutcome{checked: checked, propagates: props}
+			close(call.done)
+			return call.out
+		}
+		retypeMemoMu.Unlock()
+		<-call.done
+		return call.out
+	}
+
+	outcomes := make([]verifyOutcome, len(toRun))
+	indices := make([]int, len(toRun))
+	for i := range indices {
+		indices[i] = i
 	}
 	var mu sync.Mutex
 	done := 0
-	progress(0, len(checks))
-	inBatches(ctx, checks, dryRunBatch, func(c check) {
-		result := checkReader(ctx, c.reader.Table, c.column, c.table, g, branchChanged, deps)
-		mu.Lock()
-		if result != "" {
-			c.reader.Checked = result
-			if result == CheckedClear {
-				c.reader.StillNamed, c.reader.ProbablyUpdated = false, true
-			}
+	progress(0, len(toRun))
+	inBatches(ctx, indices, dryRunBatch, func(idx int) {
+		c := toRun[idx]
+		var out verifyOutcome
+		if c.kind == Dropped {
+			out.checked = checkDroppedReader(ctx, *c, g, branchChanged, deps)
+		} else {
+			out = runRetype(c)
 		}
+		outcomes[idx] = out
+		mu.Lock()
 		done++
-		progress(done, len(checks))
+		progress(done, len(toRun))
 		mu.Unlock()
 	})
+
+	verified := 0
+	// First apply updates to existing readers (index-stable before any appends).
+	for i, c := range toRun {
+		out := outcomes[i]
+		if out.checked == "" {
+			continue
+		}
+		verified++
+		for _, ri := range c.ris {
+			r := &tables[c.ti].Columns[c.ci].Readers[ri]
+			r.Checked = out.checked
+			r.Propagates = out.propagates
+			if out.checked == CheckedClear && r.StillNamed {
+				r.StillNamed, r.ProbablyUpdated = false, true
+			}
+		}
+	}
+	// Then append newly discovered candidates proven to break or propagate.
+	for i, c := range toRun {
+		if len(c.ris) > 0 {
+			continue
+		}
+		out := outcomes[i]
+		if out.checked != CheckedReads && out.checked != CheckedBreaks && out.checked != CheckedPropagates {
+			continue
+		}
+		var also []string
+		if dot := strings.LastIndexByte(c.column, '.'); dot >= 0 {
+			also = append(also, c.column[dot+1:])
+		}
+		r := AnnotateReader(lineage.ColumnLink{Table: c.readerTable, DependencyType: lineage.Other}, c.column, rctx, also...)
+		r.Checked = out.checked
+		r.Propagates = out.propagates
+		tables[c.ti].Columns[c.ci].Readers = append(tables[c.ti].Columns[c.ci].Readers, r)
+	}
 	for ti := range tables {
 		for ci := range tables[ti].Columns {
 			tables[ti].Columns[ci].Readers = RankReaders(tables[ti].Columns[ci].Readers)
 		}
 	}
+	return totalCandidates, verified, cappedTables
+}
+
+// readerBaseSQL returns the dry-run SQL of reader before swapping changed.
+func readerBaseSQL(reader string, changed *project.Action, g *project.Graph) (a *project.Action, proj, location, reads string, ok bool) {
+	a = g.Actions[project.ActionID(reader)]
+	if a == nil || a.Kind == project.KindOperation || changed.Query == "" {
+		return nil, "", "", "", false
+	}
+	queries := a.DryRunQueries() // the full rebuild: an incremental run reads the same columns and more of itself
+	proj, location = g.DryRunTarget(a)
+	if len(queries) == 0 || proj == "" {
+		return nil, "", "", "", false
+	}
+	reads = queries[0].SQL
+	if !a.RawOps && callsProcedure(a.PreOps) {
+		// A pass would prove nothing of the query that reads changed: it is
+		// dry run alone
+		reads = a.Query
+	}
+	if callsProcedure([]string{reads}) || usesExecuteImmediate(reads) {
+		return nil, "", "", "", false
+	}
+	return a, proj, location, reads, true
+}
+
+// prepareReaderSQL builds the dry-run SQL for reader with changed's references
+// (and other changed branch tables) swapped for their branch queries. Returns
+// false when the reader can't be safely dry-run verified.
+func prepareReaderSQL(reader string, changed *project.Action, g *project.Graph, branchChanged map[project.ActionID]bool) (a *project.Action, proj, location, sql string, ok bool) {
+	a, proj, location, reads, ok := readerBaseSQL(reader, changed, g)
+	if !ok {
+		return nil, "", "", "", false
+	}
+	sql, swapped := swapTable(reads, changed.Target, changed.Query)
+	if !swapped {
+		return nil, "", "", "", false
+	}
+	if len(branchChanged) > 1 {
+		if expanded, ok := swapBranchTables(sql, a.ID, g, branchChanged, 2); ok {
+			sql = expanded
+		}
+	}
+	if len(sql) > maxVerifySQLLen {
+		return nil, "", "", "", false
+	}
+	return a, proj, location, sql, true
+}
+
+// prepareControlSQL builds the control baseline SQL for reader: the same
+// branch SQL with every other changed branch table swapped, but reading changed
+// from its existing prod/target table (not changed.Query). Comparing swapped vs
+// control isolates the exact impact of changed's retype without drift, stale
+// dev upstreams, or the reader's own branch edits.
+func prepareControlSQL(reader string, changed *project.Action, g *project.Graph, branchChanged map[project.ActionID]bool, deps Deps) (sql string, ok bool) {
+	a, _, _, reads, ok := readerBaseSQL(reader, changed, g)
+	if !ok {
+		return "", false
+	}
+	sql = reads
+	if deps.ProdTarget != nil {
+		if prodChanged := deps.ProdTarget(string(changed.ID)); prodChanged != "" && prodChanged != string(changed.ID) {
+			var swapped bool
+			sql, swapped = replaceTableRef(sql, changed.Target, prodChanged)
+			if !swapped {
+				return "", false
+			}
+		}
+	}
+	if len(branchChanged) > 1 {
+		others := make(map[project.ActionID]bool, len(branchChanged))
+		for id := range branchChanged {
+			if id != changed.ID {
+				others[id] = true
+			}
+		}
+		if len(others) > 0 {
+			if expanded, ok := swapBranchTables(sql, a.ID, g, others, 2); ok {
+				sql = expanded
+			}
+		}
+	}
+	if len(sql) > maxVerifySQLLen {
+		return "", false
+	}
+	return sql, true
 }
 
 // checkReader dry runs reader with changed's references (and any other changed
@@ -86,38 +382,216 @@ func verifyReaders(ctx context.Context, tables []Table, g *project.Graph, branch
 // when it passes, CheckedReads when BigQuery can't find column, "" when there
 // is no telling.
 func checkReader(ctx context.Context, reader, column string, changed *project.Action, g *project.Graph, branchChanged map[project.ActionID]bool, deps Deps) string {
-	a := g.Actions[project.ActionID(reader)]
-	if a == nil || a.Kind == project.KindOperation || changed.Query == "" {
-		return ""
-	}
-	queries := a.DryRunQueries() // the full rebuild: an incremental run reads the same columns and more of itself
-	proj, location := g.DryRunTarget(a)
-	if len(queries) == 0 || proj == "" {
-		return ""
-	}
-	reads := queries[0].SQL
-	if !a.RawOps && callsProcedure(a.PreOps) {
-		// A pass would prove nothing of the query that reads changed: it is
-		// dry run alone
-		reads = a.Query
-	}
-	sql, ok := swapTable(reads, changed.Target, changed.Query)
+	return checkDroppedReader(ctx, verifyTask{
+		readerTable: reader, column: column, kind: Dropped, table: changed, stillNamed: true,
+	}, g, branchChanged, deps)
+}
+
+func checkDroppedReader(ctx context.Context, c verifyTask, g *project.Graph, branchChanged map[project.ActionID]bool, deps Deps) string {
+	a, proj, location, sql, ok := prepareReaderSQL(c.readerTable, c.table, g, branchChanged)
 	if !ok {
 		return ""
-	}
-	if len(branchChanged) > 1 {
-		if expanded, swapped := swapBranchTables(sql, a.ID, g, branchChanged, 2); swapped {
-			sql = expanded
-		}
 	}
 	_, err := deps.DryRun(ctx, proj, location, sql)
 	switch {
 	case err == nil:
+		if c.tableOnly {
+			// Guard 1: SELECT * passes dry run while silently dropping the
+			// column from its own output schema.
+			leaf := c.column
+			if dot := strings.LastIndexByte(c.column, '.'); dot >= 0 {
+				leaf = c.column[dot+1:]
+			}
+			if prop, _ := outerSelectStar(actionSQL(a), leaf); prop {
+				return ""
+			}
+			// Guard 2: incremental models may reference the column only in
+			// their incremental query/hooks, which the full rebuild didn't run.
+			if incrementalOnlyMentions(a, c.column) {
+				return ""
+			}
+		}
 		return CheckedClear
-	case missingColumn(errorText(err), column):
+	case missingColumn(errorText(err), c.column):
 		return CheckedReads
 	}
 	return ""
+}
+
+func checkRetypeReader(ctx context.Context, reader string, changed *project.Action, g *project.Graph, branchChanged map[project.ActionID]bool, wh string, deps Deps) (string, []PropagatedType) {
+	a, proj, location, swappedSQL, ok := prepareReaderSQL(reader, changed, g, branchChanged)
+	if !ok {
+		return "", nil
+	}
+	controlSQL, ok := prepareControlSQL(reader, changed, g, branchChanged, deps)
+	if !ok {
+		return "", nil
+	}
+	controlChk, controlErr := deps.DryRun(ctx, proj, location, controlSQL)
+	if controlErr != nil {
+		// The reader already fails without changed's retype (e.g. broken by
+		// another changed branch table or pre-existing SQL error): don't blame
+		// this column.
+		return "", nil
+	}
+	swappedChk, swappedErr := deps.DryRun(ctx, proj, location, swappedSQL)
+	if swappedErr != nil {
+		if isTypeBreakError(swappedErr) {
+			return CheckedBreaks, nil
+		}
+		return "", nil
+	}
+	if controlChk == nil || swappedChk == nil || len(controlChk.Schema) == 0 || len(swappedChk.Schema) == 0 {
+		return "", nil
+	}
+	var props []PropagatedType
+	for _, d := range DiffSchemasFor(wh, swappedChk.Schema, controlChk.Schema) {
+		if d.Change.Kind == TypeChanged {
+			props = append(props, PropagatedType{
+				Column: d.Column,
+				From:   d.Change.From,
+				To:     d.Change.To,
+			})
+		}
+	}
+	if len(props) > 0 {
+		if a.Kind != project.KindIncremental {
+			return CheckedPropagates, props
+		}
+		// For an incremental reader, only upgrade to CheckedBreaks when a
+		// propagated column's new type cannot be implicitly coerced into the
+		// existing table's column type on INSERT/MERGE.
+		if deps.Schema != nil {
+			readerTarget := reader
+			if deps.ProdTarget != nil {
+				readerTarget = cmp.Or(deps.ProdTarget(reader), reader)
+			}
+			curSchema, sErr := deps.Schema(ctx, readerTarget)
+			if sErr == nil && len(curSchema) > 0 {
+				for _, p := range props {
+					existingKey, found := findColumnTypeKey(wh, curSchema, p.Column)
+					if !found {
+						continue
+					}
+					newKey, okNew := findColumnTypeKey(wh, swappedChk.Schema, p.Column)
+					if !okNew {
+						newKey = p.To
+					}
+					if !canCoerceIntoExisting(wh, newKey, existingKey) {
+						return CheckedBreaks, props
+					}
+				}
+			}
+		}
+		return CheckedPropagates, props
+	}
+	if a.Kind == project.KindIncremental {
+		// Full rebuild passed with unchanged output types, but incremental
+		// MERGE/INSERT or incremental-only filters could still fail.
+		return "", nil
+	}
+	return CheckedClear, nil
+}
+
+// findColumnTypeKey returns the normalized type key for dotted column path
+// (e.g. "rev" or "user.zip") inside cols, case-insensitively.
+func findColumnTypeKey(wh string, cols []warehouse.Column, path string) (string, bool) {
+	head, tail, nested := strings.Cut(path, ".")
+	for _, c := range cols {
+		if !strings.EqualFold(c.Name, head) {
+			continue
+		}
+		if nested {
+			return findColumnTypeKey(wh, c.Fields, tail)
+		}
+		key, _ := columnType(wh, c)
+		return key, true
+	}
+	return "", false
+}
+
+// canCoerceIntoExisting reports whether a query producing newKey can be
+// inserted/merged into an existing incremental table column of type existingKey
+// without failing at runtime.
+func canCoerceIntoExisting(wh, newKey, existingKey string) bool {
+	if newKey == existingKey {
+		return true
+	}
+	if isSafeWidening(wh, newKey, existingKey) {
+		return true
+	}
+	if wh == "" || wh == project.BigQuery {
+		// BigQuery implicit numeric coercions into wider target column types:
+		// INT64 -> NUMERIC / BIGNUMERIC / FLOAT64, NUMERIC -> BIGNUMERIC / FLOAT64,
+		// BIGNUMERIC -> FLOAT64.
+		switch newKey {
+		case "INT64":
+			return existingKey == "NUMERIC" || existingKey == "BIGNUMERIC" || existingKey == "FLOAT64"
+		case "NUMERIC":
+			return existingKey == "BIGNUMERIC" || existingKey == "FLOAT64"
+		case "BIGNUMERIC":
+			return existingKey == "FLOAT64"
+		}
+	}
+	return false
+}
+
+// replaceTableRef replaces every backticked reference to target in sql with
+// `replacement`, keeping implicit and explicit aliases intact.
+func replaceTableRef(sql string, target project.Target, replacement string) (string, bool) {
+	parts := []string{target.Database, target.Schema, target.Name}
+	if target.Database == "" {
+		parts = parts[1:]
+	}
+	quoted := make([]string, len(parts))
+	for i, p := range parts {
+		quoted[i] = regexp.QuoteMeta(p)
+	}
+	whole := "`" + strings.Join(quoted, `\.`) + "`"
+	each := "`" + strings.Join(quoted, "`\\.`") + "`"
+	re := regexp.MustCompile(`(?i)` + whole + `|` + each)
+	code := codeOnly(sql)
+	matches := re.FindAllStringIndex(code, -1)
+	if len(matches) == 0 {
+		return "", false
+	}
+	rep := "`" + replacement + "`"
+	var swapped, left strings.Builder
+	from := 0
+	for _, m := range matches {
+		swapped.WriteString(sql[from:m[0]])
+		swapped.WriteString(rep)
+		left.WriteString(code[from:m[0]])
+		left.WriteString(strings.Repeat(" ", m[1]-m[0]))
+		from = m[1]
+	}
+	swapped.WriteString(sql[from:])
+	left.WriteString(code[from:])
+	if Mentions(left.String(), target.Schema+"."+target.Name) {
+		return "", false
+	}
+	return swapped.String(), true
+}
+
+func incrementalOnlyMentions(a *project.Action, column string) bool {
+	if a == nil || a.Kind != project.KindIncremental {
+		return false
+	}
+	var parts []string
+	if a.IncrementalQuery != "" && a.IncrementalQuery != a.Query {
+		parts = append(parts, a.IncrementalQuery)
+	}
+	parts = append(parts, a.IncrementalPreOps...)
+	parts = append(parts, a.IncrementalPostOps...)
+	if len(parts) == 0 {
+		return false
+	}
+	incSQL := strings.Join(parts, "\n")
+	leaf := column
+	if dot := strings.LastIndexByte(column, '.'); dot >= 0 {
+		leaf = column[dot+1:]
+	}
+	return Mentions(incSQL, column) || (leaf != column && Mentions(incSQL, leaf))
 }
 
 // swapBranchTables deterministically substitutes references to changed/new
@@ -273,13 +747,82 @@ func swapTable(sql string, target project.Target, query string) (string, bool) {
 	return swapped.String(), true
 }
 
-var callStatement = regexp.MustCompile(`(?i)\bCALL\b`)
+var (
+	callStatement     = regexp.MustCompile(`(?i)\bCALL\b`)
+	execImmediateStmt = regexp.MustCompile(`(?i)\bEXECUTE\s+IMMEDIATE\b`)
+)
 
 // callsProcedure says whether any of stmts CALLs a procedure: BigQuery
 // doesn't check what follows a CALL in a script it dry runs.
 func callsProcedure(stmts []string) bool {
 	for _, s := range stmts {
 		if callStatement.MatchString(codeOnly(s)) {
+			return true
+		}
+	}
+	return false
+}
+
+// usesExecuteImmediate reports whether sql uses dynamic EXECUTE IMMEDIATE,
+// which BigQuery cannot dry-run validate.
+func usesExecuteImmediate(sql string) bool {
+	return execImmediateStmt.MatchString(codeOnly(sql))
+}
+
+// isTypeBreakError reports whether err is a BigQuery SQL type/signature/cast
+// compilation failure caused by a column retype (never an auth, quota, missing
+// table, timeout, or query-complexity/nesting limit error).
+func isTypeBreakError(err error) bool {
+	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	var api *warehouse.APIError
+	if errors.As(err, &api) && api.Status != http.StatusBadRequest {
+		return false
+	}
+	msg := strings.ToLower(errorText(err))
+	for _, ignore := range []string{
+		"query is too complex",
+		"too deeply nested",
+		"exceeds the maximum",
+		"maximum query length",
+		"resources exceeded",
+		"not found: table",
+		"not found: dataset",
+		"access denied",
+	} {
+		if strings.Contains(msg, ignore) {
+			return false
+		}
+	}
+	if strings.Contains(msg, "of type") && strings.Contains(msg, "is not allowed") {
+		return true
+	}
+	for _, pat := range []string{
+		"no matching signature for",
+		"is not defined for arguments of type",
+		"does not support expressions of type",
+		"cannot be used with arguments of type",
+		"uncomparable types",
+		"unnest contains expression of type",
+		"cannot coerce",
+		"invalid cast",
+		"incompatible types",
+		"has incompatible type",
+		"does not have matching type",
+		"cannot be assigned to",
+		"cannot be inserted into",
+		"argument type mismatch",
+		"type mismatch",
+		"could not cast",
+		"must be of type",
+		"expected type",
+		"cannot be compared",
+		"cannot compare",
+		"no common supertype",
+		"cannot access field",
+	} {
+		if strings.Contains(msg, pat) {
 			return true
 		}
 	}

@@ -99,3 +99,10 @@ type JobLister interface {
 type ProjectLister interface {
 	ListProjects(ctx context.Context) ([]string, error)
 }
+
+// BillingProjecter is an optional interface for warehouses whose credentials
+// identify a billing project (such as a service account's project_id) even
+// when QuotaProject / DefaultProject is unset.
+type BillingProjecter interface {
+	BillingProject() string
+}

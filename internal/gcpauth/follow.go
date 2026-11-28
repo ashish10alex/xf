@@ -1,6 +1,7 @@
 package gcpauth
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -70,53 +71,68 @@ func Generation() uint64 {
 type Credentials struct {
 	scope string
 
-	mu    sync.Mutex
-	gen   uint64
-	ts    oauth2.TokenSource
-	quota string
-	err   error
+	mu      sync.Mutex
+	gen     uint64
+	ts      oauth2.TokenSource
+	quota   string
+	project string
+	err     error
 }
 
 // NewCredentials finds the ADC for scope. It fails when there are none
 // now; once made, the credentials follow the file.
 func NewCredentials(scope string) (*Credentials, error) {
 	c := &Credentials{scope: scope}
-	if _, _, err := c.current(); err != nil {
+	if _, _, _, err := c.current(); err != nil {
 		return nil, err
 	}
 	return c, nil
 }
 
-// current is the token source and quota project of the ADC as they are
-// now.
-func (c *Credentials) current() (oauth2.TokenSource, string, error) {
+// current is the token source, quota project, and credential project of the
+// ADC as they are now.
+func (c *Credentials) current() (oauth2.TokenSource, string, string, error) {
 	gen := Generation()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.ts != nil && gen == c.gen {
-		return c.ts, c.quota, nil
+		return c.ts, c.quota, c.project, nil
 	}
 	c.gen = gen
 	// The token source refreshes with this context, so it must outlive
 	// any one request.
 	creds, err := google.FindDefaultCredentials(context.Background(), c.scope)
 	if err != nil {
-		c.ts, c.quota, c.err = nil, "", fmt.Errorf("%w: %v", ErrNoCredentials, err)
-		return nil, "", c.err
+		c.ts, c.quota, c.project, c.err = nil, "", "", fmt.Errorf("%w: %v", ErrNoCredentials, err)
+		return nil, "", "", c.err
 	}
 	var file struct {
 		QuotaProject string `json:"quota_project_id"`
+		ProjectID    string `json:"project_id"`
 	}
 	_ = json.Unmarshal(creds.JSON, &file) // metadata-server credentials have no JSON
-	c.ts, c.quota, c.err = oauth2.ReuseTokenSource(nil, creds.TokenSource), file.QuotaProject, nil
-	return c.ts, c.quota, nil
+	// Keep quota strictly quota_project_id so X-Goog-User-Project is never sent
+	// with a service account's home project_id; Project() exposes the fallback
+	// for job billing alone.
+	c.ts = oauth2.ReuseTokenSource(nil, creds.TokenSource)
+	c.quota = file.QuotaProject
+	c.project = cmp.Or(file.QuotaProject, file.ProjectID, creds.ProjectID)
+	c.err = nil
+	return c.ts, c.quota, c.project, nil
 }
 
 // QuotaProject is the ADC's quota_project_id, "" when they name none or
 // there are none.
 func (c *Credentials) QuotaProject() string {
-	_, quota, _ := c.current()
+	_, quota, _, _ := c.current()
 	return quota
+}
+
+// Project is the ADC's billing project: quota_project_id, else the credential's
+// project_id (e.g. a service account key or metadata-server project), or "".
+func (c *Credentials) Project() string {
+	_, _, project, _ := c.current()
+	return project
 }
 
 // Client is an HTTP client that signs each request with the ADC as they
@@ -141,7 +157,7 @@ type transport struct {
 }
 
 func (t transport) RoundTrip(req *http.Request) (*http.Response, error) {
-	ts, _, err := t.c.current()
+	ts, _, _, err := t.c.current()
 	if err != nil {
 		if req.Body != nil {
 			_ = req.Body.Close()

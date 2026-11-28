@@ -142,10 +142,10 @@ func TestAnnotateReader(t *testing.T) {
 	outside := AnnotateReader(lineage.ColumnLink{Table: "p.fin.margins", Column: "discount", DependencyType: lineage.ExactCopy}, "discount", ctx)
 	updated := AnnotateReader(lineage.ColumnLink{Table: "p.marts.revenue", Column: "net", DependencyType: lineage.Other}, "discount", ctx)
 	stillNames := AnnotateReader(lineage.ColumnLink{Table: "p.marts.daily", Column: "discount", DependencyType: lineage.Other}, "discount", ctx)
-	if want := (Reader{Table: "p.fin.margins", Column: "discount", DependencyType: lineage.ExactCopy}); outside != want {
+	if want := (Reader{Table: "p.fin.margins", Column: "discount", DependencyType: lineage.ExactCopy}); !reflect.DeepEqual(outside, want) {
 		t.Errorf("outside %+v", outside)
 	}
-	if want := (Reader{Table: "p.marts.revenue", Column: "net", DependencyType: lineage.Other, FilePath: "definitions/revenue.sqlx", ChangedOnBranch: true, ProbablyUpdated: true}); updated != want {
+	if want := (Reader{Table: "p.marts.revenue", Column: "net", DependencyType: lineage.Other, FilePath: "definitions/revenue.sqlx", ChangedOnBranch: true, ProbablyUpdated: true}); !reflect.DeepEqual(updated, want) {
 		t.Errorf("updated %+v", updated)
 	}
 	if !stillNames.StillNamed || stillNames.ProbablyUpdated {
@@ -160,10 +160,10 @@ func TestAnnotateReaderFoldsDevRunsAndMarksDeletedReaders(t *testing.T) {
 	ctx.Deleted = map[string]bool{"p.marts.old": true}
 	devRun := AnnotateReader(lineage.ColumnLink{Table: "dev.marts_ashish.revenue", Column: "net", DependencyType: lineage.Other}, "discount", ctx)
 	deleted := AnnotateReader(lineage.ColumnLink{Table: "dev.marts_ashish.old", DependencyType: lineage.TableOnly}, "discount", ctx)
-	if want := (Reader{Table: "p.marts.revenue", Column: "net", DependencyType: lineage.Other, FilePath: "definitions/revenue.sqlx"}); devRun != want {
+	if want := (Reader{Table: "p.marts.revenue", Column: "net", DependencyType: lineage.Other, FilePath: "definitions/revenue.sqlx"}); !reflect.DeepEqual(devRun, want) {
 		t.Errorf("dev run %+v", devRun)
 	}
-	if want := (Reader{Table: "p.marts.old", DependencyType: lineage.TableOnly, DeletedOnBranch: true}); deleted != want {
+	if want := (Reader{Table: "p.marts.old", DependencyType: lineage.TableOnly, DeletedOnBranch: true}); !reflect.DeepEqual(deleted, want) {
 		t.Errorf("deleted %+v: no file to open, and not outside the project", deleted)
 	}
 	updated := devRun
@@ -1147,7 +1147,7 @@ func TestAnnotateReaderJudgesARenamedReaderByItsNewSQL(t *testing.T) {
 	updated := AnnotateReader(lineage.ColumnLink{Table: "p.marts.old_revenue", Column: "net", DependencyType: lineage.Other}, "discount", ctx)
 	want := Reader{Table: "p.marts.revenue", Column: "net", DependencyType: lineage.Other, FilePath: "definitions/revenue.sqlx",
 		ChangedOnBranch: true, ProbablyUpdated: true, RenamedFrom: "p.marts.old_revenue"}
-	if updated != want {
+	if !reflect.DeepEqual(updated, want) {
 		t.Errorf("renamed reader %+v, want %+v", updated, want)
 	}
 	if got := ReaderNote(updated); got != "renamed here, probably updated" {

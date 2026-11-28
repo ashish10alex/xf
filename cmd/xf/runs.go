@@ -3,7 +3,6 @@ package main
 import (
 	"cmp"
 	"context"
-	"os"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
@@ -116,7 +115,7 @@ func addRunJobs(deps *frontend.Deps, root string, b dataform.Backend, client *re
 				if jobs, ok := wh.(warehouse.JobLister); ok {
 					opts.Jobs, opts.Active = jobs, jobs
 				}
-				opts.Project = cmp.Or(opts.Project, os.Getenv("GOOGLE_CLOUD_PROJECT"), wh.DefaultProject())
+				opts.Project = cmp.Or(opts.Project, billingProject(ctx, func(context.Context) (warehouse.Warehouse, error) { return wh, nil }, ""))
 			}
 			if g := client.State().Graph; g != nil {
 				opts.Project, opts.Location = cmp.Or(opts.Project, g.DefaultDatabase), cmp.Or(opts.Location, g.DefaultLocation)

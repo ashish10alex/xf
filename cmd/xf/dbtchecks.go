@@ -189,6 +189,7 @@ func compiledSQL(g *project.Graph) error {
 func dbtImpact(pw *projectWarehouse, dryRun dryRunFunc, targets *dbtTargets) engine.ImpactFunc {
 	lc := lazyLineage()
 	jobCache := lineage.NewJobHistoryCache()
+	viewCache := lineage.NewViewReadersCache()
 	bq := pw.bq
 	return func(ctx context.Context, req engine.ImpactRequest, res *changes.Result, g *project.Graph, progress func(impact.Progress)) (*impact.Report, error) {
 		if g == nil {
@@ -242,13 +243,22 @@ func dbtImpact(pw *projectWarehouse, dryRun dryRunFunc, targets *dbtTargets) eng
 		}
 		tables := lineage.NewTables(lazyTables(bq))
 		readers := lineage.NewSource(client, tables, g, toProd).WithProjects(config.ParseLineageProjects(req.LineageProjects)...)
-		configureJobHistory(readers, bq, req, jobCache)
-		return impact.Run(ctx, res, g, impact.Deps{
+		devProj := pw.dbtTarget().Database
+		configureViewDefinitions(readers, bq, devProj, viewCache)
+		configureJobHistory(readers, bq, devProj, req, jobCache)
+		dr := newBillingDryRunner(dryRun, func(ctx context.Context) string {
+			return billingProject(ctx, bq, devProj)
+		})
+		report, err := impact.Run(ctx, res, g, impact.Deps{
 			Schema:  tables.Schema,
-			DryRun:  dryRun,
+			DryRun:  dr.run,
 			Readers: readers,
 			ToProd:  toProd,
 			Base:    base,
 		}, progress)
+		if report != nil {
+			report.BilledIn = dr.billedIn()
+		}
+		return report, err
 	}
 }

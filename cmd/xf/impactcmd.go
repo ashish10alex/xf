@@ -289,6 +289,7 @@ func (p *progressPrinter) done() {
 func impactChecker(bq func(context.Context) (warehouse.Warehouse, error), dryRun func(ctx context.Context, project, location, sql string) (*warehouse.Check, error), bin, root string, plain *changes.Source, opts *optionSources) engine.ImpactFunc {
 	lc := lazyLineage()
 	jobCache := lineage.NewJobHistoryCache()
+	viewCache := lineage.NewViewReadersCache()
 	if opts == nil {
 		opts = newOptionSources(bin, root, nil)
 	}
@@ -318,10 +319,14 @@ func impactChecker(bq func(context.Context) (warehouse.Warehouse, error), dryRun
 		}
 		tables := lineage.NewTables(lazyTables(bq))
 		readers := lineage.NewSource(client, tables, g, toAction).WithProjects(config.ParseLineageProjects(req.LineageProjects)...)
-		configureJobHistory(readers, bq, req, jobCache)
-		return impact.Run(ctx, res, g, impact.Deps{
+		configureViewDefinitions(readers, bq, g.DefaultDatabase, viewCache)
+		configureJobHistory(readers, bq, g.DefaultDatabase, req, jobCache)
+		dr := newBillingDryRunner(dryRun, func(ctx context.Context) string {
+			return billingProject(ctx, bq, g.DefaultDatabase)
+		})
+		report, err := impact.Run(ctx, res, g, impact.Deps{
 			Schema:     tables.Schema,
-			DryRun:     dryRun,
+			DryRun:     dr.run,
 			Readers:    readers,
 			ToProd:     toAction,
 			ProdTarget: prodTarget,
@@ -335,6 +340,10 @@ func impactChecker(bq func(context.Context) (warehouse.Warehouse, error), dryRun
 				return dataform.ParseCompileJSON(data)
 			},
 		}, progress)
+		if report != nil {
+			report.BilledIn = dr.billedIn()
+		}
+		return report, err
 	}
 }
 
@@ -421,7 +430,8 @@ func lazyLineage() func(ctx context.Context) (*lineage.Client, error) {
 // lineage.QueryExecutor so BigQuery isn't opened until a breaking table
 // actually runs query-history discovery.
 type lazyQueryExec struct {
-	open func(context.Context) (warehouse.Warehouse, error)
+	open           func(context.Context) (warehouse.Warehouse, error)
+	defaultProject string
 }
 
 func (l lazyQueryExec) StartQuery(ctx context.Context, o warehouse.QueryOptions) (warehouse.JobRef, error) {
@@ -457,14 +467,17 @@ func (l lazyQueryExec) CancelQuery(ctx context.Context, ref warehouse.JobRef) er
 }
 
 func (l lazyQueryExec) DefaultProject() string {
-	w, err := l.open(context.Background())
-	if err != nil {
-		return ""
-	}
-	return w.DefaultProject()
+	return billingProject(context.Background(), l.open, l.defaultProject)
 }
 
-func configureJobHistory(src *lineage.Source, bq func(context.Context) (warehouse.Warehouse, error), req engine.ImpactRequest, cache *lineage.JobHistoryCache) {
+func configureViewDefinitions(src *lineage.Source, bq func(context.Context) (warehouse.Warehouse, error), defaultProject string, cache *lineage.ViewReadersCache) {
+	if bq == nil {
+		return
+	}
+	src.WithViewDefinitions(lazyQueryExec{open: bq, defaultProject: defaultProject}, lineage.ViewReadersConfig{}, cache)
+}
+
+func configureJobHistory(src *lineage.Source, bq func(context.Context) (warehouse.Warehouse, error), defaultProject string, req engine.ImpactRequest, cache *lineage.JobHistoryCache) {
 	projects := config.ParseLineageProjects(req.QueryHistoryProjects)
 	if len(projects) == 0 || bq == nil {
 		return
@@ -473,7 +486,7 @@ func configureJobHistory(src *lineage.Source, bq func(context.Context) (warehous
 	if !enabled {
 		return
 	}
-	src.WithJobHistory(lazyQueryExec{open: bq}, lineage.JobHistoryConfig{
+	src.WithJobHistory(lazyQueryExec{open: bq, defaultProject: defaultProject}, lineage.JobHistoryConfig{
 		Projects:       projects,
 		Days:           days,
 		MaxBytesBilled: config.ParseQueryHistoryMaxBytes(req.QueryHistoryMaxGB),
