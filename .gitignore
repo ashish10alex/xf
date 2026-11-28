@@ -11,3 +11,5 @@ __pycache__/
 /examples/*/.df-credentials.json
 /examples/*/package-lock.json
 /.wayfinder/
+/bench/impact/.work/
+/bench/impact/config.env
