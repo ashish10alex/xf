@@ -199,3 +199,60 @@ bigquery-functions from="~/vscode-dataform-tools":
 spark-functions version="4.3.0":
     go run ./internal/sparkfuncs/gen -version {{version}}
     go test ./internal/sparkfuncs/...
+
+# Verify GCP projects, Dataplex lineage, and BI query history for the xf impact benchmark
+[unix]
+bench-verify:
+    python3 bench/impact/verify_env.py
+
+# Run deterministic xf impact CLI baseline (arm0_xf) across all 15 scenarios and score it
+[unix]
+bench-xf *args:
+    python3 bench/impact/runner.py --arms arm0_xf --modes mode1 --trials 1 --score {{args}}
+
+# Run the xf impact Mode 1 benchmark for a model and score into bench/impact/.work/results_<model>_<effort>/
+# Examples: just bench claude-opus-5-5 high | just bench gemini-4-neon high 1 --workers 1
+[unix]
+bench model="claude-sonnet-5-5" effort="high" trials="1" *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    model="{{model}}"; model="${model#model=}"
+    effort="{{effort}}"; effort="${effort#effort=}"
+    trials="{{trials}}"; trials="${trials#trials=}"
+    exec python3 bench/impact/runner.py \
+        --arms armA_control,armC_xf_skill \
+        --modes mode1 \
+        --model "$model" \
+        --effort "$effort" \
+        --trials "$trials" \
+        --score {{args}}
+
+# Score any benchmark results directory (contains trials/; writes summary.json and report.md)
+[unix]
+bench-score dir="bench/impact/.work/results":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    dir="{{dir}}"; dir="${dir#dir=}"
+    exec python3 bench/impact/score.py --results-dir "$dir"
+
+# Stage isolated trial repos, env.sh, and prompt.txt files for T3 delegate_task parallel runs
+[unix]
+bench-stage name *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    name="{{name}}"; name="${name#name=}"
+    exec python3 bench/impact/stage_delegates.py stage --name "$name" {{args}}
+
+# Query bench-agent BigQuery billing between two UTC ISO timestamps (for parallel delegate arm windows)
+[unix]
+bench-bq start end="" trials="15":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    start="{{start}}"; start="${start#start=}"
+    end="{{end}}"; end="${end#end=}"
+    trials="{{trials}}"; trials="${trials#trials=}"
+    if [ -n "$end" ]; then
+        exec python3 bench/impact/stage_delegates.py bq-window --start "$start" --end "$end" --trials "$trials"
+    else
+        exec python3 bench/impact/stage_delegates.py bq-window --start "$start" --trials "$trials"
+    fi

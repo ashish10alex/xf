@@ -13,6 +13,7 @@
 - **xf web** (`internal/web` and its page): `docs/agents/xf-web.md`.
 - **Parallel sessions** (worktrees, shipping with `just ship`, worktree preview, committing beside another session's edits): `docs/agents/parallel-sessions.md`.
 - **Releasing** (`just release-preflight`, tagging a release, a failed release): `docs/agents/releasing.md`.
+- **Impact benchmark** (running `xf impact` evals for a model via `just bench`, T3 delegate staging, scoring): `docs/agents/benchmarking.md`.
 
 ## Agent skills
 

@@ -16,6 +16,7 @@ Outputs `results/summary.json` and `results/report.md`.
 
 from __future__ import annotations
 
+import argparse
 import json
 import random
 import re
@@ -216,11 +217,18 @@ def avg(xs: list[float]) -> float:
 
 
 def main() -> None:
+    ap = argparse.ArgumentParser(description="Score xf impact benchmark trials")
+    ap.add_argument("--results-dir", type=Path, default=RESULTS_DIR, help="Directory containing trials/ (writes summary.json and report.md here)")
+    args = ap.parse_args()
+
+    results_dir = args.results_dir.resolve()
+    trials_dir = results_dir / "trials"
+
     gt = json.loads((WORK_DIR / "ground_truth.json").read_text())
     scenarios = {s["id"]: s for s in json.loads((WORK_DIR / "scenarios.json").read_text())}
 
     scored_trials: list[dict[str, Any]] = []
-    for p in sorted(TRIALS_DIR.glob("*.json")):
+    for p in sorted(trials_dir.glob("*.json")):
         tr = json.loads(p.read_text())
         sid = tr["scenario_id"]
         mode = tr["mode"]
@@ -290,6 +298,7 @@ def main() -> None:
                 "mean_output_tokens": avg([r["output_tokens"] for r in rows]),
                 "mean_tool_calls": avg([r["num_tool_calls"] for r in rows]),
                 "mean_bq_mib_billed": round(avg([r["bq_bytes_billed"] / (1024 * 1024) for r in rows]), 2),
+                "mean_bq_jobs": round(avg([float(r["bq_job_count"]) for r in rows]), 2),
                 "xf_invoked_rate": avg([1.0 if r["xf_invoked"] else 0.0 for r in rows]),
                 "skill_trigger_rate": avg([1.0 if r["skill_triggered"] else 0.0 for r in rows]),
             }
@@ -303,6 +312,7 @@ def main() -> None:
                 "mean_cost_usd": avg([r["total_cost_usd"] for r in rows]),
                 "mean_tool_calls": avg([r["num_tool_calls"] for r in rows]),
                 "mean_bq_mib_billed": round(avg([r["bq_bytes_billed"] / (1024 * 1024) for r in rows]), 2),
+                "mean_bq_jobs": round(avg([float(r["bq_job_count"]) for r in rows]), 2),
                 "xf_invoked_rate": avg([1.0 if r["xf_invoked"] else 0.0 for r in rows]),
                 "skill_trigger_rate": avg([1.0 if r["skill_triggered"] else 0.0 for r in rows]),
             }
@@ -325,8 +335,8 @@ def main() -> None:
             "mean_bq_mib_billed": round(avg([r["bq_bytes_billed"] / (1024 * 1024) for r in rows]), 2),
         }
 
-    RESULTS_DIR.mkdir(parents=True, exist_ok=True)
-    (RESULTS_DIR / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+    results_dir.mkdir(parents=True, exist_ok=True)
+    (results_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
 
     lines = ["# `xf impact` Agentic Benchmark Report (3-Tier Scorer)\n"]
     lines.append("## Macro Summary\n")
@@ -361,9 +371,9 @@ def main() -> None:
             sC = f"{aC['mean_f1']:.2f} / {aC['false_block_rate']*100:.0f}% / {aC['mean_review_noise']:.1f} ({aC['mean_wall_s']:.1f}s / ${aC['mean_cost_usd']:.3f})" if aC else "—"
             lines.append(f"| `{sid}` | {cat} | {s0} | {sA} | {sC} |")
 
-    report_path = RESULTS_DIR / "report.md"
+    report_path = results_dir / "report.md"
     report_path.write_text("\n".join(lines) + "\n")
-    print(f"Wrote {RESULTS_DIR / 'summary.json'} and {report_path}")
+    print(f"Wrote {results_dir / 'summary.json'} and {report_path}")
 
 
 if __name__ == "__main__":

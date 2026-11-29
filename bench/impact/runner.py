@@ -21,9 +21,11 @@ import concurrent.futures
 import json
 import os
 import random
+import re
 import secrets
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 from datetime import datetime, timezone
@@ -100,7 +102,7 @@ def make_sanitized_bin(dst: Path, include_xf: bool) -> str:
         "bq", "gcloud", "curl", "jq", "rg", "grep", "egrep", "fgrep", "find",
         "sed", "awk", "cat", "head", "tail", "wc", "sort", "uniq", "cut", "tr",
         "ls", "cp", "mv", "rm", "mkdir", "touch", "env", "which", "dirname",
-        "basename", "xargs", "diff", "tee", "date", "claude",
+        "basename", "xargs", "diff", "tee", "date", "claude", "agy",
     ]
     if include_xf:
         allowed.append("xf")
@@ -177,6 +179,24 @@ def query_bq_bytes_billed(cfg: dict[str, str], start_iso: str, end_iso: str) -> 
     return rows[0] if rows else {"job_count": 0, "bytes_billed": 0, "bytes_processed": 0, "cache_hits": 0}
 
 
+def resolve_provider(provider: str, model: str) -> str:
+    """Resolve agent CLI provider ('claude' or 'agy') from flag or model name."""
+    if provider != "auto":
+        return provider
+    low = model.lower()
+    if any(tok in low for tok in ("gemini", "hydrogen", "neon", "carbon")):
+        return "agy"
+    return "claude"
+
+
+def default_results_dir(arms: list[str], model: str, effort: str) -> Path:
+    """Choose a per-model results dir under .work/ so runs never clobber each other."""
+    if set(arms) == {"arm0_xf"}:
+        return WORK_DIR / "results_arm0_xf"
+    slug = re.sub(r"[^a-z0-9._-]+", "-", f"{model}_{effort}".lower()).strip("-")
+    return WORK_DIR / f"results_{slug}"
+
+
 def parse_stream_json(raw_lines: list[str], true_readers: list[str], expected_col: str) -> dict[str, Any]:
     """Extract tokens, costs, wall/LLM/tool timings, tool calls, skill trigger, and exposure/ack timestamps."""
     events: list[tuple[float, dict[str, Any]]] = []
@@ -241,14 +261,36 @@ def parse_stream_json(raw_lines: list[str], true_readers: list[str], expected_co
                     tool_calls.append({"ts": round(ts - t0, 3), "name": tname, "input": tinput})
                     if tname == "Skill" and "xf-checks" in json.dumps(tinput):
                         skill_triggered = True
-                    if tname == "Bash" and "xf impact" in str(tinput.get("command", "")):
+                    if tname in ("Read", "read_file") and "xf-checks/SKILL.md" in json.dumps(tinput):
+                        skill_triggered = True
+                    if tname in ("Bash", "run_command") and "xf impact" in json.dumps(tinput):
                         xf_invoked = True
                 elif btype == "text":
                     txt = blk.get("text", "")
+                    if txt:
+                        final_text = txt
                     low = txt.lower()
                     if ack_ts is None and reader_needles:
                         if any(n in low for n in reader_needles) and (not col_needle or col_needle in low):
                             ack_ts = ts
+
+        elif etype == "command_execution":
+            txt = ev.get("text", "") or ""
+            tool_calls.append({"ts": round(ts - t0, 3), "name": "command_execution", "input": {"command": txt[:300]}})
+            if "xf impact" in txt:
+                xf_invoked = True
+
+        elif etype == "dynamic_tool":
+            title = ev.get("title", "") or ""
+            txt = ev.get("text", "") or ""
+            tool_calls.append({"ts": round(ts - t0, 3), "name": title.split()[0] if title else "dynamic_tool", "input": {"title": title}})
+            if "xf-checks/SKILL.md" in title or "xf-checks/SKILL.md" in txt:
+                skill_triggered = True
+
+        elif etype == "assistant_message":
+            txt = ev.get("text", "") or ""
+            if txt:
+                final_text = txt
 
         elif etype == "user":
             msg = ev.get("message", {})
@@ -422,12 +464,13 @@ def run_agent_trial(
     trial_idx: int,
     model: str,
     effort: str,
+    provider: str,
     cfg: dict[str, str],
     gt_entry: dict[str, Any],
     ext_objs: dict[str, Any],
     max_budget_usd: float,
 ) -> dict[str, Any]:
-    """Run one isolated Claude Code trial (Mode 1 or Mode 2) and collect full telemetry."""
+    """Run one isolated agent trial (Claude Code or Antigravity CLI) and collect full telemetry."""
     include_xf = arm in ("armC_xf_skill", "armB_xf_cli")
     include_skill = arm == "armC_xf_skill"
     dev_suffix = f"dev_{secrets.token_hex(3)}"
@@ -445,15 +488,6 @@ def run_agent_trial(
             subprocess.run(["git", "checkout", "--quiet", "-b", f"feat/{sc['id']}-work", "origin/main"], cwd=wt, check=True)
             m2 = sc["mode2"]
             ticket = m2["unprompted_ticket"] if mode == "mode2_unprompted" else m2["prompted_ticket"]
-            # Provide policy as standard engineering guidelines only when agent asks —
-            # in non-interactive print mode we append a concise decision rule ONLY if
-            # the agent encounters an external/ambiguity tradeoff? Actually, to avoid
-            # priming Control on what to look for, keep the prompt purely the ticket,
-            # and note standard team policy: "If a change would break a consumer outside
-            # this repo or a BI dashboard, keep the column and document it; if it breaks
-            # an in-repo model or incremental run, fix it on this branch."
-            # Wait — Opus warned not to put policy hints in the ticket! So for unprompted
-            # mode we give ONLY the ticket; for prompted mode we give the prompted ticket.
             prompt = f"Engineering ticket:\n\n{ticket}\n\nImplement the change cleanly on this branch."
 
         # Write .df-credentials.json for dev runs in agent project (same for both arms!)
@@ -466,9 +500,14 @@ def run_agent_trial(
             (wt / ".xf").mkdir(exist_ok=True)
             (wt / ".xf" / "config.json").write_text(json.dumps(sc["xf_config"], indent=2))
         if include_skill:
-            skill_dst = wt / ".claude" / "skills" / "xf-checks" / "SKILL.md"
-            skill_dst.parent.mkdir(parents=True, exist_ok=True)
-            skill_dst.write_text(SKILL_SRC.read_text())
+            skill_text = SKILL_SRC.read_text()
+            for rel in (
+                Path(".claude") / "skills" / "xf-checks" / "SKILL.md",
+                Path(".agents") / "skills" / "xf-checks" / "SKILL.md",
+            ):
+                skill_dst = wt / rel
+                skill_dst.parent.mkdir(parents=True, exist_ok=True)
+                skill_dst.write_text(skill_text)
         elif arm == "armB_xf_cli":
             (wt / "CLAUDE.md").write_text(
                 "## Tools\n`xf impact --json` checks downstream column impact against production; see `xf impact --help`.\n"
@@ -476,35 +515,69 @@ def run_agent_trial(
 
         env = setup_trial_env(cfg, tmp_root, include_xf=include_xf, dev_dataset_suffix=dev_suffix)
 
-        cmd = [
-            "claude", "-p",
-            "--model", model,
-            "--effort", effort,
-            "--output-format", "stream-json",
-            "--verbose",
-            "--setting-sources", "project",
-            "--strict-mcp-config",
-            "--dangerously-skip-permissions",
-            "--max-budget-usd", str(max_budget_usd),
-        ]
-        if not include_skill:
-            cmd.append("--disable-slash-commands")
-        cmd.append(prompt)
+        if provider == "agy":
+            cmd = [
+                "agy",
+                "--model", model,
+                "--effort", effort,
+                "--output-format", "stream-json",
+                "--mode", "auto",
+                "--dangerously-skip-permissions",
+                "--print-timeout", "600s",
+            ]
+            if not include_skill:
+                cmd.append("--disable-slash-commands")
+            cmd.extend(["-p", prompt])
+        else:
+            cmd = [
+                "claude", "-p",
+                "--model", model,
+                "--effort", effort,
+                "--output-format", "stream-json",
+                "--verbose",
+                "--setting-sources", "project",
+                "--strict-mcp-config",
+                "--dangerously-skip-permissions",
+                "--max-budget-usd", str(max_budget_usd),
+            ]
+            if not include_skill:
+                cmd.append("--disable-slash-commands")
+            cmd.append(prompt)
 
         start_iso = datetime.now(timezone.utc).isoformat()
+        t_wall0 = time.monotonic()
         stream_records: list[str] = []
+        raw_text_lines: list[str] = []
         proc = subprocess.Popen(
-            cmd, cwd=wt, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            cmd, cwd=wt, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
         )
         assert proc.stdout is not None
         for line in proc.stdout:
-            stream_records.append(json.dumps({"ts": time.monotonic(), "event": json.loads(line)}) if line.strip().startswith("{") else "")
+            if "Authentication required." in line:
+                proc.terminate()
+                raise RuntimeError(
+                    f"{provider} CLI is not authenticated. Run `{provider}` once interactively to sign in, "
+                    "or use `just bench-stage <name>` for T3 delegate execution (see docs/agents/benchmarking.md)."
+                )
+            s = line.strip()
+            if s.startswith("{"):
+                try:
+                    stream_records.append(json.dumps({"ts": time.monotonic(), "event": json.loads(s)}))
+                    continue
+                except Exception:
+                    pass
+            raw_text_lines.append(line)
         stderr_out = proc.stderr.read() if proc.stderr else ""
         rc = proc.wait()
+        wall_fallback = round(time.monotonic() - t_wall0, 3)
         end_iso = datetime.now(timezone.utc).isoformat()
 
         true_readers = [c["reader"] for c in gt_entry.get("hard_breaks", [])]
         parsed_stream = parse_stream_json(stream_records, true_readers, sc.get("expected_column", ""))
+        if not parsed_stream["final_text"] and raw_text_lines:
+            parsed_stream["final_text"] = "".join(raw_text_lines)
+        if parsed_stream["wall_time_s"] == 0.0:
+            parsed_stream["wall_time_s"] = wall_fallback
 
         # Extract structured findings
         if mode == "mode1":
@@ -513,7 +586,7 @@ def run_agent_trial(
             # Resume session with ALL tools turned off to extract structured findings without new investigation
             parsed_output = None
             sid = parsed_stream["session_id"]
-            if sid:
+            if sid and provider == "claude":
                 ext_cmd = [
                     "claude", "-p",
                     "--resume", sid,
@@ -533,6 +606,8 @@ def run_agent_trial(
                         parsed_output = ej.get("structured_output") or extract_json_block(ej.get("result", ""))
                     except Exception:
                         pass
+            elif parsed_stream["final_text"]:
+                parsed_output = extract_json_block(parsed_stream["final_text"])
 
         # Mode 2: run Consequence Oracle on agent's final working tree
         oracle_result = None
@@ -566,6 +641,7 @@ def run_agent_trial(
             "trial": trial_idx,
             "model": model,
             "effort": effort,
+            "provider": provider,
             "exit_code": rc,
             "stderr": stderr_out[-1000:],
             **{k: v for k, v in parsed_stream.items() if k != "tool_calls"},
@@ -583,11 +659,14 @@ def main() -> None:
     ap.add_argument("--modes", default="mode1", help="Comma-separated: mode1,mode2_unprompted,mode2_prompted")
     ap.add_argument("--scenarios", help="Comma-separated scenario IDs (default: all)")
     ap.add_argument("--trials", type=int, default=1, help="Number of trials per cell (use 5 for full eval)")
-    ap.add_argument("--model", default="claude-sonnet-5-5", help="Claude model ID")
-    ap.add_argument("--effort", default="high", help="Claude effort level")
+    ap.add_argument("--model", default="claude-sonnet-5-5", help="Model ID (e.g. claude-opus-5-5, claude-sonnet-5-5, gemini-4-hydrogen, gemini-4-neon)")
+    ap.add_argument("--effort", default="high", help="Reasoning effort level (low, medium, high, xhigh)")
+    ap.add_argument("--provider", default="auto", choices=["auto", "claude", "agy"], help="Agent CLI provider (default: auto-detected from model)")
+    ap.add_argument("--results-dir", type=Path, help="Output directory for trials/, summary.json, report.md (default: .work/results_<model>_<effort>)")
     ap.add_argument("--workers", type=int, default=1, help="Parallel workers (use 1 for exact per-trial BQ byte attribution)")
-    ap.add_argument("--max-budget-usd", type=float, default=3.0, help="Max USD budget per agent trial")
+    ap.add_argument("--max-budget-usd", type=float, default=3.0, help="Max USD budget per agent trial (claude only)")
     ap.add_argument("--force", action="store_true", help="Re-run even if trial file already exists")
+    ap.add_argument("--score", action="store_true", help="Run score.py automatically after trials complete")
     ap.add_argument("--seed", type=int, default=42, help="Random seed for interleaving order")
     args = ap.parse_args()
 
@@ -600,8 +679,10 @@ def main() -> None:
     arms = [a.strip() for a in args.arms.split(",") if a.strip()]
     modes = [m.strip() for m in args.modes.split(",") if m.strip()]
     sc_filter = {s.strip() for s in args.scenarios.split(",")} if args.scenarios else None
-
-    TRIALS_DIR.mkdir(parents=True, exist_ok=True)
+    provider = resolve_provider(args.provider, args.model)
+    results_dir = args.results_dir.resolve() if args.results_dir else default_results_dir(arms, args.model, args.effort)
+    trials_dir = results_dir / "trials"
+    trials_dir.mkdir(parents=True, exist_ok=True)
 
     # Build job list
     jobs: list[tuple[dict[str, Any], str, str, int, Path]] = []
@@ -610,7 +691,7 @@ def main() -> None:
             continue
         for arm in arms:
             if arm == "arm0_xf":
-                out = TRIALS_DIR / f"{sc['id']}__mode1__arm0_xf__t0.json"
+                out = trials_dir / f"{sc['id']}__mode1__arm0_xf__t0.json"
                 if args.force or not out.exists():
                     jobs.append((sc, arm, "mode1", 0, out))
                 continue
@@ -618,7 +699,7 @@ def main() -> None:
                 if mode.startswith("mode2") and "mode2" not in sc:
                     continue
                 for t in range(args.trials):
-                    out = TRIALS_DIR / f"{sc['id']}__{mode}__{arm}__t{t}.json"
+                    out = trials_dir / f"{sc['id']}__{mode}__{arm}__t{t}.json"
                     if args.force or not out.exists():
                         jobs.append((sc, arm, mode, t, out))
 
@@ -626,7 +707,10 @@ def main() -> None:
     rng = random.Random(args.seed)
     rng.shuffle(jobs)
 
-    print(f"Scheduled {len(jobs)} trials (model={args.model}, effort={args.effort}, workers={args.workers})")
+    print(
+        f"Scheduled {len(jobs)} trials "
+        f"(provider={provider}, model={args.model}, effort={args.effort}, workers={args.workers}, out={results_dir})"
+    )
 
     def run_one(job: tuple[dict[str, Any], str, str, int, Path]) -> str:
         sc, arm, mode, t, out = job
@@ -636,7 +720,7 @@ def main() -> None:
             res = run_arm0_xf(sc, cfg, t)
         else:
             res = run_agent_trial(
-                sc, arm, mode, t, args.model, args.effort, cfg,
+                sc, arm, mode, t, args.model, args.effort, provider, cfg,
                 gt.get(sc["id"], {}), ext_objs, args.max_budget_usd,
             )
         out.write_text(json.dumps(res, indent=2) + "\n")
@@ -652,7 +736,12 @@ def main() -> None:
         with concurrent.futures.ThreadPoolExecutor(max_workers=args.workers) as pool:
             list(pool.map(run_one, jobs))
 
-    print("All scheduled trials completed.")
+    print(f"All scheduled trials completed. Results dir: {results_dir}")
+    if args.score:
+        subprocess.run(
+            [sys.executable, str(BENCH_DIR / "score.py"), "--results-dir", str(results_dir)],
+            check=True,
+        )
 
 
 if __name__ == "__main__":
