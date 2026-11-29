@@ -1,6 +1,6 @@
-# xf
+# xf — Ship reliable data pipelines, by agents and humans
 
-> xf dry runs what a Dataform or dbt branch changes, before it merges: what its queries will scan and cost in BigQuery (`xf cost`), and which downstream tables still read the columns and tables it drops or retypes (`xf impact`). `xf check` puts both in one report and gate on a pull request, in GitHub Actions, GitLab CI or any CI. With `--json`, each gives a coding agent fields to act on. MIT licensed; one executable for macOS, Linux and Windows.
+> xf gives coding agents and data engineers deterministic pre-merge guardrails for Dataform and dbt pipelines: what a branch will scan and cost in BigQuery (`xf cost`), and which downstream tables, views or dashboards still read the columns and tables it drops or retypes (`xf impact`). `xf check` puts both in one report and gate on a pull request, in GitHub Actions, GitLab CI or any CI. With `--json`, each gives a coding agent fields to act on. MIT licensed; one executable for macOS, Linux and Windows.
 
 Dry runs are free in BigQuery and run nothing. A dbt project on Databricks is checked on its SQL warehouse, with Unity Catalog's lineage, and its cost is each changed model's last run from Query History, not an estimate. A dbt project on Snowflake is checked the same way on its virtual warehouse, with lineage from `ACCESS_HISTORY` and cost from `QUERY_HISTORY`.
 
@@ -51,6 +51,18 @@ curl -fsSL --create-dirs "https://xf.dataformtools.com/skills/{xf-checks,xf-run}
 
 - [xf-checks](https://xf.dataformtools.com/skills/xf-checks/SKILL.md): run `xf cost` and `xf impact` on a branch, read their JSON, and ask the user about each critical change before fixing anything.
 - [xf-run](https://xf.dataformtools.com/skills/xf-run/SKILL.md): start every run as `xf run --dry-run --json`, and run for real only once the user approves.
+
+## Benchmarks
+
+Evaluated across 15 pre-merge Dataform + BigQuery scenarios (~200-model synthetic project, Consequence Oracle ground truth, high reasoning effort, N=1 per cell; [bench/impact](https://github.com/ashish10alex/xf/tree/main/bench/impact)):
+
+- `xf impact` CLI alone: `1.000` F1 (`0.878` strict), `0%` false blocks, `5.7 s`, `28.0 MiB` BigQuery billed, `$0` LLM cost.
+- Agents with `xf-checks` vs Control (no `xf`):
+  - Claude Opus 5.5: `44.0 s` vs `127.4 s` (`2.89×` faster), `32.0` vs `103.3 MiB` BQ (`-69%`), `4.3` vs `11.9` tools, `0.978` vs `1.000` F1 (`1` warning escalation on `h3`).
+  - Gemini 4 Hydrogen: `56.3 s` vs `190.3 s` (`3.38×` faster), `41.3` vs `194.1* MiB` BQ (`-79%`), `11.7` vs `31.6` tools, `1.000` vs `0.933` F1 (fixes Control `n1` on-base drift false block).
+  - Gemini 4 Neon: `95.7 s` vs `297.0 s` (`3.10×` faster), `30.0` vs `202.7 MiB` BQ (`-85%`), `8.9` vs `19.1` tools, `1.000` vs `0.933` F1 (fixes Control `n1` false block).
+  - Claude Sonnet 5.5: `99.3 s` vs `183.3 s` (`1.85×` faster), `60.0` vs `154.7 MiB` BQ (`-61%`), `7.8` vs `12.9` tools, `$0.27` vs `$0.37` (`-27%` USD), `1.000` F1 in both arms (`0.911` vs `0.844` strict).
+- Unset `prodCompilerOptions` caveat (`h2`): surfaced `0/4` in Control vs `4/4` with `xf`.
 
 ## Docs
 

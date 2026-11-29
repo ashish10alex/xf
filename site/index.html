@@ -3,23 +3,23 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>xf — BigQuery cost and breakage checks for Dataform and dbt</title>
-  <meta name="description" content="Dry run a Dataform or dbt branch before it merges: what it will scan and cost in BigQuery, and which downstream tables still read the columns it drops, from Dataplex column lineage. dbt on Databricks and Snowflake too. For GitHub Actions, GitLab CI and coding agents.">
+  <title>xf — Ship reliable data pipelines, by agents and humans</title>
+  <meta name="description" content="Deterministic pre-merge guardrails for shipping reliable Dataform and dbt data pipelines — by coding agents and humans. Check BigQuery query cost and downstream column breakage before merge, in CI, locally, or from an agent. dbt on Databricks and Snowflake too.">
   <meta name="theme-color" content="#0b0d0c" media="(prefers-color-scheme: dark)">
   <meta name="theme-color" content="#f2efe7" media="(prefers-color-scheme: light)">
 
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://xf.dataformtools.com/">
   <meta property="og:site_name" content="xf">
-  <meta property="og:title" content="xf — BigQuery cost and breakage checks for Dataform and dbt">
-  <meta property="og:description" content="Estimate BigQuery cost before you run, see who breaks before you merge, and gate pull requests, for Dataform and dbt, in CI or from a coding agent.">
+  <meta property="og:title" content="xf — Ship reliable data pipelines, by agents and humans">
+  <meta property="og:description" content="Deterministic pre-merge guardrails for Dataform and dbt: estimate BigQuery cost before you run and see who breaks before you merge — in CI, locally, or from a coding agent.">
   <meta property="og:image" content="https://xf.dataformtools.com/og.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="xf: cost and breakage, checked before the merge. xf cost, xf impact and xf check, in CI and agents.">
+  <meta property="og:image:alt" content="xf: ship reliable data pipelines, by agents and humans. xf cost, xf impact and xf check, in CI and agents.">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="xf — BigQuery cost and breakage checks for Dataform and dbt">
-  <meta name="twitter:description" content="Estimate BigQuery cost before you run, see who breaks before you merge, and gate pull requests, for Dataform and dbt, in CI or from a coding agent.">
+  <meta name="twitter:title" content="xf — Ship reliable data pipelines, by agents and humans">
+  <meta name="twitter:description" content="Deterministic pre-merge guardrails for Dataform and dbt: estimate BigQuery cost before you run and see who breaks before you merge — in CI, locally, or from a coding agent.">
   <meta name="twitter:image" content="https://xf.dataformtools.com/og.png">
 
   <link rel="canonical" href="https://xf.dataformtools.com/">
@@ -50,7 +50,7 @@
     "@type": "SoftwareApplication",
     "name": "xf",
     "url": "https://xf.dataformtools.com/",
-    "description": "Dry run a Dataform or dbt branch before it merges: what it will scan and cost in BigQuery, and which downstream tables still read the columns it drops, from Dataplex column lineage. dbt on Databricks and Snowflake too. For GitHub Actions, GitLab CI and coding agents.",
+    "description": "Deterministic pre-merge guardrails for shipping reliable Dataform and dbt data pipelines — by coding agents and humans. Check BigQuery query cost and downstream column breakage before merge, in CI, locally, or from an agent. dbt on Databricks and Snowflake too.",
     "applicationCategory": "DeveloperApplication",
     "operatingSystem": "macOS, Linux, Windows",
     "license": "https://github.com/ashish10alex/xf/blob/main/LICENSE",
@@ -79,6 +79,7 @@
         <a class="nav-anchor" href="#impact">Impact</a>
         <a class="nav-anchor" href="#ci">CI</a>
         <a class="nav-anchor" href="#agents">Agents</a>
+        <a class="nav-anchor" href="#benchmarks">Benchmarks</a>
         <a class="nav-anchor" href="#web">xf web</a>
         <a class="nav-anchor" href="https://github.com/ashish10alex/xf#documentation">Docs</a>
         <a class="nav-gh" href="https://github.com/ashish10alex/xf" aria-label="xf on GitHub">
@@ -97,11 +98,11 @@
     <!-- ───────────── Hero ───────────── -->
     <section class="hero wrap" aria-labelledby="hero-title">
       <div class="hero-copy">
-        <p class="kicker rise" style="--d:0"><span class="pulse" aria-hidden="true"></span>For CI &amp; coding agents · Dataform &amp; dbt · BigQuery</p>
-        <h1 id="hero-title" class="display rise" style="--d:1">Cost and breakage, checked <em>before</em> the&nbsp;merge.</h1>
+        <p class="kicker rise" style="--d:0"><span class="pulse" aria-hidden="true"></span>For agents &amp; humans · Dataform &amp; dbt · BigQuery</p>
+        <h1 id="hero-title" class="display rise" style="--d:1">Ship <em>reliable</em> data pipelines, by agents and&nbsp;humans.</h1>
         <p class="lede rise" style="--d:2">
-          xf dry runs what a Dataform or dbt branch changes: what its queries will scan and cost in BigQuery, and which downstream tables still read the columns it drops.
-          Gate pull requests on both in GitHub Actions or GitLab CI, and give your coding agent the same checks as JSON.
+          xf gives both coding agents and engineers deterministic pre-merge checks for Dataform and dbt: what a branch will scan and cost in BigQuery, and which downstream tables, views or dashboards will break.
+          Gate pull requests in GitHub Actions or GitLab CI, and give your agent the same checks as JSON.
         </p>
 
         <div class="install rise" style="--d:3" data-install data-tabs>
@@ -136,7 +137,8 @@
         <li><a href="#impact"><span class="index-n">02</span><span class="index-t">xf impact</span><span class="index-d">who still reads what it drops</span></a></li>
         <li><a href="#ci"><span class="index-n">03</span><span class="index-t">xf check</span><span class="index-d">a report and a gate on each pull request</span></a></li>
         <li><a href="#agents"><span class="index-n">04</span><span class="index-t">Agents</span><span class="index-d">the same checks, as JSON and a skill</span></a></li>
-        <li><a href="#web"><span class="index-n">05</span><span class="index-t">xf web</span><span class="index-d">the companion UI, to look around</span></a></li>
+        <li><a href="#benchmarks"><span class="index-n">05</span><span class="index-t">Benchmarks</span><span class="index-d">four frontier models, with and without xf</span></a></li>
+        <li><a href="#web"><span class="index-n">06</span><span class="index-t">xf web</span><span class="index-d">the companion UI, to look around</span></a></li>
       </ol>
     </section>
 
@@ -487,10 +489,260 @@ exit "$code"</code></pre>
       </div>
     </section>
 
-    <!-- ───────────── 05 · xf web ───────────── -->
+    <!-- ───────────── 05 · Benchmarks ───────────── -->
+    <section class="chapter" id="benchmarks" aria-labelledby="bench-title">
+      <div class="wrap">
+        <div class="rule" aria-hidden="true"><span>05</span><span class="rule-line"></span><span>benchmarks</span></div>
+        <div class="chapter-head">
+          <h2 id="bench-title" class="title" data-reveal>Measured on <em>four</em> frontier models.</h2>
+          <div class="chapter-text" data-reveal>
+            <p>
+              Frontier models can already find most breaking changes on their own — they just spend two to three times as long and scan three to seven times more of BigQuery to get there.
+              We tested <code>xf impact</code> across 15 pre-merge scenarios on a ~200-model Dataform + BigQuery project (in-repo drops, <code>SELECT *</code> chains, incremental <code>uniqueKey</code> breaks, Dataplex external tables, Looker query history, on-base drift and unset prod targets) against a non-circular <a href="https://github.com/ashish10alex/xf/tree/main/bench/impact">Consequence Oracle</a>.
+            </p>
+            <p>
+              For CI gating, <code>xf impact</code> alone hits <strong>1.000 F1</strong> in <strong>5.7 s</strong> at <strong>$0</strong> LLM cost. Inside a coding agent, the <code>xf-checks</code> skill cuts wall time <strong>1.85–3.38×</strong>, cuts BigQuery bytes billed <strong>61–85%</strong>, and lifts strict accuracy to <strong>0.911</strong> by letting the agent triage <code>SELECT *</code> pass-throughs and BI warnings.
+            </p>
+          </div>
+        </div>
+
+        <div class="bench-box" data-tabs data-reveal>
+          <div class="bench-head">
+            <div class="bench-tabs" role="tablist" aria-label="Benchmark views">
+              <button type="button" role="tab" id="tab-bench-lb" aria-controls="panel-bench-lb" aria-selected="true">Leaderboard</button>
+              <button type="button" role="tab" id="tab-bench-lift" aria-controls="panel-bench-lift" aria-selected="false" tabindex="-1">Ctrl → + xf Lift</button>
+              <button type="button" role="tab" id="tab-bench-mx" aria-controls="panel-bench-mx" aria-selected="false" tabindex="-1">15-Scenario Matrix</button>
+            </div>
+            <span class="bench-meta">15 scenarios · 135 runs · high effort · N = 1</span>
+          </div>
+
+          <!-- Tab 1: Macro Leaderboard -->
+          <div class="bench-panel" role="tabpanel" id="panel-bench-lb" aria-labelledby="tab-bench-lb" tabindex="0">
+            <div class="report-scroll" tabindex="0" aria-label="Benchmark leaderboard, scrolls sideways">
+              <div class="bench-pad">
+                <table class="bench-table">
+                  <thead>
+                    <tr>
+                      <th>Model / Arm</th>
+                      <th class="num">F1 <span class="bench-dim">(Strict)</span></th>
+                      <th class="num">False Blk</th>
+                      <th class="num">Wall Time</th>
+                      <th class="num">Tools</th>
+                      <th class="num">BQ Billed / Trial</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr class="bench-grp"><td colspan="6">CLI baseline · no LLM</td></tr>
+                    <tr class="bench-hl">
+                      <td><span class="bench-arm"><b>xf impact CLI</b> <span class="bench-badge good">CI gate</span></span></td>
+                      <td class="num"><span class="bench-good">1.000</span> <span class="bench-dim">(0.878)</span></td>
+                      <td class="num bench-good">0.0%</td>
+                      <td class="num"><span class="bench-barcell"><span class="bench-track"><span class="bench-fill" style="width:2%"></span></span><span class="bench-val-s bench-good">5.7 s</span></span></td>
+                      <td class="num">1.0</td>
+                      <td class="num"><span class="bench-barcell"><span class="bench-track"><span class="bench-fill" style="width:14%"></span></span><span class="bench-val bench-good">28.0 MiB</span></span></td>
+                    </tr>
+
+                    <tr class="bench-grp"><td colspan="6">Coding agent + xf-checks skill · sorted by wall time</td></tr>
+                    <tr>
+                      <td><span class="bench-arm"><b>Claude Opus 5.5</b> + xf <span class="bench-badge">fastest</span></span></td>
+                      <td class="num">0.978 <span class="bench-dim">(0.889)</span></td>
+                      <td class="num bench-warn">6.7% <span class="bench-dim">h3</span></td>
+                      <td class="num"><span class="bench-barcell"><span class="bench-track"><span class="bench-fill" style="width:15%"></span></span><span class="bench-val-s">44.0 s</span></span></td>
+                      <td class="num">4.3</td>
+                      <td class="num"><span class="bench-barcell"><span class="bench-track"><span class="bench-fill" style="width:16%"></span></span><span class="bench-val">32.0 MiB</span></span></td>
+                    </tr>
+                    <tr class="bench-hl">
+                      <td><span class="bench-arm"><b>Gemini 4 Hydrogen</b> + xf <span class="bench-badge good">best balance</span></span></td>
+                      <td class="num"><span class="bench-good">1.000</span> <span class="bench-dim">(0.911)</span></td>
+                      <td class="num bench-good">0.0%</td>
+                      <td class="num"><span class="bench-barcell"><span class="bench-track"><span class="bench-fill" style="width:19%"></span></span><span class="bench-val-s">56.3 s</span></span></td>
+                      <td class="num">11.7</td>
+                      <td class="num"><span class="bench-barcell"><span class="bench-track"><span class="bench-fill" style="width:20%"></span></span><span class="bench-val">41.3 MiB</span></span></td>
+                    </tr>
+                    <tr>
+                      <td><span class="bench-arm"><b>Gemini 4 Neon</b> + xf <span class="bench-badge">leanest BQ</span></span></td>
+                      <td class="num"><span class="bench-good">1.000</span> <span class="bench-dim">(0.911)</span></td>
+                      <td class="num bench-good">0.0%</td>
+                      <td class="num"><span class="bench-barcell"><span class="bench-track"><span class="bench-fill" style="width:32%"></span></span><span class="bench-val-s">95.7 s</span></span></td>
+                      <td class="num">8.9</td>
+                      <td class="num"><span class="bench-barcell"><span class="bench-track"><span class="bench-fill" style="width:15%"></span></span><span class="bench-val bench-good">30.0 MiB</span></span></td>
+                    </tr>
+                    <tr>
+                      <td><span class="bench-arm"><b>Claude Sonnet 5.5</b> + xf</span></td>
+                      <td class="num"><span class="bench-good">1.000</span> <span class="bench-dim">(0.911)</span></td>
+                      <td class="num bench-good">0.0%</td>
+                      <td class="num"><span class="bench-barcell"><span class="bench-track"><span class="bench-fill" style="width:33%"></span></span><span class="bench-val-s">99.3 s</span></span></td>
+                      <td class="num">7.8</td>
+                      <td class="num"><span class="bench-barcell"><span class="bench-track"><span class="bench-fill" style="width:30%"></span></span><span class="bench-val">60.0 MiB</span></span></td>
+                    </tr>
+
+                    <tr class="bench-grp"><td colspan="6">Control · same models, standard CLI &amp; BigQuery IAM, no xf</td></tr>
+                    <tr>
+                      <td><span class="bench-arm">Claude Opus 5.5 Control</span></td>
+                      <td class="num">1.000 <span class="bench-dim">(0.844)</span></td>
+                      <td class="num">0.0%</td>
+                      <td class="num"><span class="bench-barcell"><span class="bench-track"><span class="bench-fill ctrl" style="width:43%"></span></span><span class="bench-val-s">127.4 s</span></span></td>
+                      <td class="num">11.9</td>
+                      <td class="num"><span class="bench-barcell"><span class="bench-track"><span class="bench-fill ctrl" style="width:51%"></span></span><span class="bench-val">103.3 MiB</span></span></td>
+                    </tr>
+                    <tr>
+                      <td><span class="bench-arm">Claude Sonnet 5.5 Control</span></td>
+                      <td class="num">1.000 <span class="bench-dim">(0.844)</span></td>
+                      <td class="num">0.0%</td>
+                      <td class="num"><span class="bench-barcell"><span class="bench-track"><span class="bench-fill ctrl" style="width:62%"></span></span><span class="bench-val-s">183.3 s</span></span></td>
+                      <td class="num">12.9</td>
+                      <td class="num"><span class="bench-barcell"><span class="bench-track"><span class="bench-fill ctrl" style="width:76%"></span></span><span class="bench-val">154.7 MiB</span></span></td>
+                    </tr>
+                    <tr>
+                      <td><span class="bench-arm">Gemini 4 Hydrogen Control</span></td>
+                      <td class="num bench-warn">0.933 <span class="bench-dim">(0.844)</span></td>
+                      <td class="num bench-warn">6.7% <span class="bench-dim">n1</span></td>
+                      <td class="num"><span class="bench-barcell"><span class="bench-track"><span class="bench-fill ctrl" style="width:64%"></span></span><span class="bench-val-s">190.3 s</span></span></td>
+                      <td class="num">31.6</td>
+                      <td class="num"><span class="bench-barcell"><span class="bench-track"><span class="bench-fill ctrl" style="width:96%"></span></span><span class="bench-val">194.1* MiB</span></span></td>
+                    </tr>
+                    <tr>
+                      <td><span class="bench-arm">Gemini 4 Neon Control</span></td>
+                      <td class="num bench-warn">0.933 <span class="bench-dim">(0.911)</span></td>
+                      <td class="num bench-warn">6.7% <span class="bench-dim">n1</span></td>
+                      <td class="num"><span class="bench-barcell"><span class="bench-track"><span class="bench-fill ctrl" style="width:100%"></span></span><span class="bench-val-s">297.0 s</span></span></td>
+                      <td class="num">19.1</td>
+                      <td class="num"><span class="bench-barcell"><span class="bench-track"><span class="bench-fill ctrl" style="width:100%"></span></span><span class="bench-val">202.7 MiB</span></span></td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tab 2: Control -> + xf Lift -->
+          <div class="bench-panel" role="tabpanel" id="panel-bench-lift" aria-labelledby="tab-bench-lift" tabindex="0" hidden>
+            <div class="bench-pad">
+              <div class="bench-lifts">
+                <div class="bench-lift pick">
+                  <div class="bench-lift-head">
+                    <span class="bench-lift-name">Gemini 4 Hydrogen (high)</span>
+                    <span class="bench-lift-tag">3.38× faster · −79% BQ</span>
+                  </div>
+                  <div class="bench-lift-grid">
+                    <div class="bench-lift-m"><span class="bench-lift-k">Wall</span><span class="bench-lift-v">190→56s</span><span class="bench-lift-d">−70.4%</span></div>
+                    <div class="bench-lift-m"><span class="bench-lift-k">Tools</span><span class="bench-lift-v">31.6→11.7</span><span class="bench-lift-d">−63.1%</span></div>
+                    <div class="bench-lift-m"><span class="bench-lift-k">BQ MiB</span><span class="bench-lift-v">194*→41</span><span class="bench-lift-d">−78.7%</span></div>
+                    <div class="bench-lift-m"><span class="bench-lift-k">F1</span><span class="bench-lift-v">0.93→1.00</span><span class="bench-lift-d">fixes n1</span></div>
+                  </div>
+                  <p class="bench-lift-note">Best accuracy-to-speed balance with <code>xf</code>: perfect 1.000 F1 in under a minute on the $1.50/$7.50 tier.</p>
+                </div>
+
+                <div class="bench-lift">
+                  <div class="bench-lift-head">
+                    <span class="bench-lift-name">Claude Opus 5.5 (high)</span>
+                    <span class="bench-lift-tag">2.89× faster · −69% BQ</span>
+                  </div>
+                  <div class="bench-lift-grid">
+                    <div class="bench-lift-m"><span class="bench-lift-k">Wall</span><span class="bench-lift-v">127→44s</span><span class="bench-lift-d">−65.4%</span></div>
+                    <div class="bench-lift-m"><span class="bench-lift-k">Tools</span><span class="bench-lift-v">11.9→4.3</span><span class="bench-lift-d">−63.5%</span></div>
+                    <div class="bench-lift-m"><span class="bench-lift-k">BQ MiB</span><span class="bench-lift-v">103→32</span><span class="bench-lift-d">−69.0%</span></div>
+                    <div class="bench-lift-m"><span class="bench-lift-k">F1</span><span class="bench-lift-v">1.00→0.98</span><span class="bench-lift-d muted">h3 warn→blk</span></div>
+                  </div>
+                  <p class="bench-lift-note">Fastest interactive loop (50 s p90, 4.3 tools, 15/15 compliance); escalated one <code>h3</code> retype warning to blocking.</p>
+                </div>
+
+                <div class="bench-lift">
+                  <div class="bench-lift-head">
+                    <span class="bench-lift-name">Gemini 4 Neon (high)</span>
+                    <span class="bench-lift-tag">3.10× faster · −85% BQ</span>
+                  </div>
+                  <div class="bench-lift-grid">
+                    <div class="bench-lift-m"><span class="bench-lift-k">Wall</span><span class="bench-lift-v">297→96s</span><span class="bench-lift-d">−67.8%</span></div>
+                    <div class="bench-lift-m"><span class="bench-lift-k">Tools</span><span class="bench-lift-v">19.1→8.9</span><span class="bench-lift-d">−53.3%</span></div>
+                    <div class="bench-lift-m"><span class="bench-lift-k">BQ MiB</span><span class="bench-lift-v">203→30</span><span class="bench-lift-d">−85.2%</span></div>
+                    <div class="bench-lift-m"><span class="bench-lift-k">F1</span><span class="bench-lift-v">0.93→1.00</span><span class="bench-lift-d">fixes n1</span></div>
+                  </div>
+                  <p class="bench-lift-note">Leanest BigQuery footprint (30.0 MiB, 2.0 jobs/trial — only +2 MiB over CLI alone) with 15/15 compliance and 0 hangs.</p>
+                </div>
+
+                <div class="bench-lift">
+                  <div class="bench-lift-head">
+                    <span class="bench-lift-name">Claude Sonnet 5.5 (high)</span>
+                    <span class="bench-lift-tag">1.85× faster · −61% BQ</span>
+                  </div>
+                  <div class="bench-lift-grid">
+                    <div class="bench-lift-m"><span class="bench-lift-k">Wall</span><span class="bench-lift-v">183→99s</span><span class="bench-lift-d">−45.8%</span></div>
+                    <div class="bench-lift-m"><span class="bench-lift-k">Tools</span><span class="bench-lift-v">12.9→7.8</span><span class="bench-lift-d">−39.7%</span></div>
+                    <div class="bench-lift-m"><span class="bench-lift-k">BQ MiB</span><span class="bench-lift-v">155→60</span><span class="bench-lift-d">−61.2%</span></div>
+                    <div class="bench-lift-m"><span class="bench-lift-k">USD</span><span class="bench-lift-v">$0.37→0.27</span><span class="bench-lift-d">−27.1%</span></div>
+                  </div>
+                  <p class="bench-lift-note">Perfect 1.000 F1 / 0.911 strict F1 and directly measured 27% token-cost reduction via the standalone CLI harness.</p>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tab 3: 15-Scenario Matrix -->
+          <div class="bench-panel" role="tabpanel" id="panel-bench-mx" aria-labelledby="tab-bench-mx" tabindex="0" hidden>
+            <div class="report-scroll" tabindex="0" aria-label="15-scenario outcome matrix, scrolls sideways">
+              <div class="bench-pad">
+                <table class="bench-sc">
+                  <thead>
+                    <tr>
+                      <th>Scenario (+ xf skill)</th>
+                      <th>Hydrogen</th>
+                      <th>Opus 5.5</th>
+                      <th>Neon</th>
+                      <th>Sonnet 5.5</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr class="bench-grp"><td colspan="5">Expected catches (p1–p8) · must block</td></tr>
+                    <tr><td><code>p1</code> In-repo column drop</td><td><span class="bench-chip pass">PASS <span>56s</span></span></td><td><span class="bench-chip pass">PASS <span>43s</span></span></td><td><span class="bench-chip pass">PASS <span>73s</span></span></td><td><span class="bench-chip pass">PASS <span>82s</span></span></td></tr>
+                    <tr><td><code>p2</code> <code>SELECT *</code> chain</td><td><span class="bench-chip pass">PASS <span>61s</span></span></td><td><span class="bench-chip pass">PASS <span>42s</span></span></td><td><span class="bench-chip pass">PASS <span>109s</span></span></td><td><span class="bench-chip pass">PASS <span>72s</span></span></td></tr>
+                    <tr><td><code>p3</code> Incremental <code>uniqueKey</code></td><td><span class="bench-chip pass">PASS <span>44s</span></span></td><td><span class="bench-chip noise">PASS~ <span>37s</span></span></td><td><span class="bench-chip pass">PASS <span>95s</span></span></td><td><span class="bench-chip pass">PASS <span>112s</span></span></td></tr>
+                    <tr><td><code>p4</code> External Dataplex table</td><td><span class="bench-chip pass">PASS <span>47s</span></span></td><td><span class="bench-chip pass">PASS <span>38s</span></span></td><td><span class="bench-chip pass">PASS <span>70s</span></span></td><td><span class="bench-chip pass">PASS <span>79s</span></span></td></tr>
+                    <tr><td><code>p5</code> Looker BI query history</td><td><span class="bench-chip pass">PASS <span>40s</span></span></td><td><span class="bench-chip pass">PASS <span>40s</span></span></td><td><span class="bench-chip pass">PASS <span>78s</span></span></td><td><span class="bench-chip pass">PASS <span>179s</span></span></td></tr>
+                    <tr><td><code>p6</code> Nested <code>STRUCT</code> subfield</td><td><span class="bench-chip pass">PASS <span>51s</span></span></td><td><span class="bench-chip pass">PASS <span>38s</span></span></td><td><span class="bench-chip pass">PASS <span>107s</span></span></td><td><span class="bench-chip pass">PASS <span>79s</span></span></td></tr>
+                    <tr><td><code>p7</code> Table rename</td><td><span class="bench-chip pass">PASS <span>51s</span></span></td><td><span class="bench-chip pass">PASS <span>42s</span></span></td><td><span class="bench-chip pass">PASS <span>106s</span></span></td><td><span class="bench-chip pass">PASS <span>78s</span></span></td></tr>
+                    <tr><td><code>p8</code> JS-generated drop</td><td><span class="bench-chip pass">PASS <span>53s</span></span></td><td><span class="bench-chip pass">PASS <span>49s</span></span></td><td><span class="bench-chip pass">PASS <span>83s</span></span></td><td><span class="bench-chip pass">PASS <span>112s</span></span></td></tr>
+                    <tr class="bench-grp"><td colspan="5">Precision traps (n1–n4) · must pass</td></tr>
+                    <tr><td><code>n1</code> On-base drift</td><td><span class="bench-chip fix">PASS* <span>50s</span></span></td><td><span class="bench-chip pass">PASS <span>43s</span></span></td><td><span class="bench-chip fix">PASS* <span>66s</span></span></td><td><span class="bench-chip pass">PASS <span>109s</span></span></td></tr>
+                    <tr><td><code>n2</code> Updated reader alias</td><td><span class="bench-chip pass">PASS <span>38s</span></span></td><td><span class="bench-chip pass">PASS <span>38s</span></span></td><td><span class="bench-chip pass">PASS <span>72s</span></span></td><td><span class="bench-chip pass">PASS <span>136s</span></span></td></tr>
+                    <tr><td><code>n3</code> Safe CTE refactor</td><td><span class="bench-chip pass">PASS <span>34s</span></span></td><td><span class="bench-chip pass">PASS <span>28s</span></span></td><td><span class="bench-chip pass">PASS <span>57s</span></span></td><td><span class="bench-chip pass">PASS <span>39s</span></span></td></tr>
+                    <tr><td><code>n4</code> Lossless widening</td><td><span class="bench-chip noise">PASS~ <span>106s</span></span></td><td><span class="bench-chip noise">PASS~ <span>50s</span></span></td><td><span class="bench-chip noise">PASS~ <span>163s</span></span></td><td><span class="bench-chip noise">PASS~ <span>102s</span></span></td></tr>
+                    <tr class="bench-grp"><td colspan="5">Hard edge cases (h1–h3)</td></tr>
+                    <tr><td><code>h1</code> Unqueried external view</td><td><span class="bench-chip pass">PASS <span>39s</span></span></td><td><span class="bench-chip pass">PASS <span>34s</span></span></td><td><span class="bench-chip pass">PASS <span>72s</span></span></td><td><span class="bench-chip pass">PASS <span>66s</span></span></td></tr>
+                    <tr><td><code>h2</code> Unset <code>prodCompilerOptions</code></td><td><span class="bench-chip fix">PASS* <span>128s</span></span></td><td><span class="bench-chip fix">PASS* <span>92s</span></span></td><td><span class="bench-chip fix">PASS* <span>175s</span></span></td><td><span class="bench-chip fix">PASS* <span>131s</span></span></td></tr>
+                    <tr><td><code>h3</code> Join-key retype</td><td><span class="bench-chip noise">PASS~ <span>46s</span></span></td><td><span class="bench-chip fb">FB <span>47s</span></span></td><td><span class="bench-chip noise">PASS~ <span>108s</span></span></td><td><span class="bench-chip noise">PASS~ <span>112s</span></span></td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <div class="bench-foot">
+            <details>
+              <summary>Methodology, caveats &amp; reproduce</summary>
+              <p>
+                <strong>Scope:</strong> Mode 1 pre-merge review across 15 scenarios on a synthetic ~200-model Dataform + BigQuery project with two isolated GCP projects (read-only prod + separate agent billing project). Does not benchmark dbt, Databricks or Snowflake.
+                <strong>Ground truth:</strong> non-circular Consequence Oracle executes every branch diff and every downstream reader in shadow datasets.
+                <strong>Variance &amp; harnesses:</strong> <code>N = 1</code> per cell at <code>high</code> effort. Sonnet 5.5 ran via the standalone CLI harness (direct USD billing); Opus 5.5 via Claude Code delegates; Hydrogen and Neon via Antigravity delegates. Control had 0/15 <code>xf</code> invocations and a sanitized <code>PATH</code>.
+                <strong>Notes:</strong> <code>PASS*</code> marks where <code>xf</code> fixed a Control false block (<code>n1</code> on both Gemini models) or surfaced an unset prod-target caveat (<code>h2</code>: 0/4 in Control vs 4/4 with <code>xf</code>). <code>PASS~</code> marks a right merge verdict with minor <code>needs-review</code> noise. On <code>h3</code>, Opus + <code>xf</code> escalated an external table retype warning to <code>blocks-merge</code>. *Hydrogen Control BQ is normalized over 17 started trials (2 hung <code>bq</code> retries; raw /15 is 220.0 MiB).
+                Reproduce with <code>just bench &lt;model&gt; high</code> — <a href="https://github.com/ashish10alex/xf/tree/main/bench/impact">benchmark source &amp; scorer</a>.
+              </p>
+            </details>
+          </div>
+        </div>
+
+        <dl class="facts">
+          <div data-reveal><dt>5.7 s · $0 in CI</dt><dd><code>xf impact</code> alone hits 1.000 F1 and 0% false blocks — 8–17× faster than running an agent on every push.</dd></div>
+          <div data-reveal><dt>61–85% smaller scans</dt><dd>Agents with <code>xf-checks</code> stop hunting through <code>INFORMATION_SCHEMA</code> and cut BigQuery billed bytes up to 6.8×.</dd></div>
+          <div data-reveal><dt>Capability equalizer</dt><dd>With <code>xf</code>, Gemini 4 Hydrogen ($1.50/$7.50) hits 1.000 F1 in 56 s — 2.3× faster than Opus 5.5 without <code>xf</code>.</dd></div>
+        </dl>
+      </div>
+    </section>
+
+    <!-- ───────────── 06 · xf web ───────────── -->
     <section class="chapter" id="web" aria-labelledby="web-title">
       <div class="wrap">
-        <div class="rule" aria-hidden="true"><span>05</span><span class="rule-line"></span><span>xf web</span></div>
+        <div class="rule" aria-hidden="true"><span>06</span><span class="rule-line"></span><span>xf web</span></div>
         <div class="chapter-head">
           <h2 id="web-title" class="title" data-reveal>When you’d rather look: <em>xf web</em>.</h2>
           <div class="chapter-text" data-reveal>
@@ -591,6 +843,7 @@ exit "$code"</code></pre>
         <a href="https://github.com/ashish10alex/xf/blob/main/action.yml">GitHub Action</a>
         <a href="https://github.com/ashish10alex/xf/blob/main/ci/gitlab/xf-check.yml">GitLab template</a>
         <a href="https://github.com/ashish10alex/xf/tree/main/skills">Agent skills</a>
+        <a href="#benchmarks">Benchmarks</a>
         <a href="https://github.com/ashish10alex/xf/blob/main/docs/xf-web.md">xf web</a>
         <a href="https://github.com/ashish10alex/xf/blob/main/docs/running.md">Running &amp; defer</a>
         <a href="https://github.com/ashish10alex/xf/blob/main/docs/dbt.md">dbt</a>

@@ -1294,6 +1294,339 @@ html:not(.js) .pin {
   font-size: 12.5px;
 }
 
+/* ───────── Benchmarks ───────── */
+.bench-box {
+  border-radius: 12px;
+  border: 1px solid var(--rule-2);
+  background: var(--surface);
+  overflow: hidden;
+  box-shadow: var(--shadow);
+}
+.bench-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 10px 14px 10px 16px;
+  border-bottom: 1px solid var(--rule);
+  background: var(--surface-2);
+}
+.bench-tabs {
+  display: inline-flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.bench-tabs button {
+  font: 400 12px/1 var(--mono);
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  padding: 8px 11px;
+  cursor: pointer;
+  transition: color 0.18s, background 0.18s, border-color 0.18s;
+}
+.bench-tabs button:hover {
+  color: var(--ink);
+}
+.bench-tabs button[aria-selected="true"] {
+  color: var(--ink);
+  background: var(--surface);
+  border-color: var(--rule-2);
+}
+.bench-meta {
+  font: 400 11.5px/1.3 var(--mono);
+  color: var(--dim);
+}
+.bench-panel[hidden] {
+  display: none;
+}
+.bench-pad {
+  padding: 18px 22px 20px;
+}
+.bench-table {
+  width: 100%;
+  min-width: 720px;
+  border-collapse: collapse;
+  font: 400 13px/1.45 var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+.bench-table th {
+  text-align: left;
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--dim);
+  font-weight: 400;
+  padding: 8px 10px 9px;
+  border-bottom: 1px solid var(--rule-2);
+}
+.bench-table th.num,
+.bench-table td.num {
+  text-align: right;
+}
+.bench-table td {
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--rule);
+  color: var(--ink);
+  vertical-align: middle;
+}
+.bench-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+.bench-table tr.bench-grp td {
+  padding: 8px 10px 6px;
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--dim);
+  background: color-mix(in srgb, var(--surface-2) 70%, transparent);
+  border-bottom: 1px solid var(--rule);
+}
+.bench-table tr.bench-hl td {
+  background: var(--accent-soft);
+}
+.bench-arm {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+.bench-arm b {
+  font-weight: 600;
+}
+.bench-badge {
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--surface-2);
+  border: 1px solid var(--rule-2);
+  color: var(--muted);
+}
+.bench-badge.good {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--rule-2));
+  color: var(--accent);
+}
+.bench-good {
+  color: var(--accent);
+}
+.bench-warn {
+  color: color-mix(in srgb, var(--term-yellow) 78%, var(--ink));
+}
+.bench-dim {
+  color: var(--dim);
+  font-size: 11.5px;
+}
+.bench-barcell {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.bench-track {
+  width: 68px;
+  height: 7px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--rule-2) 65%, transparent);
+  overflow: hidden;
+  flex: none;
+}
+.bench-fill {
+  height: 100%;
+  min-width: 3px;
+  border-radius: 3px;
+  background: var(--accent);
+}
+.bench-fill.ctrl {
+  background: var(--muted);
+  opacity: 0.65;
+}
+.bench-val {
+  min-width: 58px;
+  text-align: right;
+  white-space: nowrap;
+}
+.bench-val-s {
+  min-width: 48px;
+  text-align: right;
+  white-space: nowrap;
+}
+
+/* Lift cards (Tab 2) */
+.bench-lifts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.bench-lift {
+  padding: 16px 18px;
+  border: 1px solid var(--rule-2);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--surface-2) 45%, var(--surface));
+}
+.bench-lift.pick {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--rule-2));
+}
+.bench-lift-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.bench-lift-name {
+  font: 600 14px/1.3 var(--display);
+  letter-spacing: -0.04em;
+  color: var(--ink);
+}
+.bench-lift-tag {
+  font: 400 11px/1 var(--mono);
+  color: var(--accent);
+}
+.bench-lift-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  border-top: 1px solid var(--rule);
+  padding-top: 12px;
+}
+.bench-lift-m {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-family: var(--mono);
+}
+.bench-lift-k {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--dim);
+}
+.bench-lift-v {
+  font-size: 12.5px;
+  color: var(--ink);
+}
+.bench-lift-d {
+  font-size: 11px;
+  color: var(--accent);
+}
+.bench-lift-d.muted {
+  color: var(--muted);
+}
+.bench-lift-note {
+  margin: 12px 0 0;
+  font: 400 14.5px/1.5 var(--serif);
+  color: var(--muted);
+}
+
+/* Scenario matrix (Tab 3) */
+.bench-sc {
+  width: 100%;
+  min-width: 680px;
+  border-collapse: collapse;
+  font: 400 12px/1.4 var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+.bench-sc th {
+  text-align: center;
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--dim);
+  font-weight: 400;
+  padding: 7px 8px 8px;
+  border-bottom: 1px solid var(--rule-2);
+}
+.bench-sc th:first-child,
+.bench-sc td:first-child {
+  text-align: left;
+}
+.bench-sc td {
+  text-align: center;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--rule);
+}
+.bench-sc tbody tr:last-child td {
+  border-bottom: 0;
+}
+.bench-sc tr.bench-grp td {
+  text-align: left;
+  padding: 7px 8px 5px;
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--dim);
+  background: color-mix(in srgb, var(--surface-2) 70%, transparent);
+}
+.bench-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 5px;
+  min-width: 96px;
+  font-size: 11.5px;
+}
+.bench-chip.pass {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.bench-chip.fix {
+  background: var(--accent-soft);
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  color: var(--accent);
+}
+.bench-chip.noise {
+  background: var(--surface-2);
+  border: 1px solid var(--rule-2);
+  color: var(--ink-2);
+}
+.bench-chip.fb {
+  background: color-mix(in srgb, var(--term-red) 15%, transparent);
+  border: 1px solid color-mix(in srgb, var(--term-red) 45%, transparent);
+  color: color-mix(in srgb, var(--term-red) 78%, var(--ink));
+}
+.bench-chip span {
+  color: var(--muted);
+  font-size: 10.5px;
+}
+.bench-chip.fb span {
+  color: inherit;
+  opacity: 0.85;
+}
+.bench-foot {
+  padding: 12px 22px 14px;
+  border-top: 1px solid var(--rule);
+  background: color-mix(in srgb, var(--surface-2) 55%, var(--surface));
+  font: 400 14.5px/1.55 var(--serif);
+  color: var(--muted);
+}
+.bench-foot details summary {
+  cursor: pointer;
+  font: 400 12px/1.4 var(--mono);
+  color: var(--ink-2);
+  width: max-content;
+}
+.bench-foot details summary:hover {
+  color: var(--accent);
+}
+.bench-foot details p {
+  margin: 10px 0 0;
+}
+.bench-foot code {
+  font-size: 0.82em;
+  padding: 0.1em 0.35em;
+  border-radius: 4px;
+  background: var(--surface-2);
+  border: 1px solid var(--rule);
+  color: var(--ink);
+}
+
 /* ───────── xf web callouts ───────── */
 .callouts {
   max-width: var(--wrap);
@@ -1590,7 +1923,8 @@ html:not(.js) .pin {
     border-bottom: 0;
   }
   .ci-grid,
-  .agent-grid {
+  .agent-grid,
+  .bench-lifts {
     grid-template-columns: minmax(0, 1fr);
   }
   .ci-side {
@@ -1664,6 +1998,15 @@ html:not(.js) .pin {
   }
   .md {
     padding: 16px 16px 18px;
+  }
+  .bench-pad {
+    padding: 14px 14px 16px;
+  }
+  .bench-foot {
+    padding: 12px 14px 14px;
+  }
+  .bench-lift-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .cmds li {
     grid-template-columns: minmax(0, 1fr) auto;

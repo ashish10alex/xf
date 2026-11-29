@@ -1,6 +1,6 @@
-# xf
+# xf — Ship reliable data pipelines, by agents and humans
 
-Cost and breakage checks for [Dataform](https://github.com/dataform-co/dataform) and [dbt](https://www.getdbt.com/) branches on BigQuery, before they merge.
+Deterministic pre-merge guardrails for [Dataform](https://github.com/dataform-co/dataform) and [dbt](https://www.getdbt.com/) pipelines on BigQuery — built for both coding agents and data engineers. Catch runaway query costs and breaking downstream changes before a branch merges.
 
 - **`xf cost`**: what the branch's changed actions would scan and cost, and the change from the same actions at its merge-base with `main`.
 - **`xf impact`**: the columns and tables it drops or retypes that something downstream still reads, from Dataplex lineage.
@@ -165,6 +165,8 @@ xf skills install
 `xf update` updates them with xf; `xf skills` shows what each agent has.
 For other agents, [`npx skills add ashish10alex/xf`](https://github.com/vercel-labs/skills) installs them, and in Claude Code the repository is also a plugin marketplace (`/plugin marketplace add ashish10alex/xf`, then `/plugin install xf@xf`).
 [Agent skill for cost and impact](docs/checks.md#agent-skill-for-cost-and-impact) has the details.
+
+In our [15-scenario Dataform + BigQuery benchmark](https://xf.dataformtools.com/#benchmarks) across four frontier models (Claude Opus 5.5, Claude Sonnet 5.5, Gemini 4 Hydrogen and Gemini 4 Neon, `high` effort), giving agents `xf-checks` cut review wall time **1.85–3.38×**, cut BigQuery bytes billed **61–85%**, and caught unset prod target caveats **4/4** (vs **0/4** without `xf`); `xf impact` alone hits **1.000 F1** in **5.7 s** at **$0** LLM cost for CI gates. Source and scorer: [`bench/impact`](bench/impact).
 
 ## xf web
 
