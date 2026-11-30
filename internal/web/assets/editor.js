@@ -319,26 +319,93 @@ function firstUse(view) {
   if (m) jumpWithin(view, m.index);
 }
 
-// Vim keeps one jump list (G, gg, /, n, %, gd), which ctrl+o and ctrl+i
-// walk. An editor whose jumps go further than its own text (the source
-// pane's, from file to file) passes its own as opts.jumps, with vim's
-// calls: add(adapter, from, to) records a jump between two of the
+// makeJumpList is a per-adapter vim jump list (100 entries, as vim's).
+// Vim's built-in jumpList is one global ring buffer whose bookmarks hold
+// an adapter + offset: replacing a view's state (restore() on a scratch
+// tab switch) or toggling vimMode creates a new adapter on the same view,
+// leaving old bookmarks detached from onChange while still reading the
+// view's new, shorter doc — so bookmark.find() -> doc.lineAt(offset)
+// throws RangeError and breaks every toJumplist motion (gg, G, }, {, /,
+// %, H, M, L) from then on. Keeping one list per adapter isolates each
+// editor and tab state and drops stale bookmarks cleanly.
+function makeJumpList() {
+  const max = 100;
+  const buf = new Array(max);
+  let cur = -1, head = 0, tail = 0;
+  const same = (a, b) => !!a && !!b && a.line === b.line && a.ch === b.ch;
+  const posOf = (mark, adapter) => {
+    if (!mark || (mark.cm && mark.cm !== adapter)) return null;
+    try { return mark.find(); } catch { return null; }
+  };
+  const push = (adapter, pos) => {
+    const slot = ++cur % max;
+    if (buf[slot]) buf[slot].clear();
+    buf[slot] = adapter.setBookmark(pos);
+  };
+  return {
+    add(adapter, from, to) {
+      const prev = cur >= 0 ? posOf(buf[cur % max], adapter) : null;
+      if (!prev || !same(prev, from)) push(adapter, from);
+      push(adapter, to);
+      head = cur;
+      tail = Math.max(0, cur - max + 1);
+    },
+    move(adapter, offset) {
+      if (cur < 0) return undefined;
+      cur = Math.max(tail, Math.min(head, cur + offset));
+      let pos = posOf(buf[cur % max], adapter);
+      if (!pos) {
+        const dir = offset > 0 ? 1 : -1;
+        const here = adapter.getCursor();
+        while (dir > 0 ? cur < head : cur > tail) {
+          cur += dir;
+          const p = posOf(buf[cur % max], adapter);
+          if (p && !same(here, p)) { pos = p; break; }
+        }
+      }
+      return pos ? { find: () => pos } : undefined;
+    },
+    find(adapter, offset) {
+      const saved = cur;
+      const hit = this.move(adapter, offset);
+      cur = saved;
+      return hit ? hit.find() : undefined;
+    },
+    clear() {
+      for (let i = 0; i < max; i++) {
+        if (buf[i]) { buf[i].clear(); buf[i] = undefined; }
+      }
+      cur = -1; head = 0; tail = 0;
+    },
+  };
+}
+
+// Vim keeps one jump list (G, gg, }, {, /, n, %, gd), which ctrl+o and
+// ctrl+i walk. An editor whose jumps go further than its own text (the
+// source pane's, from file to file) passes its own as opts.jumps, with
+// vim's calls: add(adapter, from, to) records a jump between two of the
 // editor's positions, move(adapter, n) steps n entries and answers the
 // one there ({find() → position}) or nothing (it went elsewhere), and
-// find(adapter, n) peeks without moving. The rest keep vim's.
+// find(adapter, n) peeks without moving. Every other adapter gets its
+// own isolated jump list via adapterJumps.
+const adapterJumps = new WeakMap();
 let jumpsInstalled = false;
-function installJumps() {
+export function installJumps() {
   if (jumpsInstalled) return;
   jumpsInstalled = true;
   const g = cm.Vim.getVimGlobalState_();
-  const vims = g.jumpList;
-  const own = (adapter) => { const o = ownerOf(adapter); return o && o.jumps; };
+  const listFor = (adapter) => {
+    const o = ownerOf(adapter);
+    if (o && o.jumps) return o.jumps;
+    let list = adapterJumps.get(adapter);
+    if (!list) { list = makeJumpList(); adapterJumps.set(adapter, list); }
+    return list;
+  };
   g.jumpList = {
-    get cachedCursor() { return vims.cachedCursor; },
-    set cachedCursor(c) { vims.cachedCursor = c; },
-    add: (a, from, to) => (own(a) || vims).add(a, from, to),
-    move: (a, n) => (own(a) || vims).move(a, n),
-    find: (a, n) => (own(a) || vims).find(a, n),
+    cachedCursor: undefined,
+    add: (a, from, to) => listFor(a).add(a, from, to),
+    move: (a, n) => listFor(a).move(a, n),
+    find: (a, n) => listFor(a).find(a, n),
   };
 }
 
@@ -546,7 +613,7 @@ const holdMs = 1000;
 const tokens = (keys) => keys.match(/<[^>]+>|./gsu) || [];
 let holdInstalled = false;
 
-function installHold() {
+export function installHold() {
   if (holdInstalled) return;
   holdInstalled = true;
   const Vim = cm.Vim;
@@ -966,7 +1033,12 @@ export function createEditor(parent, opts) {
         const top = view.scrollDOM.scrollTop;
         view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text }, selection: { anchor: keepCursor ? head : 0 },
           effects: keepCursor ? [] : undo.reconfigure([]) });
-        if (!keepCursor) view.dispatch({ effects: undo.reconfigure(cm.history()) });
+        if (!keepCursor) {
+          view.dispatch({ effects: undo.reconfigure(cm.history()) });
+          const a = cm.getCM(view);
+          const list = a && adapterJumps.get(a);
+          if (list) { list.clear(); adapterJumps.delete(a); }
+        }
         view.scrollDOM.scrollTop = keepCursor ? top : 0;
       } finally { quiet = false; }
     },
