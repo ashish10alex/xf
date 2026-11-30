@@ -7,7 +7,8 @@
 import * as cm from './vendor/codemirror.mjs';
 import { createEditor, formatText, jumpToError } from './editor.js';
 import { languageFor } from './sqlx.js';
-import { gitHunks, jumpToHunk, undoHunk, stageHunk } from './git-hunks.js';import { SRC, setSourceEditor, save, discard, onEdit, onMode, onLeave, sourceJumps, altFile, altFileName } from './source.js';
+import { gitHunks, jumpToHunk, undoHunk, stageHunk } from './git-hunks.js';
+import { SRC, setSourceEditor, save, discard, recreateDeleted, closeDeleted, onEdit, onMode, onLeave, sourceJumps, altFile, altFileName } from './source.js';
 import { S, redraw, setFocus, hooks, say, openPalette, post } from './state.js';
 import { onContextMenu, onMenuKey, openAtCursor } from './source-menu.js';
 import { stepBuffer, openBuffers, bufferCommand, deleteCommand } from './buffers.js';
@@ -56,7 +57,9 @@ hooks.sourceCommands = () => {
   out.push(['Buffers: next buffer', '', () => stepBuffer(1)]);
   out.push(['Buffers: previous buffer', '', () => stepBuffer(-1)]);
   out.push(['Buffers: remove the buffer shown', '', () => deleteCommand('')]);
-  if (SRC.dirty) out.push(['File: discard unsaved changes', '', discard, SRC.file]);
+  if (SRC.deleted && !SRC.view.readOnly) out.push(['File: recreate deleted file', '', recreateDeleted, SRC.file]);
+  if (SRC.deleted) out.push(['File: close deleted file', '', closeDeleted, SRC.file]);
+  if (SRC.dirty && !SRC.deleted) out.push(['File: discard unsaved changes', '', discard, SRC.file]);
   out.push(['View: inline git blame', '', toggleBlame, blameOn ? 'on' : 'off']);
   return out;
 };

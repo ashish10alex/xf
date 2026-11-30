@@ -13,8 +13,8 @@ import { EditorView, Vim, getCM, searchKeymap } from './vendor/codemirror.mjs';
 import { S, get, post, redraw, hooks, setFocus, followPending, selectAction, goBack, showPlainFile, rightKey, say } from './state.js';
 import { setBase, baseOf } from './git-hunks.js';
 import { part } from './workspace.js';
-import { noteBuffer, noteAction } from './buffers.js';
-import { unsavedIn, staleIn, savesWith, discardsWith } from './vim-mode.js';
+import { noteBuffer, noteAction, dropBuffer } from './buffers.js';
+import { unsavedIn, staleIn, deletedIn, savesWith, discardsWith } from './vim-mode.js';
 
 export const SRC = {
   shown: true,
@@ -23,11 +23,12 @@ export const SRC = {
   view: null,    // the file as last loaded or saved: {file, text, hash, lang, readOnly, base}
   dirty: false,  // the editor's text isn't view.text
   stale: false,  // the file changed on disk while dirty
+  deleted: false, // the file is no longer on disk
   loading: false,
   error: '',
   editing: false, // the editor has focus
   saving: false,
-  conflict: null, // a refused save: the file on disk now
+  conflict: null, // a refused save: the file on disk now (or {file, deleted: true})
   diffing: false,
   inserting: false, // the editor is in vim's insert mode
 };
@@ -186,7 +187,7 @@ function addJump(from, to) {
 // whether it is on its way.
 function openPlace(e) {
   if (SRC.dirty && !canAutosave()) {
-    say(SRC.stale ? staleIn(SRC.file) : unsavedIn(SRC.file));
+    say(SRC.deleted ? deletedIn(SRC.file) : SRC.stale ? staleIn(SRC.file) : unsavedIn(SRC.file));
     return false;
   }
   cursorAfterLoad = e;
@@ -342,6 +343,8 @@ export function syncFile() {
     SRC.file = '';
     SRC.view = null;
     SRC.dirty = false;
+    SRC.stale = false;
+    SRC.deleted = false;
   }
   const file = viewFile();
   const { at, from } = takePlace(file);
@@ -392,6 +395,7 @@ async function load(file, keepCursor) {
   if (file && !isLibraryFile(file) && hooks.treeReveal) hooks.treeReveal(file);
   SRC.dirty = false;
   SRC.stale = false;
+  SRC.deleted = false;
   SRC.error = '';
   if (!file) {
     SRC.view = null;
@@ -420,24 +424,38 @@ async function load(file, keepCursor) {
   redraw();
 }
 
-// checkDisk reloads a pane without changes whose file changed on disk, and
-// marks a pane with changes stale.
+// checkDisk reloads a pane without changes whose file changed on disk,
+// marks a pane with changes stale, and marks one whose file was deleted
+// from disk.
 export async function checkDisk() {
   if (!SRC.shown || !SRC.view || SRC.saving || SRC.loading) return;
   const file = SRC.file;
   let v;
-  try { v = await get('/api/source?file=' + encodeURIComponent(file)); } catch { return; }
+  try {
+    v = await get('/api/source?file=' + encodeURIComponent(file));
+  } catch (e) {
+    if (file !== SRC.file || !SRC.view || SRC.saving) return;
+    if ((e && (e.status === 404 || e.kind === 'deleted')) && !SRC.deleted) {
+      SRC.deleted = true;
+      SRC.stale = false;
+      clearTimeout(autoTimer);
+      redraw();
+    }
+    return;
+  }
   if (file !== SRC.file || !SRC.view || SRC.saving) return;
+  const wasDeleted = SRC.deleted;
+  SRC.deleted = false;
   if (v.hash === SRC.view.hash) {
     keepBase(v); // a git add or commit elsewhere
     if (hooks.sourceRechecked) hooks.sourceRechecked(v);
-    if (SRC.stale) { SRC.stale = false; redraw(); }
+    if (SRC.stale || wasDeleted) { SRC.stale = false; redraw(); }
     return;
   }
   if (SRC.dirty) { SRC.stale = true; redraw(); return; }
   SRC.view = v;
   show(v, true);
-  say(file + ' changed on disk: reloaded');
+  say(file + (wasDeleted ? ' is back on disk: reloaded' : ' changed on disk: reloaded'));
 }
 
 // keepBase compares the text with v's base, when that is another.
@@ -470,11 +488,12 @@ export function onEdit(u) {
 }
 
 // save writes the editor's text, or opens the conflict when the file
-// changed on disk. hash, when given, overwrites the file whose hash it is.
+// changed or was deleted on disk. hash, when given, overwrites the file
+// whose hash it is; recreate writes back a file deleted from disk.
 // An autosave (auto) says nothing when it works and opens no conflict: it
-// marks the pane stale, which pauses autosave until a :w. It reports
-// whether the text was saved.
-export async function save(hash, auto) {
+// marks the pane stale or deleted, which pauses autosave until a :w. It
+// reports whether the text was saved.
+export async function save(hash, auto, recreate) {
   if (!ed || !SRC.view) { if (!auto) say('no file to save'); return false; }
   if (SRC.view.readOnly) { if (!auto) say(SRC.file + " can't be saved here: " + SRC.view.readOnly); return false; }
   if (SRC.saving) return false;
@@ -484,25 +503,37 @@ export async function save(hash, auto) {
   SRC.saving = true;
   redraw();
   try {
-    const v = await post('/api/source/save', { file, text, hash: hash || SRC.view.hash });
+    const body = recreate ? { file, text, hash: '', recreate: true } : { file, text, hash: hash || SRC.view.hash };
+    const v = await post('/api/source/save', body);
     if (file !== SRC.file) return false;
     SRC.view = v;
     keepBase(v);
     SRC.stale = false;
+    SRC.deleted = false;
     SRC.dirty = ed.doc() !== v.text; // typed while saving
     if (S.overlay === 'sourceConflict') S.overlay = null;
     SRC.conflict = null;
-    if (!auto) say('saved ' + file);
+    if (!auto) say((recreate ? 'recreated ' : 'saved ') + file);
     if (hooks.sourceSaved) hooks.sourceSaved(v);
     if (!SRC.dirty) followPending();
     else armAutosave();
     return true;
   } catch (e) {
     if (e.status === 409 && e.data && e.data.current) {
+      SRC.deleted = false;
       if (auto) {
         SRC.stale = true;
       } else {
         SRC.conflict = e.data.current;
+        SRC.diffing = false;
+        S.overlay = 'sourceConflict';
+        if (ed) ed.blur();
+      }
+    } else if (e.status === 404 || e.kind === 'deleted') {
+      SRC.deleted = true;
+      SRC.stale = false;
+      if (!auto) {
+        SRC.conflict = { file, deleted: true };
         SRC.diffing = false;
         S.overlay = 'sourceConflict';
         if (ed) ed.blur();
@@ -520,14 +551,14 @@ export async function save(hash, auto) {
 // With sourceAutosaveMs set, leaving insert mode or a normal-mode change
 // starts a countdown that any further change restarts and going back into
 // insert mode stops; when it ends the file is saved. Half-typed text isn't
-// saved while insert mode lasts. A file changed on disk pauses it (the
-// pane is stale) until :w settles the conflict.
+// saved while insert mode lasts. A file changed or deleted on disk pauses
+// it until :w settles what to do.
 let autoTimer = 0;
 
 export const autosaveMs = () => (S.boot && S.boot.sourceAutosaveMs) || 0;
 
 // canAutosave says whether an autosave may write the file now.
-const canAutosave = () => autosaveMs() > 0 && SRC.view && !SRC.view.readOnly && !SRC.stale && SRC.dirty;
+const canAutosave = () => autosaveMs() > 0 && SRC.view && !SRC.view.readOnly && !SRC.stale && !SRC.deleted && SRC.dirty;
 
 // armAutosave starts the countdown; left, the editor counts as out of
 // insert mode, which it can be left in.
@@ -558,10 +589,33 @@ export async function flush() {
   return save(null, true);
 }
 
-// discard drops the unsaved changes (:e!), reading the file again.
+// discard drops the unsaved changes (:e!), reading the file again, or
+// closes it if it was deleted from disk.
 export function discard() {
   if (!SRC.file) return;
+  if (SRC.deleted) { closeDeleted(); return; }
   load(SRC.file, true).then(() => { say('changes discarded'); followPending(); });
+}
+
+// recreateDeleted writes a deleted file's editor text back to disk.
+export function recreateDeleted() {
+  return save(null, false, true);
+}
+
+// closeDeleted closes a file that was deleted from disk, dropping any
+// unsaved changes and taking it out of the buffer list.
+export function closeDeleted() {
+  const file = SRC.file;
+  if (S.overlay === 'sourceConflict') S.overlay = null;
+  SRC.conflict = null;
+  SRC.dirty = false;
+  SRC.stale = false;
+  SRC.deleted = false;
+  clearTimeout(autoTimer);
+  if (file) dropBuffer(file);
+  showPlainFile('');
+  followPending();
+  if (file) say('closed ' + file);
 }
 
 // The conflict's choices.
@@ -573,6 +627,7 @@ export function conflictReload() {
   SRC.view = v;
   SRC.dirty = false;
   SRC.stale = false;
+  SRC.deleted = false;
   show(v, true);
   say('reloaded ' + v.file + ': your changes are gone');
   followPending();
@@ -584,8 +639,14 @@ export function conflictOverwrite() {
 }
 
 export function conflictCancel() {
+  const del = !!(SRC.conflict && SRC.conflict.deleted);
   S.overlay = null;
   SRC.conflict = null;
+  if (del) {
+    SRC.deleted = true;
+    say('kept in editor: ' + savesWith() + ' asks again');
+    return;
+  }
   SRC.stale = true;
   say('kept your changes: ' + savesWith() + ' asks again, ' + discardsWith() + ' discards them');
 }
@@ -594,6 +655,14 @@ export function toggleDiff() { SRC.diffing = !SRC.diffing; }
 
 // conflictKey is the conflict overlay's keys.
 export function conflictKey(k) {
+  if (SRC.conflict && SRC.conflict.deleted) {
+    switch (k) {
+      case 'w': case 'o': recreateDeleted(); return true;
+      case 'c': closeDeleted(); return true;
+      case 'esc': case 'q': conflictCancel(); return true;
+    }
+    return true;
+  }
   switch (k) {
     case 'r': conflictReload(); return true;
     case 'o': conflictOverwrite(); return true;
@@ -618,6 +687,7 @@ export function toggleSource() {
     if (S.focus === 'source') { S.focus = 'sql'; S.zoomed = false; }
     SRC.file = '';
     SRC.view = null;
+    SRC.deleted = false;
   }
 }
 
@@ -677,11 +747,11 @@ export function blocks(id, opts) {
   if (canAutosave()) {
     flush().then((ok) => {
       if (ok) selectAction(id, opts);
-      else say(SRC.file + ' changed on disk: ' + savesWith() + ' to choose what to keep');
+      else say(SRC.deleted ? deletedIn(SRC.file) : SRC.file + ' changed on disk: ' + savesWith() + ' to choose what to keep');
     });
     return true;
   }
-  say(SRC.stale ? staleIn(SRC.file) : unsavedIn(SRC.file));
+  say(SRC.deleted ? deletedIn(SRC.file) : SRC.stale ? staleIn(SRC.file) : unsavedIn(SRC.file));
   return true;
 }
 
@@ -693,6 +763,7 @@ hooks.sourceView = syncFile;
 hooks.placeAction = placeAction;
 hooks.goToLine = goToLine;
 hooks.sourceCompiled = () => { checkDisk(); if (hooks.sourceDiagnose) hooks.sourceDiagnose(); };
+hooks.sourceFiles = () => checkDisk();
 hooks.sourceKey = sourceKey;
 hooks.sourceFocus = editSource;
 hooks.sourceBlur = blurSource;

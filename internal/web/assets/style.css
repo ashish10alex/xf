@@ -471,6 +471,24 @@ body.v-resizing { cursor: col-resize; user-select: none; }
 .src-cm .cm-editor { height: 100%; }
 .src-cm .cm-editor.cm-focused { outline: none; }
 .source-pane.editing { box-shadow: 0 0 0 1px var(--focus), 0 0 14px var(--focus-glow); }
+.source-pane.deleted:not(.focused) { border-color: color-mix(in srgb, var(--red) 55%, var(--rule)); }
+.src-deleted-name { color: var(--red); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--red) 60%, transparent); }
+.src-deleted-bar {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap; flex: none;
+  margin-top: 6px; padding: 5px 10px;
+  border-top: 1px solid color-mix(in srgb, var(--red) 30%, var(--rule));
+  border-bottom: 1px solid color-mix(in srgb, var(--red) 40%, var(--rule));
+  background: color-mix(in srgb, var(--red) 10%, var(--panel));
+  font: 12px/18px var(--chrome);
+}
+.src-deleted-bar .spacer { flex: 1; }
+.src-deleted-msg { color: var(--fg); min-width: 0; }
+.src-bar-btn {
+  font: 500 11px/16px var(--chrome); color: var(--fg);
+  background: var(--bg); border: 1px solid var(--rule); border-radius: 4px;
+  padding: 1px 8px; cursor: pointer;
+}
+.src-bar-btn:hover { border-color: var(--focus); color: var(--focus); }
 .src-msg { position: absolute; inset: 40% 0 auto; text-align: center; pointer-events: none; }
 .src-diff { max-height: 50vh; overflow: auto; margin: 0; padding: 6px 8px; font-family: var(--mono); font-size: 12px; line-height: 1.5; background: var(--bg-2); border-radius: 4px; }
 .src-diff div { white-space: pre; }

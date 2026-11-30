@@ -233,7 +233,7 @@ type pyRequest struct {
 
 // pyError answers a request pyrefly can't: 503 with why.
 func pyError(w http.ResponseWriter, err error) {
-	if errors.Is(err, errNotSource) {
+	if errors.Is(err, errNotSource) || errors.Is(err, os.ErrNotExist) {
 		sourceError(w, err)
 		return
 	}

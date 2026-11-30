@@ -782,7 +782,10 @@ function openEvents() {
   on('log', onLog);
   on('history', (h) => { S.history = h; if (S.historyCursor >= h.rows.length) S.historyCursor = Math.max(h.rows.length - 1, 0); });
   on('editor', onEditor);
-  on('files', () => hooks.filesChanged && hooks.filesChanged());
+  on('files', () => {
+    if (hooks.filesChanged) hooks.filesChanged();
+    if (hooks.sourceFiles) hooks.sourceFiles();
+  });
   on('scm', (ev) => hooks.scmEvent && hooks.scmEvent(ev));
   on('terms', (v) => { if (S.mode === 'project') setTerms(v); });
   on('forge', (v) => S.mode === 'project' && hooks.forgeEvent && hooks.forgeEvent(v));
@@ -1039,8 +1042,11 @@ async function fetchView(reset, fallback) {
       // Gone in a recompile: nothing is selected, as in the TUI.
       if (fallback && fallback !== id) { selectAction(fallback); return; }
       // A file picked whose action is gone still opens, with nothing
-      // selected until a compile gives it one.
-      const file = picked.id === id && picked.file;
+      // selected until a compile gives it one; a file already open in the
+      // source pane stays open too (so a deleted file can show that it is
+      // no longer on disk rather than turning into "no action selected").
+      const file = (picked.id === id && picked.file)
+        || (S.view && S.view.id === id && S.view.file && hooks.sourceFile && hooks.sourceFile() === S.view.file && S.view.file);
       if (S.sel === id && file) { S.sel = null; showPlainFile(file); return; }
       if (S.sel === id) { S.sel = null; S.view = null; vim.setText(S.buf, [], true); }
     } else if (e.status !== 409) {

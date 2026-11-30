@@ -43,7 +43,7 @@ export function snapshot() {
     mode: S.mode, project: S.key, layer: layer(), overlay: S.overlay, focus: S.focus,
     active: typeof document !== 'undefined' ? describe(document.activeElement) : '',
     selected: S.sel, view: v ? { id: v.id, name: v.name, file: v.file } : null, plainFile: S.plainFile,
-    source: { shown: SRC.shown, file: SRC.file, dirty: SRC.dirty, stale: SRC.stale, loading: SRC.loading, editing: SRC.editing, inserting: SRC.inserting, conflict: !!SRC.conflict, error: SRC.error, vim: vimOn() },
+    source: { shown: SRC.shown, file: SRC.file, dirty: SRC.dirty, stale: SRC.stale, deleted: SRC.deleted, loading: SRC.loading, editing: SRC.editing, inserting: SRC.inserting, conflict: !!SRC.conflict, error: SRC.error, vim: vimOn() },
     flags: toggles(), running: running(),
     panes: { zoomed: S.zoomed, pane2: S.mode === 'project' && rightShown(), lineage: S.lineageOpen, columns: S.cols.shown, log: S.showLog ? S.logTab : '', panelPosition: panelRight() ? 'right' : 'bottom', column: TREE.shown ? TREE.view : '' },
     flash: S.flash, compile: st ? { errors: st.errors || 0, warnings: st.warnings || 0, dryRunErrors: st.dryRunErrors || 0 } : null,

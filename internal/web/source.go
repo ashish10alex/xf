@@ -230,7 +230,9 @@ func inside(root, path string) bool {
 }
 
 // sourcePath is where file is on disk, its links followed, when it is a
-// regular file in the project (see projectPath).
+// regular file in the project (see projectPath). A valid project path that
+// is not on disk returns os.ErrNotExist so the page can tell a deleted file
+// from a forbidden path.
 func (p *projectState) sourcePath(file string) (string, error) {
 	entry, err := p.projectPath(file)
 	if err != nil {
@@ -239,6 +241,12 @@ func (p *projectState) sourcePath(file string) (string, error) {
 	root, err := filepath.EvalSymlinks(p.deps.Root)
 	if err != nil {
 		return "", err
+	}
+	if _, err := os.Lstat(entry); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+		return "", errNotSource
 	}
 	path, err := filepath.EvalSymlinks(entry)
 	if err != nil || !inside(root, path) {
@@ -264,10 +272,16 @@ func (p *projectState) actionSourcePath(file string) (string, error) {
 }
 
 // sourceError answers a failed source request: 403 for a path the pane
-// may not touch.
+// may not touch, 404 for one no longer on disk.
 func sourceError(w http.ResponseWriter, err error) {
 	if errors.Is(err, errNotSource) || errors.Is(err, errNotAction) {
 		http.Error(w, err.Error(), http.StatusForbidden)
+		return
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNotFound)
+		_ = json.NewEncoder(w).Encode(errorView{Error: "file is no longer on disk", Kind: "deleted"})
 		return
 	}
 	writeError(w, err)
@@ -302,7 +316,7 @@ func (p *projectState) source(w http.ResponseWriter, r *http.Request) {
 	}
 	f, err := readSource(path)
 	if err != nil {
-		writeError(w, err)
+		sourceError(w, err)
 		return
 	}
 	if isBinary(f.raw) {
@@ -328,15 +342,58 @@ type conflictView struct {
 // sourceSave writes a file the pane edited, when it is still the text the
 // pane loaded (hash); else it answers 409 with what is on disk. The write
 // replaces the file in one step and keeps its line ends, byte-order mark
-// and permissions. The engine's watcher then compiles it.
+// and permissions. With recreate, a file deleted from disk is written back
+// into the project (or answers 409 if it exists on disk again). The
+// engine's watcher then compiles it.
 func (p *projectState) sourceSave(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		File string `json:"file"`
-		Text string `json:"text"`
-		Hash string `json:"hash"`
+		File     string `json:"file"`
+		Text     string `json:"text"`
+		Hash     string `json:"hash"`
+		Recreate bool   `json:"recreate"`
 	}
 	if !readSourceJSON(w, r, &req) {
 		return
+	}
+	if req.Recreate {
+		at, err := p.projectPath(req.File)
+		if err != nil {
+			sourceError(w, err)
+			return
+		}
+		if _, err := os.Lstat(at); errors.Is(err, os.ErrNotExist) {
+			if len(req.Text) > maxSourceBytes {
+				writeError(w, errors.New(req.File+" is too big to save here"))
+				return
+			}
+			if err := os.MkdirAll(filepath.Dir(at), 0o755); err != nil {
+				writeError(w, err)
+				return
+			}
+			out := []byte(strings.ReplaceAll(req.Text, "\r\n", "\n"))
+			f, err := os.OpenFile(at, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+			if err != nil {
+				if !errors.Is(err, os.ErrExist) {
+					writeError(w, err)
+					return
+				}
+				// Created concurrently: fall through to the normal path & hash check.
+			} else {
+				_, werr := f.Write(out)
+				cerr := f.Close()
+				if err := cmp.Or(werr, cerr); err != nil {
+					_ = os.Remove(at)
+					writeError(w, err)
+					return
+				}
+				p.hub.send("files", struct{}{})
+				writeJSON(w, p.viewOf(req.File, at, &sourceFile{raw: out}))
+				return
+			}
+		} else if err != nil {
+			sourceError(w, errNotSource)
+			return
+		}
 	}
 	path, err := p.sourcePath(req.File)
 	if err != nil {
@@ -345,7 +402,7 @@ func (p *projectState) sourceSave(w http.ResponseWriter, r *http.Request) {
 	}
 	f, err := readSource(path)
 	if err != nil {
-		writeError(w, err)
+		sourceError(w, err)
 		return
 	}
 	if hashOf(f.raw) != req.Hash {
@@ -384,7 +441,7 @@ func (p *projectState) sourceBlame(w http.ResponseWriter, r *http.Request) {
 	}
 	f, err := readSource(path)
 	if err != nil {
-		writeError(w, err)
+		sourceError(w, err)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), blameTimeout)
@@ -874,7 +931,7 @@ func (p *projectState) sourceDiagnostics(w http.ResponseWriter, r *http.Request)
 	}
 	f, err := readSource(path)
 	if err != nil {
-		writeError(w, err)
+		sourceError(w, err)
 		return
 	}
 	p.mu.Lock()

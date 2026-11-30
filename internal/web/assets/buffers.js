@@ -90,6 +90,14 @@ function drop(b) {
   keep();
 }
 
+// dropBuffer removes file from the list, if it is listed.
+export function dropBuffer(file) {
+  if (!file) return;
+  own();
+  const b = BUF.list.find((x) => x.file === file);
+  if (b) drop(b);
+}
+
 // label is how a message names buffer b.
 function label(b) {
   const i = BUF.list.indexOf(b);

@@ -220,14 +220,82 @@ func TestSourceOnlyProjectFiles(t *testing.T) {
 		t.Errorf("a binary file: status %d, want 422", st)
 	}
 	// A file that doesn't exist yet isn't made by a save.
-	if st := getStatus(t, c, ts.URL+"/api/source?file=definitions/sources.js"); st == http.StatusOK {
-		t.Error("read a file that doesn't exist")
+	if st := getStatus(t, c, ts.URL+"/api/source?file=definitions/sources.js"); st != http.StatusNotFound {
+		t.Errorf("read a file that doesn't exist: status %d, want 404", st)
 	}
-	if st := postStatus(t, c, ts.URL+"/api/source/save", map[string]string{"file": "definitions/sources.js", "text": "x", "hash": ""}, nil); st == http.StatusOK {
-		t.Error("made a new file")
+	if st := postStatus(t, c, ts.URL+"/api/source/save", map[string]string{"file": "definitions/sources.js", "text": "x", "hash": ""}, nil); st != http.StatusNotFound {
+		t.Errorf("save a file that doesn't exist: status %d, want 404", st)
 	}
 	if _, err := os.Stat(filepath.Join(root, "definitions", "sources.js")); err == nil {
 		t.Error("definitions/sources.js was made")
+	}
+}
+
+func TestSourceDeleted(t *testing.T) {
+	root, ts, c := newSourceTest(t, map[string]string{"definitions/sub/orders.sqlx": "SELECT 1\n"})
+	path := filepath.Join(root, "definitions", "sub", "orders.sqlx")
+
+	var v sourceView
+	getJSON(t, c, ts.URL+"/api/source?file=definitions/sub/orders.sqlx", &v)
+
+	// Delete the file and its parent directory.
+	if err := os.RemoveAll(filepath.Join(root, "definitions", "sub")); err != nil {
+		t.Fatal(err)
+	}
+
+	// GET answers 404 with kind "deleted".
+	res, err := c.Get(ts.URL + "/api/source?file=definitions/sub/orders.sqlx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var errRes errorView
+	if err := json.NewDecoder(res.Body).Decode(&errRes); err != nil {
+		t.Fatal(err)
+	}
+	_ = res.Body.Close()
+	if res.StatusCode != http.StatusNotFound || errRes.Kind != "deleted" {
+		t.Fatalf("GET deleted: status %d, body %+v, want 404 deleted", res.StatusCode, errRes)
+	}
+
+	// Normal save refuses with 404 deleted and does not recreate the file.
+	var saveErr errorView
+	if st := postStatus(t, c, ts.URL+"/api/source/save", map[string]any{"file": v.File, "text": "SELECT 2\n", "hash": v.Hash}, &saveErr); st != http.StatusNotFound || saveErr.Kind != "deleted" {
+		t.Fatalf("save deleted: status %d, body %+v, want 404 deleted", st, saveErr)
+	}
+	if _, err := os.Stat(path); err == nil {
+		t.Fatal("normal save recreated a deleted file")
+	}
+
+	// Explicit recreate writes the file and its parent folder back.
+	var recreated sourceView
+	postJSON(t, c, ts.URL+"/api/source/save", map[string]any{"file": v.File, "text": "SELECT 2\n", "hash": "", "recreate": true}, &recreated)
+	if got := readFile(t, path); got != "SELECT 2\n" {
+		t.Fatalf("recreated file = %q, want SELECT 2", got)
+	}
+	if recreated.Hash == "" || recreated.Text != "SELECT 2\n" {
+		t.Fatalf("recreated view = %+v", recreated)
+	}
+
+	// Recreate when the file already exists again answers 409 conflict instead of clobbering it.
+	if err := os.WriteFile(path, []byte("SELECT 3\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var conflict conflictView
+	if st := postStatus(t, c, ts.URL+"/api/source/save", map[string]any{"file": v.File, "text": "SELECT 4\n", "hash": "", "recreate": true}, &conflict); st != http.StatusConflict {
+		t.Fatalf("recreate existing: status %d, want 409", st)
+	}
+	if conflict.Current.Text != "SELECT 3\n" {
+		t.Fatalf("conflict = %+v", conflict)
+	}
+	if got := readFile(t, path); got != "SELECT 3\n" {
+		t.Fatalf("recreate clobbered existing file: %q", got)
+	}
+
+	// Recreate still forbids paths outside the project, .git, and directories.
+	for _, bad := range []string{"../escape.sqlx", ".git/hooks/evil", "/tmp/evil.sqlx", "definitions"} {
+		if st := postStatus(t, c, ts.URL+"/api/source/save", map[string]any{"file": bad, "text": "x", "hash": "", "recreate": true}, nil); st != http.StatusForbidden {
+			t.Errorf("recreate %q: status %d, want 403", bad, st)
+		}
 	}
 }
 

@@ -20,7 +20,7 @@ import { SRC } from './source.js';
 import { part } from './workspace.js';
 import { askRemoveWorktreeHere, openFoundRow, projectTabRows, switchProject } from './picker.js';
 import { showMenu } from './ctx-menu.js';
-import { unsavedIn, staleIn } from './vim-mode.js';
+import { unsavedIn, staleIn, deletedIn } from './vim-mode.js';
 
 export const T = {
   shown: false,
@@ -584,7 +584,7 @@ export async function openFile(file, opts = {}) {
   if (SRC.dirty && SRC.file !== file) {
     const saved = hooks.sourceFlush ? await hooks.sourceFlush() : false;
     if (!saved) {
-      say(SRC.stale ? staleIn(SRC.file) : unsavedIn(SRC.file));
+      say(SRC.deleted ? deletedIn(SRC.file) : SRC.stale ? staleIn(SRC.file) : unsavedIn(SRC.file));
       return;
     }
   }

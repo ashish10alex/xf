@@ -583,7 +583,7 @@ const SRC = src.SRC;
 function SourcePane() {
   const v = S.view;
   const bits = [];
-  if (SRC.file) bits.push(SRC.file);
+  if (SRC.file) bits.push(SRC.deleted ? html`<span class="src-deleted-name">${SRC.file}</span>` : SRC.file);
   let msg = '';
   if (!v && !S.plainFile) msg = 'no action selected';
   else if (v && !v.file) msg = 'this action has no file of its own';
@@ -592,7 +592,8 @@ function SourcePane() {
   const state = [];
   if (SRC.saving) state.push(html`<span class="dim">saving…</span>`);
   else if (SRC.dirty) state.push(html`<span class="warn">unsaved</span>`);
-  if (SRC.stale) state.push(html`<span class="error">changed on disk${src.autosaveMs() ? ' · autosave paused' : ''}</span>`);
+  if (SRC.deleted) state.push(html`<span class="error">deleted${src.autosaveMs() ? ' · autosave paused' : ''}</span>`);
+  else if (SRC.stale) state.push(html`<span class="error">changed on disk${src.autosaveMs() ? ' · autosave paused' : ''}</span>`);
   if (SRC.view && SRC.view.readOnly) state.push(html`<span class="dim">read-only: ${SRC.view.readOnly}</span>`);
   if (S.zoomed && S.focus === 'source') state.push(html`<span class="dim">zoom (esc)</span>`);
   // The file's path alone names the pane; autosave on says nothing.
@@ -606,8 +607,16 @@ function SourcePane() {
   const d = scm.diffNow();
   // The source is the file itself, never old; only its diagnostics wait
   // for the compile.
-  return html`<${Pane} id="source" num="1" focused=${S.focus === 'source'} cls=${'source-pane' + (SRC.editing ? ' editing' : '') + (d ? ' diffing' : '')} style=${style} title=${title}
+  return html`<${Pane} id="source" num="1" focused=${S.focus === 'source'} cls=${'source-pane' + (SRC.editing ? ' editing' : '') + (d ? ' diffing' : '') + (SRC.deleted ? ' deleted' : '')} style=${style} title=${title}
       busy=${compilingOver() ? '' : null}>
+    ${SRC.deleted && !d && html`<div class="src-deleted-bar" role="status">
+      <span class="src-deleted-msg"><span class="error">⚠</span> Deleted from disk — no longer in the file system</span>
+      <span class="spacer"></span>
+      ${SRC.view && !SRC.view.readOnly && html`<button class="src-bar-btn" title="write the editor’s text back to disk"
+        onMouseDown=${(ev) => { ev.preventDefault(); ev.stopPropagation(); src.recreateDeleted(); }}>recreate</button>`}
+      <button class="src-bar-btn" title=${SRC.dirty ? 'discard unsaved changes and close' : 'close this file'}
+        onMouseDown=${(ev) => { ev.preventDefault(); ev.stopPropagation(); src.closeDeleted(); }}>${SRC.dirty ? 'discard & close' : 'close'}</button>
+    </div>`}
     ${d ? html`<${DiffPane} d=${d}><${SourceBox} /><//>` : html`<${SourceBox} />`}
     ${msg && !d && html`<div class="src-msg dim">${msg}</div>`}
   <//>`;
@@ -629,11 +638,19 @@ function marked(r) {
   return out;
 }
 
-// SourceConflict is a refused save: the file changed on disk since the
-// pane loaded it.
+// SourceConflict is a refused save: the file changed or was deleted on
+// disk since the pane loaded it.
 function SourceConflict() {
   const c = SRC.conflict;
   if (!c) return null;
+  if (c.deleted) {
+    const keys = [['w', 'recreate file'], ['c', SRC.dirty ? 'discard & close' : 'close file'], ['esc', 'keep editing']];
+    return html`<${Modal} title=${'⚠ ' + c.file + ' was deleted from disk'} cls="confirm amber" onClose=${() => { src.conflictCancel(); }}>
+      <p class="warn">This file is no longer in the file system. Saving will recreate it with the editor’s text.</p>
+      <div class="buttons">${keys.map(([k, d]) => html`<button class=${k === 'w' ? 'run-btn' : k === 'c' ? 'run-btn danger' : 'plain'}
+        onClick=${() => { src.conflictKey(k); redraw(); }}><kbd>${k}</kbd> ${d}</button>`)}</div>
+    <//>`;
+  }
   let diff = null;
   if (SRC.diffing) {
     const ed = sourceEditorDOM();

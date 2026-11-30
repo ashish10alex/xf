@@ -20,6 +20,8 @@ export const discardsWith = () => (on ? ':e!' : (onMac ? '⇧⌘p' : 'ctrl+shift
 export const undoesWith = () => (on ? 'u' : onMac ? '⌘z' : 'ctrl+z');
 
 // unsavedIn is the message for unsaved changes in file that stop what was
-// asked; staleIn the one for a file changed on disk while they were made.
+// asked; staleIn the one for a file changed on disk while they were made;
+// deletedIn the one for a file deleted from disk.
 export const unsavedIn = (file) => 'unsaved changes in ' + file + ': ' + savesWith() + ' saves, ' + discardsWith() + ' discards';
 export const staleIn = (file) => file + ' changed on disk: ' + savesWith() + ' to choose what to keep, ' + discardsWith() + ' discards';
+export const deletedIn = (file) => file + ' was deleted from disk: ' + savesWith() + ' to recreate or close';
