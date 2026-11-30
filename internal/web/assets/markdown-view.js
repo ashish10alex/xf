@@ -5,7 +5,8 @@ import { h } from './vendor/preact.mjs';
 import { useLayoutEffect, useRef } from './vendor/hooks.mjs';
 import htm from './vendor/htm.mjs';
 import { hooks, redraw, setFocus } from './state.js';
-import { shownHTML, shownError, follow, setBox } from './markdown.js';
+import { SRC } from './source.js';
+import { shownReady, shownHTML, shownError, follow, setBox, markdownPainted } from './markdown.js';
 
 const html = htm.bind(h);
 
@@ -13,17 +14,22 @@ const html = htm.bind(h);
 // HTML (markdown.go), so its HTML goes in as it comes.
 function MarkdownBody() {
   const box = useRef(null);
-  const drawn = useRef(null); // the HTML in the box
+  const doc = useRef(null);
+  const drawn = useRef(null); // the HTML in the doc
+  const ready = shownReady();
   const body = shownHTML();
   const err = shownError();
+  const root = SRC.root;
+  const file = SRC.file;
   useLayoutEffect(() => {
     setBox(box.current);
     return () => setBox(null);
   }, []);
   useLayoutEffect(() => {
-    const el = box.current && box.current.firstElementChild;
+    const el = doc.current;
     if (el && drawn.current !== body) { el.innerHTML = body; drawn.current = body; }
-  }, [body]);
+    if (ready) markdownPainted(root, file);
+  }, [body, ready, root, file]);
   return html`<div class="md-preview scroll" ref=${box}
       onMouseDown=${(e) => { e.stopPropagation(); setFocus('sql'); redraw(); }}
       onClick=${(e) => {
@@ -32,9 +38,9 @@ function MarkdownBody() {
         e.preventDefault();
         follow(a);
       }}>
-    <div class="md-doc"></div>
+    <div class="md-doc" ref=${doc}></div>
     ${err && html`<div class="error pad">${err}</div>`}
-    ${!body && !err && html`<div class="dim pad">rendering…</div>`}
+    ${!ready && !err && html`<div class="dim pad">rendering…</div>`}
   </div>`;
 }
 

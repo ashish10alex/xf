@@ -16,6 +16,16 @@ test('gf reads the file name under the cursor, as vim does', () => {
   assert.equal(name('x = ..', 4), '..');
   assert.equal(name('a.sqlx   ', 7), null);
   assert.equal(name('', 0), null);
+  // Markdown links with a #fragment: cursor on the name or on #.
+  const md = 'Details [here](ASSUMPTIONS.md#assumptions)';
+  const onName = nameAt(md, md.indexOf('ASSUMPTIONS'));
+  assert.equal(onName.name, 'ASSUMPTIONS.md');
+  assert.equal(onName.hash, 'assumptions');
+  const onHash = nameAt(md, md.indexOf('#'));
+  assert.equal(onHash.name, 'ASSUMPTIONS.md');
+  assert.equal(onHash.hash, 'assumptions');
+  // A leading # comment still scans forward to the next name.
+  assert.equal(name('# definitions/a.sqlx', 0), 'definitions/a.sqlx');
 });
 
 test('gF reads the line after the name', () => {

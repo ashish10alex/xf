@@ -1055,6 +1055,7 @@ export function createEditor(parent, opts) {
         view.dispatch({ effects: [language.reconfigure(lang || []), editable.reconfigure(ro || [])] });
         applyWrap(view);
         if (madeWithVim !== vimOn) applyVim(view);
+        else if (opts.vimChanged) opts.vimChanged(vimOn);
         // The history goes back in its compartment, where set() can start
         // it again: fromJSON would add it outside. It is taken out first,
         // or the empty one would be kept over the saved one.

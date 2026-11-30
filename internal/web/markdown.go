@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"html"
 	"net/http"
 	"net/url"
 	"os"
@@ -36,11 +37,12 @@ import (
 //   - an image of the project loads from /api/markdown/image
 
 // markdown is the renderer, the same for every file: what it needs of a
-// file comes in the parser's context.
+// file comes in the parser's context. Heading ids are assigned in
+// markdownLinks (after inline parsing) so emphasis, links and entities
+// don't pollute the slugs.
 var markdown = goldmark.New(
 	goldmark.WithExtensions(extension.GFM),
 	goldmark.WithParserOptions(
-		parser.WithAutoHeadingID(),
 		parser.WithASTTransformers(util.Prioritized(markdownLinks{}, 100)),
 	),
 	goldmark.WithRendererOptions(
@@ -136,26 +138,36 @@ func (p *projectState) markdownImage(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, "", fi.ModTime(), f)
 }
 
-// markdownLinks points the file's links and images at the project's
-// files.
+// markdownLinks assigns GitHub heading ids and points the file's links
+// and images at the project's files.
 type markdownLinks struct{}
 
-func (markdownLinks) Transform(doc *ast.Document, _ text.Reader, pc parser.Context) {
+func (markdownLinks) Transform(doc *ast.Document, reader text.Reader, pc parser.Context) {
 	file, _ := pc.Get(mdFileKey).(string)
 	project, _ := pc.Get(mdProjectKey).(string)
 	isFile, _ := pc.Get(mdIsFileKey).(func(string) bool)
 	dir := path.Dir(file)
+	src := reader.Source()
+	ids := pc.IDs()
 	_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
 		if !entering {
 			return ast.WalkContinue, nil
 		}
 		switch n := n.(type) {
+		case *ast.Heading:
+			if id, ok := n.AttributeString("id"); ok {
+				if b, ok := id.([]byte); ok {
+					ids.Put(b)
+				}
+			} else {
+				n.SetAttributeString("id", ids.Generate([]byte(headingText(n, src)), ast.KindHeading))
+			}
 		case *ast.Link:
-			if to, ok := projectLink(dir, string(n.Destination)); ok && isFile != nil && isFile(to) {
+			if to, ok := resolveProjectLink(dir, string(n.Destination), isFile); ok {
 				n.SetAttributeString("data-file", []byte(to))
 			}
 		case *ast.Image:
-			if to, ok := projectLink(dir, string(n.Destination)); ok {
+			if to, ok := resolveProjectImage(dir, string(n.Destination), isFile); ok {
 				q := url.Values{"file": {to}}
 				if project != "" {
 					q.Set("project", project)
@@ -165,6 +177,105 @@ func (markdownLinks) Transform(doc *ast.Document, _ text.Reader, pc parser.Conte
 		}
 		return ast.WalkContinue, nil
 	})
+}
+
+// headingText is the rendered plain text of a heading node after inline
+// parsing, so markdown formatting (_italic_, [link](url)) and HTML
+// entities don't leak into its slug.
+func headingText(h ast.Node, src []byte) string {
+	var b strings.Builder
+	_ = ast.Walk(h, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+		if !entering {
+			return ast.WalkContinue, nil
+		}
+		switch n := n.(type) {
+		case *ast.Text:
+			b.Write(n.Segment.Value(src))
+			if n.SoftLineBreak() || n.HardLineBreak() {
+				b.WriteByte(' ')
+			}
+		case *ast.String:
+			b.Write(n.Value)
+		case *ast.AutoLink:
+			b.Write(n.Label(src))
+		}
+		return ast.WalkContinue, nil
+	})
+	return html.UnescapeString(b.String())
+}
+
+// resolveProjectLink finds the project file a link in a file of dir goes
+// to: first relative to dir (or from the root for a leading "/"), also
+// checking a folder's README.md as GitHub does, and falling back to a
+// project-root-relative path when the link isn't explicitly ./ or ../.
+func resolveProjectLink(dir, dest string, isFile func(string) bool) (string, bool) {
+	if isFile == nil {
+		return "", false
+	}
+	u, err := url.Parse(dest)
+	if err != nil || u.Scheme != "" || u.Host != "" || u.Path == "" {
+		return "", false
+	}
+	tryTarget := func(p string) (string, bool) {
+		if p != "" && isFile(p) {
+			return p, true
+		}
+		for _, readme := range []string{"README.md", "readme.md"} {
+			cand := readme
+			if p != "" {
+				cand = path.Join(p, readme)
+			}
+			if isFile(cand) {
+				return cand, true
+			}
+		}
+		return "", false
+	}
+	var to string
+	if strings.HasPrefix(u.Path, "/") {
+		to = path.Clean(strings.TrimLeft(u.Path, "/"))
+	} else {
+		to = path.Clean(path.Join(dir, u.Path))
+	}
+	if to == ".." || strings.HasPrefix(to, "../") {
+		return "", false
+	}
+	if to == "." {
+		to = ""
+	}
+	if hit, ok := tryTarget(to); ok {
+		return hit, true
+	}
+	// Fall back to project-root-relative paths (e.g. definitions/orders.sqlx
+	// from documentation/guide.md) when the link isn't explicitly relative.
+	if dir != "." && dir != "" && !strings.HasPrefix(u.Path, "/") && !strings.HasPrefix(u.Path, "./") && !strings.HasPrefix(u.Path, "../") {
+		rootTo := path.Clean(u.Path)
+		if rootTo != "." && rootTo != ".." && !strings.HasPrefix(rootTo, "../") {
+			if hit, ok := tryTarget(rootTo); ok {
+				return hit, true
+			}
+		}
+	}
+	return "", false
+}
+
+// resolveProjectImage resolves an image's path in the project: relative
+// to dir (or root for "/"), falling back to root-relative when that file
+// exists and the dir-relative one doesn't.
+func resolveProjectImage(dir, dest string, isFile func(string) bool) (string, bool) {
+	to, ok := projectLink(dir, dest)
+	if !ok {
+		return "", false
+	}
+	if isFile != nil && !isFile(to) && dir != "." && dir != "" {
+		if u, err := url.Parse(dest); err == nil && !strings.HasPrefix(u.Path, "/") && !strings.HasPrefix(u.Path, "./") && !strings.HasPrefix(u.Path, "../") {
+			rootTo := path.Clean(u.Path)
+			if rootTo != "." && rootTo != ".." && !strings.HasPrefix(rootTo, "../") && isFile(rootTo) {
+				return rootTo, true
+			}
+		}
+	}
+	return to, true
 }
 
 // projectLink is the file a link in a file of dir goes to, from the

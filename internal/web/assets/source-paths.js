@@ -12,7 +12,7 @@
 //     it (POST /api/source/paths).
 
 import * as cm from './vendor/codemirror.mjs';
-import { S, post, redraw } from './state.js';
+import { S, post, redraw, hooks } from './state.js';
 import { SRC, goToPlace } from './source.js';
 import { jumpWithin } from './editor.js';
 
@@ -29,6 +29,7 @@ const nameBefore = /[\p{L}\p{N}_.\/~+-]*$/u;
 // null with no name.
 export function nameAt(text, col) {
   let from = Math.min(col, text.length);
+  if (text.charAt(from) === '#' && from > 0 && nameChar.test(text.charAt(from - 1))) from--;
   if (!nameChar.test(text.charAt(from))) {
     while (from < text.length && !nameChar.test(text.charAt(from))) from++;
     if (from >= text.length) return null;
@@ -42,7 +43,8 @@ export function nameAt(text, col) {
   to = from + name.length;
   const rest = text.slice(to);
   const m = /^:(\d+)(?::(\d+))?/.exec(rest) || /^\((\d+)\)/.exec(rest) || /^ ?@ ?(\d+)/.exec(rest);
-  return { name, from, to, line: m ? Number(m[1]) : 0, col: m && m[2] ? Number(m[2]) - 1 : 0 };
+  const h = /^#([^\s)\]"'>]+)/.exec(rest);
+  return { name, from, to, line: m ? Number(m[1]) : 0, col: m && m[2] ? Number(m[2]) - 1 : 0, hash: h ? h[1] : '' };
 }
 
 // splitTyped is a file name being typed as {dir, base}: the folder up to
@@ -78,12 +80,14 @@ export async function goToFile(view, withLine) {
   if (!res.file) { say(res.folder ? res.folder + ' is a folder' : "can't find " + at.name + ' in the project'); return; }
   const to = withLine && at.line ? { line: at.line - 1, col: at.col } : null;
   if (res.file === file) {
+    if (at.hash && hooks.markdownTarget) { hooks.markdownTarget(res.file, at.hash); return; }
     if (!to) { say('already in ' + file); return; }
     const doc = view.state.doc;
     const l = doc.line(Math.min(to.line + 1, doc.lines));
     jumpWithin(view, l.from + Math.min(to.col, l.length));
     return;
   }
+  if (at.hash && hooks.markdownTarget) hooks.markdownTarget(res.file, at.hash);
   goToPlace({ file: res.file, action: res.action || '', line: to ? to.line : 0, col: to ? to.col : 0, last: !to });
 }
 

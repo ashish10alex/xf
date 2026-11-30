@@ -76,7 +76,10 @@ function show(v, keepCursor) {
   ed.setReadOnly(!!v.readOnly);
   setBase(ed.view, v.base);
   const doc = ed.view.state.doc;
-  for (const e of J.list) if (e.file === v.file && e.pos == null) e.pos = posIn(doc, e);
+  for (const e of J.list) {
+    if (e.file !== v.file) continue;
+    e.pos = e.pos == null ? posIn(doc, e) : Math.min(e.pos, doc.length);
+  }
   const at = cursorAfterLoad;
   cursorAfterLoad = null;
   if (at && at.file === v.file) {
@@ -92,11 +95,11 @@ function show(v, keepCursor) {
 // markdown.js comes with the first Markdown file: pane 2 shows it
 // rendered (ADR 0027).
 let mdLoad = null;
-function markdownShown(v) {
-  if (v.lang === 'markdown' && !mdLoad) {
+function markdownShown(v, saved) {
+  if (v && v.lang === 'markdown' && !mdLoad) {
     mdLoad = import('./markdown.js').then(() => redraw());
     mdLoad.catch((e) => { mdLoad = null; say(e.message); });
-  } else if (hooks.markdownShown) hooks.markdownShown(v);
+  } else if (hooks.markdownShown) hooks.markdownShown(v, saved);
 }
 
 // ---- the workspace (workspace.js) ----
@@ -402,6 +405,7 @@ async function load(file, keepCursor) {
     if (ed) { ed.set(''); ed.setReadOnly(true); setBase(ed.view, null); }
     if (hooks.sourceShown) hooks.sourceShown(null);
     if (hooks.pythonShown) hooks.pythonShown(null);
+    markdownShown(null);
     redraw();
     return;
   }
@@ -419,6 +423,7 @@ async function load(file, keepCursor) {
     if (ed) { ed.set(''); ed.setReadOnly(true); setBase(ed.view, null); }
     if (hooks.sourceShown) hooks.sourceShown(null);
     if (hooks.pythonShown) hooks.pythonShown(null);
+    markdownShown(null);
   }
   SRC.loading = false;
   redraw();
@@ -469,9 +474,10 @@ function keepBase(v) {
 export function onEdit(u) {
   if (!ed || !SRC.view) return;
   if (u && u.changes) {
+    const len = u.changes.length;
     for (const e of J.list) {
       if (e.file !== SRC.file || e.pos == null) continue;
-      e.pos = u.changes.mapPos(e.pos);
+      e.pos = u.changes.mapPos(Math.max(0, Math.min(e.pos, len)));
       e.line = u.state.doc.lineAt(Math.min(e.pos, u.state.doc.length)).number - 1;
     }
   }
@@ -515,6 +521,7 @@ export async function save(hash, auto, recreate) {
     SRC.conflict = null;
     if (!auto) say((recreate ? 'recreated ' : 'saved ') + file);
     if (hooks.sourceSaved) hooks.sourceSaved(v);
+    if (v && v.lang === 'markdown') markdownShown(v, true);
     if (!SRC.dirty) followPending();
     else armAutosave();
     return true;
@@ -763,7 +770,7 @@ hooks.sourceView = syncFile;
 hooks.placeAction = placeAction;
 hooks.goToLine = goToLine;
 hooks.sourceCompiled = () => { checkDisk(); if (hooks.sourceDiagnose) hooks.sourceDiagnose(); };
-hooks.sourceFiles = () => checkDisk();
+hooks.sourceFiles = () => { if (hooks.markdownFilesChanged) hooks.markdownFilesChanged(); return checkDisk(); };
 hooks.sourceKey = sourceKey;
 hooks.sourceFocus = editSource;
 hooks.sourceBlur = blurSource;
@@ -772,7 +779,9 @@ hooks.toggleSource = toggleSource;
 hooks.conflictKey = conflictKey;
 hooks.sourceShownNow = () => SRC.shown;
 // sourceLang is the language of the file the pane shows, '' for none.
-hooks.sourceLang = () => (SRC.shown && SRC.view && SRC.view.file === SRC.file ? SRC.view.lang : '');
+hooks.sourceLang = () => (SRC.shown && SRC.view && SRC.view.file === SRC.file
+  ? SRC.view.lang
+  : SRC.shown && SRC.loading && /\.(md|markdown)$/i.test(SRC.file) ? 'markdown' : '');
 hooks.sourceLoading = () => SRC.shown && SRC.loading;
 hooks.sourceEditing = () => SRC.shown && SRC.editing;
 hooks.sourceFlush = () => (canAutosave() ? flush() : Promise.resolve(false));

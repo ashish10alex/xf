@@ -61,6 +61,50 @@ func TestRenderMarkdown(t *testing.T) {
 	}
 }
 
+func TestRenderMarkdownHeadingsAndLinks(t *testing.T) {
+	src := strings.Join([]string{
+		"# _Cars_ &amp; __Engines__",
+		"## [Dataflow](DATAFLOW.md)",
+		"## `t2_dpr` Pipeline",
+		"",
+		"Multi-line",
+		"Setext Heading",
+		"---",
+		"",
+		"[dir](sub/) [dir2](sub) [root-readme](/) [fallback](definitions/orders.sqlx) [explicit-miss](./definitions/orders.sqlx)",
+		"",
+		"![root-img](assets/diagram.png)",
+	}, "\n")
+	files := map[string]bool{
+		"README.md":               true,
+		"docs/sub/README.md":      true,
+		"definitions/orders.sqlx": true,
+		"assets/diagram.png":      true,
+	}
+	out, err := renderMarkdown("docs/guide.md", src, "proj", func(f string) bool { return files[f] })
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`<h1 id="md-cars--engines">`,
+		`<h2 id="md-dataflow">`,
+		`<h2 id="md-t2_dpr-pipeline">`,
+		`<h2 id="md-multi-line-setext-heading">`,
+		`<a href="sub/" data-file="docs/sub/README.md">`,
+		`<a href="sub" data-file="docs/sub/README.md">`,
+		`<a href="/" data-file="README.md">`,
+		`<a href="definitions/orders.sqlx" data-file="definitions/orders.sqlx">`,
+		`src="/api/markdown/image?file=assets%2Fdiagram.png&amp;project=proj"`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %s in\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, `href="./definitions/orders.sqlx" data-file=`) {
+		t.Errorf("explicit ./ link should not fall back to root:\n%s", out)
+	}
+}
+
 func TestProjectLink(t *testing.T) {
 	for _, c := range []struct {
 		dir, dest, want string

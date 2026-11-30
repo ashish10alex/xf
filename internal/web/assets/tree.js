@@ -607,11 +607,14 @@ export async function openFile(file, opts = {}) {
   const action = (f && f.action) || opts.action || (S.view && S.view.file === file && S.sel);
   // The file goes with the action, which a compile since the files were
   // listed may have renamed (the tree re-lists them only while it shows).
-  if (S.view && S.view.file === file) { /* already shown, its action kept */ } else if (action) selectAction(action, { file });
+  if (opts.line != null && hooks.goToLine) {
+    hooks.goToLine(file, action || '', opts.line, 0, { preview: opts.edit === false });
+  } else if (S.view && S.view.file === file) { /* already shown, its action kept */ }
+  else if (action) selectAction(action, { file });
   else showPlainFile(file);
   reveal(file);
   if (phone()) { T.shown = false; keep(); }
-  if (opts.edit !== false) toSource();
+  if (opts.edit !== false && opts.line == null) toSource();
   redraw();
 }
 
