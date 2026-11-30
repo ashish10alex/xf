@@ -72,7 +72,7 @@ func TestFilesFromGit(t *testing.T) {
 	if err := os.Remove(filepath.Join(root, "includes", "x.js")); err != nil {
 		t.Fatal(err)
 	}
-	for _, d := range []string{"definitions/empty", "docs/empty"} {
+	for _, d := range []string{"definitions/empty", "definitions/nested/empty", "docs/empty"} {
 		if err := os.MkdirAll(filepath.Join(root, filepath.FromSlash(d)), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -103,8 +103,8 @@ func TestFilesFromGit(t *testing.T) {
 	if r := rows["definitions/orders.sqlx"]; r.Git != "" || r.Action != "p.mart.orders" || r.Actions != 2 {
 		t.Errorf("orders = %+v", r)
 	}
-	if slices.Sort(v.Dirs); !slices.Equal(v.Dirs, []string{"definitions/empty", "docs/empty"}) {
-		t.Errorf("dirs = %v, want [definitions/empty docs/empty]", v.Dirs)
+	if slices.Sort(v.Dirs); !slices.Equal(v.Dirs, []string{"definitions/empty", "definitions/nested/empty", "docs/empty"}) {
+		t.Errorf("dirs = %v, want [definitions/empty definitions/nested/empty docs/empty]", v.Dirs)
 	}
 	if len(v.LazyDirs) != 0 {
 		t.Errorf("default /api/files returned lazyDirs = %v", v.LazyDirs)

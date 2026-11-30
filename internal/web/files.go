@@ -44,10 +44,13 @@ var treeSkip = []string{".git", "node_modules", "target", "dbt_packages", "logs"
 // keeps collapsed and lazy-loaded (dimmed) rather than walking eagerly.
 var lazyWalkSkip = []string{"node_modules", "target", "dbt_packages", "logs", ".venv", "venv", "__pycache__"}
 
+// treeWatchSkip are the folders the tree's watcher leaves out: .git and
+// heavy/generated folders that would otherwise burn watch descriptors.
+var treeWatchSkip = []string{".git", "node_modules", "target", "dbt_packages", "logs", ".venv", "venv", "__pycache__"}
+
 // treeSpec is what the tree's watcher watches: every file and folder,
-// outside the folders treeSkip names at the root (and, as every watch,
-// node_modules and dot folders).
-var treeSpec = watch.Spec{Skip: treeSkip, AnyFile: true}
+// including dot-folders and dotfiles, outside treeWatchSkip.
+var treeSpec = watch.Spec{Skip: treeWatchSkip, AnyFile: true, Hidden: true}
 
 // fileRow is one file of the tree.
 type fileRow struct {
@@ -319,7 +322,11 @@ func gitFiles(ctx context.Context, root string) (files, dirs []string, isGit boo
 				dirs = append(dirs, emptyDirsIn(root, d)...)
 				continue
 			}
-			dirs = append(dirs, d)
+			if subs := emptyDirsIn(root, d); len(subs) > 0 {
+				dirs = append(dirs, subs...)
+			} else {
+				dirs = append(dirs, d)
+			}
 		}
 	}
 	return files, nonNil(dirs), true, nil

@@ -35,6 +35,7 @@ export const T = {
   git: false,
   truncated: false,
   loaded: false,
+  refreshing: false,
   error: '',
   cursor: '',      // the row the keys act on, by path
   // centre is a reveal the list hasn't scrolled to yet: {path, always};
@@ -43,9 +44,9 @@ export const T = {
   projCursor: '',  // the projects tab's row the keys act on, by key
   filter: '',      // what / narrowed the tree to
   filtering: false, // typing the filter
-  // prompt is what a/r/d asks: {kind: 'new' | 'rename' | 'delete',
-  // path, value, check, busy}; check is the rename's renameCheck once
-  // the server says the rename renames actions.
+  // prompt is what a/A/r/m/d asks: {kind: 'new' | 'rename' | 'delete',
+  // path, value, dir, move, check, busy}; check is the rename's renameCheck
+  // once the server says the rename renames actions.
   prompt: null,
   // drag is an in-progress drag-and-drop move: {from, over}, where over
   // is the destination folder path ('' for the project's root, null when
@@ -66,7 +67,7 @@ function restore() {
   if (loadedFor === root()) return;
   loadedFor = root();
   cancelDragExpand();
-  Object.assign(T, { projCursor: '', shown: false, view: 'files', width: 0, open: {}, files: [], dirs: [], lazyDirs: [], dirEntries: {}, loadingDirs: {}, loaded: false, error: '', cursor: '', centre: null, filter: '', filtering: false, prompt: null, drag: null });
+  Object.assign(T, { projCursor: '', shown: false, view: 'files', width: 0, open: {}, files: [], dirs: [], lazyDirs: [], dirEntries: {}, loadingDirs: {}, loaded: false, refreshing: false, error: '', cursor: '', centre: null, filter: '', filtering: false, prompt: null, drag: null });
   try {
     const v = JSON.parse(localStorage.getItem(storeKey()) || '{}');
     T.shown = !!v.shown && !phone(); // on a phone it would cover the page
@@ -171,10 +172,21 @@ export function refresh() {
   timer = setTimeout(load, 80);
 }
 
+// refreshNow lists the files immediately (R and the header's refresh button).
+export function refreshNow() {
+  if (S.mode !== 'project') return;
+  clearTimeout(timer);
+  return load(true);
+}
+
 const showHidden = () => !(S.boot && S.boot.showHiddenFiles === false);
 
-async function load() {
+async function load(explicit) {
   const n = ++seq;
+  if (explicit) {
+    T.refreshing = true;
+    redraw();
+  }
   try {
     const v = await get(showHidden() ? '/api/files?ignored=1' : '/api/files?hidden=0');
     if (n !== seq) return;
@@ -194,6 +206,8 @@ async function load() {
   } catch (e) {
     if (n !== seq) return;
     T.error = e.message;
+  } finally {
+    if (n === seq) T.refreshing = false;
   }
   redraw();
 }
@@ -658,11 +672,12 @@ function folderAt(r) {
 // holdsDirty says whether path, or a file under it, has unsaved changes.
 const holdsDirty = (path) => SRC.dirty && (SRC.file === path || SRC.file.startsWith(path + '/'));
 
-// askNew is a: a file or folder in the row's folder, or in dir when given
-// (the menu's New File… on the list's empty space gives the root, '').
-export function askNew(dir) {
+// askNew is a (file) and A (folder): a file or folder in the row's folder,
+// or in dir when given (the menu's New File… / New Folder… on the list's
+// empty space gives the root, '').
+export function askNew(dir, isDir = false) {
   const d = dir == null ? folderAt(current()) : dir;
-  T.prompt = { kind: 'new', path: d, value: d ? d + '/' : '' };
+  T.prompt = { kind: 'new', path: d, value: d ? d + '/' : '', dir: !!isDir };
 }
 
 // askRename is r, and with move m: the same box with the row's path,
@@ -698,9 +713,9 @@ export async function submitPrompt() {
   const value = (p.value || '').trim().replace(/^\/+/, '');
   try {
     if (p.kind === 'new') {
-      if (!value || value.endsWith('/') && value.replace(/\/+$/, '') === p.path) { T.prompt = null; redraw(); return; }
-      const dir = value.endsWith('/');
       const path = value.replace(/\/+$/, '');
+      if (!path || path === p.path) { T.prompt = null; redraw(); return; }
+      const dir = !!p.dir || value.endsWith('/');
       p.busy = true;
       redraw();
       await post('/api/files/new', { path, dir });
@@ -915,12 +930,13 @@ export function key(k) {
     case 'enter': case 'o': enter(r, false); return true;
     case 'h': case 'left': up(r); return true;
     case 'a': askNew(); return true;
+    case 'A': askNew(null, true); return true;
     case 'r': askRename(); return true;
     case 'm': askRename(true); return true;
     case 'd': askDelete(); return true;
     case 'y': copyPath(r, true); return true;
     case 'Y': copyPath(r, false); return true;
-    case 'R': refresh(); say('listing the files again'); return true;
+    case 'R': refreshNow(); say('listing the files again'); return true;
     case '/': T.filtering = true; return true;
     case 'esc':
       if (T.filter) { T.filter = ''; return true; }
@@ -972,7 +988,12 @@ export function rowMenu(r, xy, scrollEl) {
   setFocus('tree');
   redraw();
   const items = [];
-  if (!r || r.dir) items.push({ label: 'New File…', key: 'a', run: () => askNew(r ? r.path : '') });
+  if (!r || r.dir) {
+    items.push(
+      { label: 'New File…', key: 'a', run: () => askNew(r ? r.path : '') },
+      { label: 'New Folder…', key: 'A', run: () => askNew(r ? r.path : '', true) },
+    );
+  }
   if (r && !r.dir) items.push({ label: 'Open', key: 'enter', run: () => openFile(r.path) });
   if (r) {
     items.push('-',
@@ -984,7 +1005,7 @@ export function rowMenu(r, xy, scrollEl) {
     items.push({ label: 'Move…', key: 'm', off: busy, run: () => askRename(true) });
     items.push({ label: 'Delete', key: 'd', off: busy, run: () => askDelete() });
   } else {
-    items.push({ label: 'Copy Path', run: () => copy(S.boot.root, 'copied ' + S.boot.root) });
+    items.push('-', { label: 'Copy Path', run: () => copy(S.boot.root, 'copied ' + S.boot.root) });
   }
   showMenu(items, xy, { scrollEl });
 }
@@ -1016,3 +1037,4 @@ hooks.openFile = openFile;
 hooks.isFolder = isFolder;
 
 window.addEventListener('focus', () => refresh());
+document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });

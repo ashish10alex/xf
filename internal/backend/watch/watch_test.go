@@ -256,3 +256,32 @@ func TestRelevantAnyFile(t *testing.T) {
 		t.Errorf("a new folder notified %d times, want 1", n)
 	}
 }
+
+func TestWatchAnyFileHiddenAndNestedSkip(t *testing.T) {
+	spec := Spec{Skip: []string{".git", ".venv", "venv", "target"}, AnyFile: true, Hidden: true}
+	root := t.TempDir()
+	for _, d := range []string{".github/workflows", ".venv/lib", "sub/venv/lib", "definitions"} {
+		if err := os.MkdirAll(filepath.Join(root, filepath.FromSlash(d)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ch := startWatchSpec(t, root, spec)
+
+	// Dot-folders and dotfiles outside Skip notify.
+	write(t, filepath.Join(root, ".github", "workflows", "ci.yml"), "name: ci\n")
+	if n := countEvents(ch, 5*testDebounce); n != 1 {
+		t.Errorf("write under .github/ notified %d times, want 1", n)
+	}
+	write(t, filepath.Join(root, "definitions", ".env"), "A=1\n")
+	if n := countEvents(ch, 5*testDebounce); n != 1 {
+		t.Errorf("dotfile under definitions/ notified %d times, want 1", n)
+	}
+
+	// Skipped folders at root and nested do not notify.
+	write(t, filepath.Join(root, ".venv", "lib", "a.py"), "")
+	write(t, filepath.Join(root, "sub", "venv", "lib", "b.py"), "")
+	write(t, filepath.Join(root, "definitions", ".a.swp"), "")
+	if n := countEvents(ch, 5*testDebounce); n != 0 {
+		t.Errorf("writes in skipped/swap paths notified %d times, want 0", n)
+	}
+}

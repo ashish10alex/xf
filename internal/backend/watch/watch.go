@@ -31,6 +31,8 @@ type Spec struct {
 	// AnyFile counts every file, and every folder made or removed, under
 	// the directories and in the root, whatever Exts and RootFiles say.
 	AnyFile bool
+	// Hidden watches dot-folders and dotfiles (other than .git and Skip).
+	Hidden bool
 }
 
 // counts says whether a file called name, under the directories, counts.
@@ -52,7 +54,7 @@ func Watch(ctx context.Context, root string, spec Spec, debounce time.Duration) 
 		return nil, err
 	}
 	for _, d := range spec.dirs(root) {
-		if err := addTree(w, filepath.Join(root, d)); err != nil {
+		if err := spec.addTree(w, filepath.Join(root, d)); err != nil {
 			_ = w.Close()
 			return nil, err
 		}
@@ -74,7 +76,7 @@ func Watch(ctx context.Context, root string, spec Spec, debounce time.Duration) 
 					return
 				}
 				if ev.Has(fsnotify.Create) && spec.isWatchedDir(root, ev.Name) {
-					_ = addTree(w, ev.Name)
+					_ = spec.addTree(w, ev.Name)
 					// Files written before it was watched have no events.
 					if spec.holdsWatchedFile(ev.Name) {
 						timer.Reset(debounce)
@@ -160,26 +162,39 @@ func (s Spec) dirs(root string) []string {
 	return out
 }
 
+// skipDir reports whether a directory named name is left out of watching.
+func (s Spec) skipDir(name string) bool {
+	if strings.EqualFold(name, ".git") || name == "node_modules" || slices.Contains(s.Skip, name) {
+		return true
+	}
+	return !s.Hidden && strings.HasPrefix(name, ".")
+}
+
 // watchesAll reports whether top, a root directory, is watched when Dirs
 // is nil.
 func (s Spec) watchesAll(top string) bool {
-	return !ignoredName(top) && !slices.Contains(s.Skip, top)
+	return !s.skipDir(top)
 }
 
 // addTree watches dir and every directory below it. A missing dir is fine:
-// not every project has includes/.
-func addTree(w *fsnotify.Watcher, dir string) error {
+// not every project has includes/. One unreadable or vanished subdirectory
+// (or an OS watch limit) is skipped rather than stopping the watcher.
+func (s Spec) addTree(w *fsnotify.Watcher, dir string) error {
 	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
-			return err
+			if path == dir {
+				return err
+			}
+			return nil
 		}
 		if !d.IsDir() {
 			return nil
 		}
-		if path != dir && ignoredName(d.Name()) {
+		if path != dir && s.skipDir(d.Name()) {
 			return filepath.SkipDir
 		}
-		return w.Add(path)
+		_ = w.Add(path)
+		return nil
 	})
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
@@ -195,11 +210,11 @@ func (s Spec) holdsWatchedFile(dir string) bool {
 		switch {
 		case err != nil:
 			return nil
-		case path != dir && ignoredName(d.Name()):
-			if d.IsDir() {
-				return filepath.SkipDir
-			}
-		case !d.IsDir() && !isEditorTempFile(d.Name()) && s.counts(d.Name()):
+		case path != dir && d.IsDir() && s.skipDir(d.Name()):
+			return filepath.SkipDir
+		case path != dir && !d.IsDir() && ((!s.Hidden && ignoredName(d.Name())) || isEditorTempFile(d.Name())):
+			return nil
+		case !d.IsDir() && s.counts(d.Name()):
 			found = true
 			return filepath.SkipAll
 		}
@@ -215,13 +230,22 @@ func (s Spec) isWatchedDir(root, path string) bool {
 	if err != nil || rel == "." || strings.HasPrefix(rel, "..") {
 		return false
 	}
-	top := strings.SplitN(filepath.ToSlash(rel), "/", 2)[0]
-	watched := slices.Contains(s.Dirs, top)
-	if s.Dirs == nil {
-		watched = s.watchesAll(top)
-	}
-	if !watched {
-		return false
+	parts := strings.Split(filepath.ToSlash(rel), "/")
+	if s.Dirs != nil {
+		if !slices.Contains(s.Dirs, parts[0]) {
+			return false
+		}
+		for _, part := range parts[1:] {
+			if s.skipDir(part) {
+				return false
+			}
+		}
+	} else {
+		for _, part := range parts {
+			if s.skipDir(part) {
+				return false
+			}
+		}
 	}
 	info, err := os.Stat(path)
 	return err == nil && info.IsDir()
@@ -233,13 +257,19 @@ func (s Spec) relevant(root string, ev fsnotify.Event) bool {
 		return false
 	}
 	base := filepath.Base(ev.Name)
+	if isEditorTempFile(base) {
+		return false
+	}
 	if samePath(filepath.Dir(ev.Name), filepath.Clean(root)) {
 		if s.AnyFile {
-			return base != ".git" && !isEditorTempFile(base) && !slices.Contains(s.Skip, base)
+			return !strings.EqualFold(base, ".git") && !slices.Contains(s.Skip, base)
 		}
 		return slices.Contains(s.RootFiles, base)
 	}
-	if ignoredName(base) || isEditorTempFile(base) {
+	if strings.EqualFold(base, ".git") || base == "node_modules" || slices.Contains(s.Skip, base) {
+		return false
+	}
+	if !s.Hidden && strings.HasPrefix(base, ".") {
 		return false
 	}
 	return s.counts(base)

@@ -130,7 +130,7 @@ function Prompt() {
         el.setSelectionRange(slash, dot > slash && !p.dir ? dot : p.value.length);
       } else el.setSelectionRange(p.value.length, p.value.length);
     }
-  }, [p.kind, p.path, p.move]);
+  }, [p.kind, p.path, p.move, p.dir]);
   if (p.kind === 'delete') {
     const what = p.dir ? p.path + '/' + (p.count ? ' and its ' + p.count + ' file' + (p.count === 1 ? '' : 's') : '') : p.path;
     return html`<div class="tree-prompt confirm">
@@ -149,7 +149,9 @@ function Prompt() {
       <${Confirm} yes="rename" no="go back" danger=${c.refs > 0} onKey=${tr.key} />
     </div>`;
   }
-  const label = p.kind === 'new' ? 'new file (end with / for a folder)' : p.move ? 'move ' + p.path + ' to (a new folder is made)' : 'rename or move ' + p.path;
+  const label = p.kind === 'new'
+    ? (p.dir ? 'new folder' : 'new file (end with / for a folder)')
+    : p.move ? 'move ' + p.path + ' to (a new folder is made)' : 'rename or move ' + p.path;
   return html`<div class="tree-prompt">
     <div class="dim">${label}</div>
     <input ref=${input} value=${p.value} spellcheck="false" autocomplete="off" disabled=${p.busy}
@@ -236,8 +238,16 @@ function ColumnTitle() {
     extra = html`<span class="col-count">${S.open.length}</span>`;
   }
   const name = { files: 'files', scm: 'source control', search: 'search', projects: 'projects' }[T.view];
+  const refreshBtn = T.view === 'files' && html`<span class=${'tab-btn tree-refresh-btn' + (T.refreshing ? ' spinning' : '')}
+    role="button" title="Refresh files (R)" aria-label="Refresh files"
+    onMouseDown=${(e) => { e.stopPropagation(); e.preventDefault(); if (e.button === 0) tr.refreshNow(); }}>
+    <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M13.5 8a5.5 5.5 0 1 1-1.4-3.7" />
+      <path d="M13.5 2.5v2.8h-2.8" />
+    </svg>
+  </span>`;
   return html`<header class="pane-title col-title">
-    <span class="pane-num">0</span><span class="col-name">${name}${extra}</span>
+    <span class="pane-num">0</span><span class="col-name">${name}${extra}</span>${refreshBtn}
   </header>`;
 }
 
@@ -257,7 +267,7 @@ export function TreePane() {
   else body = rows.map((r) => html`<${Row} key=${r.path} r=${r} cur=${r.path === T.cursor} focused=${focused} />`);
   const dropRoot = T.drag && T.drag.over === '';
   const dest = T.drag && T.drag.over !== null ? 'move to ' + (T.drag.over ? T.drag.over + '/' : 'project root') : '';
-  const note = dest || (focused ? 'a new · r rename · d delete' : tr.treeKey + ' hides');
+  const note = dest || (focused ? 'a/A new · r rename · d delete' : tr.treeKey + ' hides');
   return html`<section class=${'pane tree-pane' + (focused ? ' focused' : '')} data-pane="tree" style=${style}
       onMouseDown=${() => { setFocus('tree'); redraw(); }}
       onDragOver=${(e) => {
