@@ -285,3 +285,30 @@ func TestWatchAnyFileHiddenAndNestedSkip(t *testing.T) {
 		t.Errorf("writes in skipped/swap paths notified %d times, want 0", n)
 	}
 }
+
+// Windows reports a folder's delayed timestamp update as a Write on the
+// folder; it must not count as a change, while files and new folders do.
+func TestRelevantIgnoresWriteOnFolder(t *testing.T) {
+	spec := Spec{AnyFile: true}
+	root := t.TempDir()
+	sub := filepath.Join(root, "sub")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(root, "a.txt")
+	write(t, file, "a")
+	for _, tt := range []struct {
+		name string
+		op   fsnotify.Op
+		want bool
+	}{
+		{sub, fsnotify.Write, false},
+		{sub, fsnotify.Create, true},
+		{sub, fsnotify.Remove, true},
+		{file, fsnotify.Write, true},
+	} {
+		if got := spec.relevant(root, fsnotify.Event{Name: tt.name, Op: tt.op}); got != tt.want {
+			t.Errorf("relevant(%s %s) = %v, want %v", filepath.Base(tt.name), tt.op, got, tt.want)
+		}
+	}
+}

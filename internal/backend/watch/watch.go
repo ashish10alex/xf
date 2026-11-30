@@ -256,6 +256,15 @@ func (s Spec) relevant(root string, ev fsnotify.Event) bool {
 	if ev.Op == fsnotify.Chmod {
 		return false
 	}
+	// Windows reports a folder's timestamp updates as a Write on the
+	// folder, sometimes long after its contents changed. Files raise their
+	// own events, and folders made or removed come as Create, Remove or
+	// Rename, so a Write on a folder never counts.
+	if ev.Op == fsnotify.Write {
+		if info, err := os.Stat(ev.Name); err == nil && info.IsDir() {
+			return false
+		}
+	}
 	base := filepath.Base(ev.Name)
 	if isEditorTempFile(base) {
 		return false
