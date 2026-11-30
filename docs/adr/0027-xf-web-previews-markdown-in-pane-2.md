@@ -32,4 +32,4 @@ Rendering on the server adds nothing to the page's first load (`TestFirstLoadBud
 ## Consequences
 
 - The preview replaces the whole pane 2. To see an action's panes again, select an action.
-- The preview doesn't follow the editor's scroll.
+- Rendered block elements carry `data-line` (their 1-based source line), so the preview follows the editor's scroll and cursor while still letting pane 2 scroll on its own.

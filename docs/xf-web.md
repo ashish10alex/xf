@@ -327,7 +327,7 @@ See [ADR 0020](adr/0020-xf-web-shows-the-branchs-merge-request-and-pipeline.md).
 
 **Markdown files (xf web only).**
 Beside a `.md` file in the source pane, pane 2 shows the file rendered as GitHub would: tables, task lists, code blocks coloured as the SQL pane colours SQL, and the project's images.
-It follows your typing, unsaved changes and all.
+It follows your typing, unsaved changes and all, and tracks the editor's scroll and cursor.
 Raw HTML in the file is left out.
 A link to a heading scrolls there, a link to a file of the project opens it in the source pane, and a web link opens in the browser.
 `autoHidePane2` leaves pane 2 shown beside a Markdown file.

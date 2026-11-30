@@ -8,7 +8,7 @@ import * as cm from '../assets/vendor/codemirror.mjs';
 import { gitHunks } from '../assets/git-hunks.js';
 import { S, hooks, rightShown, showPlainFile, previewShown, setFocus, handleKey } from '../assets/state.js';
 import { SRC, setSourceEditor, onEdit, sourceJumps } from '../assets/source.js';
-import { MD, setBox, render, markdownShown, markdownPainted, shownReady, shownHTML, shownError, follow } from '../assets/markdown.js';
+import { MD, setBox, render, markdownShown, markdownEdited, markdownCursor, markdownPainted, shownReady, shownHTML, shownError, follow, collectAnchors, previewYForLine, syncScrollTarget, syncCursorTarget, syncPreview } from '../assets/markdown.js';
 
 let postHandler = async () => ({ html: '' });
 globalThis.fetch = async (url, init) => {
@@ -290,4 +290,311 @@ test('onEdit clamps stale jump-list positions instead of throwing and freezing d
   } finally {
     hooks.markdownEdited = prev;
   }
+});
+
+// ---- editor-to-preview scroll and cursor following ----
+
+function makeSyncFixture({ lines = 100, edHeight = 400, lineHeight = 20, pvHeight = 400, pvScrollHeight = 2400, anchorSpec = [] }) {
+  const text = Array.from({ length: lines }, (_, i) => `line ${i + 1}`).join('\n');
+  let state = cm.EditorState.create({ doc: text });
+  const edListeners = {};
+  const scroller = {
+    scrollTop: 0,
+    clientHeight: edHeight,
+    scrollHeight: lines * lineHeight + 8,
+    getBoundingClientRect: () => ({ top: 100, height: edHeight }),
+    addEventListener(type, fn) { (edListeners[type] ||= new Set()).add(fn); },
+    removeEventListener(type, fn) { if (edListeners[type]) edListeners[type].delete(fn); },
+    emit(type) { for (const fn of (edListeners[type] || [])) fn(); },
+  };
+  const view = {
+    get state() { return state; },
+    dispatch() {},
+    documentPadding: { top: 4, bottom: 4 },
+    scrollDOM: scroller,
+    lineBlockAtHeight(h) {
+      const idx = Math.max(0, Math.min(lines - 1, Math.floor(h / lineHeight)));
+      const ln = state.doc.line(idx + 1);
+      return { from: ln.from, to: ln.to, top: idx * lineHeight, bottom: (idx + 1) * lineHeight, height: lineHeight };
+    },
+    lineBlockAt(pos) {
+      const ln = state.doc.lineAt(pos);
+      const idx = ln.number - 1;
+      return { from: ln.from, to: ln.to, top: idx * lineHeight, bottom: (idx + 1) * lineHeight, height: lineHeight };
+    },
+    coordsAtPos(pos) {
+      const b = this.lineBlockAt(pos);
+      return { top: 100 + b.top + 4 - scroller.scrollTop, bottom: 100 + b.bottom + 4 - scroller.scrollTop };
+    },
+    setCursor(lineNum) {
+      const ln = state.doc.line(Math.max(1, Math.min(lines, lineNum)));
+      state = state.update({ selection: { anchor: ln.from } }).state;
+    },
+  };
+  const ed = { view, doc: () => state.doc.toString(), set(t) { state = cm.EditorState.create({ doc: t }); }, setReadOnly() {} };
+
+  const pvListeners = {};
+  let currentAnchors = anchorSpec;
+  const pvBox = {
+    scrollTop: 0,
+    clientHeight: pvHeight,
+    scrollHeight: pvScrollHeight,
+    getBoundingClientRect: () => ({ top: 100, height: pvHeight }),
+    scrollBy({ top }) { this.scrollTop = Math.max(0, Math.min(this.scrollHeight - this.clientHeight, this.scrollTop + top)); },
+    addEventListener(type, fn) { (pvListeners[type] ||= new Set()).add(fn); },
+    removeEventListener(type, fn) { if (pvListeners[type]) pvListeners[type].delete(fn); },
+    emit(type) { for (const fn of (pvListeners[type] || [])) fn(); },
+    querySelector: () => null,
+    querySelectorAll(sel) {
+      if (sel !== '[data-line]') return [];
+      return currentAnchors.map((_, i) => ({
+        getAttribute: (k) => (k === 'data-line' && currentAnchors[i] ? String(currentAnchors[i].line) : null),
+        // Matches real DOM: boxTop (100) + docPadding (12) + live docY - box.scrollTop
+        getBoundingClientRect: () => ({ top: 100 + 12 + (currentAnchors[i] ? currentAnchors[i].y : 0) - pvBox.scrollTop }),
+      }));
+    },
+    setAnchors(spec, newScrollHeight) {
+      currentAnchors = spec;
+      if (newScrollHeight != null) pvBox.scrollHeight = newScrollHeight;
+    },
+  };
+  return { ed, view, scroller, pvBox, text };
+}
+
+const nextFrame = () => new Promise((r) => setTimeout(r, 15));
+
+test('collectAnchors and previewYForLine interpolate between data-line elements and handle duplicates', () => {
+  const { pvBox } = makeSyncFixture({
+    lines: 40,
+    pvScrollHeight: 2000,
+    anchorSpec: [
+      { line: 1, y: 0 },
+      { line: 10, y: 200 },
+      { line: 10, y: 205 }, // nested element on same line deduplicated
+      { line: 20, y: 1200 }, // tall image between 10 and 20
+      { line: 30, y: 1500 },
+    ],
+  });
+  // Anchor positions must stay invariant even when the preview is already scrolled.
+  pvBox.scrollTop = 450;
+  const anchors = collectAnchors(pvBox, 40);
+  assert.deepEqual(anchors, [
+    { line: 1, y: 0 },
+    { line: 10, y: 200 },
+    { line: 20, y: 1200 },
+    { line: 30, y: 1500 },
+    { line: 41, y: 2000 },
+  ]);
+  assert.equal(previewYForLine(anchors, 1), 0);
+  assert.equal(previewYForLine(anchors, 15), 700);
+  assert.equal(previewYForLine(anchors, 20), 1200);
+  assert.equal(previewYForLine(anchors, 30), 1500);
+});
+
+test('editor scroll syncs preview monotonically from top to bottom across uneven content', async () => {
+  const { ed, view, scroller, pvBox, text } = makeSyncFixture({
+    lines: 100,
+    edHeight: 400,
+    lineHeight: 20,
+    pvHeight: 400,
+    pvScrollHeight: 3000,
+    anchorSpec: [
+      { line: 1, y: 0 },
+      { line: 20, y: 300 },
+      { line: 30, y: 1500 }, // huge diagram image
+      { line: 70, y: 1500 }, // collapsed/zero-height region (e.g. reference links)
+      { line: 90, y: 2600 },
+    ],
+  });
+  SRC.root = '/p';
+  SRC.file = 'README.md';
+  SRC.view = { file: 'README.md', text, hash: 'h1', lang: 'markdown' };
+  setSourceEditor(ed);
+  setBox(pvBox);
+  postHandler = async () => ({ html: '<h1 data-line="1">Top</h1>' });
+  await render();
+  markdownPainted('/p', 'README.md');
+  assert.equal(pvBox.scrollTop, 0);
+
+  const maxEd = scroller.scrollHeight - scroller.clientHeight;
+  const maxPv = pvBox.scrollHeight - pvBox.clientHeight;
+  let prev = -1;
+  for (let frac = 0; frac <= 1.0001; frac += 0.05) {
+    scroller.scrollTop = Math.min(maxEd, Math.round(maxEd * frac));
+    scroller.emit('scroll');
+    await nextFrame();
+    assert.ok(pvBox.scrollTop >= prev, `non-monotonic at frac=${frac}: ${pvBox.scrollTop} < ${prev}`);
+    prev = pvBox.scrollTop;
+  }
+  assert.equal(pvBox.scrollTop, maxPv);
+
+  // Scrolling back to top returns preview to 0.
+  scroller.scrollTop = 0;
+  scroller.emit('scroll');
+  await nextFrame();
+  assert.equal(pvBox.scrollTop, 0);
+});
+
+test('moving the cursor in a short editor scrolls a taller preview to match', async () => {
+  // 20 lines * 20px = 408px fits nearly inside a 500px editor (no editor scroll),
+  // while the rendered preview is 2000px tall due to a diagram image.
+  const { ed, view, pvBox, text } = makeSyncFixture({
+    lines: 20,
+    edHeight: 500,
+    lineHeight: 20,
+    pvHeight: 500,
+    pvScrollHeight: 2000,
+    anchorSpec: [
+      { line: 1, y: 0 },
+      { line: 5, y: 100 },
+      { line: 10, y: 1200 },
+      { line: 20, y: 1900 },
+    ],
+  });
+  SRC.root = '/p';
+  SRC.file = 'README.md';
+  SRC.view = { file: 'README.md', text, hash: 'h1', lang: 'markdown' };
+  setSourceEditor(ed);
+  setBox(pvBox);
+  postHandler = async () => ({ html: '<h1 data-line="1">Top</h1>' });
+  await render();
+  markdownPainted('/p', 'README.md');
+  assert.equal(pvBox.scrollTop, 0);
+
+  // Move cursor to line 10 (at y = 9*20 + 4 = 184px in a 500px editor).
+  view.setCursor(10);
+  markdownCursor();
+  await nextFrame();
+  // Line 10 is at y=1200 in preview; aligned to frac=184/500 gives 1200 - 184 = 1016.
+  assert.equal(Math.round(pvBox.scrollTop), 1016);
+});
+
+test('trailing scroll event from cursor jump does not clobber cursor alignment, while user scroll does', async () => {
+  const { ed, view, scroller, pvBox, text } = makeSyncFixture({
+    lines: 100,
+    edHeight: 400,
+    lineHeight: 20,
+    pvHeight: 400,
+    pvScrollHeight: 3000,
+    anchorSpec: [
+      { line: 1, y: 0 },
+      { line: 40, y: 500 },
+      { line: 60, y: 2000 }, // big gap between line 40 and 60
+      { line: 100, y: 2900 },
+    ],
+  });
+  SRC.root = '/p';
+  SRC.file = 'README.md';
+  SRC.view = { file: 'README.md', text, hash: 'h1', lang: 'markdown' };
+  setSourceEditor(ed);
+  setBox(pvBox);
+  postHandler = async () => ({ html: '<h1 data-line="1">Top</h1>' });
+  await render();
+  markdownPainted('/p', 'README.md');
+
+  // Simulate jump to line 60 centered in editor (line 60 top = 1180 + 4, centered -> scrollTop = 984).
+  view.setCursor(60);
+  scroller.scrollTop = 984;
+  markdownCursor();
+  await nextFrame();
+  // Cursor at center (frac = 0.5): preview places line 60 (y=2000) at center -> 2000 - 200 = 1800.
+  assert.equal(Math.round(pvBox.scrollTop), 1800);
+
+  // Trailing scroll event with the SAME scrollTop is ignored.
+  scroller.emit('scroll');
+  await nextFrame();
+  assert.equal(Math.round(pvBox.scrollTop), 1800);
+
+  // Now the user actually scrolls the editor to a different scrollTop -> preview follows.
+  scroller.scrollTop = 200;
+  scroller.emit('scroll');
+  await nextFrame();
+  assert.ok(pvBox.scrollTop < 600, `expected preview to scroll up, got ${pvBox.scrollTop}`);
+});
+
+test('editing re-syncs preview on paint while autosave preserves manual preview scroll', async () => {
+  const { ed, view, pvBox, text } = makeSyncFixture({
+    lines: 50,
+    edHeight: 400,
+    lineHeight: 20,
+    pvHeight: 400,
+    pvScrollHeight: 2000,
+    anchorSpec: [
+      { line: 1, y: 0 },
+      { line: 25, y: 1200 },
+      { line: 50, y: 1900 },
+    ],
+  });
+  SRC.root = '/p';
+  SRC.file = 'README.md';
+  SRC.view = { file: 'README.md', text, hash: 'h1', lang: 'markdown' };
+  setSourceEditor(ed);
+  setBox(pvBox);
+  postHandler = async () => ({ html: '<h1 data-line="1">Top</h1>' });
+  await render();
+  markdownPainted('/p', 'README.md');
+
+  // User manually scrolls preview to 1500 while cursor stays at line 1.
+  pvBox.scrollTop = 1500;
+  pvBox.emit('scroll');
+
+  // Autosave triggers markdownShown(v, true) -> render -> paint: manual preview scroll stays put.
+  markdownShown(SRC.view, true);
+  await nextFrame();
+  markdownPainted('/p', 'README.md');
+  assert.equal(pvBox.scrollTop, 1500);
+
+  // Late image load after manual preview scroll does NOT snap back to editor.
+  pvBox.emit('load');
+  await nextFrame();
+  assert.equal(pvBox.scrollTop, 1500);
+
+  // Now user moves cursor to line 25 and edits: paint re-syncs preview to the edited line.
+  view.setCursor(25);
+  view.scrollDOM.scrollTop = 300;
+  markdownEdited();
+  await render();
+  pvBox.setAnchors([
+    { line: 1, y: 0 },
+    { line: 25, y: 1400 }, // content above grew
+    { line: 50, y: 2100 },
+  ], 2200);
+  markdownPainted('/p', 'README.md');
+  assert.ok(Math.abs(pvBox.scrollTop - 1216) < 5, `expected sync to new y=1400, got ${pvBox.scrollTop}`);
+
+  // When following, a late image load re-aligns the preview to the updated layout.
+  pvBox.setAnchors([
+    { line: 1, y: 0 },
+    { line: 25, y: 1600 }, // image above loaded and expanded by 200px
+    { line: 50, y: 2300 },
+  ], 2400);
+  pvBox.emit('load');
+  await nextFrame();
+  assert.ok(Math.abs(pvBox.scrollTop - 1416) < 5, `expected re-sync after image load, got ${pvBox.scrollTop}`);
+});
+
+test('opening a markdown file at a specific line syncs preview to that line on initial paint', async () => {
+  const { ed, view, scroller, pvBox, text } = makeSyncFixture({
+    lines: 80,
+    edHeight: 400,
+    lineHeight: 20,
+    pvHeight: 400,
+    pvScrollHeight: 2400,
+    anchorSpec: [
+      { line: 1, y: 0 },
+      { line: 50, y: 1500 },
+      { line: 80, y: 2300 },
+    ],
+  });
+  SRC.root = '/p';
+  SRC.file = 'docs/GUIDE.md';
+  SRC.view = { file: 'docs/GUIDE.md', text, hash: 'h1', lang: 'markdown' };
+  setSourceEditor(ed);
+  view.setCursor(50);
+  scroller.scrollTop = 784; // line 50 centered (49*20 + 4 - 200 = 784)
+  setBox(pvBox);
+  postHandler = async () => ({ html: '<h1 data-line="1">Guide</h1>' });
+  await render();
+  markdownPainted('/p', 'docs/GUIDE.md');
+  assert.equal(Math.round(pvBox.scrollTop), 1300);
 });

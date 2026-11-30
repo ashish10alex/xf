@@ -236,6 +236,8 @@ function mountSourceEditor(parent) {
         const head = u.state.selection.main.head, line = u.state.doc.lineAt(head);
         hooks.sourceCursor(SRC.file, line.number - 1, head - line.from);
       }
+      // The Markdown preview (markdown.js) follows the editor's cursor.
+      if (u.selectionSet && hooks.markdownCursor) hooks.markdownCursor();
     },
     say,
   });

@@ -35,9 +35,11 @@ func TestRenderMarkdown(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		`<h1 id="md-getting-started">`,
-		`<h2 id="md-getting-started-1">`,
-		`<table>`,
+		`<h1 data-line="1" id="md-getting-started">`,
+		`<h2 data-line="2" id="md-getting-started-1">`,
+		`<table data-line="4">`,
+		`<tr data-line="6">`,
+		`<li data-line="8">`,
 		`<del>2</del>`,
 		`type="checkbox"`,
 		`<a href="../README.md" data-file="README.md">`,
@@ -47,7 +49,7 @@ func TestRenderMarkdown(t *testing.T) {
 		`<a href="#getting-started">`,
 		`src="/api/markdown/image?file=docs%2Fimg%2Fa.png&amp;project=proj"`,
 		`src="https://example.com/b.png"`,
-		`<pre class="md-code"><code><span class="t-k">SELECT</span>`,
+		`<pre class="md-code" data-line="16"><code><span class="t-k">SELECT</span>`,
 		`&lt;`,
 	} {
 		if !strings.Contains(out, want) {
@@ -86,10 +88,10 @@ func TestRenderMarkdownHeadingsAndLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		`<h1 id="md-cars--engines">`,
-		`<h2 id="md-dataflow">`,
-		`<h2 id="md-t2_dpr-pipeline">`,
-		`<h2 id="md-multi-line-setext-heading">`,
+		`<h1 data-line="1" id="md-cars--engines">`,
+		`<h2 data-line="2" id="md-dataflow">`,
+		`<h2 data-line="3" id="md-t2_dpr-pipeline">`,
+		`<h2 data-line="5" id="md-multi-line-setext-heading">`,
 		`<a href="sub/" data-file="docs/sub/README.md">`,
 		`<a href="sub" data-file="docs/sub/README.md">`,
 		`<a href="/" data-file="README.md">`,
@@ -102,6 +104,50 @@ func TestRenderMarkdownHeadingsAndLinks(t *testing.T) {
 	}
 	if strings.Contains(out, `href="./definitions/orders.sqlx" data-file=`) {
 		t.Errorf("explicit ./ link should not fall back to root:\n%s", out)
+	}
+}
+
+func TestRenderMarkdownSourceLines(t *testing.T) {
+	src := strings.Join([]string{
+		"# Top",          // 1
+		"",               // 2
+		"First para.",    // 3
+		"",               // 4
+		"> Quoted line.", // 5
+		"",               // 6
+		"- tight one",    // 7
+		"- tight two",    // 8
+		"",               // 9
+		"```",            // 10
+		"plain fence",    // 11
+		"```",            // 12
+		"",               // 13
+		"    indented",   // 14
+		"",               // 15
+		"| h1 | h2 |",    // 16
+		"|----|----|",    // 17
+		"| r1 | a  |",    // 18
+		"| r2 | b  |",    // 19
+	}, "\n")
+	out, err := renderMarkdown("README.md", src, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`<h1 data-line="1" id="md-top">`,
+		`<p data-line="3">First para.</p>`,
+		`<blockquote data-line="5">`,
+		`<li data-line="7">tight one</li>`,
+		`<li data-line="8">tight two</li>`,
+		`<pre class="md-code" data-line="10"><code>plain fence`,
+		`<pre class="md-code" data-line="14"><code>indented`,
+		`<table data-line="16">`,
+		`<tr data-line="18">`,
+		`<tr data-line="19">`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %s in\n%s", want, out)
+		}
 	}
 }
 

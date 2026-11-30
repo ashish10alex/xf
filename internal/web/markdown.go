@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"sort"
 	"strconv"
 	"strings"
 	"unicode"
@@ -16,6 +17,7 @@ import (
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/extension"
+	extast "github.com/yuin/goldmark/extension/ast"
 	"github.com/yuin/goldmark/parser"
 	"github.com/yuin/goldmark/renderer"
 	"github.com/yuin/goldmark/text"
@@ -32,6 +34,8 @@ import (
 //   - code blocks coloured by chroma, with the SQL pane's classes
 //   - headings with ids, "md-" and GitHub's slug, so "#a-heading" links work
 //     and never clash with the page's own ids
+//   - block elements with data-line, their 1-based source line, so the
+//     preview can follow the editor's scroll and cursor
 //   - a link to a file of the project carries data-file, its path from
 //     the project's root, which the page opens in the source pane
 //   - an image of the project loads from /api/markdown/image
@@ -138,8 +142,9 @@ func (p *projectState) markdownImage(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, "", fi.ModTime(), f)
 }
 
-// markdownLinks assigns GitHub heading ids and points the file's links
-// and images at the project's files.
+// markdownLinks assigns GitHub heading ids, source line anchors
+// (data-line), and points the file's links and images at the project's
+// files.
 type markdownLinks struct{}
 
 func (markdownLinks) Transform(doc *ast.Document, reader text.Reader, pc parser.Context) {
@@ -148,10 +153,19 @@ func (markdownLinks) Transform(doc *ast.Document, reader text.Reader, pc parser.
 	isFile, _ := pc.Get(mdIsFileKey).(func(string) bool)
 	dir := path.Dir(file)
 	src := reader.Source()
+	lines := newLineIndex(src)
 	ids := pc.IDs()
 	_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
 		if !entering {
 			return ast.WalkContinue, nil
+		}
+		switch n.(type) {
+		case *ast.Heading, *ast.Paragraph, *ast.ListItem, *ast.Blockquote,
+			*ast.FencedCodeBlock, *ast.CodeBlock,
+			*extast.Table, *extast.TableRow:
+			if l, ok := nodeLine(n, lines); ok {
+				n.SetAttributeString("data-line", []byte(strconv.Itoa(l)))
+			}
 		}
 		switch n := n.(type) {
 		case *ast.Heading:
@@ -177,6 +191,59 @@ func (markdownLinks) Transform(doc *ast.Document, reader text.Reader, pc parser.
 		}
 		return ast.WalkContinue, nil
 	})
+}
+
+// lineIndex maps a byte offset in the source text to its 1-based line
+// number.
+type lineIndex []int
+
+func newLineIndex(src []byte) lineIndex {
+	idx := lineIndex{0}
+	for i, b := range src {
+		if b == '\n' {
+			idx = append(idx, i+1)
+		}
+	}
+	return idx
+}
+
+func (idx lineIndex) lineOf(pos int) int {
+	i := sort.Search(len(idx), func(i int) bool { return idx[i] > pos })
+	if i < 1 {
+		return 1
+	}
+	return i
+}
+
+// nodeLine is the 1-based source line where block node n starts.
+func nodeLine(n ast.Node, lines lineIndex) (int, bool) {
+	if f, ok := n.(*ast.FencedCodeBlock); ok {
+		if f.Info != nil {
+			return lines.lineOf(f.Info.Segment.Start), true
+		}
+		if ls := f.Lines(); ls != nil && ls.Len() > 0 {
+			l := lines.lineOf(ls.At(0).Start)
+			if l > 1 {
+				l--
+			}
+			return l, true
+		}
+		return 0, false
+	}
+	if n.Type() == ast.TypeBlock {
+		if ls := n.Lines(); ls != nil && ls.Len() > 0 {
+			return lines.lineOf(ls.At(0).Start), true
+		}
+	}
+	for c := n.FirstChild(); c != nil; c = c.NextSibling() {
+		if l, ok := nodeLine(c, lines); ok {
+			return l, true
+		}
+	}
+	if t, ok := n.(*ast.Text); ok {
+		return lines.lineOf(t.Segment.Start), true
+	}
+	return 0, false
 }
 
 // headingText is the rendered plain text of a heading node after inline
@@ -352,7 +419,15 @@ func renderCodeBlock(w util.BufWriter, src []byte, n ast.Node, entering bool) (a
 	if f, ok := n.(*ast.FencedCodeBlock); ok {
 		lang = string(f.Language(src))
 	}
-	_, _ = w.WriteString(`<pre class="md-code"><code>`)
+	_, _ = w.WriteString(`<pre class="md-code"`)
+	if v, ok := n.AttributeString("data-line"); ok {
+		if b, ok := v.([]byte); ok && len(b) > 0 {
+			_, _ = w.WriteString(` data-line="`)
+			_, _ = w.Write(b)
+			_ = w.WriteByte('"')
+		}
+	}
+	_, _ = w.WriteString(`><code>`)
 	writeTokens(w, codeLexer(lang), code.String())
 	_, _ = w.WriteString("</code></pre>\n")
 	return ast.WalkSkipChildren, nil
