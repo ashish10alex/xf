@@ -13,6 +13,7 @@ import (
 	"github.com/ashish10alex/xf/internal/changes"
 	"github.com/ashish10alex/xf/internal/config"
 	"github.com/ashish10alex/xf/internal/engine"
+	"github.com/ashish10alex/xf/internal/gcpauth"
 	"github.com/ashish10alex/xf/internal/impact"
 	"github.com/ashish10alex/xf/internal/lineage"
 	"github.com/ashish10alex/xf/internal/project"
@@ -255,6 +256,9 @@ func dbtImpact(pw *projectWarehouse, dryRun dryRunFunc, targets *dbtTargets) eng
 			Readers: readers,
 			ToProd:  toProd,
 			Base:    base,
+			AuthAccount: func(ctx context.Context) string {
+				return gcpauth.Lookup{}.ADC(ctx).Account
+			},
 		}, progress)
 		if report != nil {
 			report.BilledIn = dr.billedIn()

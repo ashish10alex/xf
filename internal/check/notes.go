@@ -143,6 +143,15 @@ func Notes(r *Report, o Options, src Source, prefix string) []Note {
 					Title: "Model not checked",
 					Text:  fmt.Sprintf("%s could not be checked: %s", impact.ShortTable(u.Table), oneLine(u.Reason))})
 			}
+			for _, t := range impact.PartiallyChecked(r.Impact) {
+				file := ""
+				if t.FileName != "" {
+					file = full(t.FileName)
+				}
+				notes = append(notes, Note{Level: Error, File: file, Line: 1, Check: "xf/unchecked",
+					Title: "Model partly checked",
+					Text:  fmt.Sprintf("%s dry run was denied; dropped columns were checked from the SQL SELECT list, but column types were not checked", impact.ShortTable(t.Table))})
+			}
 		}
 	}
 	if r.Cost != nil {

@@ -127,6 +127,26 @@ func TestVerdictAndCode(t *testing.T) {
 	if Title("analytics/dataform") != "xf check · `analytics/dataform`" {
 		t.Error(Title("analytics/dataform"))
 	}
+	partial := &impact.Report{
+		ChangedCount: 1,
+		AtRisk: []impact.Table{{
+			Table:      "acme.marts.daily_orders",
+			FileName:   "definitions/daily_orders.sqlx",
+			Type:       "table",
+			SchemaFrom: impact.SchemaFromSQL,
+			Columns:    []impact.Column{{Column: "unused", Change: impact.ColumnChange{Kind: impact.Dropped}}},
+		}},
+	}
+	pr := &Report{Impact: partial, Cost: &cost.Report{}}
+	if !pr.Worth(opts) {
+		t.Error("static-fallback partial report should be worth a comment")
+	}
+	if pr.Code(Options{FailOnUnchecked: true}) != Tripped {
+		t.Error("static-fallback partial report with no readers must trip --fail-on-unchecked")
+	}
+	if got := Verdict(pr, opts); got != "❔ types of 1 model couldn't be checked · nothing to dry run" {
+		t.Errorf("Verdict = %q", got)
+	}
 }
 
 func TestJSON(t *testing.T) {

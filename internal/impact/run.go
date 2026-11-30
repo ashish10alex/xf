@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/ashish10alex/xf/internal/changes"
+	"github.com/ashish10alex/xf/internal/deferral"
 	"github.com/ashish10alex/xf/internal/lineage"
 	"github.com/ashish10alex/xf/internal/project"
 	"github.com/ashish10alex/xf/internal/warehouse"
@@ -90,6 +92,14 @@ type Candidate struct {
 	// (project.BigQuery, project.Databricks, project.Snowflake; empty
 	// defaults to BigQuery).
 	Warehouse string
+	// SchemaFrom is SchemaFromSQL when Dev holds top-level column names read
+	// statically from the outermost SELECT list after BigQuery denied the dry
+	// run (types were not checked).
+	SchemaFrom string
+	// AccessDenied holds BigQuery's access-denied dry-run message when the
+	// candidate hit a permission refusal, whether it fell back to static SQL
+	// or remained unchecked.
+	AccessDenied string
 }
 
 // target is the table c is compared with.
@@ -275,10 +285,18 @@ func Build(ctx context.Context, candidates []Candidate, src Readers, rctx Reader
 			}
 		}
 		entry := &Table{Table: c.Table, FileName: c.FileName, Type: c.Type, Columns: []Column{}, Added: only, New: c.New, Exists: c.New && !c.FromOld,
-			RenamedFrom: c.RenamedFrom, FromOld: c.FromOld, Dbt: c.Dbt}
-		var onBase []ColumnImpact
-		if len(c.Base) > 0 {
-			onBase = DiffSchemasFor(c.Warehouse, c.Base, c.Prod)
+			RenamedFrom: c.RenamedFrom, FromOld: c.FromOld, Dbt: c.Dbt, SchemaFrom: c.SchemaFrom}
+		var diffs, onBase []ColumnImpact
+		if c.SchemaFrom == SchemaFromSQL {
+			diffs = diffStaticDrops(c.Dev, c.Prod)
+			if len(c.Base) > 0 {
+				onBase = diffStaticDrops(c.Base, c.Prod)
+			}
+		} else {
+			diffs = DiffSchemasFor(c.Warehouse, c.Dev, c.Prod)
+			if len(c.Base) > 0 {
+				onBase = DiffSchemasFor(c.Warehouse, c.Base, c.Prod)
+			}
 		}
 		var key, baseKey []string
 		if !c.FromOld {
@@ -286,7 +304,7 @@ func Build(ctx context.Context, candidates []Candidate, src Readers, rctx Reader
 		}
 		ownRun := c.OwnRun && !c.FromOld
 		strict := c.StrictSchema && !c.FromOld
-		for _, d := range DiffSchemasFor(c.Warehouse, c.Dev, c.Prod) {
+		for _, d := range diffs {
 			d.Change.OnBase = slices.Contains(onBase, d)
 			// Inserting a widened type (e.g. INT -> BIGINT) into an existing
 			// incremental table can fail or overflow, so don't downgrade it to low.
@@ -446,6 +464,9 @@ type Deps struct {
 	// (project.BigQuery, project.Databricks, project.Snowflake); empty
 	// falls back to g.Warehouse, then BigQuery.
 	Warehouse string
+	// AuthAccount returns the active warehouse/GCP account email for report
+	// hints when a dry run is denied. Optional; called only on access denial.
+	AuthAccount func(ctx context.Context) string
 }
 
 // checkSQL is what a's dry run plans: its first dry run query, or with
@@ -676,6 +697,26 @@ func Run(ctx context.Context, res *changes.Result, g *project.Graph, deps Deps, 
 		}
 	}
 	against := projectsOf(candidates, deps.ProdTarget != nil)
+	var deniedTables []string
+	var anyAccessDenied bool
+	for _, c := range candidates {
+		if c.AccessDenied == "" {
+			continue
+		}
+		anyAccessDenied = true
+		for _, dt := range deniedTableNames(c.AccessDenied) {
+			if !slices.Contains(deniedTables, dt) {
+				deniedTables = append(deniedTables, dt)
+			}
+		}
+	}
+	slices.Sort(deniedTables)
+	var authAccount string
+	if anyAccessDenied && deps.AuthAccount != nil {
+		actx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		authAccount = strings.TrimSpace(deps.AuthAccount(actx))
+		cancel()
+	}
 	report := &Report{
 		Comparison:   ComparisonOf(res),
 		ChangedCount: len(changed) + len(deleted) - pairs,
@@ -687,6 +728,8 @@ func Run(ctx context.Context, res *changes.Result, g *project.Graph, deps Deps, 
 		Coverage:     buildCoverage(wh, against, result, deps, prCandidates, prVerified, prCapped),
 		Against:      against,
 		DryRunIn:     dryRunIn(g, changed),
+		AuthAccount:  authAccount,
+		DeniedTables: deniedTables,
 		CheckedAt:    deps.Now(),
 		Signature:    Signature(res, g),
 	}
@@ -736,6 +779,20 @@ func buildCoverage(wh string, against []string, res *Result, deps Deps, prCandid
 		},
 	}
 	if !deps.OnDemand {
+		var staticModels []string
+		for _, t := range res.AtRisk {
+			if t.SchemaFrom == SchemaFromSQL {
+				name := t.Table
+				if deps.ProdTarget != nil {
+					name = cmp.Or(deps.ProdTarget(name), name)
+				}
+				staticModels = append(staticModels, ShortTable(name))
+			}
+		}
+		if len(staticModels) > 0 {
+			cov.NotChecked = append(cov.NotChecked,
+				fmt.Sprintf("column types for %s (dry run denied; dropped columns checked from SQL SELECT list only)", strings.Join(staticModels, ", ")))
+		}
 		cov.ProjectReaders = &ProjectReadersCoverage{
 			Candidates: prCandidates,
 			Verified:   prVerified,
@@ -1003,6 +1060,25 @@ func check(ctx context.Context, c changes.Changed, a *project.Action, g *project
 	}
 	dr, err := dryRunCheck(ctx, proj, location, a, queries, g, branchChanged, deps)
 	if err != nil {
+		if (wh == "" || wh == project.BigQuery) && isAccessDenied(err) {
+			cand.AccessDenied = errorText(err)
+			if cols, ok := staticColumns(a, queries, prod); ok {
+				cand.Prod, cand.Dev, cand.SchemaFrom = prod, cols, SchemaFromSQL
+				if len(diffStaticDrops(cols, prod)) == 0 {
+					// Escalate-only rule: static SQL may raise a model to
+					// at-risk, but must never mark it safe.
+					cand.UncheckedReason = staticKeepsColumnsReason(cand.AccessDenied)
+					return cand
+				}
+				switch {
+				case cand.FromOld:
+					cand.Base, cand.BaseOwnRun, cand.BaseStrictSchema, cand.BaseUniqueKey = baseStaticSchema(ctx, c.RenamedFrom, prod, deps)
+				case !cand.New:
+					cand.Base, cand.BaseOwnRun, cand.BaseStrictSchema, cand.BaseUniqueKey = baseStaticSchema(ctx, c.ID, prod, deps)
+				}
+				return cand
+			}
+		}
 		cand.UncheckedReason = "dry run failed: " + errorText(err)
 		return cand
 	}
@@ -1129,4 +1205,122 @@ func isMissingTableOrColumn(msg string) bool {
 		strings.Contains(low, "not found inside") ||
 		strings.Contains(low, "does not exist in") ||
 		strings.Contains(low, "in using clause not found")
+}
+
+// isAccessDenied reports whether err is a BigQuery permission refusal (HTTP
+// 403 or a non-APIError access-denied message). Non-403 APIErrors (e.g. 400
+// SQL syntax/column errors) and 403 quota/rate errors return false.
+func isAccessDenied(err error) bool {
+	if err == nil {
+		return false
+	}
+	var api *warehouse.APIError
+	if errors.As(err, &api) && api.Status != http.StatusForbidden {
+		return false
+	}
+	msg := errorText(err)
+	if len(deferral.AccessDenied(msg)) > 0 {
+		return true
+	}
+	low := strings.ToLower(msg)
+	return strings.Contains(low, "access denied") ||
+		strings.Contains(low, "accessdenied") ||
+		strings.Contains(low, "does not have permission to query table") ||
+		(strings.Contains(low, "permission ") && strings.Contains(low, " denied"))
+}
+
+// deniedTableNames extracts unique project.dataset.table names from BigQuery
+// "Access Denied: Table project:dataset.table" errors in msg.
+func deniedTableNames(msg string) []string {
+	targets := deferral.AccessDenied(msg)
+	if len(targets) == 0 {
+		return nil
+	}
+	var out []string
+	for _, t := range targets {
+		name := t.Database + "." + t.Schema + "." + t.Name
+		if !slices.Contains(out, name) {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// staticColumns parses a's outermost SELECT list into name-only columns when
+// the query has an unambiguous projection list with at least one column in
+// common with prod (sanity guard against misparses).
+func staticColumns(a *project.Action, queries []project.DryRunQuery, prod []warehouse.Column) ([]warehouse.Column, bool) {
+	if a == nil || len(prod) == 0 {
+		return nil, false
+	}
+	sql := strings.TrimSpace(a.Query)
+	if sql == "" && len(queries) > 0 {
+		sql = queries[0].SQL
+	}
+	names, ok := selectNames(sql)
+	if !ok || len(names) == 0 {
+		return nil, false
+	}
+	prodNames := make(map[string]bool, len(prod))
+	for _, p := range prod {
+		prodNames[strings.ToLower(p.Name)] = true
+	}
+	overlap := false
+	cols := make([]warehouse.Column, len(names))
+	for i, name := range names {
+		if prodNames[strings.ToLower(name)] {
+			overlap = true
+		}
+		cols[i] = warehouse.Column{Name: name}
+	}
+	if !overlap {
+		return nil, false
+	}
+	return cols, true
+}
+
+// diffStaticDrops returns top-level Dropped columns that prod has and dev's
+// statically parsed column names do not. Types and nested STRUCT fields are
+// never compared statically.
+func diffStaticDrops(dev, prod []warehouse.Column) []ColumnImpact {
+	byName := make(map[string]bool, len(dev))
+	for _, f := range dev {
+		byName[strings.ToLower(f.Name)] = true
+	}
+	var out []ColumnImpact
+	for _, p := range prod {
+		if !byName[strings.ToLower(p.Name)] {
+			out = append(out, ColumnImpact{Column: p.Name, Change: ColumnChange{Kind: Dropped}})
+		}
+	}
+	return out
+}
+
+func staticKeepsColumnsReason(accessErr string) string {
+	if tables := deniedTableNames(accessErr); len(tables) > 0 {
+		return "dry run denied on `" + strings.Join(tables, "`, `") + "`; by name its SQL keeps every prod column; types not checked"
+	}
+	return "dry run denied; by name its SQL keeps every prod column; types not checked"
+}
+
+// baseStaticSchema parses action id at the merge-base statically for OnBase
+// comparison when the head action fell back to static SELECT-list parsing.
+func baseStaticSchema(ctx context.Context, id project.ActionID, prod []warehouse.Column, deps Deps) ([]warehouse.Column, bool, bool, []string) {
+	if deps.Base == nil {
+		return nil, false, false, nil
+	}
+	g, err := deps.Base(ctx)
+	if err != nil || g == nil {
+		return nil, false, false, nil
+	}
+	a := g.Actions[id]
+	if a == nil || a.Kind == project.KindOperation {
+		return nil, false, false, nil
+	}
+	cols, ok := staticColumns(a, a.DryRunQueries(), prod)
+	if !ok {
+		return nil, false, false, nil
+	}
+	own, strict, key := incrementalRun(a)
+	return cols, own, strict, key
 }

@@ -48,8 +48,9 @@ type verifyTask struct {
 	column      string
 	kind        string // Dropped or TypeChanged
 	table       *project.Action
-	tableOnly   bool // existing unchanged TableOnly reader on a Dropped column
-	stillNamed  bool // existing changed StillNamed reader on a Dropped column
+	prodTable   string // existing warehouse table compared against (RenamedFrom's prod target when FromOld)
+	tableOnly   bool   // existing unchanged TableOnly reader on a Dropped column
+	stillNamed  bool   // existing changed StillNamed reader on a Dropped column
 }
 
 type verifyOutcome struct {
@@ -87,6 +88,14 @@ func verifyReaders(ctx context.Context, tables []Table, g *project.Graph, branch
 		changed := g.Actions[project.ActionID(t.Table)]
 		if t.Deleted || changed == nil {
 			continue
+		}
+		targetName := t.Table
+		if t.FromOld && t.RenamedFrom != "" {
+			targetName = t.RenamedFrom
+		}
+		prodTable := targetName
+		if deps.ProdTarget != nil {
+			prodTable = cmp.Or(deps.ProdTarget(targetName), targetName)
 		}
 		for ci := range t.Columns {
 			col := &t.Columns[ci]
@@ -130,7 +139,7 @@ func verifyReaders(ctx context.Context, tables []Table, g *project.Graph, branch
 					task := &verifyTask{
 						ti: ti, ci: ci, ris: []int{ri},
 						readerTable: r.Table, column: col.Column, kind: Dropped,
-						table: changed, stillNamed: true,
+						table: changed, prodTable: prodTable, stillNamed: true,
 					}
 					queued[k] = task
 					p1 = append(p1, task)
@@ -146,7 +155,7 @@ func verifyReaders(ctx context.Context, tables []Table, g *project.Graph, branch
 					task := &verifyTask{
 						ti: ti, ci: ci, ris: []int{ri},
 						readerTable: r.Table, column: col.Column, kind: Dropped,
-						table: changed, tableOnly: true,
+						table: changed, prodTable: prodTable, tableOnly: true,
 					}
 					queued[k] = task
 					p2 = append(p2, task)
@@ -165,7 +174,7 @@ func verifyReaders(ctx context.Context, tables []Table, g *project.Graph, branch
 				task := &verifyTask{
 					ti: ti, ci: ci,
 					readerTable: cand, column: col.Column, kind: col.Change.Kind,
-					table: changed,
+					table: changed, prodTable: prodTable,
 				}
 				queued[k] = task
 				p3 = append(p3, task)
@@ -238,7 +247,7 @@ func verifyReaders(ctx context.Context, tables []Table, g *project.Graph, branch
 		c := toRun[idx]
 		var out verifyOutcome
 		if c.kind == Dropped {
-			out.checked = checkDroppedReader(ctx, *c, g, branchChanged, deps)
+			out.checked = checkDroppedReader(ctx, *c, g, branchChanged, wh, deps)
 		} else {
 			out = runRetype(c)
 		}
@@ -382,17 +391,26 @@ func prepareControlSQL(reader string, changed *project.Action, g *project.Graph,
 // when it passes, CheckedReads when BigQuery can't find column, "" when there
 // is no telling.
 func checkReader(ctx context.Context, reader, column string, changed *project.Action, g *project.Graph, branchChanged map[project.ActionID]bool, deps Deps) string {
+	prodTable := string(changed.ID)
+	if deps.ProdTarget != nil {
+		prodTable = cmp.Or(deps.ProdTarget(prodTable), prodTable)
+	}
 	return checkDroppedReader(ctx, verifyTask{
-		readerTable: reader, column: column, kind: Dropped, table: changed, stillNamed: true,
-	}, g, branchChanged, deps)
+		readerTable: reader, column: column, kind: Dropped, table: changed, prodTable: prodTable, stillNamed: true,
+	}, g, branchChanged, project.BigQuery, deps)
 }
 
-func checkDroppedReader(ctx context.Context, c verifyTask, g *project.Graph, branchChanged map[project.ActionID]bool, deps Deps) string {
+func checkDroppedReader(ctx context.Context, c verifyTask, g *project.Graph, branchChanged map[project.ActionID]bool, wh string, deps Deps) string {
 	a, proj, location, sql, ok := prepareReaderSQL(c.readerTable, c.table, g, branchChanged)
 	if !ok {
 		return ""
 	}
 	_, err := deps.DryRun(ctx, proj, location, sql)
+	if err != nil && isAccessDenied(err) && (wh == "" || wh == project.BigQuery) && !strings.Contains(c.column, ".") {
+		if stubSQL, stubOK := prepareDroppedStubSQL(c.readerTable, c.table, c.column, c.prodTable, g, branchChanged); stubOK {
+			_, err = deps.DryRun(ctx, proj, location, stubSQL)
+		}
+	}
 	switch {
 	case err == nil:
 		if c.tableOnly {
@@ -416,6 +434,43 @@ func checkDroppedReader(ctx context.Context, c verifyTask, g *project.Graph, bra
 		return CheckedReads
 	}
 	return ""
+}
+
+// prepareDroppedStubSQL builds a fallback dry-run SQL for reader when swapping
+// changed's full query failed with BigQuery Access Denied on an upstream table:
+// it substitutes changed with `(SELECT * EXCEPT(<column>) FROM `prodTable`)`,
+// isolating the single dropped column being checked without needing access to
+// changed's upstream sources.
+func prepareDroppedStubSQL(reader string, changed *project.Action, column, prodTable string, g *project.Graph, branchChanged map[project.ActionID]bool) (string, bool) {
+	if column == "" || prodTable == "" {
+		return "", false
+	}
+	a, _, _, reads, ok := readerBaseSQL(reader, changed, g)
+	if !ok {
+		return "", false
+	}
+	stub := "SELECT * EXCEPT(`" + strings.ReplaceAll(column, "`", "") + "`) FROM `" + prodTable + "`"
+	sql, swapped := swapTable(reads, changed.Target, stub)
+	if !swapped {
+		return "", false
+	}
+	if len(branchChanged) > 1 {
+		others := make(map[project.ActionID]bool, len(branchChanged))
+		for id := range branchChanged {
+			if id != changed.ID {
+				others[id] = true
+			}
+		}
+		if len(others) > 0 {
+			if expanded, ok := swapBranchTables(sql, a.ID, g, others, 2); ok {
+				sql = expanded
+			}
+		}
+	}
+	if len(sql) > maxVerifySQLLen {
+		return "", false
+	}
+	return sql, true
 }
 
 func checkRetypeReader(ctx context.Context, reader string, changed *project.Action, g *project.Graph, branchChanged map[project.ActionID]bool, wh string, deps Deps) (string, []PropagatedType) {

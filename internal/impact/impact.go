@@ -55,6 +55,11 @@ const (
 	TypeChanged = "typeChanged"
 )
 
+// SchemaFromSQL records that a table's branch columns were read statically
+// from its outermost SELECT list after BigQuery denied the dry run (only
+// top-level dropped columns were checked; types were not checked).
+const SchemaFromSQL = "sql"
+
 // ColumnChange is how a column differs from the table in BigQuery: dropped,
 // or retyped From one type To another.
 type ColumnChange struct {
@@ -231,6 +236,10 @@ type Table struct {
 	// run break notes use dbt's terminology (unique_key, --full-refresh)
 	// instead of Dataform's.
 	Dbt bool `json:"dbt,omitempty"`
+	// SchemaFrom says how the branch's columns were obtained when not from a
+	// warehouse dry run (SchemaFromSQL when BigQuery denied the dry run and
+	// dropped columns were read from the SQL's outermost SELECT list).
+	SchemaFrom string `json:"schemaFrom,omitempty"`
 }
 
 // Unchecked is a table that couldn't be compared, and why.
@@ -266,6 +275,22 @@ func UncheckedFailures(r *Report) []Unchecked {
 	for _, u := range r.Unchecked {
 		if !u.IsPermanent() {
 			out = append(out, u)
+		}
+	}
+	return out
+}
+
+// PartiallyChecked returns the AtRisk tables of r whose branch columns came
+// from the static SQL SELECT-list fallback after BigQuery denied the dry run,
+// so their column types were never checked.
+func PartiallyChecked(r *Report) []Table {
+	if r == nil {
+		return nil
+	}
+	var out []Table
+	for _, t := range r.AtRisk {
+		if t.SchemaFrom == SchemaFromSQL {
+			out = append(out, t)
 		}
 	}
 	return out
@@ -310,6 +335,12 @@ type Report struct {
 	// BilledIn is the billing project dry-run jobs were submitted to when it
 	// differs from DryRunIn (e.g. after a bigquery.jobs.create 403 on prod).
 	BilledIn string `json:"billedIn,omitempty"`
+	// AuthAccount is the Google account whose credentials ran the check,
+	// populated when BigQuery denied a dry run so the report can name it.
+	AuthAccount string `json:"authAccount,omitempty"`
+	// DeniedTables are the distinct upstream tables BigQuery denied access to
+	// during dry runs, in project.dataset.table form.
+	DeniedTables []string `json:"deniedTables,omitempty"`
 	// Warehouse is the warehouse that bills while it runs the branch's
 	// models were checked on (ADR 0042); nil for BigQuery, or when no model
 	// needed it.

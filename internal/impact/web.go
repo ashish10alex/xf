@@ -186,6 +186,9 @@ func pageData(r *Report) webData {
 	if l.HasVerdict {
 		d.Verdict = map[Severity]string{SeverityCritical: "fix", SeverityWarning: "review", SeverityUnknown: "unknown", SeverityLow: "ok"}[l.Verdict]
 	}
+	if (d.Verdict == "ok" || d.Verdict == "") && (len(UncheckedFailures(r)) > 0 || len(PartiallyChecked(r)) > 0) {
+		d.Verdict = "unknown"
+	}
 	for _, row := range l.Rows {
 		class, label := rowStyle(row)
 		w := webRow{Number: row.Number, Class: class, Label: label, Model: inlineHTML(row.Model), Changed: inlineHTML(row.Changed)}

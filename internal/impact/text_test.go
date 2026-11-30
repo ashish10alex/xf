@@ -9,7 +9,7 @@ func TestTextIsTheLedgerWithEveryReaderUnderItsRow(t *testing.T) {
 	text := Text(markdownReport(), false, false)
 	for _, want := range []string{
 		"Column impact · feat/x → main\n" +
-			"1 to fix before merging. 5 models compared with production schemas · 1 not checked · dataset marts · base 52863aa\n\n",
+			"1 to fix before merging. 4 models compared with production schemas · 1 not checked · dataset marts · base 52863aa\n\n",
 		// A word for each mark, the models lined up, no Markdown.
 		"FIX  orders     drops discount, note; retypes amount (FLOAT64 → NUMERIC)\n" +
 			"     ↳ fin.margins reads discount · exact copy · outside the project\n",
@@ -53,7 +53,7 @@ func TestTextIsGreenOnlyWhenEveryModelWasChecked(t *testing.T) {
 		t.Errorf("not green:\n%q", text)
 	}
 	ok.Unchecked = []Unchecked{{Table: "p.marts.ops", Reason: "no access"}}
-	if text := Text(ok, true, false); !strings.Contains(text, "\x1b[1;33mNothing to fix.") {
+	if text := Text(ok, true, false); !strings.Contains(text, "\x1b[1;33mNothing to fix in 1 checked model; 1 couldn't be checked.") {
 		t.Errorf("not yellow with a model not checked:\n%q", text)
 	}
 }
@@ -104,7 +104,7 @@ func TestTextNamesAnUncheckedOldTableOnce(t *testing.T) {
 func TestTextWithAttentionKeepsWhatNeedsIt(t *testing.T) {
 	text := Text(markdownReport(), false, true)
 	for _, want := range []string{
-		"1 to fix before merging. 5 models compared with production schemas",
+		"1 to fix before merging. 4 models compared with production schemas",
 		"FIX  orders  drops discount, note; retypes amount (FLOAT64 → NUMERIC)\n",
 		"?    ops     not checked: operation: a dry run of a script has no schema\n\n",
 		"Not shown: 3 more models, which keep their columns, are new, or change only what nothing reads or the base branch already changes.\n" +

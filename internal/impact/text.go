@@ -94,12 +94,15 @@ func Text(r *Report, color, attention bool) string {
 	}
 	var b strings.Builder
 	b.WriteString(p.paint(plain(l.Title), ansiBold) + "\n")
-	// Green only when every model was checked and nothing is to fix.
+	// Green only when every model was fully checked and nothing is to fix.
 	summary := []string{ansiBold, ansiGreen}
 	for _, row := range l.Rows {
-		if row.Mark() == "❔" {
+		if row.Mark() == "❔" || row.unchecked {
 			summary = []string{ansiBold, ansiYellow}
 		}
+	}
+	if len(UncheckedFailures(r)) > 0 || len(PartiallyChecked(r)) > 0 {
+		summary = []string{ansiBold, ansiYellow}
 	}
 	if l.HasVerdict {
 		switch l.Verdict {

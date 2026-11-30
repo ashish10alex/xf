@@ -40,6 +40,7 @@ type LedgerRow struct {
 
 	id          int      // the row's place as it was built, before the ledger is sorted
 	affectedAll []string // Affected naming every reader, for Text
+	unchecked   bool     // row (or either half of a renamed row) wasn't checked
 }
 
 // LedgerReader is a row of the ledger's "Every reader" table, in Markdown.
@@ -384,6 +385,14 @@ func columnChanges(t Table, base string) []string {
 	if len(t.Added) > 0 {
 		parts = append(parts, "adds "+codeList(t.Added))
 	}
+	if t.SchemaFrom == SchemaFromSQL {
+		note := "from the SQL's SELECT list (BigQuery denied the dry run); types not checked"
+		if len(parts) > 0 {
+			parts[len(parts)-1] += " · " + note
+		} else {
+			parts = append(parts, note)
+		}
+	}
 	return parts
 }
 
@@ -538,6 +547,7 @@ func BuildLedger(r *Report) Ledger {
 		row(RowRenamed, sev, model, []string{strings.Join(append([]string{"renamed"}, changed...), ", ")}, tables, of, true)
 		if unchecked {
 			last := &rows[len(rows)-1]
+			last.unchecked = true
 			note := "❔ the old table wasn't checked: " + cell(u.Reason)
 			nobody := func(s string) bool { return s == "nobody" }
 			last.Affected = append(slices.DeleteFunc(last.Affected, nobody), note)
@@ -591,10 +601,11 @@ func BuildLedger(r *Report) Ledger {
 			continue
 		}
 		if renameRow(Table{Table: u.Table, RenamedFrom: u.RenamedFrom}, []string{"not checked: " + cell(u.Reason)}) {
+			rows[len(rows)-1].unchecked = true
 			continue
 		}
 		rows = append(rows, LedgerRow{id: len(rows), Kind: RowUnchecked, Severity: SeverityUnknown, Model: n.code(u.Table),
-			Changed: "not checked: " + cell(u.Reason), Affected: []string{"—"}})
+			Changed: "not checked: " + cell(u.Reason), Affected: []string{"—"}, unchecked: true})
 	}
 	// An old table paired with nothing (its new half isn't in the report)
 	// is a deleted one.
@@ -621,9 +632,11 @@ func BuildLedger(r *Report) Ledger {
 
 	fix, review, unknown, unchecked := 0, 0, 0, 0
 	for _, row := range rows {
+		if row.unchecked {
+			unchecked++
+		}
 		switch {
 		case row.Kind == RowUnchecked:
-			unchecked++
 		case row.Kind != RowAtRisk && row.Kind != RowRenamed:
 		case row.Severity == SeverityCritical:
 			fix++
@@ -641,11 +654,24 @@ func BuildLedger(r *Report) Ledger {
 	if review > 0 {
 		todo = append(todo, fmt.Sprintf("%d to review", review))
 	}
+	failedUnchecked := len(UncheckedFailures(r))
+	partial := len(PartiallyChecked(r))
+	compared := len(rows) - unchecked
 	switch {
 	case len(todo) > 0:
 		l.Summary = strings.Join(todo, ", ") + " before merging."
 	case unknown > 0:
 		l.Summary = fmt.Sprintf("The readers of %s couldn't be looked up.", plural(unknown, "model"))
+	case failedUnchecked > 0 && partial > 0 && compared == 0:
+		l.Summary = fmt.Sprintf("Couldn't check %s; types of %s couldn't be checked.", plural(failedUnchecked, "changed model"), plural(partial, "model"))
+	case failedUnchecked > 0 && partial > 0:
+		l.Summary = fmt.Sprintf("Nothing to fix in checked columns; %s couldn't be checked and types of %s couldn't be checked.", plural(failedUnchecked, "model"), plural(partial, "model"))
+	case failedUnchecked > 0 && compared == 0:
+		l.Summary = fmt.Sprintf("Couldn't check %s.", plural(failedUnchecked, "changed model"))
+	case failedUnchecked > 0:
+		l.Summary = fmt.Sprintf("Nothing to fix in %s; %d couldn't be checked.", plural(compared, "checked model"), failedUnchecked)
+	case partial > 0:
+		l.Summary = fmt.Sprintf("Nothing to fix in checked columns; types of %s couldn't be checked.", plural(partial, "model"))
 	default:
 		l.Summary = "Nothing to fix."
 	}
@@ -663,9 +689,17 @@ func BuildLedger(r *Report) Ledger {
 	} else if r.Unset == "" {
 		against = "production schemas"
 	}
-	ctx := []string{plural(len(rows), "model") + " compared with " + against}
-	if unchecked > 0 {
-		ctx = append(ctx, fmt.Sprintf("%d not checked", unchecked))
+	var ctx []string
+	switch {
+	case compared > 0:
+		ctx = append(ctx, plural(compared, "model")+" compared with "+against)
+		if unchecked > 0 {
+			ctx = append(ctx, fmt.Sprintf("%d not checked", unchecked))
+		}
+	case unchecked > 0:
+		ctx = append(ctx, plural(unchecked, "model")+" not checked")
+	default:
+		ctx = append(ctx, "0 models compared with "+against)
 	}
 	if ds := n.dataset(); ds != "" && len(rows) > 0 {
 		ctx = append(ctx, "dataset `"+ds+"`")
@@ -702,6 +736,9 @@ func BuildLedger(r *Report) Ledger {
 			l.Notes = append(l.Notes, "⚠ "+w)
 		}
 	}
+	if note := accessDeniedNote(r); note != "" {
+		l.Notes = append(l.Notes, note)
+	}
 	if note := OnBaseNote(r); note != "" {
 		l.Notes = append(l.Notes, note)
 	}
@@ -709,6 +746,70 @@ func BuildLedger(r *Report) Ledger {
 		l.Notes = append(l.Notes, hint)
 	}
 	return l
+}
+
+// accessDeniedNote returns a single actionable note when any BigQuery model hit
+// a permission refusal during dry run, naming the denied table(s) and active
+// Google account when known.
+func accessDeniedNote(r *Report) string {
+	if r.Warehouse != nil {
+		return ""
+	}
+	var tables []string
+	addTables := func(names []string) {
+		for _, name := range names {
+			if name != "" && !slices.Contains(tables, name) {
+				tables = append(tables, name)
+			}
+		}
+	}
+	addTables(r.DeniedTables)
+	denied := len(tables) > 0
+	for _, t := range r.AtRisk {
+		if t.SchemaFrom == SchemaFromSQL {
+			denied = true
+		}
+	}
+	for _, u := range r.Unchecked {
+		if ts := deniedTableNames(u.Reason); len(ts) > 0 {
+			addTables(ts)
+			denied = true
+		} else if low := strings.ToLower(u.Reason); strings.Contains(low, "access denied") || strings.Contains(low, "dry run denied") {
+			denied = true
+		}
+	}
+	if !denied {
+		return ""
+	}
+	slices.Sort(tables)
+	var b strings.Builder
+	if len(tables) > 0 {
+		shown := tables
+		more := 0
+		if len(shown) > 3 {
+			shown, more = tables[:3], len(tables)-3
+		}
+		b.WriteString("BigQuery denied access to ")
+		b.WriteString(codeList(shown))
+		if more > 0 {
+			fmt.Fprintf(&b, " (+%d more)", more)
+		}
+	} else {
+		b.WriteString("BigQuery denied the dry run (permissions)")
+	}
+	if acct := strings.TrimSpace(r.AuthAccount); acct != "" {
+		b.WriteString(" as `" + acct + "`")
+	}
+	switch len(tables) {
+	case 0:
+		b.WriteString(". Dry run as an account with the required BigQuery permissions")
+	case 1:
+		b.WriteString(". Dry run as an account that can read it")
+	default:
+		b.WriteString(". Dry run as an account that can read them")
+	}
+	b.WriteString(" (`gcloud auth application-default login --impersonate-service-account=...`), or run `xf check` in CI.")
+	return b.String()
 }
 
 // readsGraphs says whether a property graph reads something r drops,

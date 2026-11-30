@@ -20,6 +20,7 @@ import (
 	"github.com/ashish10alex/xf/internal/changes"
 	"github.com/ashish10alex/xf/internal/config"
 	"github.com/ashish10alex/xf/internal/engine"
+	"github.com/ashish10alex/xf/internal/gcpauth"
 	"github.com/ashish10alex/xf/internal/impact"
 	"github.com/ashish10alex/xf/internal/lineage"
 	"github.com/ashish10alex/xf/internal/project"
@@ -177,7 +178,7 @@ func checkImpact(pf projectFlags, sf *settingFlags, pushed, gate bool, threshold
 			fmt.Fprintf(os.Stderr, "xf impact: the readers of %d changes could not be looked up; --fail-on doesn't count them (use --fail-on unknown to fail on them)\n", unknown)
 		}
 	}
-	if (gate && found && worst >= threshold) || (failOnUnchecked && len(impact.UncheckedFailures(report)) > 0) {
+	if (gate && found && worst >= threshold) || (failOnUnchecked && (len(impact.UncheckedFailures(report)) > 0 || len(impact.PartiallyChecked(report)) > 0)) {
 		return impactFailOn, nil
 	}
 	return impactOK, nil
@@ -330,6 +331,9 @@ func impactChecker(bq func(context.Context) (warehouse.Warehouse, error), dryRun
 			Readers:    readers,
 			ToProd:     toAction,
 			ProdTarget: prodTarget,
+			AuthAccount: func(ctx context.Context) string {
+				return gcpauth.Lookup{}.ADC(ctx).Account
+			},
 			// The merge-base as Changed Actions compiled it, to tell the
 			// base branch's changes from the branch's.
 			Base: func(ctx context.Context) (*project.Graph, error) {

@@ -80,7 +80,7 @@ func (r *Report) ImpactTripped(o Options) bool {
 			return true
 		}
 	}
-	return o.FailOnUnchecked && len(impact.UncheckedFailures(r.Impact)) > 0
+	return o.FailOnUnchecked && (len(impact.UncheckedFailures(r.Impact)) > 0 || len(impact.PartiallyChecked(r.Impact)) > 0)
 }
 
 // CostTripped says a cost gate tripped (--fail-over, --fail-over-delta,
@@ -112,7 +112,7 @@ func (r *Report) Worth(o Options) bool {
 		return true
 	}
 	if r.Impact != nil {
-		if worst, found := impact.Worst(r.Impact); (found && worst > impact.SeverityLow) || len(r.Impact.Unchecked) > 0 {
+		if worst, found := impact.Worst(r.Impact); (found && worst > impact.SeverityLow) || len(r.Impact.Unchecked) > 0 || len(impact.PartiallyChecked(r.Impact)) > 0 {
 			return true
 		}
 	}
@@ -252,6 +252,8 @@ func impactVerdict(r *Report) string {
 		return "❔ the readers of " + count(unknown, "change") + " couldn't be looked up"
 	case len(r.Impact.Unchecked) > 0:
 		return "❔ " + count(len(r.Impact.Unchecked), "model") + " not checked"
+	case len(impact.PartiallyChecked(r.Impact)) > 0:
+		return "❔ types of " + count(len(impact.PartiallyChecked(r.Impact)), "model") + " couldn't be checked"
 	}
 	return "✅ no columns at risk"
 }
