@@ -723,6 +723,8 @@ func (s *Server) projectRoutes(mux *http.ServeMux) {
 	route("POST /api/defer/proxies/remove", (*projectState).removeProxies)
 	route("GET /api/defer/refs", (*projectState).refLabels)
 	route("GET /api/inspector", (*projectState).inspector)
+	route("POST /api/graph", (*projectState).graphView)
+	route("GET /api/graph/index", (*projectState).graphIndex)
 	route("POST /api/inspector/state", (*projectState).inspectorState)
 	route("POST /api/inspector/added", (*projectState).inspectorAdded)
 	route("POST /api/inspector/dryrun", (*projectState).inspectorDryRun)

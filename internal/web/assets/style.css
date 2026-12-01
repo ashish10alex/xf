@@ -2180,6 +2180,52 @@ body.sc-dragging { user-select: none; cursor: grabbing !important; }
 .ins-node-root { fill: var(--focus); font: 600 9px var(--mono); text-transform: uppercase; letter-spacing: 0.06em; }
 .ins-graph-tools { position: absolute; left: 12px; bottom: 8px; display: flex; gap: 12px; align-items: center; font-size: 12px; background: var(--bg); padding: 0 6px; border-radius: 4px; }
 .ins-actions { display: flex; gap: 14px; align-items: center; padding-top: 8px; }
+
+/* The dependency graph page (graph-view.js, ADR 0047): its actions in
+   columns, each coloured by its dataset (--ds) on its bar, border and a
+   tint; the selected one's edges in the focus colour. */
+.dg-title { font: 12px/1.5 var(--mono); color: var(--dim); min-width: 0; max-width: 70ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dg-main { flex: 1; min-height: 0; display: flex; }
+.dg-canvas { flex: 1; min-width: 0; position: relative; }
+.dg-graph { position: absolute; inset: 0; overflow: hidden; cursor: grab; user-select: none; touch-action: none; }
+.dg-graph:active { cursor: grabbing; }
+.dg-graph svg { display: block; }
+.dg-edge { fill: none; stroke: color-mix(in srgb, var(--dim) 50%, transparent); stroke-width: 1.4; }
+.dg-edge.via { stroke-dasharray: 6 4; }
+.dg-edge.on { stroke: var(--focus); stroke-width: 2.2; }
+.dg-arrowhead { fill: color-mix(in srgb, var(--dim) 75%, transparent); }
+.dg-arrowhead.on { fill: var(--focus); }
+.dg-node { cursor: pointer; --ds: var(--dim); }
+.dg-box { fill: color-mix(in srgb, var(--ds) 9%, var(--panel)); stroke: color-mix(in srgb, var(--ds) 55%, var(--rule)); stroke-width: 1.2; }
+.dg-bar { fill: var(--ds); }
+.dg-node.plain .dg-box { fill: var(--panel); stroke: var(--rule); }
+.dg-node.plain .dg-bar { fill: color-mix(in srgb, var(--dim) 40%, transparent); }
+/* Declared outside the project (a declaration, a source): dashed; a
+   target no action defines: dotted, with no fill. */
+.dg-node.ext .dg-box { stroke-dasharray: 5 3; }
+.dg-node.unknown .dg-box { fill: transparent; stroke-dasharray: 2 3; }
+.dg-node.asrt .dg-sub { fill: var(--amber); }
+.dg-node.off { opacity: 0.55; }
+.dg-node:hover .dg-box { stroke: var(--focus); }
+.dg-node.root .dg-box { stroke: var(--focus); stroke-width: 1.8; }
+.dg-node.sel .dg-box { stroke: var(--focus); stroke-width: 2.6; fill: color-mix(in srgb, var(--ds) 12%, var(--sel)); }
+.dg-name { fill: var(--fg); font: 600 12px var(--mono); }
+.dg-sub { fill: var(--dim); font: 11px var(--mono); }
+.dg-root { fill: var(--focus); font: 600 9px var(--mono); text-transform: uppercase; letter-spacing: 0.06em; }
+.dg-legend { position: absolute; top: 8px; right: 10px; max-width: 45%; display: flex; flex-wrap: wrap; gap: 3px 12px; justify-content: flex-end;
+  font: 11px/1.5 var(--mono); color: var(--dim); background: color-mix(in srgb, var(--bg) 88%, transparent); padding: 4px 9px; border: 1px solid var(--rule); border-radius: 6px; }
+.dg-ds { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.dg-ds i, .dg-ds-dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; flex: none; }
+.dg-details { display: flex; align-items: center; gap: 10px; padding: 6px 18px; border-top: 1px solid var(--rule); min-height: 40px; flex-wrap: wrap; font-size: 12px; }
+.dg-details .spacer { flex: 1; }
+.dg-details .mono { font-family: var(--mono); }
+.dg-find { position: relative; display: flex; width: min(320px, 40%); }
+.dg-find .ins-in { width: 100%; }
+.dg-found { position: absolute; top: calc(100% + 4px); left: 0; right: 0; z-index: 20; max-height: 50vh; overflow: auto; background: var(--panel);
+  border: 1px solid var(--rule); border-radius: 6px; box-shadow: var(--shadow); font: 12px/1.6 var(--mono); }
+.dg-found-row { padding: 2px 9px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dg-found-row.sel, .dg-found-row:hover { background: var(--sel); }
+.dg-tag { padding: 2px 6px; max-width: 26ch; }
 @media (max-width: 760px) {
   .ins-schema { position: absolute; inset: 0 0 0 auto; width: min(420px, 92vw); z-index: 6; }
   .ins-table td.ins-filter { min-width: 18ch; }

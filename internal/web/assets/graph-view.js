@@ -1,0 +1,304 @@
+// The dependency graph page (ADR 0047): the view's actions, each in its
+// column with its dataset's colour, the edges between them, the selected
+// action's details and buttons below, and its columns at the side.
+// view.js loads this module when the page first opens.
+
+import { h, Component } from './vendor/preact.mjs';
+import { useEffect, useRef } from './vendor/hooks.mjs';
+import htm from './vendor/htm.mjs';
+import { S, redraw, keyName, hooks, tablesSite } from './state.js';
+import * as gr from './graph.js';
+
+const html = htm.bind(h);
+const { GR } = gr;
+const SPIN = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
+const spin = () => SPIN[Math.floor(Date.now() / 90) % SPIN.length];
+
+export const NODE_W = 236, NODE_H = 48, COL_W = 330, ROW_H = 66;
+
+// Each dataset's colour, the same in every view: its name picks one.
+const COLOURS = ['var(--blue)', 'var(--green)', 'var(--amber)', 'var(--purple)', 'var(--pink)', 'var(--red)',
+  'color-mix(in srgb, var(--blue) 50%, var(--green))', 'color-mix(in srgb, var(--amber) 50%, var(--red))',
+  'color-mix(in srgb, var(--purple) 50%, var(--blue))', 'color-mix(in srgb, var(--green) 50%, var(--amber))'];
+export function colourOf(schema) {
+  let x = 0;
+  for (const ch of schema || '') x = (x * 31 + ch.charCodeAt(0)) >>> 0;
+  return COLOURS[x % COLOURS.length];
+}
+
+// edgePath is an edge's line: from the right of what is read, through its
+// bends (across each column it crosses), to the left of its reader.
+export function edgePath(up, down, bends) {
+  const mid = NODE_H / 2;
+  const pts = [[up.col * COL_W + NODE_W, up.row * ROW_H + mid]];
+  for (const b of bends || []) pts.push([b.col * COL_W, b.row * ROW_H + mid], [b.col * COL_W + NODE_W, b.row * ROW_H + mid]);
+  pts.push([down.col * COL_W - 2, down.row * ROW_H + mid]);
+  let d = `M${pts[0][0]},${pts[0][1]}`;
+  for (let i = 1; i < pts.length; i++) {
+    const [x0, y0] = pts[i - 1], [x1, y1] = pts[i];
+    // Odd steps cross a gap between columns; even ones run along a column.
+    if (i % 2 === 1) { const mx = (x0 + x1) / 2; d += ` C${mx},${y0} ${mx},${y1} ${x1},${y1}`; } else d += ` L${x1},${y1}`;
+  }
+  return d;
+}
+
+const clip = (s, n) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
+
+export function viewTitle(v, g) {
+  if (!v) return '';
+  const name = (id) => { const n = g && g.nodes.find((x) => x.id === id); return n ? n.name : id; };
+  const b = v.base;
+  const what = b.kind === 'table' ? `${name(b.root)}: what it reads and what reads it`
+    : b.kind === 'up' ? `everything upstream of ${name(b.root)}`
+      : b.kind === 'down' ? `everything downstream of ${name(b.root)}`
+        : b.kind === 'tag' ? `tag ${b.tag} and what it reads` : 'the whole project';
+  return what + (v.clicked.length ? ` · +${v.clicked.length} opened` : '');
+}
+
+export function DepGraphPage() {
+  useEffect(() => { document.title = 'xf · dependency graph'; return () => { document.title = 'xf · ' + S.boot.name; }; }, []);
+  const g = GR.g;
+  return html`<div class="app ins-page dg-page">
+    <header class="set-top">
+      <h1><span class="badge">XF</span> Dependency graph</h1>
+      <span class="dg-title" title=${viewTitle(GR.view, g)}>${viewTitle(GR.view, g)}</span>
+      <span class="spacer"></span>
+      ${GR.loading && html`<span class="dim">${spin()} laying out…</span>`}
+      ${g && html`<span class="dim">${g.nodes.length} action${g.nodes.length === 1 ? '' : 's'}</span>`}
+      <button class="link set-close" title="Close (ctrl+q)" onClick=${gr.closeDepGraph}>× close</button>
+    </header>
+    <${Bar} />
+    <div class="dg-main">
+      <div class="dg-canvas">
+        ${GR.error ? html`<div class="pad error">${GR.error}</div>`
+          : g ? (g.nodes.length ? html`<${Graph} g=${g} />` : html`<div class="pad dim">nothing to show in this view</div>`)
+            : html`<div class="pad dim">${spin()} reading the graph…</div>`}
+      </div>
+      ${GR.schema && html`<${Schema} s=${GR.schema} />`}
+    </div>
+    <${Details} />
+    <div class="footer set-footer">
+      <span class="keys">${[['hjkl', 'move'], ['space', 'open around'], ['enter', 'open file'], ['H/L', 'all up/downstream'], ['.', 'focus'], ['W', 'whole project'], ['a', 'assertions'], ['⌫', 'back'], ['/', 'find'], ['f', 'fit'], ['ctrl+q', 'back to the project']]
+        .map(([k, d]) => html`<span class="key"><kbd>${k}</kbd> ${d}</span>`)}</span>
+      <span class="spacer"></span>${S.flash && html`<span class="warn">${S.flash}</span>`}
+    </div>
+  </div>`;
+}
+
+// Bar holds the search, the tag picker and the view's switches.
+function Bar() {
+  const box = useRef(null);
+  useEffect(() => {
+    hooks.depGraphFocusFind = () => { if (box.current) { box.current.focus(); box.current.select(); } };
+  }, []);
+  const v = GR.view, g = GR.g;
+  const tag = v && v.base.kind === 'tag' ? v.base.tag : '';
+  const tags = GR.index ? GR.index.tags : [];
+  const items = gr.found();
+  const keyDown = (e) => {
+    const k = keyName(e);
+    if (k === 'esc' && !GR.find) { e.currentTarget.blur(); e.preventDefault(); return; }
+    if (gr.findKey(k)) {
+      e.preventDefault();
+      if (k === 'esc' || k === 'enter') e.currentTarget.blur();
+    }
+  };
+  return html`<div class="ins-bar dg-bar">
+    <span class="dg-find">
+      <input ref=${box} class="ins-in" placeholder="find an action… (/)" value=${GR.find ? GR.find.query : ''}
+        onInput=${(e) => gr.setFind(e.currentTarget.value)} onKeyDown=${keyDown}
+        onBlur=${() => setTimeout(() => { if (GR.find && document.activeElement !== box.current) gr.closeFind(); }, 150)} />
+      ${GR.find && GR.find.query.trim() && html`<div class="dg-found">
+        ${items.length ? items.map((a, i) => html`<div class=${'dg-found-row' + (i === GR.find.cursor ? ' sel' : '')}
+          onMouseDown=${(e) => { e.preventDefault(); gr.pickFound(i); }}>
+          <span>${a.label}</span> <span class="dim">${a.short}</span></div>`)
+          : html`<div class="dim pad">${GR.index ? 'no action has that name' : 'reading the actions…'}</div>`}
+      </div>`}
+    </span>
+    <select class="ins-model dg-tag" title="Show the actions with a tag, and what they read" value=${tag}
+      onChange=${(e) => gr.showTag(e.currentTarget.value)}>
+      <option value="">${tags.length ? 'tag…' : 'no tags'}</option>
+      ${tags.map((t) => html`<option value=${t.name}>${t.name} (${t.count})</option>`)}
+    </select>
+    <label class="ins-check" title="Show assertions (a). Hidden, a path through them is a dashed edge.">
+      <input type="checkbox" checked=${GR.assertions} onChange=${gr.toggleAssertions} /> assertions <span class="dim">${g ? g.assertions : ''}</span></label>
+    <span class="spacer"></span>
+    <button class="run-btn" disabled=${!GR.back.length} title="The view before (backspace)" onClick=${gr.goBack}>‹ back</button>
+    <button class="run-btn" disabled=${!v || v.base.kind === 'full'} title="Every action of the project (W)" onClick=${gr.showWhole}>whole project</button>
+    <button class="link" title="Show or hide the datasets' colours" onClick=${() => { GR.legend = !GR.legend; redraw(); }}>${GR.legend ? 'hide' : 'show'} datasets</button>
+  </div>`;
+}
+
+// Graph is the canvas: pan by dragging, zoom with the wheel. Pan and zoom
+// set the layer's transform themselves, without drawing the page again:
+// a project of thousands of actions would lag behind the mouse.
+function Graph({ g }) {
+  const box = useRef(null), layer = useRef(null);
+  const p = GR.pan = GR.pan || { x: 0, y: 0, k: 1, fit: '' };
+  const w = (g.cols - 1) * COL_W + NODE_W, ht = Math.max(g.rows - 1, 0) * ROW_H + NODE_H;
+  const apply = () => { if (layer.current) layer.current.setAttribute('transform', `translate(${p.x},${p.y}) scale(${p.k})`); };
+  const zoomAt = (px, py, k) => {
+    k = Math.min(Math.max(k, 0.05), 2.5);
+    p.x = px - ((px - p.x) * k) / p.k;
+    p.y = py - ((py - p.y) * k) / p.k;
+    p.k = k;
+    apply();
+  };
+  gr.zoomActions.zoomBy = (f) => { if (!box.current) return; const r = box.current.getBoundingClientRect(); zoomAt(r.width / 2, r.height / 2, p.k * f); };
+  useEffect(() => {
+    if (!box.current) return;
+    const r = box.current.getBoundingClientRect();
+    const sig = gr.fitSig();
+    if (p.fit !== sig && r.width) {
+      // Fit the graph, but never so small its names can't be read; a big
+      // one starts on its root, else its top left.
+      const k = Math.min(1, (r.width - 40) / w, (r.height - 40) / ht);
+      p.k = Math.max(k, 0.35);
+      if (k >= 0.35) {
+        p.x = (r.width - w * p.k) / 2;
+        p.y = (r.height - ht * p.k) / 2;
+      } else {
+        p.x = 20; p.y = 20;
+        const root = g.nodes.find((n) => n.id === gr.rootID());
+        if (root) p.center = root.id;
+      }
+      p.fit = sig;
+    }
+    if (p.center) {
+      const n = g.nodes.find((x) => x.id === p.center);
+      p.center = '';
+      if (n) {
+        const nx = n.col * COL_W * p.k + p.x, ny = n.row * ROW_H * p.k + p.y;
+        const out = nx < 10 || ny < 10 || nx + NODE_W * p.k > r.width - 10 || ny + NODE_H * p.k > r.height - 10;
+        if (out) {
+          p.x = r.width / 2 - (n.col * COL_W + NODE_W / 2) * p.k;
+          p.y = r.height / 2 - (n.row * ROW_H + NODE_H / 2) * p.k;
+        }
+      }
+    }
+    apply();
+  });
+  const onWheel = (e) => {
+    e.preventDefault();
+    const r = box.current.getBoundingClientRect();
+    zoomAt(e.clientX - r.left, e.clientY - r.top, p.k * Math.exp(-e.deltaY * 0.0015));
+  };
+  const onDown = (e) => {
+    if (e.button !== 0 || e.target.closest('.dg-node')) return;
+    const x0 = e.clientX, y0 = e.clientY, gx = p.x, gy = p.y;
+    const move = (ev) => { p.x = gx + ev.clientX - x0; p.y = gy + ev.clientY - y0; apply(); };
+    const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+  return html`<div class="dg-graph" ref=${box} onWheel=${onWheel} onPointerDown=${onDown}>
+    <svg width="100%" height="100%">
+      <defs><marker id="dg-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead" /></marker>
+        <marker id="dg-arrow-on" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead on" /></marker></defs>
+      <g ref=${layer} transform=${`translate(${p.x},${p.y}) scale(${p.k})`}>
+        <${Layer} g=${g} sel=${GR.sel} root=${gr.rootID()} legend=${GR.legend} />
+      </g>
+    </svg>
+    ${GR.legend && html`<${Legend} g=${g} />`}
+    <div class="ins-graph-tools">
+      <button class="link" title="Fit the graph to the view (f)" onClick=${gr.zoomActions.fit}>fit</button>
+      <button class="link" title="Zoom in (+)" onClick=${() => gr.zoomActions.zoomBy(1.25)}>+</button>
+      <button class="link" title="Zoom out (-)" onClick=${() => gr.zoomActions.zoomBy(0.8)}>−</button>
+      <span class="dim">drag to pan · scroll to zoom · click an action to open what is around it</span>
+    </div>
+  </div>`;
+}
+
+// Layer draws the edges and actions; it draws again only when they, the
+// selection or the colours change, not on every draw of the page.
+class Layer extends Component {
+  shouldComponentUpdate(n) {
+    const o = this.props;
+    return n.g !== o.g || n.sel !== o.sel || n.root !== o.root || n.legend !== o.legend;
+  }
+
+  render({ g, sel, root, legend }) {
+    const at = new Map(g.nodes.map((n) => [n.id, n]));
+    // The selected action's edges go last, on top of the others.
+    const touches = (e) => !!sel && (e.up === sel || e.down === sel);
+    const edges = [...g.edges.filter((e) => !touches(e)), ...g.edges.filter(touches)].map((e) => {
+      const u = at.get(e.up), d = at.get(e.down);
+      if (!u || !d) return null;
+      const on = touches(e);
+      return html`<path class=${'dg-edge' + (on ? ' on' : '') + (e.via ? ' via' : '')} d=${edgePath(u, d, e.bends)}
+        marker-end=${on ? 'url(#dg-arrow-on)' : 'url(#dg-arrow)'}>${e.via && html`<title>${'via ' + e.via.join(', ')}</title>`}</path>`;
+    });
+    return html`${edges}${g.nodes.map((n) => html`<${Node} n=${n} sel=${n.id === sel} root=${n.id === root} legend=${legend} />`)}`;
+  }
+}
+
+function Node({ n, sel, root, legend }) {
+  const cls = 'dg-node' + (sel ? ' sel' : '') + (root ? ' root' : '') + (n.external ? ' ext' : '') + (n.unknown ? ' unknown' : '')
+    + (n.assertion ? ' asrt' : '') + (n.disabled ? ' off' : '') + (legend ? '' : ' plain');
+  const sub = [n.kind, n.schema].filter(Boolean).join(' · ');
+  return html`<g class=${cls} style=${'--ds:' + colourOf(n.schema)} transform=${`translate(${n.col * COL_W},${n.row * ROW_H})`}
+    onClick=${() => gr.expand(n.id)}>
+    <title>${n.id}${n.file ? '\n' + n.file : ''}${n.tags && n.tags.length ? '\ntags: ' + n.tags.join(', ') : ''}${n.disabled ? '\ndisabled' : ''}\n\nclick: open what it reads and what reads it</title>
+    <rect class="dg-box" width=${NODE_W} height=${NODE_H} rx="6" />
+    <rect class="dg-bar" width="4" height=${NODE_H - 8} x="1" y="4" rx="2" />
+    ${root && html`<text x=${NODE_W - 10} y="15" text-anchor="end" class="dg-root">root</text>`}
+    <text x="14" y="20" class="dg-name">${clip(n.name, root ? 24 : 29)}</text>
+    <text x="14" y="37" class="dg-sub">${clip(sub, 32)}</text>
+  </g>`;
+}
+
+// Legend lists the datasets shown and their colours.
+function Legend({ g }) {
+  const ds = [...new Set(g.nodes.map((n) => n.schema).filter(Boolean))].sort();
+  if (ds.length < 2) return null;
+  return html`<div class="dg-legend">
+    ${ds.slice(0, 24).map((d) => html`<span class="dg-ds"><i style=${'background:' + colourOf(d)}></i>${d}</span>`)}
+    ${ds.length > 24 && html`<span class="dim">+${ds.length - 24} more</span>`}
+  </div>`;
+}
+
+// Details is the selected action, with what can be done with it.
+function Details() {
+  const n = gr.selected();
+  if (!n) return html`<div class="dg-details dim">Click an action, or move with hjkl, to see it here.</div>`;
+  const btn = (label, key, title, f, off) => html`<button class="run-btn" disabled=${off} title=${title + (key ? ' (' + key + ')' : '')} onClick=${f}>${label}${key && html` <span class="dim">${key}</span>`}</button>`;
+  return html`<div class="dg-details">
+    <span class="dg-ds-dot" style=${'background:' + colourOf(n.schema)}></span>
+    <b class="mono">${n.label}</b> <span class="dim">${n.kind}${n.file ? ' · ' + n.file : ''}${n.tags && n.tags.length ? ' · tags: ' + n.tags.join(', ') : ''}</span>
+    <span class="spacer"></span>
+    ${btn('open file', 'enter', 'Open its file (leaves the page)', () => gr.openFile(), !n.file)}
+    ${btn('focus', '.', 'Show it with what it reads and what reads it', () => gr.focusOn(n.id))}
+    ${btn('‹ all upstream', 'H', 'Show everything it reads, directly or not', () => gr.upstream(n.id))}
+    ${btn('all downstream ›', 'L', 'Show everything that reads it, directly or not', () => gr.downstream(n.id))}
+    ${btn('copy name', 'y', 'Copy its name', () => gr.copyName(n.id))}
+    ${btn('open in ' + tablesSite(), 'u', 'Open its table', () => gr.openInWarehouse(n.id), !n.consoleUrl)}
+    ${S.caps.scratch && btn('columns', 'c', 'Show its columns at the side', () => (GR.schema && GR.schema.id === n.id ? gr.closeSchema() : gr.openSchema(n.id)), !n.consoleUrl)}
+  </div>`;
+}
+
+function flatten(fields, depth = 0, out = []) {
+  for (const f of fields || []) {
+    out.push({ f, depth });
+    if (f.fields) flatten(f.fields, depth + 1, out);
+  }
+  return out;
+}
+
+function Schema({ s }) {
+  const n = gr.nodeOf(s.id);
+  return html`<aside class="ins-schema dg-schema">
+    <div class="sc-detail-head"><b>${n ? n.name : s.id}</b> <span class="dim">columns</span>
+      <span class="spacer"></span><button class="link" title="Close (c or esc)" onClick=${gr.closeSchema}>✕</button></div>
+    <div class="dim ins-schema-table">${s.id}</div>
+    <div class="table-scroll">
+      ${s.loading ? html`<div class="dim pad">${spin()} reading its columns…</div>`
+        : s.error ? html`<div class="error pad">${s.error}</div>`
+          : html`<table class="grid">
+            <thead><tr><th>Column</th><th>Type</th><th>Mode</th><th>Description</th></tr></thead>
+            <tbody>${flatten(s.fields).map(({ f, depth }) => html`<tr>
+              <td class="mono" style=${`padding-left:${6 + depth * 14}px`}>${f.name}</td><td class="dim">${f.type}</td>
+              <td class="dim">${(f.mode || '').toUpperCase() === 'NULLABLE' ? '' : f.mode}</td><td class="desc">${f.description}</td></tr>`)}</tbody>
+          </table>`}
+    </div>
+  </aside>`;
+}

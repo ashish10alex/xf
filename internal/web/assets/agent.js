@@ -31,6 +31,7 @@ function layer() {
   if (S.overlay) return S.overlay;
   if (S.checks) return 'checks';
   if (S.inspector) return 'inspector';
+  if (S.depGraph) return 'depGraph';
   if (SC.open) return 'scratch';
   return '';
 }
@@ -50,6 +51,7 @@ export function snapshot() {
     palette: S.overlay === 'palette' ? { query: S.palette.query, cursor: S.palette.cursor, items: paletteList().slice(0, 20).map(label) } : null,
     menu: menuItems(),
     checks: S.checks, checksPopout: !!S.checksPopout, inspector: !!S.inspector,
+    depGraph: S.depGraph ? { view: S.depGraph.view, sel: S.depGraph.sel, assertions: S.depGraph.assertions, loading: S.depGraph.loading, error: S.depGraph.error, nodes: S.depGraph.g ? S.depGraph.g.nodes.length : 0 } : null,
     settings: SET.open ? { view: SET.view, tab: SET.tab, query: SET.query, closing: SET.closing } : null,
     scratch: SC.open ? {
       focus: SC.focus, cur: SC.cur && SC.cur.id,
@@ -115,7 +117,7 @@ function keyDanger(k, e) {
   if ((S.overlay === 'changed' || S.overlay === 'tags') && (enter || k === 'r')) return 'runs in the warehouse';
   if ((e.ctrlKey || e.metaKey) && k === 'enter') return 'runs a query in the warehouse';
   if (SC.open && (SC.confirm || SC.delAsk) && enter) return 'runs or deletes a scratch';
-  if (S.overlay || SC.open || SET.open || S.checks || S.inspector) return '';
+  if (S.overlay || SC.open || SET.open || S.checks || S.inspector || S.depGraph) return '';
   if ((TREE.prompt && TREE.prompt.kind === 'delete') || G.prompt || F.prompt) return enter ? 'answers a prompt that changes files' : '';
   if (S.focus === 'tree' && TREE.view === 'scm' && ['A', 'P', 'p'].includes(k)) return 'changes the repository or its remote';
   if (S.focus === 'source' || S.focus === 'tree') return ''; // r and K are the panes' own there
@@ -127,7 +129,7 @@ function keyDanger(k, e) {
 // ---- doing ----
 
 function legalCommands() {
-  if (S.mode !== 'project' || SET.open || S.inspector || THEME.pick) return [];
+  if (S.mode !== 'project' || SET.open || S.inspector || S.depGraph || THEME.pick) return [];
   if (S.overlay && S.overlay !== 'palette') return [];
   if (SC.open) return hooks.scratchCommands ? hooks.scratchCommands() : [];
   if (S.checks) return checksCommands();
@@ -205,7 +207,7 @@ const ops = {
   },
   async palette(args = {}, opts) {
     const { query, pick: at } = typeof args === 'string' ? { query: args } : args;
-    if (S.mode !== 'project' || SET.open || S.inspector) return { reason: 'no palette here: ' + (layer() || S.mode) };
+    if (S.mode !== 'project' || SET.open || S.inspector || S.depGraph) return { reason: 'no palette here: ' + (layer() || S.mode) };
     if (S.overlay !== 'palette') {
       if (SC.open) { openScratchPalette(); if (query !== undefined) setPaletteQuery(query); }
       else if (S.checks) { openChecksPalette(); if (query !== undefined) setPaletteQuery(query); }

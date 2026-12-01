@@ -277,7 +277,7 @@ window.addEventListener('keydown', (e) => {
 window.addEventListener('keydown', (e) => {
   if (termHasKey(e)) return; // the terminal's own
   if (e.key !== 'Enter' || e.altKey || e.shiftKey || !(onMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey)) return;
-  if (S.mode !== 'project' || SET.open || SC.open || S.overlay || S.checks || S.inspector || T.pick || !hooks.preview) return;
+  if (S.mode !== 'project' || SET.open || SC.open || S.overlay || S.checks || S.inspector || S.depGraph || T.pick || !hooks.preview) return;
   const t = e.target;
   if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement) return;
   const cmEd = t instanceof Element && t.closest('.cm-editor');

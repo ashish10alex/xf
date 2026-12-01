@@ -205,6 +205,18 @@ Presets are yours, not your team's: they are in `.xf/inspector/filters.json` at 
 `ctrl+q` goes back.
 See [ADR 0033](adr/0033-xf-web-inspects-a-models-upstream-tables.md).
 
+**The dependency graph (xf web only).**
+`M` (from any pane but the source and the tree), or `>` *Dependency graph* in the palette, opens a page that draws the selected action with what it reads and what reads it, as the Dataform Tools extension's dependency graph does, for dbt projects too; *Dependency graph: the whole project* draws every action.
+Each action sits in a column right of everything it reads, coloured by its dataset (*hide datasets* turns the colours off); a declaration or source is dashed, and a target no action defines dotted.
+Clicking an action (or `space`) adds what it reads and what reads it; `.` shows it alone with its neighbours, `H` and `L` everything upstream or downstream of it, `W` the whole project, and the tag picker the actions with a tag and what they read.
+`backspace` (or *‹ back*) goes back to the view before.
+Assertions and dbt tests are hidden at first: a path that runs through one is drawn dashed, naming it on hover; `a` (or the tick) shows them.
+`hjkl` or the arrows move the selection, down a column or to the joined action in the next; `/` finds any action by name, and `enter` in the box shows it.
+The selected action's line below opens its file (`enter`, leaving the page), its table in BigQuery (`u`), copies its name (`y`), and shows its columns at the side (`c`).
+Drag to pan, scroll to zoom, `f` fits, `+` and `-` zoom.
+The page keeps its view after a compile, and a reload opens it again if it was open; `ctrl+q` goes back.
+See [ADR 0047](adr/0047-xf-web-draws-the-dependency-graph.md).
+
 **Settings (xf web only).**
 The gear at the foot of the rail (below), or `ctrl+,`, opens the settings page.
 It has two tabs, `o` and `s` switch between them, and it opens on the one it showed last.

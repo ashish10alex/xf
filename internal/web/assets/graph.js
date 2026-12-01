@@ -1,0 +1,354 @@
+// The dependency graph page (ADR 0047): a project's actions and what reads
+// what, as the Dataform Tools extension's dependency graph shows them. A
+// view starts from the whole project, an action with what it reads and
+// what reads it, an action with everything upstream or downstream of it,
+// or a tag; clicking an action adds what it reads and what reads it.
+// Assertions are hidden at first, a path through them drawn dashed. The
+// server works out what a view shows and where (frontend.BuildDepGraph);
+// this module keeps the view, the selection, pan and zoom, and the keys.
+// state.js doesn't import it: M, the palette, or a workspace that kept
+// the page, loads it.
+
+import { S, get, post, redraw, hooks, say, copy, openTable, selectAction } from './state.js';
+
+export const GR = {
+  open: false,
+  view: null,        // { base: { kind, root, tag }, clicked: [] }, as the server last answered it
+  assertions: false, // assertions show
+  back: [],          // the views before, for backspace
+  g: null,           // the server's laid-out view
+  loading: false,
+  error: '',
+  sel: '',           // the selected action's id
+  pan: null,         // { x, y, k, fit, center }: fit is the view last fitted, center an action to bring into view
+  index: null,       // { actions, tags }: for the search and the tag picker
+  find: null,        // the search box: { query, cursor }
+  schema: null,      // the side panel: { id, loading, fields, error }
+  legend: true,      // the datasets' colours show
+};
+
+const full = () => ({ base: { kind: 'full' }, clicked: [] });
+const on = (kind, root) => ({ base: { kind, root }, clicked: [] });
+
+// ---- opening and leaving ----
+
+// openDepGraph opens the page on the action id with what it reads and
+// what reads it; with none, as it was left, else on the action selected,
+// else the whole project.
+export function openDepGraph(id) {
+  if (!S.state || !S.state.hasGraph) { say('the project hasn\'t compiled yet'); return; }
+  GR.open = true;
+  S.depGraph = GR;
+  S.overlay = null; // the page draws none, and one left open would take its keys
+  const root = id || (!GR.view ? S.sel : '');
+  if (root) setView(on('table', root), { select: root });
+  else if (GR.view) load();
+  else setView(full());
+  if (!GR.index) readIndex();
+  redraw();
+}
+
+export function closeDepGraph() {
+  GR.open = false;
+  GR.find = null;
+  S.depGraph = null;
+  redraw();
+}
+
+// openWhole opens the page on the whole project.
+export function openWhole() {
+  openDepGraph();
+  showWhole();
+}
+
+hooks.closeDepGraph = closeDepGraph;
+// Another project's view names actions this one hasn't.
+hooks.depGraphReset = () => {
+  Object.assign(GR, { open: false, view: null, back: [], g: null, loading: false, error: '', sel: '', pan: null, index: null, find: null, schema: null });
+  seq++;
+  if (S.depGraph) S.depGraph = null;
+};
+hooks.depGraphKey = depGraphKey;
+hooks.depGraphSave = () => (GR.view ? { open: GR.open, view: GR.view, assertions: GR.assertions, sel: GR.sel, legend: GR.legend } : null);
+// A compile can change every action: the page asks again, keeping its view.
+hooks.depGraphCompiled = () => {
+  GR.index = null;
+  if (!GR.open) { GR.g = null; return; }
+  readIndex();
+  load(true);
+};
+
+// restoreDepGraph puts back the page a workspace kept, open if it was;
+// while the project compiles it waits for its graph.
+export async function restoreDepGraph(w) {
+  if (!w || !w.view) return;
+  GR.view = w.view;
+  GR.assertions = !!w.assertions;
+  GR.sel = w.sel || '';
+  GR.legend = w.legend !== false;
+  if (!w.open) return;
+  GR.open = true;
+  S.depGraph = GR;
+  for (let i = 0; i < 60 && !(S.state && S.state.hasGraph); i++) await new Promise((ok) => setTimeout(ok, 1000));
+  if (GR.open) { readIndex(); load(); }
+}
+
+// ---- the server's view ----
+
+let seq = 0;
+// load asks for the view; keep keeps pan and zoom (a recompile), else the
+// page fits a new base, and brings the selection into view on a click.
+async function load(keep) {
+  const n = ++seq;
+  GR.loading = true;
+  GR.error = '';
+  redraw();
+  let g;
+  try {
+    g = await post('/api/graph', { ...GR.view, assertions: GR.assertions });
+  } catch (e) {
+    if (n !== seq) return;
+    GR.loading = false; GR.error = e.message; redraw();
+    return;
+  }
+  if (n !== seq) return;
+  GR.loading = false;
+  if (g.error) { GR.error = g.error; GR.g = null; redraw(); return; }
+  GR.g = g;
+  GR.view = g.view;
+  if (!g.nodes.some((x) => x.id === GR.sel)) GR.sel = g.view.base.root && g.nodes.some((x) => x.id === g.view.base.root) ? g.view.base.root : '';
+  if (!keep && GR.pan) GR.pan.fit = '';
+  if (GR.schema && !g.nodes.some((x) => x.id === GR.schema.id)) GR.schema = null;
+  redraw();
+}
+
+async function readIndex() {
+  try { GR.index = await get('/api/graph/index'); } catch { GR.index = null; }
+  redraw();
+}
+
+// fitSig names what the page fits when it changes: the base and whether
+// assertions show. A click keeps the zoom and brings the action clicked
+// into view, as the extension's graph does.
+export const fitSig = () => (GR.view ? JSON.stringify(GR.view.base) + ':' + GR.assertions : '');
+
+// setView shows v, keeping the view before for backspace.
+function setView(v, { select = '', center = '' } = {}) {
+  if (GR.view) GR.back.push(GR.view);
+  if (GR.back.length > 50) GR.back.shift();
+  GR.view = v;
+  if (select) GR.sel = select;
+  if (center) { GR.pan = GR.pan || { x: 0, y: 0, k: 1, fit: '' }; GR.pan.center = center; }
+  load(!!center);
+}
+
+export const nodeOf = (id) => (GR.g ? GR.g.nodes.find((n) => n.id === id) : null);
+export const selected = () => nodeOf(GR.sel);
+export const rootID = () => (GR.view ? GR.view.base.root || '' : '');
+
+// ---- views ----
+
+// expand adds what id reads and what reads it, as a click in the
+// extension's graph does.
+export function expand(id) {
+  if (!GR.view || !id) return;
+  GR.sel = id;
+  if (GR.view.base.kind === 'full' || GR.view.clicked.includes(id)) { redraw(); return; }
+  setView({ base: GR.view.base, clicked: [...GR.view.clicked, id] }, { center: id });
+}
+
+// focusOn shows id with what it reads and what reads it.
+export function focusOn(id) { if (id) setView(on('table', id), { select: id }); }
+
+// upstream and downstream show everything one side of id: the selected
+// action, else the view's root.
+export function upstream(id = GR.sel || rootID()) { if (id) setView(on('up', id), { select: id }); else say('select an action first'); }
+export function downstream(id = GR.sel || rootID()) { if (id) setView(on('down', id), { select: id }); else say('select an action first'); }
+
+export function showWhole() { if (GR.view && GR.view.base.kind !== 'full') setView(full()); }
+
+export function showTag(tag) {
+  if (!tag) { if (GR.view && GR.view.base.kind === 'tag') setView(full()); return; }
+  setView({ base: { kind: 'tag', tag }, clicked: [] });
+}
+
+export function toggleAssertions() {
+  GR.assertions = !GR.assertions;
+  if (GR.pan) GR.pan.fit = '';
+  load();
+}
+
+// goBack shows the view before.
+export function goBack() {
+  const v = GR.back.pop();
+  if (!v) { say('no view before this one'); return; }
+  GR.view = v;
+  load();
+}
+
+// ---- the selection ----
+
+export function select(id) {
+  GR.sel = id;
+  if (GR.schema && GR.schema.id !== id) openSchema(id);
+  redraw();
+}
+
+// move goes up or down the column (dy), or to the next column (dx): to
+// the action there joined to the selected one nearest its row, else the
+// nearest.
+export function move(dx, dy) {
+  const g = GR.g;
+  if (!g || !g.nodes.length) return;
+  const cur = selected();
+  if (!cur) { GR.sel = (nodeOf(rootID()) || g.nodes[0]).id; ensureShown(); return; }
+  let pick = null;
+  if (dy) {
+    const col = g.nodes.filter((n) => n.col === cur.col).sort((a, b) => a.row - b.row);
+    const i = col.indexOf(cur);
+    pick = col[Math.min(Math.max(i + dy, 0), col.length - 1)];
+  } else {
+    const joined = new Set(g.edges.filter((e) => e.up === cur.id || e.down === cur.id).map((e) => (e.up === cur.id ? e.down : e.up)));
+    const near = (ns) => ns.reduce((best, n) => (!best || Math.abs(n.row - cur.row) < Math.abs(best.row - cur.row) ? n : best), null);
+    // The nearest column that side with an action, joined ones first.
+    for (let c = cur.col + dx; c >= 0 && c < g.cols && !pick; c += dx) {
+      const col = g.nodes.filter((n) => n.col === c);
+      pick = near(col.filter((n) => joined.has(n.id))) || near(col);
+    }
+  }
+  if (pick) { select(pick.id); ensureShown(); }
+}
+
+function ensureShown() {
+  if (GR.pan) GR.pan.center = GR.sel;
+  redraw();
+}
+
+// ---- the selected action ----
+
+export function openFile(id = GR.sel) {
+  const n = nodeOf(id);
+  if (!n) return;
+  if (!n.file) { say(n.id + ' is not defined in a file of this project'); return; }
+  closeDepGraph();
+  selectAction(n.id);
+}
+
+export function copyName(id = GR.sel) {
+  const n = nodeOf(id);
+  if (n) copy('`' + n.id + '`', 'copied `' + n.id + '`');
+}
+
+export function openInWarehouse(id = GR.sel) { openTable(nodeOf(id)); }
+
+// openSchema shows the action's columns at the side, from the table's
+// metadata Scratch reads (the dependency inspector's schema panel).
+export async function openSchema(id = GR.sel) {
+  const n = nodeOf(id);
+  if (!n) return;
+  if (!S.caps.scratch) { say('reading a table\'s columns needs warehouse access, which this project lacks'); return; }
+  if (!n.consoleUrl) { say(n.id + ' has no table'); return; }
+  const [project, dataset, ...rest] = n.id.split('.');
+  const s = GR.schema = { id, loading: true };
+  redraw();
+  try {
+    const card = await get('/api/scratch/meta/table?' + new URLSearchParams({ project, dataset, table: rest.join('.') }));
+    if (GR.schema !== s) return;
+    s.fields = card.detail ? card.detail.schema || [] : null;
+    s.error = card.error || '';
+  } catch (e) {
+    if (GR.schema !== s) return;
+    s.error = e.message;
+  }
+  s.loading = false;
+  redraw();
+}
+
+export function closeSchema() { GR.schema = null; redraw(); }
+
+// ---- the search ----
+
+// found are the actions the search box's text names, best first: a name
+// starting with it, then one holding it.
+export function found() {
+  const f = GR.find;
+  if (!f || !GR.index) return [];
+  const q = f.query.trim().toLowerCase();
+  if (!q) return [];
+  const acts = GR.index.actions.filter((a) => GR.assertions || !a.assertion);
+  const name = (a) => a.label.slice(a.label.lastIndexOf('.') + 1).toLowerCase();
+  const starts = acts.filter((a) => name(a).startsWith(q));
+  const has = acts.filter((a) => !name(a).startsWith(q) && a.label.toLowerCase().includes(q));
+  return [...starts, ...has].slice(0, 30);
+}
+
+export function setFind(query) {
+  GR.find = { query, cursor: 0 };
+  redraw();
+}
+
+export function closeFind() { GR.find = null; redraw(); }
+
+// pickFound shows the action picked in the search.
+export function pickFound(i) {
+  const a = found()[i];
+  GR.find = null;
+  if (a) focusOn(a.id);
+  else redraw();
+}
+
+// findKey takes the search box's keys: the arrows move in its list, enter
+// picks, esc closes it. It answers whether it used the key.
+export function findKey(k) {
+  const f = GR.find;
+  if (!f) return false;
+  const n = found().length;
+  if (k === 'down' || k === 'ctrl+n') f.cursor = Math.min(f.cursor + 1, Math.max(n - 1, 0));
+  else if (k === 'up' || k === 'ctrl+p') f.cursor = Math.max(f.cursor - 1, 0);
+  else if (k === 'enter') { pickFound(f.cursor); return true; }
+  else if (k === 'esc') { closeFind(); return true; }
+  else return false;
+  redraw();
+  return true;
+}
+
+// ---- pan and zoom ----
+
+// zoomBy zooms about the middle of the graph's box; fit fits the graph.
+export const zoomActions = { zoomBy: null, fit: () => { if (GR.pan) GR.pan.fit = ''; redraw(); } };
+
+// ---- keys ----
+
+// depGraphKey takes the page's keys; ctrl+q, which leaves, is exit.js's.
+export function depGraphKey(k) {
+  switch (k) {
+    case 'palette': case 'commands': return true;
+    case 'esc':
+      if (GR.schema) GR.schema = null;
+      else if (GR.find) GR.find = null;
+      else GR.sel = '';
+      break;
+    case 'j': case 'down': move(0, 1); return true;
+    case 'k': case 'up': move(0, -1); return true;
+    case 'h': case 'left': move(-1, 0); return true;
+    case 'l': case 'right': move(1, 0); return true;
+    case 'space': expand(GR.sel); return true;
+    case 'enter': openFile(); return true;
+    case '.': focusOn(GR.sel || rootID()); return true;
+    case 'H': upstream(); return true;
+    case 'L': downstream(); return true;
+    case 'W': showWhole(); return true;
+    case 'a': toggleAssertions(); return true;
+    case 'backspace': goBack(); return true;
+    case 'f': zoomActions.fit(); return true;
+    case '+': case '=': if (zoomActions.zoomBy) zoomActions.zoomBy(1.25); return true;
+    case '-': if (zoomActions.zoomBy) zoomActions.zoomBy(0.8); return true;
+    case '/': hooks.depGraphFocusFind && hooks.depGraphFocusFind(); return true;
+    case 'u': openInWarehouse(); return true;
+    case 'y': copyName(); return true;
+    case 'c': if (GR.schema) closeSchema(); else openSchema(); return true;
+    default: return true;
+  }
+  redraw();
+  return true;
+}

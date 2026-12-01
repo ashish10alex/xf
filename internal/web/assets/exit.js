@@ -25,6 +25,7 @@ export function exitLevel() {
   if (SC.open) return SC.whOpen ? 'warehouse' : SC.standalone ? 'project' : SC.popout ? 'popout' : 'scratch';
   if (S.checks) return S.checksPopout ? 'checksPopout' : 'checks';
   if (S.inspector && hooks.closeInspector) return 'inspector';
+  if (S.depGraph && hooks.closeDepGraph) return 'depGraph';
   return 'project';
 }
 
@@ -47,6 +48,7 @@ export function exitKey() {
     case 'checksPopout': closeChecksPopout(); return true;
     case 'checks': closeChecks(); redraw(); return true;
     case 'inspector': hooks.closeInspector(); return true;
+    case 'depGraph': hooks.closeDepGraph(); return true;
   }
   if (S.overlay === 'confirmQuit') closeProject();
   else if (SC.open) Promise.resolve(hooks.scratchFlush && hooks.scratchFlush()).then(() => askQuit());

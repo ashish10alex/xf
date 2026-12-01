@@ -91,6 +91,9 @@ export const S = {
   // inspector is the dependency inspector's state (inspector.js) while
   // its page shows (ADR 0033), else null.
   inspector: null,
+  // depGraph is the dependency graph's state (graph.js) while its page
+  // shows (ADR 0047), else null.
+  depGraph: null,
   palette: { query: '', items: [], found: 0, total: 0, badKind: '', cursor: 0, commands: [], symbols: null, seq: 0 },
   help: { query: '', typing: false, cur: 0 },
   errors: null,
@@ -204,7 +207,7 @@ function firstReady() {
 
 // keysLayer names what has the keys over the project's panes: an overlay,
 // or the Scratch, Settings or Checks page; '' while the panes have them.
-const keysLayer = () => S.overlay || (S.checks ? 'checks' : '') || (S.inspector ? 'inspector' : '')
+const keysLayer = () => S.overlay || (S.checks ? 'checks' : '') || (S.inspector ? 'inspector' : '') || (S.depGraph ? 'depGraph' : '')
   || (hooks.scratchOpen && hooks.scratchOpen() ? 'scratch' : '')
   || (hooks.settingsOpen && hooks.settingsOpen() ? 'settings' : '');
 let layerWas = '', focusWas = '';
@@ -509,6 +512,13 @@ part('inspector', (light) => (hooks.inspectorSave ? hooks.inspectorSave(light) :
   if (v && v.model && S.caps.inspector) import('./inspector.js').then((m) => m.restoreInspector(v));
 });
 
+// So is the dependency graph's (graph.js): its view, and whether it was open.
+let depGraphKept = null;
+part('depGraph', () => (hooks.depGraphSave ? hooks.depGraphSave() : depGraphKept), (v) => {
+  depGraphKept = v;
+  if (v && v.view) import('./graph.js').then((m) => m.restoreDepGraph(v));
+});
+
 // restoreView puts back what a page starts from; the selection is made
 // once the compile has a graph (takeRestoring).
 function restoreView(v) {
@@ -691,6 +701,9 @@ function startProject(p, ws, popout = false) {
   if (!rightShown() && rightPanes.includes(S.focus)) S.focus = 'source';
   S.checks = null; S.checksPopout = false; S.impact = null; S.cost = null; // another project's checks
   if (S.inspector && hooks.closeInspector) hooks.closeInspector();
+  // Another project's graph: its view names actions this one hasn't.
+  depGraphKept = null;
+  if (hooks.depGraphReset) hooks.depGraphReset();
   if (ws) restoreView(ws);
   else pane2Default(p.pane2Tab);
   setState(p.state, true);
@@ -888,6 +901,7 @@ export function setState(st, first) {
     if (hooks.targetCompiled) hooks.targetCompiled();
     if (prev && hooks.sourceCompiled) hooks.sourceCompiled();
     if (prev && hooks.filesChanged) hooks.filesChanged();
+    if (prev && hooks.depGraphCompiled) hooks.depGraphCompiled();
   }
   if (st.hasGraph && (first || !hadGraph) && !S.sel) {
     if (S.restoring && takeRestoring(st)) return;
@@ -1350,6 +1364,10 @@ function openTable(ref) {
   openLink(ref.consoleUrl);
   say('opening ' + ref.id + ' in ' + tablesSite());
 }
+
+// openDepGraph opens the dependency graph page (graph.js, not in the
+// first load) on the action id, else as it was left (ADR 0047).
+export function openDepGraph(id) { import('./graph.js').then((m) => m.openDepGraph(id)); }
 
 // checkModel checks the selected model on the Databricks SQL warehouse,
 // which starts it when it is stopped (ADR 0042); the answer comes in its
@@ -2275,6 +2293,9 @@ function commands() {
     if (kept) add(`Dependency inspector: go back to ${kept.name}`, '', () => import('./inspector.js').then((m) => m.openInspector()));
     if (v && (!kept || kept.model !== v.id)) add('Dependency inspector: filter and query this model\'s upstream tables', '', () => import('./inspector.js').then((m) => m.openInspector(v.id)));
   }
+  if (v) add('Dependency graph: this action, what it reads and what reads it', 'M', () => openDepGraph(v.id));
+  add('Dependency graph: the whole project', '', () => import('./graph.js').then((m) => m.openWhole()));
+  if ((hooks.depGraphSave && hooks.depGraphSave()) || depGraphKept) add('Dependency graph: go back to it as it was left', '', () => import('./graph.js').then((m) => m.openDepGraph()));
   if (S.caps.check) {
     if (S.caps.warehouse === 'snowflake') {
       if (v) add('Snowflake: check the model on the virtual warehouse (resumes it when suspended)', 'K', checkModel);
@@ -2767,7 +2788,7 @@ export function handleKey(k) {
   // Down and Up bindings).
   if (k === 'ctrl+n') k = 'down';
   if (k === 'ctrl+p') k = 'up';
-  if (vimSeqHeld.length && (S.mode !== 'project' || S.overlay || S.checks || S.inspector || S.sqlSearch.typing ||
+  if (vimSeqHeld.length && (S.mode !== 'project' || S.overlay || S.checks || S.inspector || S.depGraph || S.sqlSearch.typing ||
       (hooks.settingsOpen && hooks.settingsOpen()) || (hooks.scratchOpen && hooks.scratchOpen()) ||
       k === 'palette' || k === 'commands' || k === 'ctrl+c')) clearVimSeq();
   if (hooks.settingsOpen && hooks.settingsOpen()) return hooks.settingsKey(k);
@@ -2778,6 +2799,8 @@ export function handleKey(k) {
   // the SQL warehouse picker's while that is open.
   if (S.inspector && S.overlay === 'dbxWarehouse') return hooks.dbxKey ? hooks.dbxKey(k) : true;
   if (S.inspector) return k === 'palette' || k === 'commands' || !hooks.inspectorKey ? true : hooks.inspectorKey(k);
+  // The dependency graph has its own keys (graph.js).
+  if (S.depGraph) return hooks.depGraphKey ? hooks.depGraphKey(k) : true;
   // The Checks page has its own keys, its command palette, and its prompts.
   if (S.checks) {
     if (S.overlay === 'base') return baseKey(k);
@@ -2945,6 +2968,7 @@ export function handleKey(k) {
     case 'I': openImpact(); return true;
     case 'C': openCost(); return true;
     case 'K': checkModel(); return true;
+    case 'M': openDepGraph(S.sel); return true;
     case 'd': toggleFlag('deps'); return true;
     case 'D': toggleFlag('dependents'); return true;
     case 'f': toggleFlag('full'); return true;
