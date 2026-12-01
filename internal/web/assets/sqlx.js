@@ -405,16 +405,59 @@ const hclMode = {
   languageData: { commentTokens: { line: '#', block: { open: '/*', close: '*/' } } },
 };
 
+// ---- Markdown ----
+//
+// A Markdown file's text is plain; its ```sql and ```sqlx code blocks are
+// coloured as a .sql and a .sqlx file are, as the preview colours them.
+// A fence's line is a comment's colour.
+
+const MD_SQL = { sql: false, sqlx: true }; // a block's language: is it .sqlx?
+
+const mdStart = (unit) => ({ unit, fence: '', sqlx: null, sql: null });
+const mdCopy = (s) => ({ ...s, sql: s.sql && copyState(s.sql) });
+
+function mdToken(stream, state) {
+  if (stream.sol()) {
+    if (!state.fence) {
+      const open = stream.match(/^ {0,3}(`{3,}|~{3,})\s*([^\s`{]*)/, false);
+      if (open && !(open[1][0] === '`' && stream.string.slice(open[0].length).includes('`'))) {
+        state.fence = open[1];
+        const lang = open[2].toLowerCase();
+        if (lang in MD_SQL) {
+          state.sqlx = MD_SQL[lang];
+          state.sql = startState(state.unit, false);
+        }
+        stream.skipToEnd();
+        return 'comment';
+      }
+    } else {
+      const close = stream.match(/^ {0,3}(`{3,}|~{3,})\s*$/, false);
+      if (close && close[1][0] === state.fence[0] && close[1].length >= state.fence.length) {
+        state.fence = '';
+        state.sql = null;
+        stream.skipToEnd();
+        return 'comment';
+      }
+    }
+  }
+  if (state.sql) return sqlToken(stream, state.sql, state.sqlx);
+  stream.skipToEnd();
+  return null;
+}
+
+const mdMode = { name: 'markdown', startState: mdStart, copyState: mdCopy, token: mdToken };
+
 const sqlxLanguage = streamOf('sqlx', true, false);
 const dbtLanguage = streamOf('dbt', false, true);
 const jsLanguage = cm.StreamLanguage.define(js);
 // The other files the source pane opens from the file tree: a project's
 // settings and schema files, a dbt Python model, scripts, Terraform.
-const otherModes = { json: cm.jsonMode, yaml: cm.yamlMode, toml: cm.tomlMode, python: cm.pythonMode, shell: cm.shellMode, hcl: hclMode };
+const otherModes = { json: cm.jsonMode, yaml: cm.yamlMode, toml: cm.tomlMode, python: cm.pythonMode, shell: cm.shellMode, hcl: hclMode, markdown: mdMode };
 const otherLanguages = {};
 
 // languageFor is the language of a file the server calls lang ("sqlx",
-// "js", "sql", "json", "yaml", "toml", "python", "shell", "hcl"); dbt says
+// "js", "sql", "json", "yaml", "toml", "python", "shell", "hcl",
+// "markdown"); dbt says
 // a .sql file is a dbt model's. Anything else is plain text.
 export function languageFor(lang, dbt) {
   switch (lang) {
