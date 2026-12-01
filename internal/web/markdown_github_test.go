@@ -78,3 +78,31 @@ func TestRenderMarkdownGitHub(t *testing.T) {
 		}
 	}
 }
+
+// A shell block colours its commands and flags, which chroma's bash lexer
+// leaves as plain text.
+func TestMarkdownShellWords(t *testing.T) {
+	src := "```bash\n" +
+		"curl -fsSL https://x.sh | sh\n" +
+		"XF_DIR=~/bin xf cost --fail-over 100GB && sudo apt install -y jq\n" +
+		"xf run \\\n  --full-refresh orders\n" +
+		"```\n"
+	out, err := renderMarkdown("README.md", src, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`<span class="t-nf">curl</span> <span class="t-na">-fsSL</span> https://x.sh`,
+		`<span class="t-p">|</span> <span class="t-nf">sh</span>`,
+		`<span class="t-o">=</span>~/bin <span class="t-nf">xf</span> cost <span class="t-na">--fail-over</span> 100GB`,
+		`<span class="t-nf">sudo</span> <span class="t-nf">apt</span> install <span class="t-na">-y</span> jq`,
+		`<span class="t-na">--full-refresh</span> orders`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %s in\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, `<span class="t-nf">orders</span>`) {
+		t.Errorf("a line a \\ continues starts a command:\n%s", out)
+	}
+}

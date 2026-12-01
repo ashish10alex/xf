@@ -41,7 +41,8 @@ import (
 //     script, style, event handler, form or javascript: link gets through
 //   - GitHub's alerts ("> [!NOTE]" and the rest) as boxes, md-alert
 //   - code blocks coloured by chroma, with the SQL pane's classes, and the
-//     language and a copy button above them
+//     language and a copy button above them; a shell block's commands and
+//     flags coloured too (shellWords)
 //   - headings with ids, "md-" and GitHub's slug, so "#a-heading" links work
 //     and never clash with the page's own ids; every other id, the
 //     footnotes' and raw HTML's, has "md-" in front too
@@ -485,6 +486,9 @@ func codeLexer(lang string) chroma.Lexer {
 func writeTokens(w util.BufWriter, lexer chroma.Lexer, code string) {
 	if lexer != nil {
 		if it, err := chroma.Coalesce(lexer).Tokenise(nil, code); err == nil {
+			if lexer.Config().Name == "Bash" {
+				it = chroma.Literator(shellWords(it.Tokens())...)
+			}
 			for tok := it(); tok != chroma.EOF; tok = it() {
 				class := tokenClass(tok.Type)
 				if class == "" {
@@ -635,4 +639,84 @@ func pointSrcset(srcset string, img func(string) string) (string, bool) {
 		parts[i] = strings.Join(f, " ")
 	}
 	return strings.Join(parts, ", "), true
+}
+
+// shellWords colours what chroma's bash lexer leaves as plain text, so a
+// README's install and usage lines aren't all one colour: the word a
+// command starts with as a function, and a flag ("-f", "--fail-over") as
+// a property. A command starts a line (not one a "\" continues), and
+// follows "|", "&&", "||", ";", "&", "(", "$(", "then", "do" and the
+// like, or a VAR=value in front of it.
+func shellWords(toks []chroma.Token) []chroma.Token {
+	out := make([]chroma.Token, 0, len(toks))
+	cmd := true    // the next word starts a command
+	value := false // the next word is an assignment's value
+	cont := false  // the last word was a "\", so a newline continues the command
+	for _, tok := range toks {
+		if tok.Type != chroma.Text {
+			v := strings.TrimSpace(tok.Value)
+			switch {
+			case tok.Type == chroma.Operator && v == "=":
+				value = true
+			case tok.Type.InCategory(chroma.Comment):
+			case tok.Type == chroma.NameVariable && !strings.HasPrefix(v, "$"):
+				// VAR in VAR=value: what follows the value is still a command
+			case shellCommandBefore[v]:
+				cmd = true
+			default:
+				cmd = false
+			}
+			if tok.Type != chroma.Operator || v != "=" {
+				value = false
+			}
+			cont = false
+			out = append(out, tok)
+			continue
+		}
+		s := tok.Value
+		for s != "" {
+			n := strings.IndexFunc(s, func(r rune) bool { return r != ' ' && r != '\t' && r != '\n' && r != '\r' })
+			if n != 0 {
+				if n < 0 {
+					n = len(s)
+				}
+				if strings.Contains(s[:n], "\n") && !cont {
+					cmd = true
+				}
+				value, cont = false, false
+				out = append(out, chroma.Token{Type: chroma.Text, Value: s[:n]})
+				s = s[n:]
+				continue
+			}
+			n = strings.IndexAny(s, " \t\n\r")
+			if n < 0 {
+				n = len(s)
+			}
+			word := s[:n]
+			s = s[n:]
+			t := chroma.Text
+			switch {
+			case value:
+				value = false
+			case word == "\\":
+			case cmd:
+				t, cmd = chroma.NameFunction, false
+			case len(word) > 1 && word[0] == '-':
+				t = chroma.NameAttribute
+			}
+			if t == chroma.NameFunction && shellCommandBefore[word] {
+				cmd = true // sudo apt …
+			}
+			cont = word == "\\"
+			out = append(out, chroma.Token{Type: t, Value: word})
+		}
+	}
+	return out
+}
+
+// shellCommandBefore are the tokens a command can follow.
+var shellCommandBefore = map[string]bool{
+	"|": true, "||": true, "&&": true, ";": true, "&": true, "(": true, "$(": true, "`": true,
+	"then": true, "do": true, "else": true, "if": true, "elif": true, "while": true, "until": true, "!": true,
+	"sudo": true, "exec": true, "time": true, "env": true, "xargs": true,
 }
