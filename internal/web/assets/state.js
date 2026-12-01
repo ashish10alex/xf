@@ -788,6 +788,7 @@ function openEvents() {
     refreshView();
     if (hooks.sourceDetail) hooks.sourceDetail();
     if (hooks.inspectorDetail) hooks.inspectorDetail();
+    if (hooks.depGraphDetail) hooks.depGraphDetail();
   });
   on('inspector', (ev) => S.mode === 'project' && hooks.inspectorEvent && hooks.inspectorEvent(ev));
   on('credentials', (m) => S.mode === 'project' && say(m.text));
@@ -1707,8 +1708,14 @@ export const columnsFocused = () => S.cols.shown && !errorsTabShown() && S.focus
 const sourceShown = () => !!(hooks.sourceShownNow && hooks.sourceShownNow());
 
 export function filteredColumns() {
-  const fields = S.view ? S.view.columns.fields : [];
-  const name = S.cols.name.trim().toLowerCase(), type = S.cols.type.trim().toLowerCase();
+  return filterColumns(S.view ? S.view.columns.fields : [], S.cols.name, S.cols.type);
+}
+
+// filterColumns are the fields whose name or description has name and
+// whose type has type, as the columns tab's two boxes filter them.
+export function filterColumns(fields, name, type) {
+  name = (name || '').trim().toLowerCase();
+  type = (type || '').trim().toLowerCase();
   if (!name && !type) return fields;
   return fields.filter((f) => (f.name.toLowerCase().includes(name) || (f.description || '').toLowerCase().includes(name)) && f.type.toLowerCase().includes(type));
 }

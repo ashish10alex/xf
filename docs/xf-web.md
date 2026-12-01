@@ -213,7 +213,7 @@ Clicking an action (or `space`) adds what it reads and what reads it; `.` shows 
 `backspace` (or *‹ back*) goes back to the view before, and the trail beside the title lists the views you came through, each a click away; showing the view already shown adds nothing to it.
 Assertions and dbt tests are hidden at first: a path that runs through one is drawn dashed, naming it on hover; `a` (or the tick) shows them.
 `hjkl` or the arrows move the selection, down a column or to the joined action in the next; `/` (or `⌘p`, `ctrl+p` off a Mac) finds any action as the palette's `#` does, its words in any order and `$kind` for one kind, and `enter` shows it; an assertion found while they are hidden shows them.
-The selected action's line below opens its file (`enter`, leaving the page), its table in BigQuery (`u`), copies its name (`y`), and shows its columns at the side (`c`).
+The selected action's line below opens its file (`enter`, leaving the page), its table in BigQuery (`u`), copies its name (`y`), and shows its columns at the side (`c`) as pane 2's columns tab does: from its dry run with its config's descriptions, so an action not built yet has them, with a box searching names and descriptions and one filtering the type, kept as you select other actions.
 Drag to pan, scroll to zoom, `f` fits, `+` and `-` zoom.
 The page keeps its view after a compile, and a reload opens it again if it was open; `ctrl+q` goes back.
 See [ADR 0047](adr/0047-xf-web-draws-the-dependency-graph.md).

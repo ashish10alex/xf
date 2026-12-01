@@ -2225,6 +2225,10 @@ body.sc-dragging { user-select: none; cursor: grabbing !important; }
 .dg-details .mono { font-family: var(--mono); }
 .dg-find { display: inline-flex; align-items: center; gap: 10px; width: min(320px, 40%); }
 .dg-find .spacer { flex: 1; }
+/* The columns side panel: pane 2's columns tab, a little wider than the
+   inspector's schema panel so descriptions read. */
+.dg-schema { flex-basis: min(640px, 46%); }
+.dg-schema .columns { flex: 1; min-height: 0; }
 .dg-tag { padding: 2px 6px; max-width: 26ch; }
 @media (max-width: 760px) {
   .ins-schema { position: absolute; inset: 0 0 0 auto; width: min(420px, 92vw); z-index: 6; }

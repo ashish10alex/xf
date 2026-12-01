@@ -6,6 +6,8 @@ import (
 	"slices"
 
 	"github.com/ashish10alex/xf/internal/frontend"
+	"github.com/ashish10alex/xf/internal/project"
+	"github.com/ashish10alex/xf/internal/warehouse"
 )
 
 // The dependency graph page (ADR 0047): frontend.BuildDepGraph works out
@@ -84,4 +86,36 @@ func (p *projectState) graphIndex(w http.ResponseWriter, r *http.Request) {
 	}
 	slices.SortFunc(out.Tags, func(x, y graphTag) int { return cmp.Compare(x.Name, y.Name) })
 	writeJSON(w, out)
+}
+
+// graphColumns answers GET /api/graph/columns?id: the action's columns as
+// pane 2's columns tab shows them, from its dry run (started here when
+// none is kept) with its config's descriptions. While the dry run runs
+// they are Pending; a "detail" event says when it is done.
+func (p *projectState) graphColumns(w http.ResponseWriter, r *http.Request) {
+	p.checkCreds()
+	p.mu.Lock()
+	g := p.st.Graph
+	var a *project.Action
+	if g != nil {
+		a = g.Actions[project.ActionID(r.URL.Query().Get("id"))]
+	}
+	if a == nil || a.Kind == project.KindUnknown {
+		p.mu.Unlock()
+		writeJSON(w, columnsView{Fields: []warehouse.Column{}, Reason: "no such action in this compile"})
+		return
+	}
+	// As the panes do: defer to prod first says where it reads from.
+	ready, starts := p.deferStartsLocked([]*project.Action{a})
+	da := p.deferredLocked(a)
+	starts = append(starts, p.startLookupsLocked(g, []*project.Action{da}, ready)...)
+	v := p.columnsLocked(g, da, true)
+	if !ready {
+		v.Pending = true
+	}
+	p.mu.Unlock()
+	for _, start := range starts {
+		go start()
+	}
+	writeJSON(w, v)
 }

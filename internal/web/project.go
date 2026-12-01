@@ -725,6 +725,7 @@ func (s *Server) projectRoutes(mux *http.ServeMux) {
 	route("GET /api/inspector", (*projectState).inspector)
 	route("POST /api/graph", (*projectState).graphView)
 	route("GET /api/graph/index", (*projectState).graphIndex)
+	route("GET /api/graph/columns", (*projectState).graphColumns)
 	route("POST /api/inspector/state", (*projectState).inspectorState)
 	route("POST /api/inspector/added", (*projectState).inspectorAdded)
 	route("POST /api/inspector/dryrun", (*projectState).inspectorDryRun)
@@ -940,6 +941,9 @@ type columnsView struct {
 	// Note says where the columns came from, when that isn't a dry run:
 	// a Databricks check, or the built table in Unity Catalog.
 	Note string `json:"note,omitempty"`
+	// Pending says the columns are on their way: the dry run or the
+	// compile hasn't finished.
+	Pending bool `json:"pending,omitempty"`
 }
 
 // runPreview is what r would run with the page's toggles.
@@ -1404,7 +1408,9 @@ func (p *projectState) columnsLocked(g *project.Graph, a *project.Action, increm
 		}
 	}
 	if p.st.Outdated != "" || p.sqlNoteLocked(a) != "" {
-		return why("waiting for the compile…", false)
+		v := why("waiting for the compile…", false)
+		v.Pending = true
+		return v
 	}
 	proj, location := g.DryRunTarget(a)
 	if onDemand {
@@ -1416,7 +1422,9 @@ func (p *projectState) columnsLocked(g *project.Graph, a *project.Action, increm
 	e := p.dry[dryRunKey(proj, location, q.SQL)]
 	switch {
 	case e == nil || !e.done:
-		return why("dry run…", false)
+		v := why("dry run…", false)
+		v.Pending = true
+		return v
 	case errors.Is(e.err, warehouse.ErrAuth):
 		return why("no credentials for the dry run — press e for details", true)
 	case e.err != nil:

@@ -260,26 +260,43 @@ export function copyName(id = GR.sel) {
 
 export function openInWarehouse(id = GR.sel) { openTable(nodeOf(id)); }
 
-// openSchema shows the action's columns at the side, from the table's
-// metadata Scratch reads (the dependency inspector's schema panel).
+// openSchema shows the action's columns at the side, as pane 2's columns
+// tab shows them: from its dry run, with its config's descriptions, so an
+// action not built yet has them too. Its two boxes filter them as that
+// tab's do, and are kept from one action to the next.
 export async function openSchema(id = GR.sel) {
   const n = nodeOf(id);
   if (!n) return;
-  if (!S.caps.scratch) { say('reading a table\'s columns needs warehouse access, which this project lacks'); return; }
-  if (!n.consoleUrl) { say(n.id + ' has no table'); return; }
-  const [project, dataset, ...rest] = n.id.split('.');
-  const s = GR.schema = { id, loading: true };
+  if (n.unknown) { say(n.id + ' is not defined in this project'); return; }
+  const was = GR.schema;
+  const s = GR.schema = { id, cols: null, name: was ? was.name : '', type: was ? was.type : '' };
+  // The panel narrows the graph: the action stays in view.
+  if (!was && GR.pan) GR.pan.center = id;
   redraw();
+  await readColumns(s);
+}
+
+async function readColumns(s) {
   try {
-    const card = await get('/api/scratch/meta/table?' + new URLSearchParams({ project, dataset, table: rest.join('.') }));
+    const cols = await get('/api/graph/columns?id=' + encodeURIComponent(s.id));
     if (GR.schema !== s) return;
-    s.fields = card.detail ? card.detail.schema || [] : null;
-    s.error = card.error || '';
+    s.cols = cols;
   } catch (e) {
     if (GR.schema !== s) return;
-    s.error = e.message;
+    s.cols = { fields: [], reason: e.message, failed: true };
   }
-  s.loading = false;
+  redraw();
+}
+
+// A dry run done may be the one the columns wait for.
+hooks.depGraphDetail = () => {
+  const s = GR.schema;
+  if (GR.open && s && (!s.cols || s.cols.pending)) readColumns(s);
+};
+
+export function setColumnFilter(which, text) {
+  if (!GR.schema) return;
+  GR.schema[which] = text;
   redraw();
 }
 

@@ -6,7 +6,7 @@
 import { h, Component } from './vendor/preact.mjs';
 import { useEffect, useRef } from './vendor/hooks.mjs';
 import htm from './vendor/htm.mjs';
-import { S, redraw, keyName, tablesSite, paletteKey } from './state.js';
+import { S, redraw, keyName, tablesSite, paletteKey, filterColumns } from './state.js';
 import { Modal, ActionRow, Keys } from './view.js';
 import * as gr from './graph.js';
 
@@ -337,33 +337,52 @@ function Details() {
     ${btn('all downstream ›', 'L', 'Show everything that reads it, directly or not', () => gr.downstream(n.id))}
     ${btn('copy name', 'y', 'Copy its name', () => gr.copyName(n.id))}
     ${btn('open in ' + tablesSite(), 'u', 'Open its table', () => gr.openInWarehouse(n.id), !n.consoleUrl)}
-    ${S.caps.scratch && btn('columns', 'c', 'Show its columns at the side', () => (GR.schema && GR.schema.id === n.id ? gr.closeSchema() : gr.openSchema(n.id)), !n.consoleUrl)}
+    ${btn(GR.schema && GR.schema.id === n.id ? 'hide columns' : 'columns', 'c', 'Its columns at the side, as pane 2 shows them', () => (GR.schema && GR.schema.id === n.id ? gr.closeSchema() : gr.openSchema(n.id)), n.unknown)}
   </div>`;
 }
 
-function flatten(fields, depth = 0, out = []) {
-  for (const f of fields || []) {
-    out.push({ f, depth });
-    if (f.fields) flatten(f.fields, depth + 1, out);
-  }
-  return out;
-}
-
+// Schema is the selected action's columns, drawn as pane 2's columns tab
+// draws them: a box searching names and descriptions, one filtering the
+// type, the count, and the table.
 function Schema({ s }) {
   const n = gr.nodeOf(s.id);
+  const c = s.cols;
+  const fields = c && !c.reason ? filterColumns(c.fields, s.name, s.type) : [];
+  const total = c && !c.reason ? c.fields.length : 0;
+  const boxKey = (e) => {
+    const k = keyName(e);
+    if (k === 'esc') { e.preventDefault(); e.stopPropagation(); if (s.name || s.type) { s.name = ''; s.type = ''; redraw(); } else e.currentTarget.blur(); }
+    else if (k === 'enter') { e.preventDefault(); e.currentTarget.blur(); }
+  };
+  const box = (which, placeholder, cls) => html`<div class=${'col-search-box' + cls + (s[which] ? ' active' : '')}>
+    ${which === 'name' && html`<span class="col-search-icon" aria-hidden="true">⌕</span>`}
+    <input class="col-search-input" value=${s[which]} placeholder=${placeholder} spellcheck="false" autocomplete="off"
+      onInput=${(e) => gr.setColumnFilter(which, e.currentTarget.value)} onKeyDown=${boxKey} />
+    ${s[which] && html`<button class="col-search-clear" title="Clear" onMouseDown=${(e) => { e.preventDefault(); gr.setColumnFilter(which, ''); }}>×</button>`}
+  </div>`;
   return html`<aside class="ins-schema dg-schema">
     <div class="sc-detail-head"><b>${n ? n.name : s.id}</b> <span class="dim">columns</span>
       <span class="spacer"></span><button class="link" title="Close (c or esc)" onClick=${gr.closeSchema}>✕</button></div>
     <div class="dim ins-schema-table">${s.id}</div>
-    <div class="table-scroll">
-      ${s.loading ? html`<div class="dim pad">${spin()} reading its columns…</div>`
-        : s.error ? html`<div class="error pad">${s.error}</div>`
-          : html`<table class="grid">
-            <thead><tr><th>Column</th><th>Type</th><th>Mode</th><th>Description</th></tr></thead>
-            <tbody>${flatten(s.fields).map(({ f, depth }) => html`<tr>
-              <td class="mono" style=${`padding-left:${6 + depth * 14}px`}>${f.name}</td><td class="dim">${f.type}</td>
-              <td class="dim">${(f.mode || '').toUpperCase() === 'NULLABLE' ? '' : f.mode}</td><td class="desc">${f.description}</td></tr>`)}</tbody>
-          </table>`}
+    <div class="columns">
+      ${!c ? html`<div class="dim pad">${spin()} reading its columns…</div>`
+        : c.reason ? html`<div class=${'pad ' + (c.failed ? 'error' : 'dim')}>${c.pending ? spin() + ' ' : ''}${c.reason.replace(/ — press e for details$/, '')}</div>`
+          : html`
+      ${total > 0 && html`<div class="col-search-bar">
+        ${box('name', 'Search columns by name or description…', '')}
+        ${box('type', 'Filter type (e.g. INT64)…', ' type-box')}
+        <span class="dim col-count">${fields.length === total ? `${total} column${total === 1 ? '' : 's'}` : `${fields.length} of ${total}`}</span>
+      </div>`}
+      ${c.note && html`<div class="dim col-note">${c.note}</div>`}
+      <div class="table-scroll">
+        <table class="grid">
+          <thead><tr><th>Column</th><th>Type</th><th>Mode</th><th>Description</th></tr></thead>
+          <tbody>${fields.map((f) => html`<tr>
+            <td class="mono">${f.name}</td><td class="dim">${f.type}</td><td class="dim">${(f.mode || '').toUpperCase() === 'NULLABLE' ? '' : f.mode}</td>
+            <td class="desc">${f.description}</td></tr>`)}</tbody>
+        </table>
+        ${!fields.length && html`<div class="dim pad">${total ? 'no column matches' : 'no columns'}</div>`}
+      </div>`}
     </div>
   </aside>`;
 }

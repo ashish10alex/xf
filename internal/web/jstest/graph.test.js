@@ -90,6 +90,18 @@ test('the title says what the view shows', () => {
   assert.equal(viewTitle({ base: { kind: 'full' }, clicked: [] }, GR.g), 'the whole project');
 });
 
+test('the columns panel filters as pane 2\'s columns tab does: name or description, and type', async () => {
+  const { filterColumns } = await import('../assets/state.js');
+  const fields = [
+    { name: 'order_id', type: 'STRING', description: '' },
+    { name: 'amount', type: 'NUMERIC', description: 'order total' },
+    { name: 'placed_at', type: 'TIMESTAMP', description: '' },
+  ];
+  assert.deepEqual(filterColumns(fields, 'order', '').map((f) => f.name), ['order_id', 'amount']);
+  assert.deepEqual(filterColumns(fields, '', 'time').map((f) => f.name), ['placed_at']);
+  assert.equal(filterColumns(fields, '  ', '').length, 3);
+});
+
 test('a dataset keeps its colour', () => {
   assert.equal(colourOf('mart'), colourOf('mart'));
   assert.match(colourOf(''), /var\(--/);

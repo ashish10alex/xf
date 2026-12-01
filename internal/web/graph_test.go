@@ -1,9 +1,11 @@
 package web
 
 import (
+	"context"
 	"testing"
 
 	"github.com/ashish10alex/xf/internal/frontend"
+	"github.com/ashish10alex/xf/internal/warehouse"
 )
 
 // The page gets a view laid out, each action as a list row shows it, and
@@ -38,5 +40,36 @@ func TestGraphView(t *testing.T) {
 	getJSON(t, c, ts.URL+"/api/graph/index", &idx)
 	if idx.Tags == nil {
 		t.Errorf("index = %+v", idx)
+	}
+}
+
+// The columns side panel gets an action's columns as pane 2 shows them:
+// pending while its dry run runs, which the request starts, then the dry
+// run's schema.
+func TestGraphColumns(t *testing.T) {
+	release := make(chan struct{})
+	dry := func(ctx context.Context, project, location, sql string) (*warehouse.Check, error) {
+		<-release
+		return &warehouse.Check{Schema: []warehouse.Column{{Name: "id", Type: "INT64"}, {Name: "amount", Type: "NUMERIC"}}}, nil
+	}
+	_, ts, c := newTest(t, frontend.Deps{Engine: newFakeEngine(testGraph()), DryRun: dry})
+	var v columnsView
+	getJSON(t, c, ts.URL+"/api/graph/columns?id=p.mart.orders", &v)
+	if !v.Pending || len(v.Fields) != 0 {
+		t.Fatalf("before the dry run: %+v", v)
+	}
+	close(release)
+	waitFor(t, func() bool {
+		v = columnsView{} // omitempty leaves a field out, and the last one in
+		getJSON(t, c, ts.URL+"/api/graph/columns?id=p.mart.orders", &v)
+		return !v.Pending
+	})
+	if len(v.Fields) != 2 || v.Fields[1].Name != "id" || v.Fields[1].Type != "INT64" || v.Reason != "" {
+		t.Errorf("columns = %+v", v)
+	}
+	v = columnsView{}
+	getJSON(t, c, ts.URL+"/api/graph/columns?id=p.mart.none", &v)
+	if v.Reason == "" || v.Pending {
+		t.Errorf("an action not in the compile: %+v", v)
 	}
 }
