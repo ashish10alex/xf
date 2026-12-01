@@ -738,7 +738,8 @@ export async function submitPrompt() {
         redraw();
         const c = await post('/api/files/rename', { from: p.path, to, check: true });
         p.busy = false;
-        if (c.renames.length) { p.check = { ...c, to }; redraw(); return; } // asks y/n
+        if (c.exists && holdsDirty(to)) { say(unsavedIn(SRC.file)); return; }
+        if (c.renames.length || c.exists) { p.check = { ...c, to }; redraw(); return; } // asks y/n
       }
       await rename(p.path, to);
       return;
@@ -758,9 +759,10 @@ export async function submitPrompt() {
   }
 }
 
-async function rename(from, to) {
+// rename moves from to to; replace moves what is at to to the trash first.
+async function rename(from, to, replace) {
   if (T.prompt) { T.prompt = { ...T.prompt, busy: true }; redraw(); }
-  const r = await post('/api/files/rename', { from, to });
+  const r = await post('/api/files/rename', replace ? { from, to, replace } : { from, to });
   T.prompt = null;
   const open = SRC.file;
   if (open === from || open.startsWith(from + '/')) {
@@ -769,7 +771,13 @@ async function rename(from, to) {
     const now = to + open.slice(from.length);
     showPlainFile(now);
     reveal(now);
-  } else reveal(to);
+  } else {
+    // A file shown that was replaced shows what replaced it, or nothing
+    // when it was in a folder replaced.
+    if (replace && open === to) showPlainFile(to);
+    else if (replace && open.startsWith(to + '/')) showPlainFile('');
+    reveal(to);
+  }
   let openChanged = false;
   for (const k of Object.keys(T.open)) {
     if (k === from || k.startsWith(from + '/')) {
@@ -886,20 +894,42 @@ export async function dropInto(dir) {
   const d = T.drag;
   endDrag();
   if (!d || !canDrop(d.from, dir)) return false;
+  const to = targetPath(d.from, dir);
   try {
-    await rename(d.from, targetPath(d.from, dir));
+    await rename(d.from, to);
     return true;
   } catch (e) {
+    if (e.kind === 'exists') return askReplace(d.from, to);
     say(e.message);
     return false;
   }
 }
 
+// askReplace asks y/n before a move over a file or folder that exists,
+// unless that holds unsaved changes. Returns false: nothing moved yet.
+async function askReplace(from, to) {
+  if (holdsDirty(to)) { say(unsavedIn(SRC.file)); return false; }
+  try {
+    const c = await post('/api/files/rename', { from, to, check: true });
+    T.prompt = { kind: 'rename', path: from, value: to, move: true, dropped: true, check: { ...c, to } };
+    setFocus('tree');
+    redraw();
+  } catch (e) {
+    say(e.message);
+  }
+  return false;
+}
+
 // promptKey is a key while the rename's confirmation shows.
 function confirmKey(k) {
   const p = T.prompt;
-  if (k === 'y' || k === 'enter') { rename(p.path, p.check.to).catch((e) => { T.prompt = null; say(e.message); }); return true; }
-  if (k === 'n' || k === 'esc' || k === 'q') { T.prompt.check = null; redraw(); return true; }
+  if (k === 'y' || k === 'enter') { rename(p.path, p.check.to, !!p.check.exists).catch((e) => { T.prompt = null; say(e.message); }); return true; }
+  if (k === 'n' || k === 'esc' || k === 'q') {
+    // A drop's question has no box to go back to.
+    if (p.dropped) { T.prompt = null; say('kept ' + p.check.to); } else T.prompt.check = null;
+    redraw();
+    return true;
+  }
   return true;
 }
 

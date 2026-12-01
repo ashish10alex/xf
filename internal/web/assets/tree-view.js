@@ -142,11 +142,12 @@ function Prompt() {
     const c = p.check;
     const names = c.renames.map((x) => x.id.split('.').pop() + ' → ' + x.name).join(', ');
     return html`<div class="tree-prompt confirm">
-      <div>renames action <b>${names}</b></div>
-      ${c.refs > 0
+      ${c.exists && html`<div class="warn"><b>${c.to}</b> already exists. replace it? the ${c.exists} there goes to the trash</div>`}
+      ${c.renames.length > 0 && html`<div>renames action <b>${names}</b></div>`}
+      ${c.renames.length > 0 && (c.refs > 0
         ? html`<div class="warn">${c.refs} action${c.refs === 1 ? '' : 's'} in ${c.files} file${c.files === 1 ? '' : 's'} refer${c.refs === 1 ? 's' : ''} to it by its old name and will break</div>`
-        : html`<div class="dim">nothing else refers to it</div>`}
-      <${Confirm} yes="rename" no="go back" danger=${c.refs > 0} onKey=${tr.key} />
+        : html`<div class="dim">nothing else refers to it</div>`)}
+      <${Confirm} yes=${c.exists ? 'replace' : 'rename'} no=${p.dropped ? 'keep it' : 'go back'} danger=${c.refs > 0 || !!c.exists} onKey=${tr.key} />
     </div>`;
   }
   const label = p.kind === 'new'

@@ -11,12 +11,19 @@ import { T, key, rows, dropDir, targetPath, canDrop, startDrag, dragOver, dragLe
 let posts = [];
 let filesResponse = { files: [], dirs: [], git: true };
 let renameError = null;
+let existing = null; // a path the server says already exists
 
 globalThis.fetch = async (url, opts) => {
   const path = typeof url === 'string' ? url : url.url;
   if (path.includes('/api/files/rename')) {
     const body = JSON.parse(opts.body);
     posts.push(body);
+    if (existing === body.to && body.check) {
+      return new Response(JSON.stringify({ renames: [], refs: 0, files: 0, exists: 'file' }), { headers: { 'Content-Type': 'application/json' } });
+    }
+    if (existing === body.to && !body.replace) {
+      return new Response(JSON.stringify({ error: body.to + ' already exists', kind: 'exists' }), { status: 409, headers: { 'Content-Type': 'application/json' } });
+    }
     if (renameError) {
       return new Response(JSON.stringify({ error: renameError }), { status: 400, headers: { 'Content-Type': 'application/json' } });
     }
@@ -40,6 +47,7 @@ globalThis.fetch = async (url, opts) => {
 beforeEach(() => {
   posts = [];
   renameError = null;
+  existing = null;
   S.mode = 'project';
   S.boot = { ...(S.boot || {}), root: '/r/shop', sep: '/' };
   S.flash = '';
@@ -164,6 +172,40 @@ test('a refused server move reports the error and leaves no prompt behind', asyn
   assert.equal(T.prompt, null);
   assert.equal(T.drag, null);
   assert.equal(S.flash, 'definitions/marts/orders.sqlx already exists');
+});
+
+test('a drop over a file that exists asks before replacing it', async () => {
+  existing = 'definitions/marts/orders.sqlx';
+  assert.equal(startDrag('definitions/staging/orders.sqlx'), true);
+  assert.equal(await dropInto('definitions/marts'), false);
+  assert.equal(T.prompt.check.exists, 'file');
+  assert.equal(T.prompt.check.to, 'definitions/marts/orders.sqlx');
+
+  key('y');
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(posts.at(-1), { from: 'definitions/staging/orders.sqlx', to: 'definitions/marts/orders.sqlx', replace: true });
+  assert.equal(T.prompt, null);
+  assert.equal(T.cursor, 'definitions/marts/orders.sqlx');
+});
+
+test('saying no to replacing keeps both files and closes the question', async () => {
+  existing = 'definitions/marts/orders.sqlx';
+  assert.equal(startDrag('definitions/staging/orders.sqlx'), true);
+  await dropInto('definitions/marts');
+  key('n');
+  assert.equal(T.prompt, null);
+  assert.equal(posts.filter((b) => b.replace).length, 0);
+  assert.match(S.flash, /kept/);
+});
+
+test('a drop over an open file with unsaved changes is refused', async () => {
+  existing = 'definitions/marts/orders.sqlx';
+  SRC.file = 'definitions/marts/orders.sqlx';
+  SRC.dirty = true;
+  assert.equal(startDrag('definitions/staging/orders.sqlx'), true);
+  await dropInto('definitions/marts');
+  assert.equal(T.prompt, null);
+  assert.match(S.flash, /unsaved/i);
 });
 
 test('dragLeave clears the highlighted drop target while keeping the drag active', () => {

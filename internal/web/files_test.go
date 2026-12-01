@@ -354,6 +354,29 @@ func TestFilesNewRenameDelete(t *testing.T) {
 		t.Fatal("a refused rename moved something")
 	}
 
+	// Over a file that exists: refused with kind "exists" until replace
+	// says so; the check names what is there, and the old one goes to the
+	// trash.
+	var rc renameCheck
+	postJSON(t, c, ts.URL+"/api/files/rename", map[string]any{"from": "includes/lib/y.js", "to": "definitions/orders.sqlx", "check": true}, &rc)
+	if rc.Exists != "file" {
+		t.Errorf("check over a file: %+v", rc)
+	}
+	var refused errorView
+	if st := postStatus(t, c, ts.URL+"/api/files/rename", map[string]any{"from": "includes/lib/y.js", "to": "definitions/orders.sqlx"}, &refused); st != http.StatusConflict || refused.Kind != "exists" {
+		t.Errorf("over a file: %d %+v", st, refused)
+	}
+	if st := postStatus(t, c, ts.URL+"/api/files/rename", map[string]any{"from": "includes/lib/y.js", "to": "includes", "replace": true}, nil); st == http.StatusOK {
+		t.Error("replaced the folder that holds it")
+	}
+	writeTree(t, root, map[string]string{"includes/old.js": "old\n"})
+	var replaced okView
+	postJSON(t, c, ts.URL+"/api/files/rename", map[string]any{"from": "includes/lib/y.js", "to": "includes/old.js", "replace": true}, &replaced)
+	if exists("includes/lib/y.js") || readFile(t, filepath.Join(root, "includes", "old.js")) != "x\n" || replaced.Message != "renamed includes/lib/y.js to includes/old.js, the one there to the trash" {
+		t.Fatalf("not replaced: %+v", replaced)
+	}
+	postJSON(t, c, ts.URL+"/api/files/rename", map[string]any{"from": "includes/old.js", "to": "includes/lib/y.js"}, nil)
+
 	postJSON(t, c, ts.URL+"/api/files/delete", map[string]any{"path": "includes"}, nil)
 	if exists("includes") {
 		t.Fatal("not deleted")

@@ -3,6 +3,7 @@ package web
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"net/http"
@@ -599,6 +600,9 @@ type renameCheck struct {
 	Renames []renamedAction `json:"renames"`
 	Refs    int             `json:"refs"`
 	Files   int             `json:"files"`
+	// Exists is what already sits at the new path, "file" or "folder",
+	// which the rename, once confirmed, moves to the trash.
+	Exists string `json:"exists,omitempty"`
 }
 
 // checkRename works out the actions that renaming the file from to to
@@ -636,12 +640,15 @@ func (p *projectState) checkRename(from, to string) renameCheck {
 }
 
 // renameFile renames or moves a file or folder, making the folders it
-// goes into; with check it only answers what the rename would do.
+// goes into; with check it only answers what the rename would do. A file
+// or folder already at the new path is refused, with kind "exists", unless
+// replace says to move it to the trash first.
 func (p *projectState) renameFile(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		From  string `json:"from"`
-		To    string `json:"to"`
-		Check bool   `json:"check"`
+		From    string `json:"from"`
+		To      string `json:"to"`
+		Check   bool   `json:"check"`
+		Replace bool   `json:"replace"`
 	}
 	if !readJSON(w, r, &req) {
 		return
@@ -670,17 +677,39 @@ func (p *projectState) renameFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// On a disk that ignores case, renaming orders to Orders finds itself.
+	var there os.FileInfo
 	if ti, err := os.Lstat(to); err == nil && !os.SameFile(fi, ti) {
-		writeError(w, errors.New(req.To+" already exists"))
-		return
+		if strings.HasPrefix(req.From, req.To+"/") {
+			writeError(w, errors.New("can't replace "+req.To+": "+req.From+" is in it"))
+			return
+		}
+		if !req.Check && !req.Replace {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusConflict)
+			_ = json.NewEncoder(w).Encode(errorView{Error: req.To + " already exists", Kind: "exists"})
+			return
+		}
+		there = ti
 	}
 	if req.Check {
 		c := renameCheck{Renames: []renamedAction{}}
 		if !fi.IsDir() {
 			c = p.checkRename(req.From, req.To)
 		}
+		if there != nil {
+			c.Exists = "file"
+			if there.IsDir() {
+				c.Exists = "folder"
+			}
+		}
 		writeJSON(w, c)
 		return
+	}
+	if there != nil {
+		if err := trash.Move(to); err != nil {
+			writeError(w, err)
+			return
+		}
 	}
 	if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
 		writeError(w, err)
@@ -695,7 +724,11 @@ func (p *projectState) renameFile(w http.ResponseWriter, r *http.Request) {
 	if path.Base(req.From) == path.Base(req.To) {
 		verb = "moved "
 	}
-	writeJSON(w, okView{OK: true, Message: verb + req.From + " to " + req.To})
+	msg := verb + req.From + " to " + req.To
+	if there != nil {
+		msg += ", the one there to the trash"
+	}
+	writeJSON(w, okView{OK: true, Message: msg})
 }
 
 // deleteFile moves a file or folder to the system's trash.
