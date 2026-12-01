@@ -171,6 +171,22 @@ test('same-file heading links match case-insensitively, user-content-, encoded s
   assert.equal(S.flash, 'no heading #missing in docs/DATAFLOW.md');
 });
 
+test('a footnote link finds its note and back by the id it was rendered with', () => {
+  SRC.root = '/p';
+  SRC.file = 'README.md';
+  const note = fakeHeading(800);
+  const ref = fakeHeading(300);
+  const box = fakeBox({ 'md-fn:1': note, 'md-fnref:1': ref });
+  setBox(box);
+
+  follow(fakeLink('#md-fn:1'));
+  assert.equal(box.scrollTop, 800 - 100 - 12);
+
+  box.scrollTop = 0;
+  follow(fakeLink('#md-fnref:1'));
+  assert.equal(box.scrollTop, 300 - 100 - 12);
+});
+
 test('cross-file markdown link scrolls to its #heading once the target file paints', async () => {
   SRC.root = '/p';
   SRC.file = 'docs/README.md';

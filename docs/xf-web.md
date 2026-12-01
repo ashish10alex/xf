@@ -339,12 +339,13 @@ While a pipeline runs xf asks again every `forgePollSeconds` (10 by default, 5 a
 See [ADR 0020](adr/0020-xf-web-shows-the-branchs-merge-request-and-pipeline.md).
 
 **Markdown files (xf web only).**
-Beside a `.md` file in the source pane, pane 2 shows the file rendered as GitHub would: tables, task lists, code blocks coloured as the SQL pane colours SQL, and the project's images.
+Beside a `.md` file in the source pane, pane 2 shows the file rendered as GitHub would: tables, task lists, alerts (`> [!NOTE]`), footnotes, `:emoji:`, code blocks coloured as the SQL pane colours SQL, and the project's images.
+A code block shows its language and a copy button while the pointer is on it.
 It follows your typing, unsaved changes and all, and tracks the editor's scroll and cursor.
-Raw HTML in the file is left out.
+Raw HTML in the file is drawn as GitHub draws it (a centred logo, `<details>`, `<kbd>`, `<picture>`), with scripts, styles, event handlers and forms left out.
 A link to a heading scrolls there, a link to a file of the project opens it in the source pane, and a web link opens in the browser.
 `autoHidePane2` leaves pane 2 shown beside a Markdown file.
-See [ADR 0027](adr/0027-xf-web-previews-markdown-in-pane-2.md).
+See [ADR 0027](adr/0027-xf-web-previews-markdown-in-pane-2.md) and [ADR 0048](adr/0048-xf-web-markdown-preview-keeps-safe-raw-html.md).
 
 **Python files (xf web only).**
 A `.py` file in the source pane is checked by [pyrefly](https://pyrefly.org)'s language server, which xf web starts the first time you open one in a project and stops when the project closes: its errors are marked as you type, `K` (or the mouse) shows its hover, `gd` goes to a definition (into a library, such as a venv's `site-packages` or the standard library, it shows the file read-only, and `ctrl+o` comes back), and completion and a call's signature show as you write.

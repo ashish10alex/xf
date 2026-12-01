@@ -2326,3 +2326,48 @@ body.sc-dragging { user-select: none; cursor: grabbing !important; }
 .md-doc th, .md-doc td { padding: 5px 12px; border: 1px solid var(--rule); }
 .md-doc th { font-weight: 600; background: var(--bg-2); }
 .md-doc img { max-width: 100%; }
+.md-doc img[align="right"] { padding-left: 20px; }
+.md-doc img[align="left"] { padding-right: 20px; }
+.md-doc :is(h1, h2, h3, h4, h5, h6) code { font-size: 0.85em; padding: 0.1em 0.3em; }
+.md-doc kbd { font: 0.85em/1 var(--mono); padding: 2px 5px; vertical-align: 0.1em; }
+.md-doc details { margin: 0 0 1em; }
+.md-doc summary { cursor: pointer; margin-bottom: 0.5em; }
+.md-doc dt { font-weight: 600; }
+.md-doc dd { margin: 0 0 0.5em 1.5em; }
+/* A code block: its language and a copy button over its top right,
+   shown while the pointer is on the block, so they never cover code. */
+.md-doc .md-code-block { position: relative; margin: 0 0 1em; }
+.md-doc .md-code-block pre.md-code { margin: 0; }
+.md-doc .md-code-bar {
+  position: absolute; top: 4px; right: 6px;
+  display: flex; align-items: center; gap: 6px; padding: 2px 2px 2px 8px;
+  border-radius: 4px; background: var(--bg-2);
+  font: 11px/1 var(--mono); color: var(--dim);
+  opacity: 0; transition: opacity 0.1s;
+}
+.md-doc .md-copy {
+  padding: 3px 6px; border: 1px solid var(--rule); border-radius: 4px;
+  background: var(--panel); color: var(--dim); cursor: pointer;
+  font: 11px/1 var(--mono);
+}
+.md-doc .md-code-block:hover .md-code-bar, .md-doc .md-code-bar:focus-within { opacity: 1; }
+.md-doc .md-copy:hover { color: var(--fg); border-color: var(--dim); }
+/* GitHub's alerts: "> [!NOTE]" and the rest, a title over the quote. */
+.md-doc blockquote.md-alert { color: var(--fg); border-left-color: var(--alert, var(--blue)); padding: 0.5em 1em; }
+.md-doc blockquote.md-alert::before { display: block; font-weight: 600; color: var(--alert, var(--blue)); margin-bottom: 0.25em; }
+.md-doc blockquote.md-alert > :last-child { margin-bottom: 0; }
+.md-doc .md-alert-note::before { content: "ⓘ Note"; }
+.md-doc .md-alert-tip { --alert: var(--green); }
+.md-doc .md-alert-tip::before { content: "✦ Tip"; }
+.md-doc .md-alert-important { --alert: var(--purple); }
+.md-doc .md-alert-important::before { content: "❖ Important"; }
+.md-doc .md-alert-warning { --alert: var(--amber); }
+.md-doc .md-alert-warning::before { content: "⚠ Warning"; }
+.md-doc .md-alert-caution { --alert: var(--red); }
+.md-doc .md-alert-caution::before { content: "⛔ Caution"; }
+/* Footnotes, as GitHub sets them: small, under a rule. */
+.md-doc .footnotes { font-size: 0.85em; color: var(--dim); }
+.md-doc .footnotes ol { padding-left: 1.5em; }
+.md-doc .footnotes p { margin: 0 0 0.5em; }
+.md-doc sup > a.footnote-ref::before { content: "["; }
+.md-doc sup > a.footnote-ref::after { content: "]"; }

@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: accepted, raw HTML half superseded by ADR 0048
 ---
 
 # xf web previews Markdown in pane 2, rendered by goldmark on the server
@@ -7,7 +7,7 @@ status: accepted
 Beside a Markdown file (`.md`, `.markdown`) in the source pane, pane 2 shows the file rendered, in place of the actions, run and SQL panes, which have nothing to show for a file with no action.
 The page sends the editor's text to `POST /api/markdown` a moment (150 ms) after each edit, so the preview follows unsaved changes.
 The server renders it with [goldmark](https://github.com/yuin/goldmark) and GitHub's extensions (tables, task lists, strikethrough, bare links), and colours code blocks with chroma, as the SQL pane colours SQL.
-Raw HTML in the file and `javascript:` links are left out.
+Raw HTML in the file and `javascript:` links are left out (since ADR 0048, raw HTML is kept through an allowlist).
 Headings get GitHub's ids with `md-` in front, so they can't clash with the page's own ids.
 A link to a file of the project opens it in the source pane, a web link opens in the browser, and an image of the project loads from `GET /api/markdown/image`.
 That route serves image types only, sandboxed so that an SVG opened on its own runs no script.

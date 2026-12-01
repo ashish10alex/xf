@@ -195,6 +195,11 @@ export function findHeading(container, rawHash) {
   if (!container || !rawHash) return null;
   const decoded = decodeHash(rawHash);
   const low = decoded.toLowerCase();
+  // A footnote's link names its id as rendered, "md-" and all.
+  if (decoded.startsWith('md-')) {
+    const own = container.querySelector('[id="' + cssEscape(decoded) + '"]');
+    if (own) return own;
+  }
   const candidates = [decoded, low];
   if (low.startsWith('user-content-')) candidates.push(low.slice('user-content-'.length));
   const sl = slug(decoded);

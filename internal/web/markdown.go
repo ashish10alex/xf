@@ -2,11 +2,12 @@ package web
 
 import (
 	"bytes"
-	"html"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
 	"path"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -14,14 +15,19 @@ import (
 
 	"github.com/alecthomas/chroma/v2"
 	"github.com/alecthomas/chroma/v2/lexers"
+	"github.com/microcosm-cc/bluemonday"
 	"github.com/yuin/goldmark"
+	emoji "github.com/yuin/goldmark-emoji"
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/extension"
 	extast "github.com/yuin/goldmark/extension/ast"
 	"github.com/yuin/goldmark/parser"
 	"github.com/yuin/goldmark/renderer"
+	gmhtml "github.com/yuin/goldmark/renderer/html"
 	"github.com/yuin/goldmark/text"
 	"github.com/yuin/goldmark/util"
+	"golang.org/x/net/html"
+	"golang.org/x/net/html/atom"
 )
 
 // A Markdown file in the source pane shows rendered in pane 2 (ADR 0027).
@@ -29,35 +35,39 @@ import (
 // the HTML that comes back:
 //
 //   - goldmark with GitHub's extensions (tables, task lists, strikethrough,
-//     bare links); raw HTML in the file is left out, and so are
-//     javascript: links
-//   - code blocks coloured by chroma, with the SQL pane's classes
+//     bare links, footnotes, :emoji: shortcodes)
+//   - raw HTML in the file kept as GitHub keeps it: what comes out goes
+//     through markdownPolicy, an allowlist of tags and attributes, so no
+//     script, style, event handler, form or javascript: link gets through
+//   - GitHub's alerts ("> [!NOTE]" and the rest) as boxes, md-alert
+//   - code blocks coloured by chroma, with the SQL pane's classes, and the
+//     language and a copy button above them
 //   - headings with ids, "md-" and GitHub's slug, so "#a-heading" links work
-//     and never clash with the page's own ids
+//     and never clash with the page's own ids; every other id, the
+//     footnotes' and raw HTML's, has "md-" in front too
 //   - block elements with data-line, their 1-based source line, so the
 //     preview can follow the editor's scroll and cursor
 //   - a link to a file of the project carries data-file, its path from
 //     the project's root, which the page opens in the source pane
 //   - an image of the project loads from /api/markdown/image
 
-// markdown is the renderer, the same for every file: what it needs of a
-// file comes in the parser's context. Heading ids are assigned in
-// markdownLinks (after inline parsing) so emphasis, links and entities
-// don't pollute the slugs.
+// markdown is the renderer, the same for every file. Heading ids are
+// assigned in markdownBlocks (after inline parsing) so emphasis, links and
+// entities don't pollute the slugs. Raw HTML is rendered, then cleaned by
+// markdownPolicy in renderMarkdown.
 var markdown = goldmark.New(
-	goldmark.WithExtensions(extension.GFM),
+	goldmark.WithExtensions(
+		extension.GFM,
+		extension.NewFootnote(extension.WithFootnoteIDPrefix("md-")),
+		emoji.Emoji,
+	),
 	goldmark.WithParserOptions(
-		parser.WithASTTransformers(util.Prioritized(markdownLinks{}, 100)),
+		parser.WithASTTransformers(util.Prioritized(markdownBlocks{}, 100)),
 	),
 	goldmark.WithRendererOptions(
+		gmhtml.WithUnsafe(),
 		renderer.WithNodeRenderers(util.Prioritized(markdownCode{}, 100)),
 	),
-)
-
-var (
-	mdFileKey    = parser.NewContextKey() // the file's path from the project's root
-	mdProjectKey = parser.NewContextKey() // the project, for its images' URLs
-	mdIsFileKey  = parser.NewContextKey() // says whether a path is a file of the project
 )
 
 // renderMarkdown is src, the text of file, as HTML. project names the
@@ -65,14 +75,16 @@ var (
 // links go to a file of it.
 func renderMarkdown(file, src, project string, isFile func(string) bool) (string, error) {
 	ctx := parser.NewContext(parser.WithIDs(&headingIDs{used: map[string]bool{}}))
-	ctx.Set(mdFileKey, file)
-	ctx.Set(mdProjectKey, project)
-	ctx.Set(mdIsFileKey, isFile)
 	var b bytes.Buffer
 	if err := markdown.Convert([]byte(src), &b, parser.WithContext(ctx)); err != nil {
 		return "", err
 	}
-	return b.String(), nil
+	clean := markdownPolicy.SanitizeReader(&b)
+	var out strings.Builder
+	if err := projectRefs(&out, clean, path.Dir(file), project, isFile); err != nil {
+		return "", err
+	}
+	return out.String(), nil
 }
 
 // markdownPreview answers {file, text} with {html}: text, file's as the
@@ -142,16 +154,11 @@ func (p *projectState) markdownImage(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, "", fi.ModTime(), f)
 }
 
-// markdownLinks assigns GitHub heading ids, source line anchors
-// (data-line), and points the file's links and images at the project's
-// files.
-type markdownLinks struct{}
+// markdownBlocks assigns GitHub heading ids and source line anchors
+// (data-line), and makes GitHub's alerts of block quotes.
+type markdownBlocks struct{}
 
-func (markdownLinks) Transform(doc *ast.Document, reader text.Reader, pc parser.Context) {
-	file, _ := pc.Get(mdFileKey).(string)
-	project, _ := pc.Get(mdProjectKey).(string)
-	isFile, _ := pc.Get(mdIsFileKey).(func(string) bool)
-	dir := path.Dir(file)
+func (markdownBlocks) Transform(doc *ast.Document, reader text.Reader, pc parser.Context) {
 	src := reader.Source()
 	lines := newLineIndex(src)
 	ids := pc.IDs()
@@ -176,21 +183,44 @@ func (markdownLinks) Transform(doc *ast.Document, reader text.Reader, pc parser.
 			} else {
 				n.SetAttributeString("id", ids.Generate([]byte(headingText(n, src)), ast.KindHeading))
 			}
-		case *ast.Link:
-			if to, ok := resolveProjectLink(dir, string(n.Destination), isFile); ok {
-				n.SetAttributeString("data-file", []byte(to))
-			}
-		case *ast.Image:
-			if to, ok := resolveProjectImage(dir, string(n.Destination), isFile); ok {
-				q := url.Values{"file": {to}}
-				if project != "" {
-					q.Set("project", project)
-				}
-				n.Destination = []byte("/api/markdown/image?" + q.Encode())
+		case *ast.Blockquote:
+			if kind := alertKind(n, src); kind != "" {
+				n.SetAttributeString("class", []byte("md-alert md-alert-"+kind))
 			}
 		}
 		return ast.WalkContinue, nil
 	})
+}
+
+// alertMarker is the first line of one of GitHub's alerts.
+var alertMarker = regexp.MustCompile(`(?i)^\[!(note|tip|important|warning|caution)\]$`)
+
+// alertKind is the kind of alert block quote q is, "note" for one that
+// starts with a line of "[!NOTE]" alone, or "" for a plain quote. It takes
+// the marker out of q, so only the alert's words are drawn.
+func alertKind(q *ast.Blockquote, src []byte) string {
+	p, ok := q.FirstChild().(*ast.Paragraph)
+	if !ok || p.Lines().Len() == 0 {
+		return ""
+	}
+	first := p.Lines().At(0)
+	m := alertMarker.FindSubmatch(bytes.TrimSpace(first.Value(src)))
+	if m == nil {
+		return ""
+	}
+	for c := p.FirstChild(); c != nil; {
+		t, ok := c.(*ast.Text)
+		if !ok || t.Segment.Start >= first.Stop {
+			break
+		}
+		next := c.NextSibling()
+		p.RemoveChild(p, c)
+		c = next
+	}
+	if p.FirstChild() == nil {
+		q.RemoveChild(q, p)
+	}
+	return strings.ToLower(string(m[1]))
 }
 
 // lineIndex maps a byte offset in the source text to its 1-based line
@@ -419,6 +449,13 @@ func renderCodeBlock(w util.BufWriter, src []byte, n ast.Node, entering bool) (a
 	if f, ok := n.(*ast.FencedCodeBlock); ok {
 		lang = string(f.Language(src))
 	}
+	_, _ = w.WriteString(`<div class="md-code-block"><div class="md-code-bar">`)
+	if lang != "" {
+		_, _ = w.WriteString(`<span class="md-code-lang">`)
+		_, _ = w.Write(util.EscapeHTML([]byte(lang)))
+		_, _ = w.WriteString(`</span>`)
+	}
+	_, _ = w.WriteString(`<button type="button" class="md-copy" title="copy the code">copy</button></div>`)
 	_, _ = w.WriteString(`<pre class="md-code"`)
 	if v, ok := n.AttributeString("data-line"); ok {
 		if b, ok := v.([]byte); ok && len(b) > 0 {
@@ -429,7 +466,7 @@ func renderCodeBlock(w util.BufWriter, src []byte, n ast.Node, entering bool) (a
 	}
 	_, _ = w.WriteString(`><code>`)
 	writeTokens(w, codeLexer(lang), code.String())
-	_, _ = w.WriteString("</code></pre>\n")
+	_, _ = w.WriteString("</code></pre></div>\n")
 	return ast.WalkSkipChildren, nil
 }
 
@@ -462,4 +499,140 @@ func writeTokens(w util.BufWriter, lexer chroma.Lexer, code string) {
 		}
 	}
 	_, _ = w.Write(util.EscapeHTML([]byte(code)))
+}
+
+// markdownPolicy is what of the rendered HTML stays: the tags and
+// attributes GitHub keeps in a README, and the classes, ids and data-
+// attributes the renderer itself writes. Links are http, https, mailto or
+// relative; no script, style, event handler, iframe or form survives.
+var markdownPolicy = func() *bluemonday.Policy {
+	p := bluemonday.NewPolicy()
+	p.RequireParseableURLs(true)
+	p.AllowRelativeURLs(true)
+	p.AllowURLSchemes("mailto", "http", "https")
+	p.AllowElements(
+		"p", "div", "span", "br", "hr", "center",
+		"h1", "h2", "h3", "h4", "h5", "h6",
+		"blockquote", "pre", "code", "samp", "kbd", "var",
+		"em", "strong", "b", "i", "u", "s", "strike", "del", "ins", "mark",
+		"sub", "sup", "small", "abbr", "q", "cite", "dfn", "tt",
+		"ul", "ol", "li", "dl", "dt", "dd",
+		"table", "thead", "tbody", "tfoot", "tr", "th", "td", "caption", "colgroup", "col",
+		"details", "summary", "figure", "figcaption", "picture", "source", "img", "a",
+		"input", "button",
+	)
+	p.AllowAttrs("id", "title", "lang", "dir").Globally()
+	p.AllowAttrs("class").Matching(markdownClasses).Globally()
+	p.AllowAttrs("data-line").Matching(regexp.MustCompile(`^[0-9]+$`)).Globally()
+	p.AllowAttrs("role").Matching(regexp.MustCompile(`^doc-(noteref|backlink|endnotes)$`)).Globally()
+	p.AllowAttrs("align").Matching(regexp.MustCompile(`(?i)^(left|center|right|justify|top|middle|bottom)$`)).Globally()
+	p.AllowAttrs("width", "height").Matching(regexp.MustCompile(`^[0-9]+(%|px)?$`)).OnElements("img", "source", "td", "th", "table", "col")
+	p.AllowAttrs("href").OnElements("a")
+	p.AllowAttrs("src", "alt").OnElements("img")
+	p.AllowAttrs("srcset", "media", "type").OnElements("source")
+	p.AllowAttrs("open").OnElements("details")
+	p.AllowAttrs("colspan", "rowspan").Matching(regexp.MustCompile(`^[0-9]+$`)).OnElements("td", "th")
+	p.AllowAttrs("start").Matching(regexp.MustCompile(`^-?[0-9]+$`)).OnElements("ol")
+	p.AllowAttrs("reversed").OnElements("ol")
+	// A task list's checkbox, and a code block's copy button.
+	p.AllowAttrs("type").Matching(regexp.MustCompile(`^(checkbox|button)$`)).OnElements("input", "button")
+	p.AllowAttrs("checked", "disabled").OnElements("input")
+	p.AllowStyles("text-align").MatchingEnum("left", "center", "right").OnElements("th", "td")
+	return p
+}()
+
+// markdownClass is one class the renderer writes: its own, md-…,
+// chroma's token classes, t-…, or the footnotes'.
+const markdownClass = `(?:(?:md|t)-[A-Za-z0-9_-]+|footnotes|footnote-ref|footnote-backref)`
+
+var markdownClasses = regexp.MustCompile(`^` + markdownClass + `(?:\s+` + markdownClass + `)*$`)
+
+// projectRefs copies clean, the sanitized HTML of a file of dir, to out,
+// pointed at the project as GitHub points it:
+//
+//   - a link to a file of the project carries data-file, its path, which
+//     the page opens in the source pane
+//   - an image of the project, and a <picture>'s source, loads from
+//     /api/markdown/image
+//   - an id has "md-" in front, as the headings' have, so it can't clash
+//     with the page's own ids and a "#name" link finds it
+//   - a srcset with anything but http, https or relative URLs is left out
+func projectRefs(out *strings.Builder, clean io.Reader, dir, project string, isFile func(string) bool) error {
+	img := func(dest string) string {
+		if strings.HasPrefix(dest, "/api/markdown/image?") {
+			return dest
+		}
+		to, ok := resolveProjectImage(dir, dest, isFile)
+		if !ok {
+			return dest
+		}
+		q := url.Values{"file": {to}}
+		if project != "" {
+			q.Set("project", project)
+		}
+		return "/api/markdown/image?" + q.Encode()
+	}
+	z := html.NewTokenizer(clean)
+	for {
+		switch z.Next() {
+		case html.ErrorToken:
+			if err := z.Err(); err != io.EOF {
+				return err
+			}
+			return nil
+		case html.StartTagToken, html.SelfClosingTagToken:
+			tok := z.Token()
+			pointRefs(&tok, dir, img, isFile)
+			out.WriteString(tok.String())
+		default:
+			out.Write(z.Raw())
+		}
+	}
+}
+
+// pointRefs points tok's link, images and id at the project, as
+// projectRefs says.
+func pointRefs(tok *html.Token, dir string, img func(string) string, isFile func(string) bool) {
+	attrs := tok.Attr[:0]
+	for _, a := range tok.Attr {
+		switch {
+		case a.Key == "id" && !strings.HasPrefix(a.Val, "md-"):
+			a.Val = "md-" + a.Val
+		case a.Key == "src" && (tok.DataAtom == atom.Img || tok.DataAtom == atom.Source):
+			a.Val = img(a.Val)
+		case a.Key == "srcset" && tok.DataAtom == atom.Source:
+			v, ok := pointSrcset(a.Val, img)
+			if !ok {
+				continue
+			}
+			a.Val = v
+		case a.Key == "href" && tok.DataAtom == atom.A:
+			if to, ok := resolveProjectLink(dir, a.Val, isFile); ok {
+				attrs = append(attrs, a)
+				a = html.Attribute{Key: "data-file", Val: to}
+			}
+		}
+		attrs = append(attrs, a)
+	}
+	tok.Attr = attrs
+}
+
+// pointSrcset is srcset with each image of the project loading from
+// /api/markdown/image, or false when one of its URLs isn't http, https
+// or relative.
+func pointSrcset(srcset string, img func(string) string) (string, bool) {
+	parts := strings.Split(srcset, ",")
+	for i, part := range parts {
+		f := strings.Fields(part)
+		if len(f) == 0 {
+			continue
+		}
+		u, err := url.Parse(f[0])
+		if err != nil || (u.Scheme != "" && u.Scheme != "http" && u.Scheme != "https") {
+			return "", false
+		}
+		f[0] = img(f[0])
+		parts[i] = strings.Join(f, " ")
+	}
+	return strings.Join(parts, ", "), true
 }
