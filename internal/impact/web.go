@@ -15,16 +15,36 @@ type webRow struct {
 	Class, Label string
 	Model        string
 	Changed      string
+	Changes      []webChange `json:",omitempty"`
+	SchemaNote   string      `json:",omitempty"`
 	Affected     []webCell
 }
 
+// webChange is one structured entry in a row's "What changed" column.
+type webChange struct {
+	Verb   string `json:",omitempty"`
+	Label  string `json:",omitempty"`
+	HTML   string `json:",omitempty"`
+	OnBase string `json:",omitempty"`
+	Muted  bool   `json:",omitempty"`
+}
+
 // webCell is an entry of "Who is affected": to fix when the reader still
-// reads what the row changes.
+// reads what the row changes on this branch.
 type webCell struct {
 	HTML  string
 	ToFix bool
 	// None: the cell says nobody is affected.
-	None bool
+	None        bool
+	Kind        string `json:",omitempty"` // reader, ownRun, error, more, none
+	TargetHTML  string `json:",omitempty"`
+	External    bool   `json:",omitempty"`
+	ColumnsHTML string `json:",omitempty"`
+	Link        string `json:",omitempty"`
+	Badge       string `json:",omitempty"`
+	PassThrough bool   `json:",omitempty"`
+	NoteHTML    string `json:",omitempty"`
+	Tone        string `json:",omitempty"` // error, warn, ok, muted
 }
 
 type webReader struct {
@@ -60,6 +80,13 @@ var (
 	inlineLink   = regexp.MustCompile(`\[(last \d{4}-\d{2}-\d{2}|latest job)\]\((https://[^)\s]+)\)`)
 )
 
+// formatCodeName escapes an identifier and inserts <wbr> after underscores
+// and dots so long names wrap cleanly on narrow screens.
+func formatCodeName(s string) string {
+	name := html.EscapeString(strings.ReplaceAll(s, `\|`, "|"))
+	return strings.NewReplacer("_", "_<wbr>", ".", ".<wbr>").Replace(name)
+}
+
 // InlineHTML is inlineHTML for another report's Markdown sentence.
 func InlineHTML(md string) string { return inlineHTML(md) }
 
@@ -81,9 +108,7 @@ func inlineHTML(md string) string {
 	// 1. Protect code spans before matching links, bold, or italic.
 	s := inlineCode.ReplaceAllStringFunc(md, func(code string) string {
 		// Long names wrap at their underscores and dots, not mid-word.
-		name := html.EscapeString(strings.ReplaceAll(strings.Trim(code, "`"), `\|`, "|"))
-		name = strings.NewReplacer("_", "_<wbr>", ".", ".<wbr>").Replace(name)
-		return place("<code>" + name + "</code>")
+		return place("<code>" + formatCodeName(strings.Trim(code, "`")) + "</code>")
 	})
 
 	// 2. Protect validated https:// job links so **bold** can wrap them cleanly.
@@ -191,11 +216,59 @@ func pageData(r *Report) webData {
 	}
 	for _, row := range l.Rows {
 		class, label := rowStyle(row)
-		w := webRow{Number: row.Number, Class: class, Label: label, Model: inlineHTML(row.Model), Changed: inlineHTML(row.Changed)}
-		for _, a := range row.Affected {
-			toFix := strings.HasPrefix(a, "**") && strings.HasSuffix(a, "**")
-			w.Affected = append(w.Affected, webCell{HTML: inlineHTML(strings.TrimSuffix(strings.TrimPrefix(a, "**"), "**")), ToFix: toFix,
-				None: a == "—" || a == "nobody"})
+		w := webRow{
+			Number:     row.Number,
+			Class:      class,
+			Label:      label,
+			Model:      inlineHTML(row.Model),
+			Changed:    inlineHTML(row.Changed),
+			SchemaNote: row.schemaNote,
+		}
+		for _, ch := range row.changes {
+			w.Changes = append(w.Changes, webChange{
+				Verb:   ch.verb,
+				Label:  ch.label,
+				HTML:   inlineHTML(ch.md),
+				OnBase: ch.onBase,
+				Muted:  ch.muted,
+			})
+		}
+		if len(row.affected) == len(row.Affected) && len(row.affected) > 0 {
+			for i, a := range row.Affected {
+				it := row.affected[i]
+				toFix := it.toFix
+				c := webCell{
+					HTML:        inlineHTML(strings.TrimSuffix(strings.TrimPrefix(a, "**"), "**")),
+					ToFix:       toFix,
+					None:        it.none,
+					Kind:        it.kind,
+					External:    it.isConsumer,
+					Link:        it.link,
+					Badge:       it.badge,
+					PassThrough: it.passThrough,
+					Tone:        it.tone,
+				}
+				if it.target != "" {
+					if it.kind == "reader" && !it.isConsumer {
+						c.TargetHTML = formatCodeName(it.target)
+					} else {
+						c.TargetHTML = html.EscapeString(it.target)
+					}
+				}
+				if len(it.columns) > 0 {
+					c.ColumnsHTML = inlineHTML(codeList(it.columns))
+				}
+				if it.noteMD != "" {
+					c.NoteHTML = inlineHTML(it.noteMD)
+				}
+				w.Affected = append(w.Affected, c)
+			}
+		} else {
+			for _, a := range row.Affected {
+				toFix := strings.HasPrefix(a, "**") && strings.HasSuffix(a, "**")
+				w.Affected = append(w.Affected, webCell{HTML: inlineHTML(strings.TrimSuffix(strings.TrimPrefix(a, "**"), "**")), ToFix: toFix,
+					None: a == "—" || a == "nobody"})
+			}
 		}
 		d.Rows = append(d.Rows, w)
 	}

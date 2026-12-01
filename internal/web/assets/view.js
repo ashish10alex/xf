@@ -1776,11 +1776,51 @@ function ChecksTerm() {
 // A table scrolls sideways in its own box, so the page never does.
 const wrapTable = (t) => html`<div class="table-wrap">${t}</div>`;
 
+function ImpactChanged({ row }) {
+  if (!row.Changes || row.Changes.length === 0) return raw(row.Changed);
+  return html`<div class="imp-changes">
+    ${row.Changes.map((c) => html`<div class=${'imp-change' + (c.Muted ? ' is-muted' : '')}>
+      ${c.Label && html`<span class=${'imp-verb imp-verb-' + (c.Verb || 'info')}>${c.Label}</span>`}
+      ${c.HTML && html`<span class="imp-change-body">${raw(c.HTML)}</span>`}
+      ${c.OnBase && html`<span class="imp-pill imp-pill-base">already on <span class="mono">${c.OnBase}</span></span>`}
+    </div>`)}
+    ${row.SchemaNote && html`<div class="imp-caveat"><span class="imp-pill imp-pill-warn" title="Columns read statically from the SQL's outermost SELECT list">SQL SELECT fallback</span><span>${row.SchemaNote}</span></div>`}
+  </div>`;
+}
+
+function ImpactAffectedItem({ a }) {
+  if (!a.Kind) {
+    return html`<div class=${'imp-item' + (a.ToFix ? ' tofix' : '') + (a.None ? ' dim' : '')}>${raw(a.HTML)}</div>`;
+  }
+  if (a.Kind === 'none') return html`<div class="imp-none dim">${raw(a.NoteHTML || a.HTML)}</div>`;
+  if (a.Kind === 'more') return html`<div class="imp-more dim">${raw(a.NoteHTML || a.HTML)}</div>`;
+  const tone = a.Tone ? ' tone-' + a.Tone : '';
+  if (a.Kind === 'ownRun' || a.Kind === 'error') {
+    const pillCls = a.Tone === 'error' ? ' imp-pill-err' : a.Tone === 'ok' ? ' imp-pill-ok' : a.Tone === 'warn' ? ' imp-pill-warn' : ' imp-pill-base';
+    return html`<div class=${'imp-item imp-' + a.Kind + (a.ToFix ? ' tofix' : '') + tone}>
+      <div class="imp-item-head">
+        <span class="imp-own-title">${raw(a.TargetHTML)}</span>
+        ${a.Badge && html`<span class=${'imp-pill' + pillCls}>${a.Badge}</span>`}
+      </div>
+      ${a.NoteHTML && html`<div class="imp-item-detail">${raw(a.NoteHTML)}</div>`}
+    </div>`;
+  }
+  return html`<div class=${'imp-item imp-reader' + (a.ToFix ? ' tofix' : '') + tone}>
+    <div class="imp-item-head">
+      <span class=${'imp-target' + (a.External ? ' is-ext' : '')}>${raw(a.TargetHTML)}</span>
+      ${a.Link && html`<span class="imp-pill imp-pill-link">${a.Link}</span>`}
+      ${a.PassThrough && html`<span class="imp-pill imp-pill-pt">SELECT * pass-through</span>`}
+      ${a.NoteHTML && html`<span class=${'imp-status' + (a.Tone ? ' st-' + a.Tone : '')}>${raw(a.NoteHTML)}</span>`}
+    </div>
+    ${a.ColumnsHTML && html`<div class="imp-item-cols dim">reads ${raw(a.ColumnsHTML)}</div>`}
+  </div>`;
+}
+
 function ImpactReport({ o }) {
   const r = o.report;
   const pg = r && r.page;
   if (!pg) return null;
-  return html`<div class=${'report' + (o.loading ? ' dimmed' : '')}>
+  return html`<div class=${'report report-impact' + (o.loading ? ' dimmed' : '')}>
       <h2 class="report-title">${raw(pg.Title)}</h2>
       <p class=${'verdict v-' + pg.Verdict}><b>${raw(pg.Summary)}</b> <span class="dim">${raw(pg.Context)}</span></p>
       ${pg.Explain && html`<p class="explain">${raw(pg.Explain)}</p>`}
@@ -1789,12 +1829,12 @@ function ImpactReport({ o }) {
         <thead><tr><th>#</th><th></th><th>Model</th><th>What changed</th><th>Who is affected</th></tr></thead>
         <tbody>${pg.Rows.map((row) => html`<tr>
           <td class="dim">${row.Number}</td><td><span class=${'mark m-' + row.Class}>${row.Label}</span></td>
-          <td>${raw(row.Model)}</td><td>${raw(row.Changed)}</td>
-          <td>${(row.Affected || []).map((a) => html`<div class=${(a.ToFix ? 'tofix' : '') + (a.None ? ' dim' : '')}>${raw(a.HTML)}</div>`)}</td></tr>`)}</tbody>
+          <td class="imp-model">${raw(row.Model)}</td><td><${ImpactChanged} row=${row} /></td>
+          <td><div class="imp-affected">${(row.Affected || []).map((a) => html`<${ImpactAffectedItem} a=${a} />`)}</div></td></tr>`)}</tbody>
       </table>`)}
       ${pg.ReadersTotal > 0 && html`<h3>Every reader <span class="dim">(${pg.ReadersTotal})</span></h3>
-        ${wrapTable(html`<table class="grid"><thead><tr><th>Reader</th><th>Reads</th><th>Of</th><th>On this branch</th></tr></thead>
-        <tbody>${(pg.Readers || []).map((e) => html`<tr><td>${raw(e.Reader)}</td><td>${raw(e.Reads)}</td><td><span class="dim">${e.Row} · </span>${raw(e.Of)}</td><td class="dim">${raw(e.Note)}</td></tr>`)}
+        ${wrapTable(html`<table class="grid imp-readers"><thead><tr><th>Reader</th><th>Reads</th><th>Of</th><th>On this branch</th></tr></thead>
+        <tbody>${(pg.Readers || []).map((e) => html`<tr><td class="imp-model">${raw(e.Reader)}</td><td>${raw(e.Reads)}</td><td class="imp-model"><span class="dim">${e.Row} · </span>${raw(e.Of)}</td><td class="dim">${raw(e.Note)}</td></tr>`)}
         ${pg.MoreReaders > 0 && html`<tr><td class="dim">+${pg.MoreReaders} more</td><td></td><td></td><td></td></tr>`}</tbody></table>`)}`}
       <div class="legend">${(pg.Legend || []).map((l) => html`<span><span class=${'mark m-' + l.Class}>${l.Label}</span> ${l.Text}</span>`)}</div>
       ${(pg.Notes || []).filter((n) => !r.unset || n.replace(/<[^>]*>/g, '') !== r.unset.slice(2)).map((n) => html`<p class="dim small">${raw(n)}</p>`)}

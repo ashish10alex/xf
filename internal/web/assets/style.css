@@ -884,8 +884,73 @@ mark.cur { background: var(--amber); color: var(--bg); }
 
 .report h2.report-title { font: 700 13px/1.5 var(--chrome); margin: 4px 0; }
 .report h3 { font: 600 12px/1.6 var(--chrome); margin: 14px 0 4px; }
-.report code { background: var(--bg-2); padding: 0 3px; border-radius: 3px; }
+.report code { background: color-mix(in srgb, var(--fg) 7%, transparent); border: 1px solid color-mix(in srgb, var(--rule) 60%, transparent); padding: 0 4px; border-radius: 3px; }
 .report table.grid td { white-space: normal; padding: 3px 10px; border-bottom: 1px solid color-mix(in srgb, var(--rule) 50%, transparent); }
+/* Impact report: prose in --sans, identifiers in --mono, structured cells
+   so changes, caveats, incremental-run notes and readers don't run together. */
+.report-impact { font-family: var(--sans); font-size: 13px; line-height: 1.5; }
+.report-impact code { font: 12px/1.35 var(--mono); padding: 1px 4px; }
+.report-impact h2.report-title code { font-weight: 500; }
+.report-impact .explain { color: var(--dim); margin: 4px 0 10px; }
+.report-impact table.grid th { padding: 6px 12px; }
+.report-impact table.grid td { padding: 10px 12px; }
+.report-impact table.ledger th:nth-child(1),
+.report-impact table.ledger td:nth-child(1) { width: 1%; text-align: right; padding-right: 6px; font: 12px/1.5 var(--mono); font-variant-numeric: tabular-nums; }
+.report-impact table.ledger th:nth-child(2),
+.report-impact table.ledger td:nth-child(2) { width: 1%; padding-left: 6px; padding-right: 14px; }
+.report-impact table.ledger td:nth-child(3) { width: 1%; padding-right: 18px; }
+.report-impact table.ledger td:nth-child(4) { width: 32%; min-width: 240px; padding-right: 18px; }
+.report-impact table.ledger td:nth-child(5) { min-width: 320px; }
+.report-impact table.imp-readers td { padding: 7px 12px; }
+.report-impact td.imp-model code { font: 500 12.5px/1.5 var(--mono); background: none; border: none; padding: 0; border-radius: 0; }
+.report-impact .mark { display: inline-block; line-height: 17px; }
+.imp-changes { display: flex; flex-direction: column; gap: 6px; }
+.imp-change { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 7px; }
+.imp-change.is-muted .imp-verb { color: var(--dim); font-weight: 500; }
+.imp-verb { font-weight: 600; color: var(--fg); white-space: nowrap; }
+.imp-verb-deleted, .imp-verb-drops { color: var(--fg); }
+.imp-change-body { color: var(--fg); }
+.imp-change.is-muted .imp-change-body { color: var(--dim); }
+.imp-caveat { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 7px; margin-top: 2px; font-size: 12px; color: var(--dim); }
+.imp-affected { display: flex; flex-direction: column; }
+.imp-item { padding: 6px 0; }
+.imp-item:first-child { padding-top: 0; }
+.imp-item:last-child { padding-bottom: 0; }
+.imp-item + .imp-item,
+.imp-item + .imp-more { border-top: 1px solid color-mix(in srgb, var(--rule) 45%, transparent); }
+.imp-item.tofix { font-weight: 400; }
+.imp-item-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+.imp-item-detail { margin-top: 3px; font-size: 12.5px; color: var(--dim); line-height: 1.45; }
+.imp-item.tofix .imp-item-detail { color: var(--fg); }
+.imp-own.tofix { border-left: 2px solid var(--red); padding-left: 9px; }
+.imp-error { border-left: 2px solid var(--amber); padding-left: 9px; }
+.imp-own-title { font-weight: 600; color: var(--fg); }
+.imp-own.tone-muted .imp-own-title { font-weight: 500; color: color-mix(in srgb, var(--fg) 82%, var(--dim)); }
+.imp-target { font: 400 12.5px/1.45 var(--mono); color: var(--fg); }
+.imp-target.is-ext { font-family: var(--sans); font-size: 13px; }
+.imp-reader.tofix .imp-target { font-weight: 600; }
+.imp-reader.tone-muted .imp-target { color: color-mix(in srgb, var(--fg) 85%, var(--dim)); }
+.imp-reader.tone-ok .imp-target { color: var(--dim); }
+.imp-status { font-size: 12.5px; color: var(--dim); }
+.imp-reader.tofix .imp-status { color: color-mix(in srgb, var(--fg) 82%, var(--dim)); }
+.imp-status.st-error { color: var(--red); }
+.imp-status.st-warn { color: var(--amber); }
+.imp-status.st-ok { color: var(--green); }
+.imp-item-cols { margin-top: 2px; font-size: 12px; }
+.imp-more { padding-top: 6px; font-size: 12px; }
+.imp-pill {
+  display: inline-flex; align-items: baseline; gap: 4px;
+  font: 500 11px/17px var(--sans);
+  padding: 0 6px; border-radius: 3px; white-space: nowrap;
+  color: var(--dim);
+  background: color-mix(in srgb, var(--fg) 5%, transparent);
+  border: 1px solid color-mix(in srgb, var(--rule) 75%, transparent);
+}
+.imp-pill .mono { font-size: 10.5px; }
+.imp-pill-warn { color: var(--amber); border-color: color-mix(in srgb, var(--amber) 45%, transparent); background: color-mix(in srgb, var(--amber) 8%, transparent); }
+.imp-pill-err { color: var(--red); border-color: color-mix(in srgb, var(--red) 45%, transparent); background: color-mix(in srgb, var(--red) 9%, transparent); }
+.imp-pill-ok { color: var(--green); border-color: color-mix(in srgb, var(--green) 45%, transparent); background: color-mix(in srgb, var(--green) 8%, transparent); }
+.imp-pill-pt { color: var(--blue); border-color: color-mix(in srgb, var(--blue) 40%, transparent); background: color-mix(in srgb, var(--blue) 7%, transparent); }
 /* a figure and the one beneath it ("then …", "was …") stay whole */
 .report table.grid td.num, .report table.grid td.change { white-space: nowrap; }
 .report table.grid th.run { text-align: center; }

@@ -38,9 +38,37 @@ type LedgerRow struct {
 	// check may number the same model differently.
 	Number int
 
-	id          int      // the row's place as it was built, before the ledger is sorted
-	affectedAll []string // Affected naming every reader, for Text
-	unchecked   bool     // row (or either half of a renamed row) wasn't checked
+	id          int              // the row's place as it was built, before the ledger is sorted
+	affectedAll []string         // Affected naming every reader, for Text
+	unchecked   bool             // row (or either half of a renamed row) wasn't checked
+	changes     []ledgerChange   // structured "What changed" entries, for xf web
+	schemaNote  string           // secondary schema-source caveat (e.g. SQL fallback), for xf web
+	affected    []ledgerAffected // structured "Who is affected" entries, for xf web
+}
+
+// ledgerChange is one structured entry in a row's "What changed" column for xf web.
+type ledgerChange struct {
+	verb   string // drops, retypes, adds, renamed, deleted, new, keeps, notChecked
+	label  string // display verb: "Drops", "Retypes", "Adds", …
+	md     string // Markdown body (columns, types, reason)
+	onBase string // base branch ref when already changed on base
+	muted  bool
+}
+
+// ledgerAffected is one structured entry in a row's "Who is affected" column for xf web.
+type ledgerAffected struct {
+	kind        string // reader, ownRun, error, more, none
+	md          string // Markdown string matching LedgerRow.Affected
+	target      string // reader table name, external consumer label, or ownRun/error heading
+	isConsumer  bool   // external SELECT-only consumer (prose label, not a table identifier)
+	columns     []string
+	link        string // dependency kind: exact copy, derived, may read, reads the table, queries column
+	badge       string // ownRun status badge
+	passThrough bool
+	noteMD      string // status note or detail sentence, as Markdown
+	tone        string // error, warn, ok, muted, ""
+	toFix       bool
+	none        bool
 }
 
 // LedgerReader is a row of the ledger's "Every reader" table, in Markdown.
@@ -183,10 +211,11 @@ func (n namer) code(table string) string { return "`" + n.name(table) + "`" }
 
 // readerGroup is a reader table with the columns of a row it reads.
 type readerGroup struct {
-	reader  Reader
-	columns []string
-	whole   bool // reads the whole table: the row's table is deleted or renamed
-	of      string
+	reader     Reader
+	columns    []string
+	whole      bool // reads the whole table: the row's table is deleted or renamed
+	of         string
+	actionable bool // reads at least one change introduced by this branch (not OnBase-only or safe widening)
 }
 
 // groupReaders gathers t's readers by reader table, in the order they come
@@ -194,31 +223,34 @@ type readerGroup struct {
 func groupReaders(t Table, of string) []*readerGroup {
 	var groups []*readerGroup
 	byTable := map[string]*readerGroup{}
-	add := func(r Reader, column string, whole bool) {
+	add := func(r Reader, column string, whole, actionable bool) {
 		g := byTable[r.Table]
 		if g == nil {
 			if r.Consumer != nil {
 				cp := *r.Consumer
 				r.Consumer = &cp
 			}
-			g = &readerGroup{reader: r, whole: whole, of: of}
+			g = &readerGroup{reader: r, whole: whole, of: of, actionable: actionable}
 			byTable[r.Table] = g
 			groups = append(groups, g)
-		} else if (!IsSettled(r) && IsSettled(g.reader)) || (r.Checked == CheckedBreaks && g.reader.Checked != CheckedBreaks) {
-			if r.Consumer != nil {
-				cp := *r.Consumer
-				r.Consumer = &cp
-			}
-			g.reader = r // the column it still has to stop reading (or breaks on) speaks for it
-		} else if g.reader.Consumer != nil && r.Consumer != nil {
-			if linkOrder[r.DependencyType] < linkOrder[g.reader.DependencyType] {
-				g.reader.DependencyType = r.DependencyType
-			}
-			if r.Consumer.LastSeen > g.reader.Consumer.LastSeen ||
-				(r.Consumer.LastSeen == g.reader.Consumer.LastSeen && g.reader.Consumer.SampleJobURL == "" && r.Consumer.SampleJobURL != "") {
-				g.reader.Consumer.LastSeen = r.Consumer.LastSeen
-				g.reader.Consumer.SampleJobID = r.Consumer.SampleJobID
-				g.reader.Consumer.SampleJobURL = r.Consumer.SampleJobURL
+		} else {
+			g.actionable = g.actionable || actionable
+			if (!IsSettled(r) && IsSettled(g.reader)) || (r.Checked == CheckedBreaks && g.reader.Checked != CheckedBreaks) {
+				if r.Consumer != nil {
+					cp := *r.Consumer
+					r.Consumer = &cp
+				}
+				g.reader = r // the column it still has to stop reading (or breaks on) speaks for it
+			} else if g.reader.Consumer != nil && r.Consumer != nil {
+				if linkOrder[r.DependencyType] < linkOrder[g.reader.DependencyType] {
+					g.reader.DependencyType = r.DependencyType
+				}
+				if r.Consumer.LastSeen > g.reader.Consumer.LastSeen ||
+					(r.Consumer.LastSeen == g.reader.Consumer.LastSeen && g.reader.Consumer.SampleJobURL == "" && r.Consumer.SampleJobURL != "") {
+					g.reader.Consumer.LastSeen = r.Consumer.LastSeen
+					g.reader.Consumer.SampleJobID = r.Consumer.SampleJobID
+					g.reader.Consumer.SampleJobURL = r.Consumer.SampleJobURL
+				}
 			}
 		}
 		if column != "" && !slices.Contains(g.columns, column) {
@@ -226,14 +258,18 @@ func groupReaders(t Table, of string) []*readerGroup {
 		}
 	}
 	for _, r := range t.Readers {
-		add(r, "", true)
+		add(r, "", true, true)
 	}
 	for _, c := range t.Columns {
+		actionable := !(c.Change.OnBase && !c.Change.keyedHere()) && !(c.Change.Kind == TypeChanged && c.Change.Widening)
 		for _, r := range c.Readers {
-			add(r, c.Column, false)
+			add(r, c.Column, false, actionable)
 		}
 	}
 	slices.SortStableFunc(groups, func(a, b *readerGroup) int {
+		if d := boolOrder(IsSettled(a.reader) || !a.actionable) - boolOrder(IsSettled(b.reader) || !b.actionable); d != 0 {
+			return d
+		}
 		return boolOrder(IsSettled(a.reader)) - boolOrder(IsSettled(b.reader))
 	})
 	return groups
@@ -243,7 +279,9 @@ func groupReaders(t Table, of string) []*readerGroup {
 // old table and dropped columns may have the same readers: the one still
 // to fix, else the whole-table read, which says where the reader went.
 func mergeGroups(groups []*readerGroup) []*readerGroup {
-	score := func(g *readerGroup) int { return 2*boolOrder(IsSettled(g.reader)) + boolOrder(!g.whole) }
+	score := func(g *readerGroup) int {
+		return 4*boolOrder(!g.actionable) + 2*boolOrder(IsSettled(g.reader)) + boolOrder(!g.whole)
+	}
 	var out []*readerGroup
 	at := map[string]int{}
 	for _, g := range groups {
@@ -253,10 +291,16 @@ func mergeGroups(groups []*readerGroup) []*readerGroup {
 			at[g.reader.Table] = len(out)
 			out = append(out, g)
 		case score(g) < score(out[i]):
+			g.actionable = g.actionable || out[i].actionable
 			out[i] = g
+		default:
+			out[i].actionable = out[i].actionable || g.actionable
 		}
 	}
 	slices.SortStableFunc(out, func(a, b *readerGroup) int {
+		if d := boolOrder(IsSettled(a.reader) || !a.actionable) - boolOrder(IsSettled(b.reader) || !b.actionable); d != 0 {
+			return d
+		}
 		return boolOrder(IsSettled(a.reader)) - boolOrder(IsSettled(b.reader))
 	})
 	return out
@@ -298,28 +342,69 @@ func noteText(g *readerGroup, renamed bool) string {
 	return ReaderMarkdownNote(r)
 }
 
-// affected is a row's "Who is affected" entries, and the "Every reader"
-// rows of the same readers.
-func (n namer) affected(groups []*readerGroup, many, renamed bool) ([]string, []LedgerReader) {
+func readerTone(r Reader, actionable bool) string {
+	switch {
+	case r.DeletedOnBranch, r.Gone, r.ProbablyUpdated, r.Checked == CheckedClear:
+		return "ok"
+	case !actionable:
+		return "muted"
+	case r.Checked == CheckedReads, r.Checked == CheckedBreaks, r.StillNamed:
+		return "error"
+	case r.Checked == CheckedPropagates:
+		return "warn"
+	default:
+		return ""
+	}
+}
+
+// affected is a row's "Who is affected" entries, structured web items, and
+// the "Every reader" rows of the same readers.
+func (n namer) affected(groups []*readerGroup, many, renamed bool) ([]string, []ledgerAffected, []LedgerReader) {
 	var cells []string
+	var items []ledgerAffected
 	var list []LedgerReader
 	for _, g := range groups {
-		var name string
-		if g.reader.Consumer != nil {
-			name = cell(g.reader.Consumer.Label())
+		var name, target string
+		isConsumer := g.reader.Consumer != nil
+		if isConsumer {
+			target = cell(g.reader.Consumer.Label())
+			name = target
 		} else {
+			target = n.name(g.reader.Table)
 			name = n.code(g.reader.Table)
 		}
+		link := linkText(g)
+		note := noteText(g, renamed)
 		parts := []string{name}
+		var cols []string
 		if many && len(g.columns) > 0 {
 			parts[0] += " reads " + codeList(g.columns)
+			cols = g.columns
 		}
-		parts = append(parts, linkText(g), noteText(g, renamed))
+		parts = append(parts, link, note)
 		entry := strings.Join(parts, " · ")
-		if !IsSettled(g.reader) {
+		toFix := !IsSettled(g.reader) && g.actionable
+		if toFix {
 			entry = "**" + entry + "**"
 		}
 		cells = append(cells, entry)
+
+		webNote := note
+		if g.reader.PassThrough {
+			webNote = strings.TrimPrefix(webNote, "SELECT * pass-through, ")
+		}
+		items = append(items, ledgerAffected{
+			kind:        "reader",
+			md:          entry,
+			target:      target,
+			isConsumer:  isConsumer,
+			columns:     cols,
+			link:        link,
+			passThrough: g.reader.PassThrough,
+			noteMD:      webNote,
+			tone:        readerTone(g.reader, g.actionable),
+			toFix:       toFix,
+		})
 
 		reads := "the whole table"
 		if !g.whole {
@@ -333,9 +418,9 @@ func (n namer) affected(groups []*readerGroup, many, renamed bool) ([]string, []
 			}
 			reads += ", " + how
 		}
-		list = append(list, LedgerReader{Reader: name, Reads: reads, Of: n.code(g.of), Note: noteText(g, renamed)})
+		list = append(list, LedgerReader{Reader: name, Reads: reads, Of: n.code(g.of), Note: note})
 	}
-	return cells, list
+	return cells, items, list
 }
 
 // capped is a copy of cells naming ledgerReaders readers at most, then
@@ -345,6 +430,14 @@ func capped(cells []string) []string {
 		return append(slices.Clone(cells[:ledgerReaders]), fmt.Sprintf("+%d more in *Every reader*", more))
 	}
 	return slices.Clone(cells)
+}
+
+func cappedItems(items []ledgerAffected) []ledgerAffected {
+	if more := len(items) - ledgerReaders; more > 0 {
+		md := fmt.Sprintf("+%d more in *Every reader*", more)
+		return append(slices.Clone(items[:ledgerReaders]), ledgerAffected{kind: "more", md: md, noteMD: md, tone: "muted"})
+	}
+	return slices.Clone(items)
 }
 
 // columnChanges is what a table drops, retypes and adds, as Markdown: "drops
@@ -396,11 +489,75 @@ func columnChanges(t Table, base string) []string {
 	return parts
 }
 
+// structuredColumnChanges builds structured "What changed" entries and any
+// secondary schema-source caveat for xf web.
+func structuredColumnChanges(t Table, base string) ([]ledgerChange, string) {
+	var drops, retypes, widenings, baseDrops, baseRetypes []string
+	for _, c := range t.Columns {
+		text := "`" + c.Column + "`"
+		if c.Change.Kind == TypeChanged {
+			if c.Change.Widening {
+				text += " (`" + c.Change.From + "` → `" + c.Change.To + "`, safe widening)"
+			} else {
+				text += " (`" + c.Change.From + "` → `" + c.Change.To + "`)"
+			}
+		}
+		switch {
+		case c.Change.OnBase && c.Change.Kind == Dropped:
+			baseDrops = append(baseDrops, text)
+		case c.Change.OnBase:
+			baseRetypes = append(baseRetypes, text)
+		case c.Change.Kind == Dropped:
+			drops = append(drops, text)
+		case c.Change.Widening:
+			widenings = append(widenings, text)
+		default:
+			retypes = append(retypes, text)
+		}
+	}
+	var out []ledgerChange
+	if len(drops) > 0 {
+		out = append(out, ledgerChange{verb: "drops", label: "Drops", md: strings.Join(drops, ", ")})
+	}
+	if len(retypes) > 0 {
+		out = append(out, ledgerChange{verb: "retypes", label: "Retypes", md: strings.Join(retypes, ", ")})
+	}
+	if len(widenings) > 0 {
+		out = append(out, ledgerChange{verb: "retypes", label: "Retypes", md: strings.Join(widenings, ", "), muted: true})
+	}
+	if len(baseDrops) > 0 {
+		out = append(out, ledgerChange{verb: "drops", label: "Drops", md: strings.Join(baseDrops, ", "), onBase: base, muted: true})
+	}
+	if len(baseRetypes) > 0 {
+		out = append(out, ledgerChange{verb: "retypes", label: "Retypes", md: strings.Join(baseRetypes, ", "), onBase: base, muted: true})
+	}
+	if len(t.Columns) == 0 {
+		out = append(out, ledgerChange{verb: "keeps", label: "Keeps every column", muted: true})
+	}
+	if len(t.Added) > 0 {
+		out = append(out, ledgerChange{verb: "adds", label: "Adds", md: codeList(t.Added), muted: true})
+	}
+	schemaNote := ""
+	if t.SchemaFrom == SchemaFromSQL {
+		schemaNote = "Types not checked — BigQuery denied the dry run"
+	}
+	return out, schemaNote
+}
+
 // ownRun is, as "Who is affected" entries, how the columns t drops break
 // its own incremental run (see BreaksRun): this branch's breaks, in bold as
 // still to fix; then, not to fix, those it inherits from base with a change
 // the base branch already made, and those of base's it fixes.
 func ownRun(t Table, base string) []string {
+	items := ownRunItems(t, base)
+	out := make([]string, len(items))
+	for i, it := range items {
+		out[i] = it.md
+	}
+	return out
+}
+
+func ownRunItems(t Table, base string) []ledgerAffected {
 	var key, table, baseKey, baseTable, fixed []string
 	stillFails := false
 	for _, c := range t.Columns {
@@ -428,25 +585,68 @@ func ownRun(t Table, base string) []string {
 		runDesc = "dbt's incremental run requires "
 		refreshFlag = "`--full-refresh`"
 	}
-	var out []string
+	var out []ledgerAffected
 	if len(key) > 0 {
-		out = append(out, "**its own incremental run · fails every time: "+keyField+" still names "+codeList(key)+", which its query no longer returns**")
+		out = append(out, ledgerAffected{
+			kind:   "ownRun",
+			md:     "**its own incremental run · fails every time: " + keyField + " still names " + codeList(key) + ", which its query no longer returns**",
+			target: "Own incremental run",
+			badge:  "fails every time",
+			noteMD: keyField + " still names " + codeList(key) + ", which its query no longer returns.",
+			tone:   "error",
+			toFix:  true,
+		})
 	}
 	if len(table) > 0 {
-		out = append(out, "**its own incremental run · fails: "+runDesc+codeList(table)+", which its table still has · until "+refreshFlag+" rebuilds it**")
+		out = append(out, ledgerAffected{
+			kind:   "ownRun",
+			md:     "**its own incremental run · fails: " + runDesc + codeList(table) + ", which its table still has · until " + refreshFlag + " rebuilds it**",
+			target: "Own incremental run",
+			badge:  "fails",
+			noteMD: runDesc + codeList(table) + ", which its table still has — until " + refreshFlag + " rebuilds it.",
+			tone:   "error",
+			toFix:  true,
+		})
 	}
 	if len(fixed) > 0 {
 		line := "its own incremental run · fixed here: `" + base + "`'s " + keyField + " names " + codeList(fixed) + ", which its query no longer returns, and this branch's doesn't"
+		detail := "`" + base + "`'s " + keyField + " names " + codeList(fixed) + ", which its query no longer returns, and this branch's doesn't."
+		badge := "fixed here"
+		tone := "ok"
 		if stillFails {
 			line += " · the next run still fails until " + refreshFlag + " rebuilds it"
+			detail += " The next run still fails until " + refreshFlag + " rebuilds it."
+			badge = "key fixed · needs full refresh"
+			tone = "muted"
 		}
-		out = append(out, line)
+		out = append(out, ledgerAffected{
+			kind:   "ownRun",
+			md:     line,
+			target: "Own incremental run",
+			badge:  badge,
+			noteMD: detail,
+			tone:   tone,
+		})
 	}
 	if len(baseKey) > 0 {
-		out = append(out, "its own incremental run · fails every time, as on `"+base+"`: "+keyField+" still names "+codeList(baseKey)+", which its query no longer returns")
+		out = append(out, ledgerAffected{
+			kind:   "ownRun",
+			md:     "its own incremental run · fails every time, as on `" + base + "`: " + keyField + " still names " + codeList(baseKey) + ", which its query no longer returns",
+			target: "Own incremental run",
+			badge:  "fails every time · as on " + base,
+			noteMD: keyField + " still names " + codeList(baseKey) + ", which its query no longer returns.",
+			tone:   "muted",
+		})
 	}
 	if len(baseTable) > 0 {
-		out = append(out, "its own incremental run · fails, as on `"+base+"`: "+runDesc+codeList(baseTable)+", which its table still has · until "+refreshFlag+" rebuilds it")
+		out = append(out, ledgerAffected{
+			kind:   "ownRun",
+			md:     "its own incremental run · fails, as on `" + base + "`: " + runDesc + codeList(baseTable) + ", which its table still has · until " + refreshFlag + " rebuilds it",
+			target: "Own incremental run",
+			badge:  "fails · as on " + base,
+			noteMD: runDesc + codeList(baseTable) + ", which its table still has — until " + refreshFlag + " rebuilds it.",
+			tone:   "muted",
+		})
 	}
 	return out
 }
@@ -471,7 +671,7 @@ func BuildLedger(r *Report) Ledger {
 	var rows []LedgerRow
 	var every []LedgerReader
 
-	row := func(kind string, sev Severity, model string, changed []string, tables []Table, of []string, renamed bool) {
+	row := func(kind string, sev Severity, model string, changed []string, changes []ledgerChange, schemaNote string, tables []Table, of []string, renamed bool) {
 		var all []*readerGroup
 		many := false
 		for i, t := range tables {
@@ -479,32 +679,43 @@ func BuildLedger(r *Report) Ledger {
 			many = many || len(t.Columns) > 1
 		}
 		groups := mergeGroups(all)
-		full, list := n.affected(groups, many, renamed)
+		full, readerItems, list := n.affected(groups, many, renamed)
 		cells := capped(full)
+		webItems := cappedItems(readerItems)
 		var own []string
+		var ownItems []ledgerAffected
 		for _, t := range tables {
-			own = append(own, ownRun(t, base)...)
+			for _, it := range ownRunItems(t, base) {
+				own = append(own, it.md)
+				ownItems = append(ownItems, it)
+			}
 		}
 		cells, full = append(own, cells...), append(slices.Clone(own), full...)
+		webItems = append(ownItems, webItems...)
 		for _, t := range tables {
 			if err := readersError(t); err != "" {
-				cells = append(cells, "❔ readers couldn't be looked up: "+cell(err))
-				full = append(full, cells[len(cells)-1])
+				md := "❔ readers couldn't be looked up: " + cell(err)
+				cells = append(cells, md)
+				full = append(full, md)
+				webItems = append(webItems, ledgerAffected{kind: "error", md: md, target: "Readers couldn't be looked up", noteMD: cell(err), tone: "warn"})
 			}
 		}
 		switch {
 		case len(cells) > 0:
 		case kind == RowNew || kind == RowSafe:
 			cells, full = []string{"—"}, []string{"—"} // nothing it had is gone: its readers weren't looked up
+			webItems = []ledgerAffected{{kind: "none", md: "—", noteMD: "—", none: true}}
 		default:
 			cells, full = []string{"nobody"}, []string{"nobody"}
+			webItems = []ledgerAffected{{kind: "none", md: "nobody", noteMD: "nobody", none: true}}
 		}
 		id := len(rows)
 		for i := range list {
 			list[i].rowID = id
 		}
 		every = append(every, list...)
-		rows = append(rows, LedgerRow{Kind: kind, Severity: sev, Model: model, Changed: strings.Join(changed, "; "), Affected: cells, affectedAll: full, id: id})
+		rows = append(rows, LedgerRow{Kind: kind, Severity: sev, Model: model, Changed: strings.Join(changed, "; "), Affected: cells, affectedAll: full, id: id,
+			changes: changes, schemaNote: schemaNote, affected: webItems})
 	}
 
 	// A renamed action's two halves: its old table (at risk, or not
@@ -524,7 +735,7 @@ func BuildLedger(r *Report) Ledger {
 	paired := map[string]bool{}
 	// renameRow adds the row of t's rename, if t is the new half of one:
 	// changed is what it says t changes, after "renamed".
-	renameRow := func(t Table, changed []string) bool {
+	renameRow := func(t Table, changed []string, changes []ledgerChange, schemaNote string) bool {
 		if t.RenamedFrom == "" {
 			return false
 		}
@@ -544,7 +755,8 @@ func BuildLedger(r *Report) Ledger {
 			tables, of = append(tables, old), append(of, old.Table)
 			sev = worse(sev, TableSeverity(old))
 		}
-		row(RowRenamed, sev, model, []string{strings.Join(append([]string{"renamed"}, changed...), ", ")}, tables, of, true)
+		rowChanges := append([]ledgerChange{{verb: "renamed", label: "Renamed", muted: sev == SeverityLow}}, changes...)
+		row(RowRenamed, sev, model, []string{strings.Join(append([]string{"renamed"}, changed...), ", ")}, rowChanges, schemaNote, tables, of, true)
 		if unchecked {
 			last := &rows[len(rows)-1]
 			last.unchecked = true
@@ -552,66 +764,88 @@ func BuildLedger(r *Report) Ledger {
 			nobody := func(s string) bool { return s == "nobody" }
 			last.Affected = append(slices.DeleteFunc(last.Affected, nobody), note)
 			last.affectedAll = append(slices.DeleteFunc(last.affectedAll, nobody), note)
+			last.affected = append(slices.DeleteFunc(last.affected, func(a ledgerAffected) bool { return a.none }),
+				ledgerAffected{kind: "error", md: note, target: "Old table wasn't checked", noteMD: cell(u.Reason), tone: "warn"})
 		}
 		return true
 	}
 
 	for _, t := range r.AtRisk {
-		if t.Deleted && t.RenamedTo != "" || renameRow(t, columnChanges(t, base)) {
+		if t.Deleted && t.RenamedTo != "" {
+			continue
+		}
+		ch, schemaNote := structuredColumnChanges(t, base)
+		if renameRow(t, columnChanges(t, base), ch, schemaNote) {
 			continue
 		}
 		changed := columnChanges(t, base)
 		if t.Deleted {
 			changed = []string{"deleted"}
+			ch = []ledgerChange{{verb: "deleted", label: "Deleted"}}
+			schemaNote = ""
 		}
 		if t.New {
 			changed = append([]string{"new, its table is already there"}, changed...)
+			ch = append([]ledgerChange{{verb: "new", label: "New", md: "table already exists"}}, ch...)
 		}
-		row(RowAtRisk, TableSeverity(t), n.code(t.Table), changed, []Table{t}, []string{t.Table}, false)
+		row(RowAtRisk, TableSeverity(t), n.code(t.Table), changed, ch, schemaNote, []Table{t}, []string{t.Table}, false)
 	}
 	for _, t := range r.New {
 		var compared []string // a renamed one not compared has no columns to tell of
+		var ch []ledgerChange
+		var schemaNote string
 		if t.FromOld || t.Exists {
 			compared = columnChanges(t, base)
+			ch, schemaNote = structuredColumnChanges(t, base)
 		}
-		if renameRow(t, compared) {
+		if renameRow(t, compared, ch, schemaNote) {
 			continue
 		}
 		changed := []string{"new: nothing reads it yet"}
+		ch = []ledgerChange{{verb: "new", label: "New", md: "nothing reads it yet", muted: true}}
 		if len(t.ReadBy) > 0 {
 			var by []string
 			for _, r := range t.ReadBy {
 				by = append(by, n.code(r))
 			}
 			changed = []string{"new: read by " + strings.Join(by, ", ") + " on this branch"}
+			ch = []ledgerChange{{verb: "new", label: "New", md: "read by " + strings.Join(by, ", ") + " on this branch", muted: true}}
 		}
 		if t.Exists {
 			changed = append([]string{"new, its table is already there"}, columnChanges(t, base)...)
+			existCh, existNote := structuredColumnChanges(t, base)
+			ch = append([]ledgerChange{{verb: "new", label: "New", md: "table already exists", muted: true}}, existCh...)
+			schemaNote = existNote
 		}
-		row(RowNew, SeverityLow, n.code(t.Table), changed, nil, nil, false)
+		row(RowNew, SeverityLow, n.code(t.Table), changed, ch, schemaNote, nil, nil, false)
 	}
 	for _, t := range r.Safe {
-		if renameRow(t, columnChanges(t, base)) {
+		ch, schemaNote := structuredColumnChanges(t, base)
+		if renameRow(t, columnChanges(t, base), ch, schemaNote) {
 			continue
 		}
-		row(RowSafe, SeverityLow, n.code(t.Table), columnChanges(t, base), nil, nil, false)
+		row(RowSafe, SeverityLow, n.code(t.Table), columnChanges(t, base), ch, schemaNote, nil, nil, false)
 	}
 	for _, u := range r.Unchecked {
 		if u.RenamedTo != "" && paired[u.Table] {
 			continue
 		}
-		if renameRow(Table{Table: u.Table, RenamedFrom: u.RenamedFrom}, []string{"not checked: " + cell(u.Reason)}) {
+		uch := []ledgerChange{{verb: "notChecked", label: "Not checked", md: cell(u.Reason)}}
+		if renameRow(Table{Table: u.Table, RenamedFrom: u.RenamedFrom}, []string{"not checked: " + cell(u.Reason)}, uch, "") {
 			rows[len(rows)-1].unchecked = true
 			continue
 		}
 		rows = append(rows, LedgerRow{id: len(rows), Kind: RowUnchecked, Severity: SeverityUnknown, Model: n.code(u.Table),
-			Changed: "not checked: " + cell(u.Reason), Affected: []string{"—"}, unchecked: true})
+			Changed: "not checked: " + cell(u.Reason), Affected: []string{"—"}, unchecked: true,
+			changes:  uch,
+			affected: []ledgerAffected{{kind: "none", md: "—", noteMD: "—", none: true}}})
 	}
 	// An old table paired with nothing (its new half isn't in the report)
 	// is a deleted one.
 	for _, t := range r.AtRisk {
 		if t.Deleted && t.RenamedTo != "" && !paired[t.Table] {
-			row(RowAtRisk, TableSeverity(t), n.code(t.Table), []string{"renamed to " + n.code(t.RenamedTo)}, []Table{t}, []string{t.Table}, true)
+			row(RowAtRisk, TableSeverity(t), n.code(t.Table), []string{"renamed to " + n.code(t.RenamedTo)},
+				[]ledgerChange{{verb: "renamed", label: "Renamed to", md: n.code(t.RenamedTo)}}, "", []Table{t}, []string{t.Table}, true)
 		}
 	}
 	slices.SortStableFunc(rows, func(a, b LedgerRow) int { return rowOrder(a) - rowOrder(b) })
