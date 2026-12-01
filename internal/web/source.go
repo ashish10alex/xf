@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -32,10 +33,12 @@ import (
 // action's file gets completion, refs and the dry run's marks.
 
 const (
-	// maxSourceBytes is the largest file the pane shows.
+	// maxSourceBytes is the largest text file the pane edits.
 	maxSourceBytes = 2 << 20
 	// maxSourceBody bounds a request that carries a file's text.
 	maxSourceBody = maxSourceBytes + 1<<16
+	// maxImageBytes is the largest image file the pane previews.
+	maxImageBytes = 50 << 20
 )
 
 // minSourceAutosaveMs is the shortest wait before an autosave: each save
@@ -60,6 +63,15 @@ var (
 	errNotAction = errors.New("not the file of one of the project's actions")
 )
 
+// sourceImage describes an image file shown in the source pane's preview.
+// Source is true when the file also has editable text in Text (an SVG within
+// maxSourceBytes), so the pane can switch between preview and source.
+type sourceImage struct {
+	MIME   string `json:"mime"`
+	Size   int64  `json:"size"`
+	Source bool   `json:"source,omitempty"`
+}
+
 // sourceView is a file as the source pane edits it: its text with "\n"
 // line ends and no byte-order mark, and the hash of its bytes on disk.
 type sourceView struct {
@@ -77,6 +89,8 @@ type sourceView struct {
 	// yet, all of it new; nil with nothing to compare with (not in a
 	// repository, an ignored file, no git).
 	Base *string `json:"base,omitempty"`
+	// Image is set for image files the pane previews directly.
+	Image *sourceImage `json:"image,omitempty"`
 }
 
 // sourceFile is a file's bytes and how they are written.
@@ -91,6 +105,21 @@ type sourceFile struct {
 func hashOf(b []byte) string {
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
+}
+
+// hashFile is hashOf for the file at path, streaming so large images don't
+// sit in memory.
+func hashFile(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 // readSource reads the file at path and works out how it is written.
@@ -173,6 +202,9 @@ func (p *projectState) viewOf(file, path string, f *sourceFile) sourceView {
 		// An installed package's file, which gd showed (ADR 0018).
 		v.ReadOnly = why
 		return v
+	}
+	if strings.EqualFold(filepath.Ext(file), ".svg") {
+		v.Image = &sourceImage{MIME: "image/svg+xml", Size: int64(len(f.raw)), Source: true}
 	}
 	if len(f.raw) <= maxSourceBytes {
 		v.Base = gitBase(path)
@@ -297,24 +329,58 @@ func readSourceJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 	return true
 }
 
-// source answers with ?file as the pane edits it, or shows a library
-// file pyrefly named (a path), read-only.
+// source answers with ?file as the pane edits it, or previews it when it is
+// an image, or shows a library file pyrefly named (a path), read-only.
 func (p *projectState) source(w http.ResponseWriter, r *http.Request) {
 	file := r.URL.Query().Get("file")
-	path, ok := p.libraryFile(file)
+	full, ok := p.libraryFile(file)
 	var err error
 	if !ok {
-		path, err = p.sourcePath(file)
+		full, err = p.sourcePath(file)
 	}
 	if err != nil {
 		sourceError(w, err)
 		return
 	}
-	if fi, err := os.Stat(path); err == nil && fi.Size() > maxSourceBytes {
+	fi, err := os.Stat(full)
+	if err != nil {
+		sourceError(w, err)
+		return
+	}
+	ext := strings.ToLower(filepath.Ext(file))
+	if mime, isImg := markdownImageTypes[ext]; isImg && !ok {
+		if ext == ".svg" && fi.Size() <= maxSourceBytes {
+			f, err := readSource(full)
+			if err != nil {
+				sourceError(w, err)
+				return
+			}
+			if !isBinary(f.raw) {
+				writeJSON(w, p.viewOf(file, full, f))
+				return
+			}
+		}
+		if fi.Size() > maxImageBytes {
+			writeError(w, errors.New(file+" is too big to show here ("+strconv.FormatInt(fi.Size()>>20, 10)+" MB)"))
+			return
+		}
+		hash, err := hashFile(full)
+		if err != nil {
+			sourceError(w, err)
+			return
+		}
+		writeJSON(w, sourceView{
+			File:  file,
+			Hash:  hash,
+			Image: &sourceImage{MIME: mime, Size: fi.Size()},
+		})
+		return
+	}
+	if fi.Size() > maxSourceBytes {
 		writeError(w, errors.New(file+" is too big to show here ("+strconv.FormatInt(fi.Size()>>20, 10)+" MB)"))
 		return
 	}
-	f, err := readSource(path)
+	f, err := readSource(full)
 	if err != nil {
 		sourceError(w, err)
 		return
@@ -323,7 +389,7 @@ func (p *projectState) source(w http.ResponseWriter, r *http.Request) {
 		writeError(w, errors.New(file+" isn't a text file"))
 		return
 	}
-	writeJSON(w, p.viewOf(file, path, f))
+	writeJSON(w, p.viewOf(file, full, f))
 }
 
 // isBinary says whether raw looks like something other than text: a NUL

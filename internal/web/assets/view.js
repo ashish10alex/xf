@@ -578,6 +578,17 @@ function SourceBox() {
   return html`<div class="src-box" ref=${box}></div>`;
 }
 
+// ImageHost draws an image file in the source pane; its module loads with
+// the first image file, outside the first load.
+let imageView = null, imageLoading = null;
+function ImageHost({ v }) {
+  if (!imageView && !imageLoading) {
+    imageLoading = import('./image-view.js').then((m) => { imageView = m.ImagePreview; redraw(); });
+    imageLoading.catch((e) => { imageLoading = null; st.say(e.message); });
+  }
+  return imageView ? html`<${imageView} v=${v} />` : html`<div class="src-msg dim">loading…</div>`;
+}
+
 const SRC = src.SRC;
 
 function SourcePane() {
@@ -589,12 +600,18 @@ function SourcePane() {
   else if (v && !v.file) msg = 'this action has no file of its own';
   else if (SRC.error) msg = SRC.error;
   else if (SRC.loading && !SRC.view) msg = 'loading…';
+  // Source Control's difference (ADR 0007): the editor, when it shows the
+  // file on disk, is its right side.
+  const d = scm.diffNow();
+  const img = !d && src.showingImage();
+  const svgSource = !!(SRC.view && SRC.view.image && SRC.view.image.source && SRC.imageSource && !d);
+  const canRecreate = SRC.view && !SRC.view.readOnly && (!SRC.view.image || SRC.view.image.source);
   const state = [];
   if (SRC.saving) state.push(html`<span class="dim">saving…</span>`);
   else if (SRC.dirty) state.push(html`<span class="warn">unsaved</span>`);
   if (SRC.deleted) state.push(html`<span class="error">deleted${src.autosaveMs() ? ' · autosave paused' : ''}</span>`);
   else if (SRC.stale) state.push(html`<span class="error">changed on disk${src.autosaveMs() ? ' · autosave paused' : ''}</span>`);
-  if (SRC.view && SRC.view.readOnly) state.push(html`<span class="dim">read-only: ${SRC.view.readOnly}</span>`);
+  if (!img && SRC.view && SRC.view.readOnly) state.push(html`<span class="dim">read-only: ${SRC.view.readOnly}</span>`);
   if (S.zoomed && S.focus === 'source') state.push(html`<span class="dim">zoom (esc)</span>`);
   // The file's path alone names the pane; autosave on says nothing.
   const parts = [...bits, ...state];
@@ -602,9 +619,6 @@ function SourcePane() {
   const w = st.paneSize('source');
   // With pane 2 hidden, the source pane is all the width there is.
   const style = w && !S.zoomed && st.rightShown() ? `flex:0 0 ${w}%` : '';
-  // Source Control's difference (ADR 0007): the editor, when it shows the
-  // file on disk, is its right side.
-  const d = scm.diffNow();
   // The source is the file itself, never old; only its diagnostics wait
   // for the compile.
   return html`<${Pane} id="source" num="1" focused=${S.focus === 'source'} cls=${'source-pane' + (SRC.editing ? ' editing' : '') + (d ? ' diffing' : '') + (SRC.deleted ? ' deleted' : '')} style=${style} title=${title}
@@ -612,13 +626,19 @@ function SourcePane() {
     ${SRC.deleted && !d && html`<div class="src-deleted-bar" role="status">
       <span class="src-deleted-msg"><span class="error">⚠</span> Deleted from disk — no longer in the file system</span>
       <span class="spacer"></span>
-      ${SRC.view && !SRC.view.readOnly && html`<button class="src-bar-btn" title="write the editor’s text back to disk"
+      ${canRecreate && html`<button class="src-bar-btn" title="write the editor’s text back to disk"
         onMouseDown=${(ev) => { ev.preventDefault(); ev.stopPropagation(); src.recreateDeleted(); }}>recreate</button>`}
       <button class="src-bar-btn" title=${SRC.dirty ? 'discard unsaved changes and close' : 'close this file'}
         onMouseDown=${(ev) => { ev.preventDefault(); ev.stopPropagation(); src.closeDeleted(); }}>${SRC.dirty ? 'discard & close' : 'close'}</button>
     </div>`}
-    ${d ? html`<${DiffPane} d=${d}><${SourceBox} /><//>` : html`<${SourceBox} />`}
-    ${msg && !d && html`<div class="src-msg dim">${msg}</div>`}
+    ${svgSource && html`<div class="src-img-bar">
+      <span class="src-img-meta">SVG source</span>
+      <span class="spacer"></span>
+      <button class="src-bar-btn" title="Preview SVG image"
+        onMouseDown=${(ev) => { ev.preventDefault(); ev.stopPropagation(); src.toggleImageSource(); }}>preview</button>
+    </div>`}
+    ${d ? html`<${DiffPane} d=${d}><${SourceBox} /><//>` : img ? html`<${ImageHost} v=${SRC.view} />` : html`<${SourceBox} />`}
+    ${msg && !d && !img && html`<div class="src-msg dim">${msg}</div>`}
   <//>`;
 }
 
@@ -1317,6 +1337,7 @@ function helpSections() {
   right.push(['M dependency graph (a page)', [['j/k, h/l', 'move up and down a column, to the next column'], ['click, space', 'open what the action reads and what reads it'], ['enter', 'open its file (leaves the page)'], ['.', 'show it with what it reads and what reads it'], ['H/L', 'everything upstream / downstream of it'], ['W', 'the whole project'], ['a', 'show/hide assertions (hidden: dashed edges)'], ['backspace', 'the view before'], ['/, ' + st.paletteKey, 'find an action, as the palette\'s # does ($kind for one kind)'], ['f', 'fit'], ['+/-', 'zoom'], ['u', 'open in ' + st.tablesSite()], ['y', 'copy `table` name'], ['c', 'its columns at the side, searchable as in pane 2'], ['esc', 'close the columns, else unselect'], ['ctrl+q', 'back']]]);
   if (c.inspector) right.push([st.commandsKey + ' Dependency inspector (a page; the mouse does the rest)', [['tab', 'rows / graph'], ['enter', 'in a filter box: dry run it (the global one: every ticked row); shift+enter: a new line'], [st.onMac ? '⌥⌘←/→' : 'ctrl+alt+←/→', 'the result before / next (rows that have run)'], ['z', 'zoom the section last clicked (rows or graph, result, schema); again to unzoom'], ['ctrl+c', 'cancel the queued and running queries'], ['esc', 'unzoom, or close what is open on the page; in the search box, clear it'], ['ctrl+q', 'back']]]);
   right.push(['markdown files (pane 2: preview)', [['j/k, ctrl+d/u, g/G', 'scroll the preview'], ['click a link', 'a heading scrolls there, a project file opens in the source pane, a web page in the browser']]]);
+  right.push(['image files (source pane)', [['+/-', 'zoom in / out (or ctrl/⌘ + scroll)'], ['0 / f', 'fit to pane'], ['1', 'actual size (100%)'], ['b', 'cycle background (checker / dark / light)'], ['s', 'toggle SVG source / preview']]]);
   right.push(['python files (pyrefly)', [[keyOr(vimKey('vimHover') + '/mouse', 'mouse'), "pyrefly's hover (its links go there)"], [keyOr(vimKey('vimDefinition'), 'right-click'), 'go to definition (a library file opens read-only)'], ['ctrl+space', 'completions'], ['( or ,', 'the call\'s signature'], [keyOr(vimPair('Error'), 'right-click'), 'next/prev error'], [st.commandsKey + ' Python: select interpreter', 'or click py: in the status line'], [st.commandsKey + ' Python: create pyrefly config', 'write pyrefly.toml']]]);
   right.push(['0 file tree', [['j/k', 'move'], ['l/enter', 'open file or folder'], ['h', 'close folder / to its folder'], ['a', 'new file (end with / for a folder)'], ['A', 'new folder'], ['r', 'rename or move'], ['m', 'move (the folder selected)'], ['drag', 'move a file or folder'], ['d', 'delete (to the trash)'], ['y', 'copy absolute path'], ['Y', 'copy relative path'], ['/', 'filter'], ['W', 'close all folders'], ['R', 'list again'], ...(vimOn() ? [[vimKey('vimFileTree'), 'close the file tree']] : [])]]);
   right.push(['0 source control', [['j/k', 'move'], ['enter', 'difference / open or close'], ['space', 'stage, unstage, mark resolved; on a stash: apply'], ['a', 'stage all'], ['x', 'discard (a copy to the trash)'],

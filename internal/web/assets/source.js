@@ -20,7 +20,7 @@ export const SRC = {
   shown: true,
   root: '',      // the project the file is of
   file: '',      // the file shown, relative to the root
-  view: null,    // the file as last loaded or saved: {file, text, hash, lang, readOnly, base}
+  view: null,    // the file as last loaded or saved: {file, text, hash, lang, readOnly, base, image}
   dirty: false,  // the editor's text isn't view.text
   stale: false,  // the file changed on disk while dirty
   deleted: false, // the file is no longer on disk
@@ -31,10 +31,68 @@ export const SRC = {
   conflict: null, // a refused save: the file on disk now (or {file, deleted: true})
   diffing: false,
   inserting: false, // the editor is in vim's insert mode
+  imageSource: false, // for an SVG with text source: show the editor instead of the preview
+  imageZoom: 'fit',   // 'fit' or a positive scale factor (e.g. 1, 1.5, 2)
+  imageBg: 'checker', // 'checker' | 'dark' | 'light'
 };
 
 const shownKey = 'xf-web:source';
+const imageBgKey = 'xf-web:image-bg';
+const imageBgs = ['checker', 'dark', 'light'];
 try { SRC.shown = localStorage.getItem(shownKey) !== '0'; } catch { /* no storage */ }
+try {
+  const bg = localStorage.getItem(imageBgKey);
+  if (imageBgs.includes(bg)) SRC.imageBg = bg;
+} catch { /* no storage */ }
+
+// showingImage says the source pane is drawing an image preview rather
+// than the text editor.
+export const showingImage = () => !!(SRC.view && SRC.view.image && !SRC.imageSource);
+
+// imageURL is the server route serving file's raw image bytes, with the
+// project key (an <img> sends no header) and hash to bust stale caches.
+export function imageURL(file, hash) {
+  let u = '/api/source/image?file=' + encodeURIComponent(file);
+  if (S.key) u += '&project=' + encodeURIComponent(S.key);
+  if (hash) u += '&v=' + encodeURIComponent(hash);
+  return u;
+}
+
+export const imageZoomSteps = [0.1, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4, 6, 8];
+
+// imageZoom steps the preview zoom in (dir > 0) or out (dir < 0). From
+// 'fit', fitScale is the fitted image's current scale so the first step
+// moves cleanly from what is on screen.
+export function imageZoom(dir, fitScale) {
+  const cur = SRC.imageZoom === 'fit' ? (typeof fitScale === 'number' && fitScale > 0 ? fitScale : 1) : SRC.imageZoom;
+  let next;
+  if (dir > 0) next = imageZoomSteps.find((s) => s > cur * 1.001) ?? imageZoomSteps[imageZoomSteps.length - 1];
+  else next = [...imageZoomSteps].reverse().find((s) => s < cur * 0.999) ?? imageZoomSteps[0];
+  SRC.imageZoom = next;
+  redraw();
+}
+
+export function imageReset(mode = 'fit') {
+  SRC.imageZoom = mode;
+  redraw();
+}
+
+export function imageCycleBg() {
+  const i = imageBgs.indexOf(SRC.imageBg);
+  SRC.imageBg = imageBgs[(i + 1) % imageBgs.length];
+  try { localStorage.setItem(imageBgKey, SRC.imageBg); } catch { /* no storage */ }
+  redraw();
+}
+
+// toggleImageSource switches an editable image (SVG) between its image
+// preview and its XML source in the editor.
+export function toggleImageSource() {
+  if (!SRC.view || !SRC.view.image || !SRC.view.image.source) return;
+  SRC.imageSource = !SRC.imageSource;
+  if (!SRC.imageSource) blurSource();
+  redraw();
+  if (SRC.imageSource && S.focus === 'source') editSource();
+}
 
 let ed = null; // the editor while the pane shows: see source-editor.js
 let loadSeq = 0;
@@ -65,10 +123,31 @@ const viewFile = () => (S.view && S.view.file) || S.plainFile || '';
 // viewAction is the action selected, once its view (of file) is here.
 const viewAction = (file) => (S.view && S.view.id === S.sel && S.view.file === file ? S.sel : '');
 
-// show puts a loaded file in the editor.
+// show puts a loaded file in the editor, or sets up an image preview.
 function show(v, keepCursor) {
-  if (!ed) return;
   shownAction = S.sel;
+  if (v.image && !v.image.source) {
+    keptFile = null;
+    cursorAfterLoad = null;
+    if (ed) { ed.set(''); ed.setReadOnly(true); setBase(ed.view, null); }
+    blurSource();
+    noteBuffer(v.file, viewAction(v.file));
+    if (hooks.sourceShown) hooks.sourceShown(null);
+    if (hooks.sourceLoaded) hooks.sourceLoaded(null);
+    if (hooks.pythonShown) hooks.pythonShown(null);
+    markdownShown(null);
+    return;
+  }
+  if (v.image && !SRC.imageSource) blurSource();
+  if (!ed) {
+    if (v.image) {
+      noteBuffer(v.file, viewAction(v.file));
+      if (hooks.sourceShown) hooks.sourceShown(null);
+      if (hooks.pythonShown) hooks.pythonShown(null);
+      markdownShown(null);
+    }
+    return;
+  }
   const kept = keptFile;
   keptFile = null;
   if (kept && kept.file === v.file) putBack(v, kept);
@@ -110,7 +189,7 @@ function markdownShown(v, saved) {
 // and the alternate file go too.
 part('source', (light) => {
   const out = { jumps: { list: J.list, at: J.at }, alt, lastPos: { ...lastPos } };
-  if (!ed || !SRC.view || !SRC.file || SRC.view.file !== SRC.file) return out;
+  if (!ed || !SRC.view || !SRC.file || SRC.view.file !== SRC.file || (SRC.view.image && !SRC.view.image.source)) return out;
   Object.assign(out, { file: SRC.file, hash: SRC.view.hash, dirty: SRC.dirty, editor: ed.save(light), scroll: ed.view.scrollDOM.scrollTop });
   if (SRC.dirty) out.base = { text: SRC.view.text, hash: SRC.view.hash };
   return out;
@@ -259,7 +338,7 @@ export function goToPlace(to) {
 // the keys and the jump list is left alone: a search's results show each
 // match as the cursor passes it.
 export function goToLine(file, action, line, col = 0, opts = {}) {
-  const to = { file, action, line, col };
+  const to = { file, action, line, col, source: true };
   const edit = !opts.preview;
   if (!SRC.shown) {
     toggleSource();
@@ -267,6 +346,16 @@ export function goToLine(file, action, line, col = 0, opts = {}) {
     else if (!openPlace(to)) return;
     if (edit) editSource();
     return;
+  }
+  if (SRC.view && SRC.file === file && showingImage() && SRC.view.image.source) {
+    SRC.imageSource = true;
+    if (!ed) {
+      cursorAfterLoad = to;
+      redraw();
+      if (edit) { setFocus('source'); editSource(); }
+      return;
+    }
+    redraw();
   }
   if (ed && SRC.view && SRC.file === file) {
     const from = placeAt(ed.view.state.selection.main.head);
@@ -391,8 +480,12 @@ function takePlace(file) {
 async function load(file, keepCursor) {
   const seq = ++loadSeq;
   if (SRC.file && file && SRC.file !== file) {
-    if (ed && SRC.view && SRC.view.file === SRC.file) lastPos[SRC.file] = ed.view.state.selection.main.head;
+    if (ed && SRC.view && SRC.view.file === SRC.file && (!SRC.view.image || SRC.view.image.source)) lastPos[SRC.file] = ed.view.state.selection.main.head;
     alt = { file: SRC.file, action: shownAction };
+  }
+  if (SRC.file !== file) {
+    SRC.imageZoom = 'fit';
+    SRC.imageSource = false;
   }
   SRC.file = file;
   if (file && !isLibraryFile(file) && hooks.treeReveal) hooks.treeReveal(file);
@@ -414,6 +507,9 @@ async function load(file, keepCursor) {
   try {
     const v = await get('/api/source?file=' + encodeURIComponent(file));
     if (seq !== loadSeq) return;
+    if (v.image && v.image.source && cursorAfterLoad && cursorAfterLoad.file === v.file && cursorAfterLoad.source) {
+      SRC.imageSource = true;
+    }
     SRC.view = v;
     show(v, keepCursor);
   } catch (e) {
@@ -500,7 +596,9 @@ export function onEdit(u) {
 // marks the pane stale or deleted, which pauses autosave until a :w. It
 // reports whether the text was saved.
 export async function save(hash, auto, recreate) {
-  if (!ed || !SRC.view) { if (!auto) say('no file to save'); return false; }
+  if (!SRC.view) { if (!auto) say('no file to save'); return false; }
+  if (SRC.view.image && !SRC.view.image.source) { if (!auto) say(SRC.file + ' is an image'); return false; }
+  if (!ed) { if (!auto) say('no file to save'); return false; }
   if (SRC.view.readOnly) { if (!auto) say(SRC.file + " can't be saved here: " + SRC.view.readOnly); return false; }
   if (SRC.saving) return false;
   clearTimeout(autoTimer);
@@ -700,10 +798,10 @@ export function toggleSource() {
 
 // editSource gives the keys to the editor.
 export function editSource() {
-  if (S.overlay) return;
+  if (S.overlay || showingImage()) return;
   SRC.editing = true;
   if (ed && !ed.view.hasFocus) ed.focus();
-  queueMicrotask(() => { if (SRC.editing && !S.overlay && ed && !ed.view.hasFocus) ed.focus(); });
+  queueMicrotask(() => { if (SRC.editing && !S.overlay && !showingImage() && ed && !ed.view.hasFocus) ed.focus(); });
 }
 
 // returnToSource gives the keys back to the editor in vim's normal mode,
@@ -735,6 +833,21 @@ export function blurSource() {
 
 // sourceKey is the focused pane's keys while the editor doesn't have them.
 export function sourceKey(k) {
+  if (showingImage()) {
+    switch (k) {
+      case '+': case '=': imageZoom(1); return true;
+      case '-': imageZoom(-1); return true;
+      case '0': case 'f': imageReset('fit'); return true;
+      case '1': imageReset(1); return true;
+      case 'b': imageCycleBg(); return true;
+      case 's': case 'enter': case 'i':
+        if (SRC.view && SRC.view.image && SRC.view.image.source) { toggleImageSource(); return true; }
+        return false;
+      case 'backspace': goBack(); return true;
+      case 'ctrl+^': case 'ctrl+6': altFile(); return true;
+    }
+    return false;
+  }
   switch (k) {
     case 'enter': case 'i': case 'a': editSource(); return true;
     case '/': searchSource(); return true;

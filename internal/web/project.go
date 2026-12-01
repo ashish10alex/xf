@@ -777,12 +777,14 @@ func (s *Server) projectRoutes(mux *http.ServeMux) {
 	route("POST /api/source/blame", (*projectState).sourceBlame)
 	route("POST /api/markdown", (*projectState).markdownPreview)
 	// An <img> sends no header, so its URL names the project.
-	mux.HandleFunc("GET /api/markdown/image", func(w http.ResponseWriter, r *http.Request) {
+	serveImage := func(w http.ResponseWriter, r *http.Request) {
 		r.Header.Set(projectHeader, r.URL.Query().Get("project"))
 		if p := s.project(w, r); p != nil {
 			p.markdownImage(w, r)
 		}
-	})
+	}
+	mux.HandleFunc("GET /api/source/image", serveImage)
+	mux.HandleFunc("GET /api/markdown/image", serveImage)
 	route("GET /api/files", (*projectState).files)
 	route("GET /api/files/dir", (*projectState).listDir)
 	route("GET /api/files/action", (*projectState).actionOfFile)

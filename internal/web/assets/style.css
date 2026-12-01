@@ -489,6 +489,40 @@ body.v-resizing { cursor: col-resize; user-select: none; }
   padding: 1px 8px; cursor: pointer;
 }
 .src-bar-btn:hover { border-color: var(--focus); color: var(--focus); }
+.src-img-wrap { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.src-img-bar {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap; flex: none;
+  margin-top: 6px; padding: 4px 10px;
+  border-top: 1px solid var(--rule);
+  border-bottom: 1px solid var(--rule);
+  background: var(--panel);
+  font: 12px/18px var(--chrome);
+}
+.src-img-bar .spacer { flex: 1; }
+.src-img-meta { color: var(--dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.src-img-zoom { min-width: 44px; text-align: center; font-variant-numeric: tabular-nums; }
+.src-img-stage {
+  flex: 1; min-height: 0; overflow: auto;
+  display: flex; padding: 20px;
+  user-select: none;
+}
+.src-img-stage.pannable { cursor: grab; }
+.src-img-stage.panning { cursor: grabbing; }
+.src-img-stage.bg-checker {
+  background-color: var(--bg);
+  background-image:
+    linear-gradient(45deg, var(--bg-2) 25%, transparent 25%),
+    linear-gradient(-45deg, var(--bg-2) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, var(--bg-2) 75%),
+    linear-gradient(-45deg, transparent 75%, var(--bg-2) 75%);
+  background-size: 16px 16px;
+  background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+}
+.src-img-stage.bg-dark { background: #141417; }
+.src-img-stage.bg-light { background: #f4f5f7; }
+.src-img { margin: auto; display: block; flex: none; box-shadow: 0 2px 12px rgba(0, 0, 0, 0.22); }
+.src-img.fit { max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: contain; }
+.src-img-err { margin: auto; font: 13px/20px var(--chrome); }
 .src-msg { position: absolute; inset: 40% 0 auto; text-align: center; pointer-events: none; }
 .src-diff { max-height: 50vh; overflow: auto; margin: 0; padding: 6px 8px; font-family: var(--mono); font-size: 12px; line-height: 1.5; background: var(--bg-2); border-radius: 4px; }
 .src-diff div { white-space: pre; }

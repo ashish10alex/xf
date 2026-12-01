@@ -8,7 +8,7 @@ import * as cm from './vendor/codemirror.mjs';
 import { createEditor, formatText, jumpToError } from './editor.js';
 import { languageFor } from './sqlx.js';
 import { gitHunks, jumpToHunk, undoHunk, stageHunk } from './git-hunks.js';
-import { SRC, setSourceEditor, save, discard, recreateDeleted, closeDeleted, onEdit, onMode, onLeave, sourceJumps, altFile, altFileName } from './source.js';
+import { SRC, setSourceEditor, save, discard, recreateDeleted, closeDeleted, onEdit, onMode, onLeave, sourceJumps, altFile, altFileName, showingImage, imageZoom, imageReset, imageCycleBg, toggleImageSource } from './source.js';
 import { S, redraw, setFocus, hooks, say, openPalette, post } from './state.js';
 import { onContextMenu, onMenuKey, openAtCursor } from './source-menu.js';
 import { stepBuffer, openBuffers, bufferCommand, deleteCommand } from './buffers.js';
@@ -20,6 +20,7 @@ let made = null;
 export function unformatable() {
   const v = SRC.view;
   if (!v) return 'no file to format';
+  if (v.image && !v.image.source) return v.file + ' is an image';
   if (v.readOnly) return v.file + " can't be formatted here: " + v.readOnly;
   if (S.boot && S.boot.backend === 'dbt') return "formatting is for Dataform projects: a dbt model's Jinja isn't hidden from sqlfluff";
   if (v.lang !== 'sqlx' && v.lang !== 'sql') return 'formatting is for .sqlx and .sql files';
@@ -44,7 +45,24 @@ hooks.formatCommands = () => (unformatable() ? [] : [['Format: file', '', format
 // commands do in the editor, so they can be done without vim too. Each
 // moves the editor's cursor, and the keys go back to the editor after.
 hooks.sourceCommands = () => {
-  if (!made || !SRC.view) return [];
+  if (!SRC.view) return [];
+  if (showingImage()) {
+    const out = [
+      ['Image: zoom in', '+', () => imageZoom(1)],
+      ['Image: zoom out', '-', () => imageZoom(-1)],
+      ['Image: fit to pane', '0', () => imageReset('fit')],
+      ['Image: actual size (100%)', '1', () => imageReset(1)],
+      ['Image: cycle background', 'b', imageCycleBg],
+    ];
+    if (SRC.view.image && SRC.view.image.source) out.push(['Image: view SVG source', 's', toggleImageSource]);
+    if (altFileName()) out.push(['Go to: the file before', '', altFile, altFileName()]);
+    out.push(['Buffers: next buffer', '', () => stepBuffer(1)]);
+    out.push(['Buffers: previous buffer', '', () => stepBuffer(-1)]);
+    out.push(['Buffers: remove the buffer shown', '', () => deleteCommand('')]);
+    if (SRC.deleted) out.push(['File: close deleted file', '', closeDeleted, SRC.file]);
+    return out;
+  }
+  if (!made) return [];
   const v = made.view;
   const out = [
     ['Go to: next git change in file', '', () => jumpToHunk(v, 1, say)],
@@ -53,6 +71,7 @@ hooks.sourceCommands = () => {
     ['Go to: previous error in file', '', () => jumpToError(v, -1, say)],
     ['Go to: file named under the cursor', '', () => goToFile(v, false)],
   ];
+  if (SRC.view.image && SRC.view.image.source) out.push(['Image: preview SVG', '', toggleImageSource]);
   if (altFileName()) out.push(['Go to: the file before', '', altFile, altFileName()]);
   out.push(['Buffers: next buffer', '', () => stepBuffer(1)]);
   out.push(['Buffers: previous buffer', '', () => stepBuffer(-1)]);

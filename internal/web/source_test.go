@@ -3,10 +3,12 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"maps"
 	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -187,7 +189,7 @@ func TestSourceOnlyProjectFiles(t *testing.T) {
 		"workflow_settings.yaml":     "defaultProject: p\n",
 		"definitions/notanaction.js": "x\n",
 		".git/config":                "[core]\n",
-		"data/logo.png":              "\x89PNG\x00\x00",
+		"data/blob.bin":              "\x00\x01\x02\x03",
 	})
 	// customers.sqlx is an action's file, but a link out of the project.
 	if err := os.Symlink(filepath.Join(outside, "secret.sqlx"), filepath.Join(root, "definitions", "customers.sqlx")); err != nil {
@@ -216,7 +218,7 @@ func TestSourceOnlyProjectFiles(t *testing.T) {
 	if got := readFile(t, filepath.Join(outside, "secret.sqlx")); got != "secret" {
 		t.Fatalf("wrote outside the project: %q", got)
 	}
-	if st := getStatus(t, c, ts.URL+"/api/source?file=data/logo.png"); st != http.StatusUnprocessableEntity {
+	if st := getStatus(t, c, ts.URL+"/api/source?file=data/blob.bin"); st != http.StatusUnprocessableEntity {
 		t.Errorf("a binary file: status %d, want 422", st)
 	}
 	// A file that doesn't exist yet isn't made by a save.
@@ -900,5 +902,63 @@ func TestSourceBlame(t *testing.T) {
 	}
 	if code := postStatus(t, c, ts.URL+"/api/source/blame", map[string]string{"file": "../x.sqlx", "text": ""}, nil); code != http.StatusForbidden {
 		t.Errorf("blame outside the project = %d, want 403", code)
+	}
+}
+
+func TestSourceImage(t *testing.T) {
+	png := "\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
+	svg := `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"></svg>`
+	_, ts, c := newSourceTest(t, map[string]string{
+		"assets/logo.png": png,
+		"assets/icon.svg": svg,
+		"assets/data.bin": "abc\x00def",
+	})
+
+	// Raster image returns metadata with no text, instead of failing as binary.
+	var v sourceView
+	getJSON(t, c, ts.URL+"/api/source?file=assets/logo.png", &v)
+	if v.Image == nil || v.Image.MIME != "image/png" || v.Image.Size != int64(len(png)) || v.Image.Source {
+		t.Fatalf("png view = %+v, want image/png without text source", v)
+	}
+	if v.Hash != hashOf([]byte(png)) || v.Text != "" {
+		t.Errorf("png hash/text = %q / %q", v.Hash, v.Text)
+	}
+
+	// SVG returns both image metadata and editable text source, preserved on save.
+	var sv sourceView
+	getJSON(t, c, ts.URL+"/api/source?file=assets/icon.svg", &sv)
+	if sv.Image == nil || sv.Image.MIME != "image/svg+xml" || !sv.Image.Source || sv.Text != svg {
+		t.Fatalf("svg view = %+v, want image/svg+xml with source", sv)
+	}
+	nextSVG := `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"></svg>`
+	var saved sourceView
+	postJSON(t, c, ts.URL+"/api/source/save", map[string]string{"file": sv.File, "text": nextSVG, "hash": sv.Hash}, &saved)
+	if saved.Image == nil || !saved.Image.Source || saved.Image.Size != int64(len(nextSVG)) {
+		t.Errorf("saved svg = %+v, want image metadata kept with updated size", saved)
+	}
+
+	// Non-image binary files are still rejected by /api/source.
+	if code := getStatus(t, c, ts.URL+"/api/source?file=assets/data.bin"); code == http.StatusOK {
+		t.Errorf("binary non-image status = %d, want error", code)
+	}
+
+	// /api/source/image serves image bytes with sandboxed CSP and blocks non-images/traversal.
+	res, err := c.Get(ts.URL + "/api/source/image?" + url.Values{"file": {"assets/logo.png"}, "v": {v.Hash}}.Encode())
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(res.Body)
+	_ = res.Body.Close()
+	if res.StatusCode != http.StatusOK || res.Header.Get("Content-Type") != "image/png" || string(body) != png {
+		t.Errorf("/api/source/image png: %d %s %q", res.StatusCode, res.Header.Get("Content-Type"), body)
+	}
+	if csp := res.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "sandbox") {
+		t.Errorf("CSP = %q, want sandbox", csp)
+	}
+	if code := getStatus(t, c, ts.URL+"/api/source/image?file=assets/data.bin"); code != http.StatusForbidden {
+		t.Errorf("non-image status = %d, want 403", code)
+	}
+	if code := getStatus(t, c, ts.URL+"/api/source/image?file=../logo.png"); code != http.StatusForbidden {
+		t.Errorf("traversal status = %d, want 403", code)
 	}
 }
