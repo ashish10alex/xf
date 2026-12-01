@@ -6,7 +6,6 @@ import (
 	"slices"
 
 	"github.com/ashish10alex/xf/internal/frontend"
-	"github.com/ashish10alex/xf/internal/project"
 )
 
 // The dependency graph page (ADR 0047): frontend.BuildDepGraph works out
@@ -56,14 +55,6 @@ func (p *projectState) graphView(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, out)
 }
 
-// graphIndexAction is an action the page's search finds.
-type graphIndexAction struct {
-	ID        project.ActionID `json:"id"`
-	Label     string           `json:"label"`
-	Short     string           `json:"short"`
-	Assertion bool             `json:"assertion,omitempty"`
-}
-
 // graphTag is a tag the page's tag picker lists, with how many actions
 // have it.
 type graphTag struct {
@@ -71,13 +62,12 @@ type graphTag struct {
 	Count int    `json:"count"`
 }
 
-// graphIndex answers GET /api/graph/index: every action, for the page's
-// search, and every tag, for its tag picker.
+// graphIndex answers GET /api/graph/index: every tag, for the page's tag
+// picker. Its search is the palette's (POST /api/find).
 func (p *projectState) graphIndex(w http.ResponseWriter, r *http.Request) {
 	out := struct {
-		Actions []graphIndexAction `json:"actions"`
-		Tags    []graphTag         `json:"tags"`
-	}{Actions: []graphIndexAction{}, Tags: []graphTag{}}
+		Tags []graphTag `json:"tags"`
+	}{Tags: []graphTag{}}
 	g := p.graph()
 	if g == nil {
 		writeJSON(w, out)
@@ -85,16 +75,10 @@ func (p *projectState) graphIndex(w http.ResponseWriter, r *http.Request) {
 	}
 	count := map[string]int{}
 	for _, a := range g.Actions {
-		if a.Kind == project.KindUnknown {
-			continue
-		}
-		ref := p.refOf(a)
-		out.Actions = append(out.Actions, graphIndexAction{ID: a.ID, Label: ref.Label, Short: ref.Short, Assertion: frontend.IsAssertion(a)})
 		for _, t := range a.Tags {
 			count[t]++
 		}
 	}
-	slices.SortFunc(out.Actions, func(x, y graphIndexAction) int { return cmp.Compare(x.Label, y.Label) })
 	for t, n := range count {
 		out.Tags = append(out.Tags, graphTag{Name: t, Count: n})
 	}

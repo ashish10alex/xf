@@ -21,8 +21,8 @@ export const GR = {
   error: '',
   sel: '',           // the selected action's id
   pan: null,         // { x, y, k, fit, center }: fit is the view last fitted, center an action to bring into view
-  index: null,       // { actions, tags }: for the search and the tag picker
-  find: null,        // the search box: { query, cursor }
+  index: null,       // { tags }: for the tag picker
+  find: null,        // the finder: { query, items, cursor, total, badKind, loading }
   schema: null,      // the side panel: { id, loading, fields, error }
   legend: true,      // the datasets' colours show
 };
@@ -268,46 +268,61 @@ export function closeSchema() { GR.schema = null; redraw(); }
 
 // ---- the search ----
 
-// found are the actions the search box's text names, best first: a name
-// starting with it, then one holding it.
-export function found() {
-  const f = GR.find;
-  if (!f || !GR.index) return [];
-  const q = f.query.trim().toLowerCase();
-  if (!q) return [];
-  const acts = GR.index.actions.filter((a) => GR.assertions || !a.assertion);
-  const name = (a) => a.label.slice(a.label.lastIndexOf('.') + 1).toLowerCase();
-  const starts = acts.filter((a) => name(a).startsWith(q));
-  const has = acts.filter((a) => !name(a).startsWith(q) && a.label.toLowerCase().includes(q));
-  return [...starts, ...has].slice(0, 30);
+// openFind lists the project's actions as the palette's find action does
+// (POST /api/find: its words, $kind, the same order), the selected action
+// first.
+export function openFind() {
+  GR.find = { query: '', items: [], cursor: 0, total: 0, badKind: '', loading: true };
+  findActions('');
 }
 
-export function setFind(query) {
-  GR.find = { query, cursor: 0 };
+let findSeq = 0;
+export async function findActions(query) {
+  const f = GR.find;
+  if (!f) return;
+  f.query = query;
+  const n = ++findSeq;
+  redraw();
+  const first = GR.sel || rootID();
+  try {
+    const r = await post('/api/find', { query, first: first ? [first] : [], limit: 500 });
+    if (GR.find !== f || n !== findSeq) return;
+    // A target no action defines has nothing around it to draw.
+    f.items = (r.items || []).filter((a) => !a.unknown);
+    f.total = r.total || 0;
+    f.badKind = r.badKind || '';
+    f.cursor = 0;
+  } catch { /* keep the last */ }
+  f.loading = false;
   redraw();
 }
 
 export function closeFind() { GR.find = null; redraw(); }
 
-// pickFound shows the action picked in the search.
-export function pickFound(i) {
-  const a = found()[i];
+// pickFound shows the action picked with what it reads and what reads
+// it; an assertion picked while they are hidden shows them.
+export function pickFound(it) {
   GR.find = null;
-  if (a) focusOn(a.id);
-  else redraw();
+  if (!it) { redraw(); return; }
+  if (!GR.assertions && /assertion|test/i.test(it.kind)) GR.assertions = true;
+  focusOn(it.id);
 }
 
-// findKey takes the search box's keys: the arrows move in its list, enter
-// picks, esc closes it. It answers whether it used the key.
+// findKey takes the finder's keys: the arrows and page keys move in its
+// list, enter picks, esc closes it; typing is its box's.
 export function findKey(k) {
   const f = GR.find;
   if (!f) return false;
-  const n = found().length;
-  if (k === 'down' || k === 'ctrl+n') f.cursor = Math.min(f.cursor + 1, Math.max(n - 1, 0));
-  else if (k === 'up' || k === 'ctrl+p') f.cursor = Math.max(f.cursor - 1, 0);
-  else if (k === 'enter') { pickFound(f.cursor); return true; }
-  else if (k === 'esc') { closeFind(); return true; }
-  else return false;
+  const move = (d) => { f.cursor = Math.min(Math.max(f.cursor + d, 0), Math.max(f.items.length - 1, 0)); };
+  switch (k) {
+    case 'down': case 'ctrl+n': move(1); break;
+    case 'up': case 'ctrl+p': move(-1); break;
+    case 'pgdown': move(15); break;
+    case 'pgup': move(-15); break;
+    case 'enter': pickFound(f.items[f.cursor]); return true;
+    case 'esc': case 'ctrl+c': closeFind(); return true;
+    default: return false;
+  }
   redraw();
   return true;
 }
@@ -321,11 +336,12 @@ export const zoomActions = { zoomBy: null, fit: () => { if (GR.pan) GR.pan.fit =
 
 // depGraphKey takes the page's keys; ctrl+q, which leaves, is exit.js's.
 export function depGraphKey(k) {
+  if (GR.find) return findKey(k) || true;
   switch (k) {
-    case 'palette': case 'commands': return true;
+    case 'palette': openFind(); return true;
+    case 'commands': return true;
     case 'esc':
       if (GR.schema) GR.schema = null;
-      else if (GR.find) GR.find = null;
       else GR.sel = '';
       break;
     case 'j': case 'down': move(0, 1); return true;
@@ -343,7 +359,7 @@ export function depGraphKey(k) {
     case 'f': zoomActions.fit(); return true;
     case '+': case '=': if (zoomActions.zoomBy) zoomActions.zoomBy(1.25); return true;
     case '-': if (zoomActions.zoomBy) zoomActions.zoomBy(0.8); return true;
-    case '/': hooks.depGraphFocusFind && hooks.depGraphFocusFind(); return true;
+    case '/': openFind(); return true;
     case 'u': openInWarehouse(); return true;
     case 'y': copyName(); return true;
     case 'c': if (GR.schema) closeSchema(); else openSchema(); return true;

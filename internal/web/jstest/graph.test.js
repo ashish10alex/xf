@@ -1,11 +1,11 @@
 // The dependency graph page (ADR 0047): hjkl move along a column and to
 // the next one, preferring an action joined to the selected one; the
-// search finds actions by name, assertions only while they show; an edge
+// finder has the keys while open; an edge
 // runs through its bends; the title says what the view shows.
 
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { GR, move, found, setFind, findKey, depGraphKey } from '../assets/graph.js';
+import { GR, move, findKey, depGraphKey } from '../assets/graph.js';
 import { edgePath, viewTitle, colourOf, geometry, NODE_W, NODE_H, COL_W, ROW_H, MAX_W, GAP } from '../assets/graph-view.js';
 
 const n = (name, col, row) => ({ id: 'p.d.' + name, name, label: 'd.' + name, col, row });
@@ -23,11 +23,7 @@ beforeEach(() => {
   GR.find = null;
   GR.schema = null;
   GR.assertions = false;
-  GR.index = { actions: [
-    { id: 'p.d.orders', label: 'd.orders', short: 'tbl' },
-    { id: 'p.d.stg_orders', label: 'd.stg_orders', short: 'view' },
-    { id: 'p.d.orders_check', label: 'd.orders_check', short: 'asrt', assertion: true },
-  ], tags: [] };
+  GR.index = { tags: [] };
 });
 
 test('l goes to the joined action in the next column, not the nearer one', () => {
@@ -57,16 +53,16 @@ test('with nothing selected, a move selects the root', () => {
   assert.equal(GR.sel, 'p.d.stg');
 });
 
-test('the search finds names that start with the text first, assertions only when they show', () => {
-  setFind('ord');
-  assert.deepEqual(found().map((a) => a.id), ['p.d.orders', 'p.d.stg_orders']);
-  GR.assertions = true;
-  assert.deepEqual(found().map((a) => a.id), ['p.d.orders', 'p.d.orders_check', 'p.d.stg_orders']);
+test('the finder takes the keys while open: the arrows move in its list, esc closes it', () => {
+  GR.find = { query: 'ord', items: [{ id: 'p.d.orders', kind: 'table' }, { id: 'p.d.stg_orders', kind: 'view' }], cursor: 0, total: 9, badKind: '', loading: false };
+  depGraphKey('j');
+  assert.equal(GR.sel, 'p.d.raw', 'j is the box\'s while the finder is open');
   assert.equal(findKey('down'), true);
-  assert.equal(GR.find.cursor, 1);
-  assert.equal(findKey('esc'), true);
-  assert.equal(GR.find, null);
+  assert.equal(findKey('down'), true);
+  assert.equal(GR.find.cursor, 1, 'stops at the end');
   assert.equal(findKey('x'), false, 'typing is the box\'s');
+  depGraphKey('esc');
+  assert.equal(GR.find, null);
 });
 
 test('esc closes the columns, then unselects', () => {

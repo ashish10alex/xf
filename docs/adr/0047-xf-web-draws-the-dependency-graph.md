@@ -22,7 +22,7 @@ Each action is coloured by its dataset, with a legend; the selected one's line b
 The extension's PNG export is left out: a screenshot does as well.
 
 **Keys.**
-The page is for the keyboard too, as xf web is: `hjkl` move (down a column, or to the joined action in the next), `space` opens around the selected action, `enter` opens its file, `.` focuses it, `H` and `L` show everything upstream or downstream, `W` the whole project, `a` toggles assertions, `/` finds an action, `f` fits, `u`, `y` and `c` are its table, name and columns, as in the panes.
+The page is for the keyboard too, as xf web is: `hjkl` move (down a column, or to the joined action in the next), `space` opens around the selected action, `enter` opens its file, `.` focuses it, `H` and `L` show everything upstream or downstream, `W` the whole project, `a` toggles assertions, `/` (or the palette's key) finds an action with the palette's own `#` search, `f` fits, `u`, `y` and `c` are its table, name and columns, as in the panes.
 
 ## Why its own SVG, and the layout in Go
 

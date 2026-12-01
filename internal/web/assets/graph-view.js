@@ -6,7 +6,8 @@
 import { h, Component } from './vendor/preact.mjs';
 import { useEffect, useRef } from './vendor/hooks.mjs';
 import htm from './vendor/htm.mjs';
-import { S, redraw, keyName, hooks, tablesSite } from './state.js';
+import { S, redraw, keyName, tablesSite, paletteKey } from './state.js';
+import { Modal, ActionRow, Keys } from './view.js';
 import * as gr from './graph.js';
 
 const html = htm.bind(h);
@@ -115,6 +116,7 @@ export function DepGraphPage() {
       ${GR.schema && html`<${Schema} s=${GR.schema} />`}
     </div>
     <${Details} />
+    ${GR.find && html`<${Finder} f=${GR.find} />`}
     <div class="footer set-footer">
       <span class="keys">${[['hjkl', 'move'], ['space', 'open around'], ['enter', 'open file'], ['H/L', 'all up/downstream'], ['.', 'focus'], ['W', 'whole project'], ['a', 'assertions'], ['⌫', 'back'], ['/', 'find'], ['f', 'fit'], ['ctrl+q', 'back to the project']]
         .map(([k, d]) => html`<span class="key"><kbd>${k}</kbd> ${d}</span>`)}</span>
@@ -125,34 +127,12 @@ export function DepGraphPage() {
 
 // Bar holds the search, the tag picker and the view's switches.
 function Bar() {
-  const box = useRef(null);
-  useEffect(() => {
-    hooks.depGraphFocusFind = () => { if (box.current) { box.current.focus(); box.current.select(); } };
-  }, []);
   const v = GR.view, g = GR.g;
   const tag = v && v.base.kind === 'tag' ? v.base.tag : '';
   const tags = GR.index ? GR.index.tags : [];
-  const items = gr.found();
-  const keyDown = (e) => {
-    const k = keyName(e);
-    if (k === 'esc' && !GR.find) { e.currentTarget.blur(); e.preventDefault(); return; }
-    if (gr.findKey(k)) {
-      e.preventDefault();
-      if (k === 'esc' || k === 'enter') e.currentTarget.blur();
-    }
-  };
   return html`<div class="ins-bar dg-bar">
-    <span class="dg-find">
-      <input ref=${box} class="ins-in" placeholder="find an action… (/)" value=${GR.find ? GR.find.query : ''}
-        onInput=${(e) => gr.setFind(e.currentTarget.value)} onKeyDown=${keyDown}
-        onBlur=${() => setTimeout(() => { if (GR.find && document.activeElement !== box.current) gr.closeFind(); }, 150)} />
-      ${GR.find && GR.find.query.trim() && html`<div class="dg-found">
-        ${items.length ? items.map((a, i) => html`<div class=${'dg-found-row' + (i === GR.find.cursor ? ' sel' : '')}
-          onMouseDown=${(e) => { e.preventDefault(); gr.pickFound(i); }}>
-          <span>${a.label}</span> <span class="dim">${a.short}</span></div>`)
-          : html`<div class="dim pad">${GR.index ? 'no action has that name' : 'reading the actions…'}</div>`}
-      </div>`}
-    </span>
+    <button class="ins-model dg-find" title=${'Find an action, as the palette\'s # does (/ or ' + paletteKey + ')'} onClick=${gr.openFind}>
+      <span class="dim">find an action…</span><span class="spacer"></span><kbd>/</kbd></button>
     <select class="ins-model dg-tag" title="Show the actions with a tag, and what they read" value=${tag}
       onChange=${(e) => gr.showTag(e.currentTarget.value)}>
       <option value="">${tags.length ? 'tag…' : 'no tags'}</option>
@@ -165,6 +145,31 @@ function Bar() {
     <button class="run-btn" disabled=${!v || v.base.kind === 'full'} title="Every action of the project (W)" onClick=${gr.showWhole}>whole project</button>
     <button class="link" title="Show or hide the datasets' colours" onClick=${() => { GR.legend = !GR.legend; redraw(); }}>${GR.legend ? 'hide' : 'show'} datasets</button>
   </div>`;
+}
+
+// Finder lists the project's actions as the palette's # does, with the
+// same rows: the words typed marked, and $kind to find one kind.
+function Finder({ f }) {
+  const words = f.query.toLowerCase().split(/\s+/).filter((w) => w && !w.startsWith('$'));
+  const empty = f.loading ? 'loading…'
+    : f.badKind ? (f.badKind === '$' ? 'kinds: ' : `no kind ${f.badKind}, only `) + S.boot.kinds.map((k) => '$' + k).join(' ') : 'no matches';
+  return html`<${Modal} title="dependency graph · find an action" cls="palette" onClose=${gr.closeFind}>
+    <div class="query">
+      <span class="prompt">#</span>
+      <input value=${f.query} placeholder="find an action ($kind for one kind)" spellcheck="false" autocomplete="off"
+        ref=${(e) => e && document.activeElement !== e && e.focus()}
+        onInput=${(e) => gr.findActions(e.currentTarget.value)}
+        onKeyDown=${(e) => { if (gr.findKey(keyName(e))) { e.preventDefault(); e.stopPropagation(); } }} />
+      <span class="dim count">${f.items.length}/${f.total}</span>
+    </div>
+    <div class="palette-list scroll">
+      ${!f.items.length && html`<div class="dim pad">${empty}</div>`}
+      ${f.items.map((it, i) => html`<${ActionRow} key=${it.id} it=${it} sel=${i === f.cursor} words=${words}
+        onHover=${() => { if (f.cursor !== i) { f.cursor = i; redraw(); } }}
+        onPick=${() => gr.pickFound(it)} />`)}
+    </div>
+    <div class="overlay-keys"><${Keys} list=${[['enter', 'show it, what it reads and what reads it'], ['↑/↓', 'move'], ['$kind', 'find one kind'], ['esc', 'cancel']]} /></div>
+  <//>`;
 }
 
 // Graph is the canvas: pan by dragging, zoom with the wheel. Pan and zoom

@@ -7,7 +7,7 @@ import (
 )
 
 // The page gets a view laid out, each action as a list row shows it, and
-// an index of the actions and tags for its search and tag picker.
+// an index of the tags for its tag picker.
 func TestGraphView(t *testing.T) {
 	bq, _ := fakeScratchBQ(t)
 	_, ts, c := newScratchTest(t, frontend.Deps{}, bq)
@@ -33,11 +33,10 @@ func TestGraphView(t *testing.T) {
 	}
 
 	var idx struct {
-		Actions []graphIndexAction `json:"actions"`
-		Tags    []graphTag         `json:"tags"`
+		Tags []graphTag `json:"tags"`
 	}
 	getJSON(t, c, ts.URL+"/api/graph/index", &idx)
-	if len(idx.Actions) < 2 || idx.Tags == nil {
+	if idx.Tags == nil {
 		t.Errorf("index = %+v", idx)
 	}
 }

@@ -2219,12 +2219,8 @@ body.sc-dragging { user-select: none; cursor: grabbing !important; }
 .dg-details { display: flex; align-items: center; gap: 10px; padding: 6px 18px; border-top: 1px solid var(--rule); min-height: 40px; flex-wrap: wrap; font-size: 12px; }
 .dg-details .spacer { flex: 1; }
 .dg-details .mono { font-family: var(--mono); }
-.dg-find { position: relative; display: flex; width: min(320px, 40%); }
-.dg-find .ins-in { width: 100%; }
-.dg-found { position: absolute; top: calc(100% + 4px); left: 0; right: 0; z-index: 20; max-height: 50vh; overflow: auto; background: var(--panel);
-  border: 1px solid var(--rule); border-radius: 6px; box-shadow: var(--shadow); font: 12px/1.6 var(--mono); }
-.dg-found-row { padding: 2px 9px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.dg-found-row.sel, .dg-found-row:hover { background: var(--sel); }
+.dg-find { display: inline-flex; align-items: center; gap: 10px; width: min(320px, 40%); }
+.dg-find .spacer { flex: 1; }
 .dg-tag { padding: 2px 6px; max-width: 26ch; }
 @media (max-width: 760px) {
   .ins-schema { position: absolute; inset: 0 0 0 auto; width: min(420px, 92vw); z-index: 6; }
