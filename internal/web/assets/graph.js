@@ -133,7 +133,14 @@ async function readIndex() {
 export const fitSig = () => (GR.view ? JSON.stringify(GR.view.base) + ':' + GR.assertions : '');
 
 // setView shows v, keeping the view before for backspace.
+// The view already shown isn't kept again: back would seem to do nothing.
 function setView(v, { select = '', center = '' } = {}) {
+  if (GR.view && sameView(GR.view, v) && GR.g) {
+    if (select) GR.sel = select;
+    if (GR.pan && (center || select)) GR.pan.center = center || select;
+    redraw();
+    return;
+  }
   if (GR.view) GR.back.push(GR.view);
   if (GR.back.length > 50) GR.back.shift();
   GR.view = v;
@@ -180,11 +187,23 @@ export function toggleAssertions() {
 
 // goBack shows the view before.
 export function goBack() {
-  const v = GR.back.pop();
-  if (!v) { say('no view before this one'); return; }
+  if (!GR.back.length) { say('no view before this one'); return; }
+  backTo(GR.back.length - 1);
+}
+
+// backTo shows the view i of the trail (GR.back), forgetting those after.
+export function backTo(i) {
+  const v = GR.back[i];
+  if (!v) return;
+  GR.back = GR.back.slice(0, i);
   GR.view = v;
+  if (GR.pan) GR.pan.fit = '';
   load();
 }
+
+// sameView is whether a and b show the same: their base and clicks.
+export const sameView = (a, b) => !!a && !!b && JSON.stringify(a.base) === JSON.stringify(b.base)
+  && JSON.stringify(a.clicked || []) === JSON.stringify(b.clicked || []);
 
 // ---- the selection ----
 

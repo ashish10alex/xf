@@ -2184,6 +2184,10 @@ body.sc-dragging { user-select: none; cursor: grabbing !important; }
 /* The dependency graph page (graph-view.js, ADR 0047): its actions in
    columns, each coloured by its dataset (--ds) on its bar, border and a
    tint; the selected one's edges in the focus colour. */
+.dg-trail { display: inline-flex; align-items: center; gap: 6px; min-width: 0; font: 12px/1.5 var(--mono); }
+.dg-trail .link { font: inherit; white-space: nowrap; }
+.dg-crumb { max-width: 22ch; overflow: hidden; text-overflow: ellipsis; }
+.dg-trail .dg-title { color: var(--fg); }
 .dg-title { font: 12px/1.5 var(--mono); color: var(--dim); min-width: 0; max-width: 70ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dg-main { flex: 1; min-height: 0; display: flex; }
 .dg-canvas { flex: 1; min-width: 0; position: relative; }

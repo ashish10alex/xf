@@ -85,7 +85,7 @@ const clip = (s, n) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
 
 export function viewTitle(v, g) {
   if (!v) return '';
-  const name = (id) => { const n = g && g.nodes.find((x) => x.id === id); return n ? n.name : id; };
+  const name = (id) => { const n = g && g.nodes.find((x) => x.id === id); return n ? n.name : shortName(id); };
   const b = v.base;
   const what = b.kind === 'table' ? `${name(b.root)}: what it reads and what reads it`
     : b.kind === 'up' ? `everything upstream of ${name(b.root)}`
@@ -94,13 +94,35 @@ export function viewTitle(v, g) {
   return what + (v.clicked.length ? ` · +${v.clicked.length} opened` : '');
 }
 
+const shortName = (id) => (id || '').slice((id || '').lastIndexOf('.') + 1);
+
+// crumb is a view in a word or two, for the trail: the action it is on.
+export function crumb(v) {
+  const b = v.base, n = shortName(b.root);
+  const what = b.kind === 'table' ? n : b.kind === 'up' ? '‹ ' + n : b.kind === 'down' ? n + ' ›' : b.kind === 'tag' ? 'tag ' + b.tag : 'whole project';
+  return what + (v.clicked.length ? ` +${v.clicked.length}` : '');
+}
+
+// Trail is the views shown before this one, the last few, each going
+// back to it, then this one in full.
+function Trail() {
+  const shown = 4, from = Math.max(GR.back.length - shown, 0);
+  const title = viewTitle(GR.view, GR.g);
+  return html`<span class="dg-trail">
+    ${from > 0 && html`<button class="link dim" title=${'Back ' + (from + 1) + ' views: ' + viewTitle(GR.back[from - 1], null)} onClick=${() => gr.backTo(from - 1)}>…</button><span class="dim">›</span>`}
+    ${GR.back.slice(from).map((v, j) => html`<button class="link dg-crumb" title=${'Back to ' + viewTitle(v, null) + (j === GR.back.length - from - 1 ? ' (backspace)' : '')}
+      onClick=${() => gr.backTo(from + j)}>${crumb(v)}</button><span class="dim">›</span>`)}
+    <span class="dg-title" title=${title}>${title}</span>
+  </span>`;
+}
+
 export function DepGraphPage() {
   useEffect(() => { document.title = 'xf · dependency graph'; return () => { document.title = 'xf · ' + S.boot.name; }; }, []);
   const g = GR.g;
   return html`<div class="app ins-page dg-page">
     <header class="set-top">
       <h1><span class="badge">XF</span> Dependency graph</h1>
-      <span class="dg-title" title=${viewTitle(GR.view, g)}>${viewTitle(GR.view, g)}</span>
+      <${Trail} />
       <span class="spacer"></span>
       ${GR.loading && html`<span class="dim">${spin()} laying out…</span>`}
       ${g && html`<span class="dim">${g.nodes.length} action${g.nodes.length === 1 ? '' : 's'}</span>`}
@@ -310,7 +332,7 @@ function Details() {
     <b class="mono">${n.label}</b> <span class="dim">${n.kind}${n.file ? ' · ' + n.file : ''}${n.tags && n.tags.length ? ' · tags: ' + n.tags.join(', ') : ''}</span>
     <span class="spacer"></span>
     ${btn('open file', 'enter', 'Open its file (leaves the page)', () => gr.openFile(), !n.file)}
-    ${btn('focus', '.', 'Show it with what it reads and what reads it', () => gr.focusOn(n.id))}
+    ${btn('focus', '.', 'Show it with what it reads and what reads it', () => gr.focusOn(n.id), gr.sameView(GR.view, { base: { kind: 'table', root: n.id }, clicked: [] }))}
     ${btn('‹ all upstream', 'H', 'Show everything it reads, directly or not', () => gr.upstream(n.id))}
     ${btn('all downstream ›', 'L', 'Show everything that reads it, directly or not', () => gr.downstream(n.id))}
     ${btn('copy name', 'y', 'Copy its name', () => gr.copyName(n.id))}

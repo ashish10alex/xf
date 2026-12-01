@@ -5,8 +5,8 @@
 
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { GR, move, findKey, depGraphKey } from '../assets/graph.js';
-import { edgePath, viewTitle, colourOf, geometry, NODE_W, NODE_H, COL_W, ROW_H, MAX_W, GAP } from '../assets/graph-view.js';
+import { GR, move, findKey, depGraphKey, focusOn, backTo, sameView } from '../assets/graph.js';
+import { edgePath, viewTitle, crumb, colourOf, geometry, NODE_W, NODE_H, COL_W, ROW_H, MAX_W, GAP } from '../assets/graph-view.js';
 
 const n = (name, col, row) => ({ id: 'p.d.' + name, name, label: 'd.' + name, col, row });
 
@@ -21,6 +21,7 @@ beforeEach(() => {
   GR.sel = 'p.d.raw';
   GR.pan = null;
   GR.find = null;
+  GR.back = [];
   GR.schema = null;
   GR.assertions = false;
   GR.index = { tags: [] };
@@ -110,4 +111,20 @@ test('boxes widen to the longest name, all alike, up to a cap', () => {
   const capped = geometry(GR.g, '', cw);
   assert.equal(capped.w, MAX_W);
   assert.ok(capped.nameFits(false) < 200, 'a longer name still is cut');
+});
+
+test('focus on the view already shown keeps no copy of it, so back goes somewhere', () => {
+  focusOn('p.d.stg');
+  assert.equal(GR.back.length, 0);
+  assert.equal(GR.sel, 'p.d.stg');
+});
+
+test('the trail goes back to any view before, forgetting those after', () => {
+  const v = (root) => ({ base: { kind: 'table', root }, clicked: [] });
+  GR.back = [{ base: { kind: 'full' }, clicked: [] }, v('p.d.raw'), v('p.d.orders')];
+  backTo(1);
+  assert.ok(sameView(GR.view, v('p.d.raw')));
+  assert.equal(GR.back.length, 1);
+  assert.equal(crumb(GR.back[0]), 'whole project');
+  assert.equal(crumb({ base: { kind: 'up', root: 'p.d.orders' }, clicked: ['x'] }), '‹ orders +1');
 });

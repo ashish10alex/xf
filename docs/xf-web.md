@@ -210,7 +210,7 @@ See [ADR 0033](adr/0033-xf-web-inspects-a-models-upstream-tables.md).
 Each action sits in a column right of everything it reads, coloured by its dataset (*hide datasets* turns the colours off); a declaration or source is dashed, and a target no action defines dotted.
 The boxes are as wide as the longest name in the view needs, so names show whole; one past about 70 characters is cut, and shows in full on hover and in the line below.
 Clicking an action (or `space`) adds what it reads and what reads it; `.` shows it alone with its neighbours, `H` and `L` everything upstream or downstream of it, `W` the whole project, and the tag picker the actions with a tag and what they read.
-`backspace` (or *‹ back*) goes back to the view before.
+`backspace` (or *‹ back*) goes back to the view before, and the trail beside the title lists the views you came through, each a click away; showing the view already shown adds nothing to it.
 Assertions and dbt tests are hidden at first: a path that runs through one is drawn dashed, naming it on hover; `a` (or the tick) shows them.
 `hjkl` or the arrows move the selection, down a column or to the joined action in the next; `/` (or `⌘p`, `ctrl+p` off a Mac) finds any action as the palette's `#` does, its words in any order and `$kind` for one kind, and `enter` shows it; an assertion found while they are hidden shows them.
 The selected action's line below opens its file (`enter`, leaving the page), its table in BigQuery (`u`), copies its name (`y`), and shows its columns at the side (`c`).
