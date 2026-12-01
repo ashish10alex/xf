@@ -208,6 +208,7 @@ See [ADR 0033](adr/0033-xf-web-inspects-a-models-upstream-tables.md).
 **The dependency graph (xf web only).**
 `M` (from any pane but the source and the tree), or `>` *Dependency graph* in the palette, opens a page that draws the selected action with what it reads and what reads it, as the Dataform Tools extension's dependency graph does, for dbt projects too; *Dependency graph: the whole project* draws every action.
 Each action sits in a column right of everything it reads, coloured by its dataset (*hide datasets* turns the colours off); a declaration or source is dashed, and a target no action defines dotted.
+The boxes are as wide as the longest name in the view needs, so names show whole; one past about 70 characters is cut, and shows in full on hover and in the line below.
 Clicking an action (or `space`) adds what it reads and what reads it; `.` shows it alone with its neighbours, `H` and `L` everything upstream or downstream of it, `W` the whole project, and the tag picker the actions with a tag and what they read.
 `backspace` (or *‹ back*) goes back to the view before.
 Assertions and dbt tests are hidden at first: a path that runs through one is drawn dashed, naming it on hover; `a` (or the tick) shows them.

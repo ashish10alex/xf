@@ -6,7 +6,7 @@
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { GR, move, found, setFind, findKey, depGraphKey } from '../assets/graph.js';
-import { edgePath, viewTitle, colourOf, NODE_W, NODE_H, COL_W, ROW_H } from '../assets/graph-view.js';
+import { edgePath, viewTitle, colourOf, geometry, NODE_W, NODE_H, COL_W, ROW_H, MAX_W, GAP } from '../assets/graph-view.js';
 
 const n = (name, col, row) => ({ id: 'p.d.' + name, name, label: 'd.' + name, col, row });
 
@@ -96,4 +96,22 @@ test('the title says what the view shows', () => {
 test('a dataset keeps its colour', () => {
   assert.equal(colourOf('mart'), colourOf('mart'));
   assert.match(colourOf(''), /var\(--/);
+});
+
+test('boxes widen to the longest name, all alike, up to a cap', () => {
+  const cw = { name: 7, sub: 6 };
+  const short = geometry(GR.g, 'p.d.stg', cw);
+  assert.equal(short.w, NODE_W, 'short names keep the narrowest box');
+  assert.equal(short.col, NODE_W + GAP);
+  const long = 'x'.repeat(40);
+  GR.g.nodes.push(n(long, 0, 3));
+  const g = geometry(GR.g, 'p.d.stg', cw);
+  assert.ok(g.w >= 40 * 7 + 20 && g.w < MAX_W, String(g.w));
+  assert.ok(g.nameFits(false) >= 40, 'the long name fits whole');
+  const asRoot = geometry(GR.g, 'p.d.' + long, cw);
+  assert.ok(asRoot.w > g.w && asRoot.nameFits(true) >= 40, 'the root leaves room for its label');
+  GR.g.nodes.push(n('y'.repeat(200), 0, 4));
+  const capped = geometry(GR.g, '', cw);
+  assert.equal(capped.w, MAX_W);
+  assert.ok(capped.nameFits(false) < 200, 'a longer name still is cut');
 });

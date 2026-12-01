@@ -16,6 +16,44 @@ const spin = () => SPIN[Math.floor(Date.now() / 90) % SPIN.length];
 
 export const NODE_W = 236, NODE_H = 48, COL_W = 330, ROW_H = 66;
 
+// A view's boxes are as wide as its longest name needs, from NODE_W to
+// MAX_W, all alike so the columns line up; GAP is the room for the edges
+// between columns. A name longer still is cut, in full on hover.
+export const MAX_W = 560, GAP = COL_W - NODE_W;
+const PAD = 26, ROOT_W = 44;
+
+// charWidths are the names' and the lines' under them, in the page's
+// monospace font, measured once it has loaded (a fair guess before, or
+// with no canvas).
+let charW = null;
+function charWidths() {
+  if (charW) return charW;
+  const guess = { name: 7.4, sub: 6.7 };
+  try {
+    const mono = getComputedStyle(document.documentElement).getPropertyValue('--mono').trim();
+    const cx = document.createElement('canvas').getContext('2d');
+    if (!mono || !cx) return guess;
+    const m = (font) => { cx.font = font; return cx.measureText('0'.repeat(20)).width / 20; };
+    const w = { name: m('600 12px ' + mono), sub: m('11px ' + mono) };
+    if (!document.fonts || document.fonts.status === 'loaded') charW = w;
+    return w;
+  } catch { return guess; }
+}
+
+const subOf = (n) => [n.kind, n.schema].filter(Boolean).join(' · ');
+
+// geometry is the view's box width (w) and column width (col), and how
+// many characters of a name or a line fit.
+export function geometry(g, root, cw = charWidths()) {
+  let w = NODE_W;
+  for (const n of g.nodes) {
+    w = Math.max(w, PAD + n.name.length * cw.name + (n.id === root ? ROOT_W : 0), PAD + subOf(n).length * cw.sub);
+  }
+  w = Math.min(Math.ceil(w), MAX_W);
+  return { w, col: w + GAP, nameFits: (isRoot) => Math.floor((w - PAD - (isRoot ? ROOT_W : 0)) / cw.name), subFits: Math.floor((w - PAD) / cw.sub) };
+}
+const DEFAULT_GEO = { w: NODE_W, col: COL_W };
+
 // Each dataset's colour, the same in every view: its name picks one.
 const COLOURS = ['var(--blue)', 'var(--green)', 'var(--amber)', 'var(--purple)', 'var(--pink)', 'var(--red)',
   'color-mix(in srgb, var(--blue) 50%, var(--green))', 'color-mix(in srgb, var(--amber) 50%, var(--red))',
@@ -28,11 +66,11 @@ export function colourOf(schema) {
 
 // edgePath is an edge's line: from the right of what is read, through its
 // bends (across each column it crosses), to the left of its reader.
-export function edgePath(up, down, bends) {
-  const mid = NODE_H / 2;
-  const pts = [[up.col * COL_W + NODE_W, up.row * ROW_H + mid]];
-  for (const b of bends || []) pts.push([b.col * COL_W, b.row * ROW_H + mid], [b.col * COL_W + NODE_W, b.row * ROW_H + mid]);
-  pts.push([down.col * COL_W - 2, down.row * ROW_H + mid]);
+export function edgePath(up, down, bends, geo = DEFAULT_GEO) {
+  const mid = NODE_H / 2, { w, col } = geo;
+  const pts = [[up.col * col + w, up.row * ROW_H + mid]];
+  for (const b of bends || []) pts.push([b.col * col, b.row * ROW_H + mid], [b.col * col + w, b.row * ROW_H + mid]);
+  pts.push([down.col * col - 2, down.row * ROW_H + mid]);
   let d = `M${pts[0][0]},${pts[0][1]}`;
   for (let i = 1; i < pts.length; i++) {
     const [x0, y0] = pts[i - 1], [x1, y1] = pts[i];
@@ -135,7 +173,8 @@ function Bar() {
 function Graph({ g }) {
   const box = useRef(null), layer = useRef(null);
   const p = GR.pan = GR.pan || { x: 0, y: 0, k: 1, fit: '' };
-  const w = (g.cols - 1) * COL_W + NODE_W, ht = Math.max(g.rows - 1, 0) * ROW_H + NODE_H;
+  const geo = geometry(g, gr.rootID());
+  const w = (g.cols - 1) * geo.col + geo.w, ht = Math.max(g.rows - 1, 0) * ROW_H + NODE_H;
   const apply = () => { if (layer.current) layer.current.setAttribute('transform', `translate(${p.x},${p.y}) scale(${p.k})`); };
   const zoomAt = (px, py, k) => {
     k = Math.min(Math.max(k, 0.05), 2.5);
@@ -168,10 +207,10 @@ function Graph({ g }) {
       const n = g.nodes.find((x) => x.id === p.center);
       p.center = '';
       if (n) {
-        const nx = n.col * COL_W * p.k + p.x, ny = n.row * ROW_H * p.k + p.y;
-        const out = nx < 10 || ny < 10 || nx + NODE_W * p.k > r.width - 10 || ny + NODE_H * p.k > r.height - 10;
+        const nx = n.col * geo.col * p.k + p.x, ny = n.row * ROW_H * p.k + p.y;
+        const out = nx < 10 || ny < 10 || nx + geo.w * p.k > r.width - 10 || ny + NODE_H * p.k > r.height - 10;
         if (out) {
-          p.x = r.width / 2 - (n.col * COL_W + NODE_W / 2) * p.k;
+          p.x = r.width / 2 - (n.col * geo.col + geo.w / 2) * p.k;
           p.y = r.height / 2 - (n.row * ROW_H + NODE_H / 2) * p.k;
         }
       }
@@ -196,7 +235,7 @@ function Graph({ g }) {
       <defs><marker id="dg-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead" /></marker>
         <marker id="dg-arrow-on" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead on" /></marker></defs>
       <g ref=${layer} transform=${`translate(${p.x},${p.y}) scale(${p.k})`}>
-        <${Layer} g=${g} sel=${GR.sel} root=${gr.rootID()} legend=${GR.legend} />
+        <${Layer} g=${g} geo=${geo} sel=${GR.sel} root=${gr.rootID()} legend=${GR.legend} />
       </g>
     </svg>
     ${GR.legend && html`<${Legend} g=${g} />`}
@@ -214,10 +253,10 @@ function Graph({ g }) {
 class Layer extends Component {
   shouldComponentUpdate(n) {
     const o = this.props;
-    return n.g !== o.g || n.sel !== o.sel || n.root !== o.root || n.legend !== o.legend;
+    return n.g !== o.g || n.geo.w !== o.geo.w || n.sel !== o.sel || n.root !== o.root || n.legend !== o.legend;
   }
 
-  render({ g, sel, root, legend }) {
+  render({ g, geo, sel, root, legend }) {
     const at = new Map(g.nodes.map((n) => [n.id, n]));
     // The selected action's edges go last, on top of the others.
     const touches = (e) => !!sel && (e.up === sel || e.down === sel);
@@ -225,25 +264,24 @@ class Layer extends Component {
       const u = at.get(e.up), d = at.get(e.down);
       if (!u || !d) return null;
       const on = touches(e);
-      return html`<path class=${'dg-edge' + (on ? ' on' : '') + (e.via ? ' via' : '')} d=${edgePath(u, d, e.bends)}
+      return html`<path class=${'dg-edge' + (on ? ' on' : '') + (e.via ? ' via' : '')} d=${edgePath(u, d, e.bends, geo)}
         marker-end=${on ? 'url(#dg-arrow-on)' : 'url(#dg-arrow)'}>${e.via && html`<title>${'via ' + e.via.join(', ')}</title>`}</path>`;
     });
-    return html`${edges}${g.nodes.map((n) => html`<${Node} n=${n} sel=${n.id === sel} root=${n.id === root} legend=${legend} />`)}`;
+    return html`${edges}${g.nodes.map((n) => html`<${Node} n=${n} geo=${geo} sel=${n.id === sel} root=${n.id === root} legend=${legend} />`)}`;
   }
 }
 
-function Node({ n, sel, root, legend }) {
+function Node({ n, geo, sel, root, legend }) {
   const cls = 'dg-node' + (sel ? ' sel' : '') + (root ? ' root' : '') + (n.external ? ' ext' : '') + (n.unknown ? ' unknown' : '')
     + (n.assertion ? ' asrt' : '') + (n.disabled ? ' off' : '') + (legend ? '' : ' plain');
-  const sub = [n.kind, n.schema].filter(Boolean).join(' · ');
-  return html`<g class=${cls} style=${'--ds:' + colourOf(n.schema)} transform=${`translate(${n.col * COL_W},${n.row * ROW_H})`}
+  return html`<g class=${cls} style=${'--ds:' + colourOf(n.schema)} transform=${`translate(${n.col * geo.col},${n.row * ROW_H})`}
     onClick=${() => gr.expand(n.id)}>
     <title>${n.id}${n.file ? '\n' + n.file : ''}${n.tags && n.tags.length ? '\ntags: ' + n.tags.join(', ') : ''}${n.disabled ? '\ndisabled' : ''}\n\nclick: open what it reads and what reads it</title>
-    <rect class="dg-box" width=${NODE_W} height=${NODE_H} rx="6" />
+    <rect class="dg-box" width=${geo.w} height=${NODE_H} rx="6" />
     <rect class="dg-bar" width="4" height=${NODE_H - 8} x="1" y="4" rx="2" />
-    ${root && html`<text x=${NODE_W - 10} y="15" text-anchor="end" class="dg-root">root</text>`}
-    <text x="14" y="20" class="dg-name">${clip(n.name, root ? 24 : 29)}</text>
-    <text x="14" y="37" class="dg-sub">${clip(sub, 32)}</text>
+    ${root && html`<text x=${geo.w - 10} y="15" text-anchor="end" class="dg-root">root</text>`}
+    <text x="14" y="20" class="dg-name">${clip(n.name, geo.nameFits(root))}</text>
+    <text x="14" y="37" class="dg-sub">${clip(subOf(n), geo.subFits)}</text>
   </g>`;
 }
 
