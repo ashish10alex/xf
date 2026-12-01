@@ -720,8 +720,19 @@ export async function submitPrompt() {
       if (!path || path === p.path) { T.prompt = null; redraw(); return; }
       const dir = !!p.dir || value.endsWith('/');
       p.busy = true;
+      p.error = '';
       redraw();
-      await post('/api/files/new', { path, dir });
+      try {
+        await post('/api/files/new', { path, dir });
+      } catch (e) {
+        if (e.kind !== 'exists') throw e;
+        // Already there: show it in the tree, not an error the box hides.
+        T.prompt = null;
+        reveal(path, true);
+        say(e.message);
+        await load();
+        return;
+      }
       T.prompt = null;
       reveal(path);
       if (dir) setOpen(path, true);
@@ -754,7 +765,8 @@ export async function submitPrompt() {
       await load();
     }
   } catch (e) {
-    if (T.prompt) T.prompt.busy = false;
+    // The box stays open, so the error shows in it, by what was typed.
+    if (T.prompt === p) { p.busy = false; p.error = e.message; redraw(); }
     say(e.message);
   }
 }

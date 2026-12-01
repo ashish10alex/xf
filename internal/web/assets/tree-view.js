@@ -156,12 +156,13 @@ function Prompt() {
   return html`<div class="tree-prompt">
     <div class="dim">${label}</div>
     <input ref=${input} value=${p.value} spellcheck="false" autocomplete="off" disabled=${p.busy}
-      onInput=${(e) => { p.value = e.target.value; }}
+      onInput=${(e) => { p.value = e.target.value; if (p.error) { p.error = ''; redraw(); } }}
       onKeyDown=${(e) => {
         if (e.key === 'Enter') { e.preventDefault(); tr.submitPrompt(); }
         else if (e.key === 'Escape') { e.preventDefault(); tr.cancelPrompt(); setFocus('tree'); }
       }}
       onBlur=${() => { if (T.prompt === p && !p.busy) tr.cancelPrompt(); }} />
+    ${p.error && html`<div class="warn">${p.error}</div>`}
   </div>`;
 }
 

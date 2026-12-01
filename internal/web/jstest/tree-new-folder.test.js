@@ -14,6 +14,16 @@ globalThis.fetch = async (url, init = {}) => {
   if (u.endsWith('/api/files/new')) {
     const body = JSON.parse(init.body);
     posts.push(body);
+    if (dirsOnDisk.includes(body.path)) {
+      return new Response(JSON.stringify({ error: body.path + '/ already exists', kind: 'exists' }), {
+        status: 409, headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (body.path === 'bad') {
+      return new Response(JSON.stringify({ error: 'no room' }), {
+        status: 422, headers: { 'Content-Type': 'application/json' },
+      });
+    }
     if (body.dir) dirsOnDisk.push(body.path);
     return new Response(JSON.stringify({ ok: true, message: 'made ' + body.path }), {
       headers: { 'Content-Type': 'application/json' },
@@ -86,6 +96,26 @@ test('submitting a new-folder prompt strips trailing slashes and ignores an unch
   T.prompt.value = 'definitions/marts/';
   await submitPrompt();
   assert.deepEqual(posts, [{ path: 'definitions/marts', dir: true }]);
+});
+
+test('a new folder that already exists closes the prompt and goes to it', async () => {
+  dirsOnDisk.push('definitions/staging');
+  T.cursor = 'definitions';
+  key('A');
+  T.prompt.value = 'definitions/staging';
+  await submitPrompt();
+  assert.equal(T.prompt, null);
+  assert.equal(T.cursor, 'definitions/staging');
+  assert.equal(S.flash, 'definitions/staging/ already exists');
+});
+
+test('another error keeps the prompt open and shows the error in it until the name changes', async () => {
+  T.cursor = 'README.md';
+  key('A');
+  T.prompt.value = 'bad';
+  await submitPrompt();
+  assert.equal(T.prompt.error, 'no room');
+  assert.equal(T.prompt.busy, false);
 });
 
 test('a still makes a file by default and a folder when ending with /', async () => {

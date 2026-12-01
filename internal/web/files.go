@@ -567,8 +567,15 @@ func (p *projectState) newFile(w http.ResponseWriter, r *http.Request) {
 		sourceError(w, err)
 		return
 	}
-	if _, err := os.Lstat(at); err == nil {
-		writeError(w, errors.New(req.Path+" already exists"))
+	if fi, err := os.Lstat(at); err == nil {
+		// The page goes to what is there rather than leave the box open.
+		what := req.Path
+		if fi.IsDir() {
+			what += "/"
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusConflict)
+		_ = json.NewEncoder(w).Encode(errorView{Error: what + " already exists", Kind: "exists"})
 		return
 	}
 	if req.Dir {

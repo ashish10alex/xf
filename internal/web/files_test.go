@@ -318,8 +318,13 @@ func TestFilesNewRenameDelete(t *testing.T) {
 	if !exists("definitions/marts/new.sqlx") || !exists("definitions/staging") {
 		t.Fatal("new file or folder not made")
 	}
-	if st := postStatus(t, c, ts.URL+"/api/files/new", map[string]any{"path": "includes/x.js"}, nil); st == http.StatusOK {
-		t.Error("made a file over one that exists")
+	if st := postStatus(t, c, ts.URL+"/api/files/new", map[string]any{"path": "includes/x.js"}, nil); st != http.StatusConflict {
+		t.Errorf("a file over one that exists: status %d, want %d", st, http.StatusConflict)
+	}
+	var there errorView
+	postStatus(t, c, ts.URL+"/api/files/new", map[string]any{"path": "definitions/staging", "dir": true}, &there)
+	if there.Kind != "exists" || there.Error != "definitions/staging/ already exists" {
+		t.Errorf("a folder that exists = %+v", there)
 	}
 	if got := readFile(t, filepath.Join(root, "includes", "x.js")); got != "x\n" {
 		t.Errorf("x.js = %q", got)
