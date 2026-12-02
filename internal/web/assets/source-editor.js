@@ -5,7 +5,7 @@
 // making it again, so its unsaved text and undo history stay.
 
 import * as cm from './vendor/codemirror.mjs';
-import { createEditor, formatText, jumpToError, inserting } from './editor.js';
+import { createEditor, formatText, jumpToError, inserting, vimMode } from './editor.js';
 import { languageFor } from './sqlx.js';
 import { gitHunks, jumpToHunk, undoHunk, stageHunk } from './git-hunks.js';
 import { SRC, setSourceEditor, save, discard, recreateDeleted, closeDeleted, onEdit, onMode, onLeave, sourceJumps, altFile, altFileName, showingImage, imageZoom, imageReset, imageCycleBg, toggleImageSource } from './source.js';
@@ -80,8 +80,80 @@ hooks.sourceCommands = () => {
   if (SRC.deleted) out.push(['File: close deleted file', '', closeDeleted, SRC.file]);
   if (SRC.dirty && !SRC.deleted) out.push(['File: discard unsaved changes', '', discard, SRC.file]);
   out.push(['View: inline git blame', '', toggleBlame, blameOn ? 'on' : 'off']);
+  if (SRC.view.lang === 'markdown') out.push(['View: Markdown tables as grids', '', toggleTables, tablesOn ? 'on' : 'off']);
   return out;
 };
+
+// ---- the table editor (md-table-widget.js, ADR 0049) ----
+
+// The table editor is on or off for this browser, off at first. With it
+// on, a Markdown file's tables show as grids of cells. Its module comes
+// the first time a Markdown file shows with it on, into tableSlot.
+const tablesKey = 'xf-web:md-tables';
+let tablesOn = false;
+try { tablesOn = localStorage.getItem(tablesKey) === '1'; } catch { /* no storage */ }
+const tableSlot = new cm.Compartment();
+let tableExt = null;
+let tableImport = null;
+
+const tableOpts = {
+  say: (m) => say(m),
+  vim: () => vimMode(),
+  typing: (view) => inserting(view),
+  off: (view, pos) => {
+    setTables(false);
+    view.dispatch({ selection: { anchor: Math.min(pos, view.state.doc.length) }, scrollIntoView: true });
+    view.focus();
+  },
+  // ctrl+w in a cell, as in the editor: the keys go back to the page.
+  leaveEditor: () => {
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    SRC.editing = false;
+    redraw();
+  },
+  // A cell has the keys: the source pane has them, as when the editor has,
+  // a click on a cell from another pane included.
+  focused: () => {
+    if (SRC.editing && S.focus === 'source') return;
+    SRC.editing = true;
+    S.focus = 'source';
+    redraw();
+  },
+};
+
+// The side-by-side difference (diff-view.js) lines the editor up with the
+// base a line at a time, which a grid in place of a table's lines breaks:
+// the grids show as text while it is open.
+let tablesHeld = false;
+hooks.holdTables = (on) => {
+  tablesHeld = !!on;
+  if (made) tablesShown(made.view, SRC.view);
+};
+
+// tablesShown puts the table editor in view's editor or takes it out, as
+// the setting and file v want. A restored editor state has the slot empty
+// again, so it is asked of the state, not remembered.
+function tablesShown(view, v) {
+  const want = tablesOn && !tablesHeld && !!v && v.lang === 'markdown';
+  const has = tableExt != null && tableSlot.get(view.state) === tableExt;
+  if (want === has) return;
+  if (!want) { view.dispatch({ effects: tableSlot.reconfigure([]) }); return; }
+  if (tableExt) { view.dispatch({ effects: tableSlot.reconfigure(tableExt) }); return; }
+  if (!tableImport) tableImport = import('./md-table-widget.js');
+  tableImport.then((m) => {
+    if (!tableExt) tableExt = m.tableEditor(tableOpts);
+    if (made && made.view === view) tablesShown(view, SRC.view);
+  }, (e) => { tableImport = null; say(e.message); });
+}
+
+function setTables(on) {
+  tablesOn = on;
+  try { localStorage.setItem(tablesKey, on ? '1' : '0'); } catch { /* no storage */ }
+  if (made) tablesShown(made.view, SRC.view);
+  say(on ? 'Markdown tables show as grids' : 'Markdown tables show as text');
+}
+
+function toggleTables() { setTables(!tablesOn); }
 
 // ---- inline blame (blame.js) ----
 
@@ -244,7 +316,7 @@ function mountSourceEditor(parent) {
     // gsh stages through Source Control (scm.js).
     // A right-click, the menu key and shift+F10 open the context menu
     // (source-menu.js).
-    extensions: [cm.EditorView.domEventHandlers({ contextmenu: onContextMenu, keydown: onMenuKey }), gitHunks(say, (view, text, base) => (hooks.stageText ? hooks.stageText(view, text, base) : say('no git here'))), blameSlot.of([]), ...(hooks.sourceExtensions ? hooks.sourceExtensions() : [])],
+    extensions: [cm.EditorView.domEventHandlers({ contextmenu: onContextMenu, keydown: onMenuKey }), gitHunks(say, (view, text, base) => (hooks.stageText ? hooks.stageText(view, text, base) : say('no git here'))), blameSlot.of([]), tableSlot.of([]), ...(hooks.sourceExtensions ? hooks.sourceExtensions() : [])],
     onFocus: () => { SRC.editing = true; setFocus('source'); redraw(); },
     onBlur: () => { SRC.editing = false; onLeave(); redraw(); },
     onUpdate: (u) => {
@@ -274,6 +346,7 @@ function mountSourceEditor(parent) {
   hooks.sourceShown = (v) => {
     if (v) ed.setLanguage(languageFor(v.lang, dbt()));
     blameShown(ed.view, v, true);
+    tablesShown(ed.view, v);
   };
   // The file is as it was: blame again only when HEAD moved since the
   // blame shown (a commit, amend, reset, pull or checkout).

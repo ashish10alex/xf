@@ -354,6 +354,18 @@ In the editor, `ctrl+space` (in insert mode, with vim) completes a file name, as
 `autoHidePane2` leaves pane 2 shown beside a Markdown file.
 See [ADR 0027](adr/0027-xf-web-previews-markdown-in-pane-2.md) and [ADR 0048](adr/0048-xf-web-markdown-preview-keeps-safe-raw-html.md).
 
+**Markdown tables as grids (xf web only).**
+The palette's `View: Markdown tables as grids` (off at first, remembered by the browser) shows each table of a Markdown file in the source pane as a grid of cells, in place of its `| a | b |` lines; again shows them as text.
+A cell typed into changes the file's text there and then, so undo, autosave, the preview and git's changes follow as for any edit.
+A table whose pipes line up stays lined up, padded again whole; in any other table only the cells you change are written again, so its diff stays small. A `|` typed in a cell is written `\|`.
+`tab` and `shift+tab` go to the next and previous cell (`tab` in the last one adds a row), `enter` and `shift+enter` down and up a row (`enter` in the last row adds one), the arrows from cell to cell, and `↑` past the first row or `↓` past the last gives the keys back to the editor, as `esc` does.
+`⌘z` (`ctrl+z` off a Mac) undoes in the file, not in the cell.
+The cursor going onto a table (the arrows, `j` and `k`, a search) goes into its grid.
+With vim's keys, out of insert mode, it lands on a cell rather than in its text: `h`/`j`/`k`/`l` move, `i` or `a` (or `enter`) edit the cell, `esc` goes back to the cell and again leaves the grid, `o` and `O` add a row below and above, and `u` and `ctrl+r` undo and redo.
+While a cell has the keys, a bar over the table adds and removes rows and columns, cycles the column's alignment (none, left, center, right) and has `edit as text`, which turns the grids off and puts the cursor at that cell's text.
+A table you type or paste as text stays text until the cursor leaves it; a table in a fenced code block, and every table of a read-only file, stays text.
+See [ADR 0049](adr/0049-xf-web-edits-markdown-tables-as-grids.md).
+
 **Image files (xf web only).**
 Opening an image file (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.avif`, `.bmp`, `.ico`, `.svg`) from the file tree, `cmd+p`, or a Markdown link previews it in the source pane, with zoom (`+`/`-` or `ctrl`/`cmd` + scroll), fit (`0`/`f`), actual size (`1` or double-click), click-and-drag pan, background switching (`b`: checker, dark, light), and dimensions, format and size metadata.
 Images update automatically when changed on disk.

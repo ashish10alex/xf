@@ -11,7 +11,7 @@ import { h } from './vendor/preact.mjs';
 import { useLayoutEffect, useRef, useState } from './vendor/hooks.mjs';
 import htm from './vendor/htm.mjs';
 import * as cm from './vendor/codemirror.mjs';
-import { S, redraw, say } from './state.js';
+import { S, redraw, say, hooks } from './state.js';
 import { createEditor, holdUnwrapped } from './editor.js';
 import { languageFor } from './sqlx.js';
 import { gitHunks, oldSide, setOld, onHunks, setBase, baseOf, hunksOf, setDiffMode, jumpToHunk, stageHunk } from './git-hunks.js';
@@ -99,8 +99,10 @@ export function DiffPane({ d, children }) {
     if (!view) return undefined;
     setDiffMode(view, mode);
     if (mode !== 'side') return () => { if (d.live) setDiffMode(view, null); };
-    // The sides line up a line at a time, so neither wraps.
+    // The sides line up a line at a time, so neither wraps, and a
+    // Markdown file's tables show as text (source-editor.js).
     holdUnwrapped(view, true);
+    if (d.live && hooks.holdTables) hooks.holdTables(true);
     const old = readOnly(oldBox.current, d.path, { extensions: [oldSide()], wrap: false });
     eds.current.old = old;
     let text = null;
@@ -117,6 +119,7 @@ export function DiffPane({ d, children }) {
       old.view.destroy();
       eds.current.old = null;
       holdUnwrapped(view, false);
+      if (d.live && hooks.holdTables) hooks.holdTables(false);
       if (d.live) setDiffMode(view, null);
     };
   }, [d, mode]);
