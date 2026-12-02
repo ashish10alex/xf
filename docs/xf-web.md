@@ -342,7 +342,7 @@ See [ADR 0020](adr/0020-xf-web-shows-the-branchs-merge-request-and-pipeline.md).
 Beside a `.md` file in the source pane, pane 2 shows the file rendered as GitHub would: tables, task lists, alerts (`> [!NOTE]`), footnotes, `:emoji:`, code blocks coloured as the SQL pane colours SQL, and the project's images.
 A code block shows its language and a copy button while the pointer is on it.
 In a shell block (`bash`, `sh`, `zsh`, `shell`), each command's name and its flags have their own colours.
-In the source pane itself, a `sql` or `sqlx` code block is coloured as a `.sql` or `.sqlx` file is; the rest of the file is plain text.
+In the source pane itself, a `sql` or `sqlx` code block is coloured as a `.sql` or `.sqlx` file is and another code block in one colour; the prose is coloured lightly: headings, list markers, rules, quotes, inline code, links, bold, italic and HTML comments.
 It follows your typing, unsaved changes and all, and tracks the editor's scroll and cursor.
 Raw HTML in the file is drawn as GitHub draws it (a centred logo, `<details>`, `<kbd>`, `<picture>`), with scripts, styles, event handlers and forms left out.
 A link to a heading scrolls there, a link to a file of the project opens it in the source pane, and a web link opens in the browser.

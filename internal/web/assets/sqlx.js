@@ -407,13 +407,15 @@ const hclMode = {
 
 // ---- Markdown ----
 //
-// A Markdown file's text is plain; its ```sql and ```sqlx code blocks are
-// coloured as a .sql and a .sqlx file are, as the preview colours them.
-// A fence's line is a comment's colour.
+// A Markdown file's ```sql and ```sqlx code blocks are coloured as a .sql
+// and a .sqlx file are, as the preview colours them; another block is
+// code's colour, and a fence's line a comment's. The prose is coloured
+// lightly: headings, list markers, rules and quotes, and within a line
+// inline code, links, emphasis and HTML comments.
 
 const MD_SQL = { sql: false, sqlx: true }; // a block's language: is it .sqlx?
 
-const mdStart = (unit) => ({ unit, fence: '', sqlx: null, sql: null });
+const mdStart = (unit) => ({ unit, fence: '', sqlx: null, sql: null, url: false, comment: false });
 const mdCopy = (s) => ({ ...s, sql: s.sql && copyState(s.sql) });
 
 function mdToken(stream, state) {
@@ -439,9 +441,48 @@ function mdToken(stream, state) {
         return 'comment';
       }
     }
+    if (!state.fence && !state.comment) {
+      if (stream.match(/^ {0,3}#{1,6}(?=\s|$)/, false)) { stream.skipToEnd(); return 'heading'; }
+      if (stream.match(/^ {0,3}([-*_])(?: *\1){2,} *$/)) return 'contentSeparator';
+      if (stream.match(/^ {0,3}>/, false)) { stream.skipToEnd(); return 'quote'; }
+      if (stream.match(/^\s*(?:[-*+]|\d{1,9}[.)])(?=\s|$)/)) return 'list';
+    }
   }
   if (state.sql) return sqlToken(stream, state.sql, state.sqlx);
-  stream.skipToEnd();
+  if (state.fence) { stream.skipToEnd(); return 'monospace'; }
+  return mdInline(stream, state);
+}
+
+// mdInline is the next piece of a line of prose. _ only starts or ends
+// emphasis at a word's edge, so snake_case stays plain.
+function mdInline(stream, state) {
+  if (state.comment) {
+    if (stream.skipTo('-->')) { stream.pos += 3; state.comment = false; } else stream.skipToEnd();
+    return 'comment';
+  }
+  if (state.url) {
+    state.url = false;
+    if (stream.match(/^\((?:[^()\\]|\\.|\([^()]*\))*\)/) || stream.match(/^\[[^\]]*\]/)) return 'url';
+  }
+  const ch = stream.peek();
+  if (ch === '\\') { stream.next(); stream.next(); return null; }
+  if (ch === '`') {
+    const run = stream.match(/^`+/)[0];
+    const close = new RegExp('(?<!`)' + run + '(?!`)', 'g');
+    close.lastIndex = stream.pos;
+    if (close.exec(stream.string)) { stream.pos = close.lastIndex; return 'monospace'; }
+    return null;
+  }
+  if (stream.match('<!--')) { state.comment = true; return mdInline(stream, state); }
+  if (stream.match(/^<(?:https?:\/\/|mailto:)[^\s>]+>/)) return 'url';
+  if (stream.match(/^!?\[(?:[^\]\\]|\\.)*\](?=[(\[])/)) { state.url = true; return 'link'; }
+  const edge = stream.pos === 0 || !/\w/.test(stream.string[stream.pos - 1]);
+  if (edge && stream.match(/^https?:\/\/[^\s<>]*[^\s<>.,;:!?'")\]]/)) return 'url';
+  if (stream.match(/^\*\*(?=\S)(?:[^\\]|\\.)*?\S\*\*/) || (edge && stream.match(/^__(?=\S)(?:[^\\]|\\.)*?\S__(?!\w)/))) return 'strong';
+  if (stream.match(/^\*(?=[^\s*])(?:[^\\*]|\\.)*?[^\s\\]\*/) || (edge && stream.match(/^_(?=[^\s_])(?:[^\\_]|\\.)*?[^\s\\]_(?!\w)/))) return 'emphasis';
+  if (stream.match(/^~~(?=\S)(?:[^\\]|\\.)*?\S~~/)) return 'strikethrough';
+  stream.next();
+  stream.eatWhile(/[^\\`<!\[*_~h]/);
   return null;
 }
 

@@ -107,6 +107,16 @@ const highlight = cm.syntaxHighlighting(cm.HighlightStyle.define([
   { tag: tags.special(tags.name), color: 'var(--t-var)' },
   { tag: [tags.name, tags.variableName], color: 'var(--t-name)' },
   { tag: tags.typeName, color: 'var(--t-type)' },
+  // Markdown's prose (sqlx.js's markdown mode).
+  { tag: tags.heading, color: 'var(--t-kw)', fontWeight: 'bold' },
+  { tag: [tags.list, tags.contentSeparator], color: 'var(--t-op)' },
+  { tag: tags.quote, color: 'var(--t-com)', fontStyle: 'italic' },
+  { tag: tags.link, color: 'var(--t-fn)' },
+  { tag: tags.url, color: 'var(--t-prop)' },
+  { tag: tags.monospace, color: 'var(--t-str)' },
+  { tag: tags.emphasis, fontStyle: 'italic' },
+  { tag: tags.strong, fontWeight: 'bold' },
+  { tag: tags.strikethrough, textDecoration: 'line-through' },
 ]));
 
 // ---- keys ----
