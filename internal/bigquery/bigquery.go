@@ -410,7 +410,7 @@ func apiError(status int, body []byte) error {
 var (
 	jobsCreateRE = regexp.MustCompile(`bigquery\.jobs\.create permission in project ([\w.:-]+?)\.?(?:\s|$)`)
 	tableReadRE  = regexp.MustCompile(`(?:permission to query table|Permission bigquery\.tables\.(?:get|getData) denied on table) ([\w.:-]+)`)
-	datasetRE    = regexp.MustCompile(`Permission bigquery\.\w+\.\w+ denied on dataset ([\w.:-]+)`)
+	datasetRE    = regexp.MustCompile(`Permission bigquery\.\w+\.(\w+) denied on dataset ([\w.:-]+)`)
 )
 
 // RoleHint says which role an access-denied message from BigQuery lacks,
@@ -424,7 +424,12 @@ func RoleHint(msg string) string {
 		return "needs roles/bigquery.dataViewer on the dataset " + datasetOf(m[1])
 	}
 	if m := datasetRE.FindStringSubmatch(msg); m != nil {
-		return "needs roles/bigquery.dataViewer on the dataset " + strings.Replace(m[1], ":", ".", 1)
+		// Making, changing or dropping a table in it takes write access.
+		role := "roles/bigquery.dataViewer"
+		if m[1] == "create" || strings.HasPrefix(m[1], "update") || m[1] == "delete" {
+			role = "roles/bigquery.dataEditor"
+		}
+		return "needs " + role + " on the dataset " + strings.Replace(m[2], ":", ".", 1)
 	}
 	return ""
 }

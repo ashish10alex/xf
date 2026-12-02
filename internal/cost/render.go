@@ -505,39 +505,7 @@ func Text(r *Report, o Options) string {
 		}
 	}
 	if len(others) > 0 {
-		b.WriteString("\n" + o.paint("Not estimated, so not in the total:", ansiBold) + "\n")
-		if len(r.BlockingRoots) > 0 {
-			for _, br := range r.BlockingRoots {
-				b.WriteString(o.paint("?", ansiYellow) + " " + BlockingRootText(br) + "\n")
-			}
-			// Also list non-missing unestimated actions (columns, scripts, etc.).
-			for _, s := range SkippedActions(r) {
-				if s.Missing != "" {
-					continue
-				}
-				b.WriteString(o.paint("?", ansiYellow) + " " + impact.ShortTable(s.Action.Name) + "  " + o.paint(s.Action.WhyNot(), ansiDim) + "\n")
-			}
-		} else {
-			nameW := 0
-			for _, a := range others {
-				nameW = max(nameW, utf8.RuneCountInString(impact.ShortTable(a.Name)))
-			}
-			waits := waitsByAction(r)
-			for _, a := range others {
-				why := a.WhyNot()
-				if w := waits[a.Name]; len(w) > 0 {
-					var short []string
-					for _, t := range w {
-						short = append(short, impact.ShortTable(t))
-					}
-					why = "waits on " + plural(len(w), "new table", "new tables") + " no run has built yet: " + strings.Join(short, ", ")
-					if len(w) == 1 {
-						why = "waits on a new table no run has built yet: " + short[0]
-					}
-				}
-				b.WriteString(o.paint("?", ansiYellow) + " " + pad(impact.ShortTable(a.Name), nameW) + "  " + o.paint(why, ansiDim) + "\n")
-			}
-		}
+		b.WriteString(notEstimatedText(r, others, o))
 	}
 	if gate := GateLine(r, o); gate != "" {
 		if len(others) > 0 {
@@ -1037,26 +1005,6 @@ func blockingRootLabel(br BlockingRoot) string {
 		return "new on this branch, not built yet"
 	}
 	return "not touched by this branch: check it"
-}
-
-// BlockingRootText formats a blocking root and its blocked cascade in plain text.
-func BlockingRootText(br BlockingRoot) string {
-	var parts []string
-	if len(br.Direct) > 0 {
-		var d []string
-		for _, a := range br.Direct {
-			d = append(d, impact.ShortTable(a))
-		}
-		parts = append(parts, strings.Join(d, ", "))
-	}
-	for _, v := range br.Via {
-		var acts []string
-		for _, a := range v.Actions {
-			acts = append(acts, impact.ShortTable(a))
-		}
-		parts = append(parts, fmt.Sprintf("via %s: %s", impact.ShortTable(v.Table), strings.Join(acts, ", ")))
-	}
-	return fmt.Sprintf("%s [%s] blocks %s", impact.ShortTable(br.Table), blockingRootLabel(br), strings.Join(parts, " → "))
 }
 
 func blockingRootMarkdown(br BlockingRoot) string {

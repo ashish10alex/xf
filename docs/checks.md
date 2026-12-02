@@ -572,7 +572,7 @@ When a run fails, the engine's log is `xf-<hash>-<tool>-<variant>-v<n>.log` in `
 
 ## Query cost in CI/CD
 
-`xf cost` estimates what a pull request's changed actions would scan and prints them as a table, with progress on stderr: each action's bytes and dollars at the merge-base, on the branch, and the change, with a total row under them. A dataset every action is in is named once, over the action column, and a note too long for a row is said once under the table, marked `¹` on each row it is about. The actions BigQuery gave no figure for follow the table, with why.
+`xf cost` estimates what a pull request's changed actions would scan and prints them as a table, with progress on stderr: each action's bytes and dollars at the merge-base, on the branch, and the change, with a total row under them. A dataset every action is in is named once, over the action column, and a note too long for a row is said once under the table, marked `¹` on each row it is about. The actions BigQuery gave no figure for follow the table in a section per cause: each table no run has built yet, with a tree of the actions it blocks; the columns the branch adds that a dry run waits on; the role a dry run lacks, and on what; and any other reason.
 It works in Dataform and dbt projects, always checks afresh, and starts and stops its own `xf serve` as `xf impact` does.
 
 ```text
@@ -586,7 +586,7 @@ $ xf cost --fail-over 100GB
 ────────────────────────────────────────────────────────────────────────────────────────
   total                     3.41 GiB  $0.021   ≤ 4.20 TiB  ≤ $26.26   +4.20 TiB  +$26.24
 
-Not estimated, so not in the total:
+Not estimated, so not in the total: 1 action
 ? ops.audit_log  BigQuery gives no estimate for a script
 
 ✗ Gate failed: 4.20 TiB exceeds the limit of 100.00 GiB

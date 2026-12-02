@@ -391,7 +391,7 @@ func TestText(t *testing.T) {
 ──────────────────────────────────────────────────────────────────────────────────
   total               3.41 GiB  $0.021   ≤ 4.20 TiB  ≤ $26.26   +4.20 TiB  +$26.24
 
-Not estimated, so not in the total:
+Not estimated, so not in the total: 1 action
 ? marts.load  BigQuery gives no estimate for a script
 
 ✗ Gate failed: 4.20 TiB exceeds the limit of 100.00 GiB
@@ -829,8 +829,8 @@ func TestRunListsEveryNewTableADryRunWaitsOn(t *testing.T) {
 		t.Fatalf("skipped %+v: the table BigQuery named first, then the others", s)
 	}
 	text := Text(r, Options{})
-	if !strings.Contains(text, "? marts.a_new [new on this branch, not built yet] blocks marts.out") ||
-		!strings.Contains(text, "? marts.b_new [new on this branch, not built yet] blocks marts.out") {
+	if !strings.Contains(text, "? a_new  blocks 1 action\n  └─ out\n") ||
+		!strings.Contains(text, "? b_new  blocks 1 action\n  └─ out\n") {
 		t.Errorf("Text:\n%s", text)
 	}
 	data, err := JSON(r, Options{})
@@ -897,7 +897,7 @@ Not shown: 1 more action, estimated with partition filters and scanning less tha
 ────────────────────────────────────────────────────────────────────────────────
   total             3.41 GiB  $0.021   ≤ 4.20 TiB  ≤ $26.26   +4.20 TiB  +$26.24
 
-Not estimated, so not in the total:
+Not estimated, so not in the total: 1 action
 ? marts.load  BigQuery gives no estimate for a script
 `
 	if got != want {
@@ -951,8 +951,8 @@ func TestRunTellsADryRunWaitingOnAColumnTheBranchAdds(t *testing.T) {
 	}
 	text := Text(r, Options{})
 	for _, want := range []string{
-		"? marts.dates  waits on a column this branch adds that no run has built yet: week2 of marts.combined",
-		"? marts.typo   dry run failed: Unrecognized name: wek2",
+		"Waits on a column this branch adds, which no run has built yet (2):\n  marts.  column  of\n? dates   week2   combined\n? final   date2   combined\n",
+		"Other reasons (1):\n? marts.typo  dry run failed: Unrecognized name: wek2",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("no %q in Text:\n%s", want, text)
@@ -1490,5 +1490,70 @@ func TestRunProdUnbuiltGuardNote(t *testing.T) {
 	}
 	if !strings.Contains(r.ProdUnbuiltNote, "check prodCompilerOptions") {
 		t.Errorf("ProdUnbuiltNote = %q, want guard note when >=2 changed tables missing and no prod table seen", r.ProdUnbuiltNote)
+	}
+}
+
+// Text sorts the actions without an estimate into a section per cause:
+// the unbuilt tables blocking them, each a tree of what it blocks; the
+// columns the branch adds; the access the dry run lacks; and the rest.
+// Each names the dataset most of its tables are in once.
+func TestTextSortsWhatIsNotEstimatedByCause(t *testing.T) {
+	missing := func(table string) string {
+		return "dry run failed: Not found: Table " + strings.Replace(table, ".", ":", 1) + " was not found in location EU"
+	}
+	r := &Report{
+		Actions: []Action{
+			{Name: "acme.marts.weekly_clean", New: true, Reason: missing("acme.marts.raw_weekly")},
+			{Name: "acme.marts.weekly_dates", Reason: missing("acme.marts.weekly_clean")},
+			{Name: "acme.marts.weekly_all", Reason: missing("acme.marts.weekly_dates")},
+			{Name: "acme.share.weekly_out", Reason: missing("acme.marts.weekly_all")},
+			{Name: "acme.marts.stops", Reason: missing("acme.marts.raw_stops")},
+			{Name: "acme.marts.slotted", AddedColumn: &AddedColumn{Table: "acme.marts.raw_slotted", Column: "report_week"}},
+			{Name: "acme.marts.bp_volatility", AddedColumn: &AddedColumn{Table: "acme.marts.raw_bp", Column: "report_week"}},
+			{Name: "acme.marts.headcount", Reason: "dry run failed: Access Denied: Table fin:ledger.costs: User does not have permission to query table fin:ledger.costs. (needs roles/bigquery.dataViewer on the dataset fin.ledger)"},
+			{Name: "acme.share.monthly", Reason: "dry run failed: Access Denied: Dataset acme:share: Permission bigquery.tables.create denied on dataset acme:share (or it may not exist). (needs roles/bigquery.dataEditor on the dataset acme.share)"},
+			{Name: "acme.kpi.otd", Reason: "dry run failed: it writes to its own table"},
+		},
+		BlockingRoots: []BlockingRoot{
+			{Table: "acme.marts.raw_weekly", Kind: MissingNew, Direct: []string{"acme.marts.weekly_clean"},
+				Via: []BlockingVia{
+					{Table: "acme.marts.weekly_all", Actions: []string{"acme.share.weekly_out"}},
+					{Table: "acme.marts.weekly_clean", Actions: []string{"acme.marts.weekly_dates"}},
+					{Table: "acme.marts.weekly_dates", Actions: []string{"acme.marts.weekly_all"}},
+				}},
+			{Table: "acme.marts.raw_stops", Kind: MissingNew, Direct: []string{"acme.marts.stops"}},
+		},
+	}
+	want := `10 changed actions
+────────────────────────────────────────────────────────────
+Total scanned: unknown (0 of 10 actions estimated)
+
+Not estimated, so not in the total: 10 actions
+
+Blocked by 2 tables this branch adds, which no run has built yet (5 actions):
+  marts.
+? raw_weekly  blocks 4 actions
+  └─ weekly_clean
+     └─ weekly_dates
+        └─ weekly_all
+           └─ share.weekly_out
+? raw_stops  blocks 1 action
+  └─ stops
+
+Waits on a column this branch adds, which no run has built yet (2):
+  marts.         column       of
+? slotted        report_week  raw_slotted
+? bp_volatility  report_week  raw_bp
+
+No access to what the dry run reads (2):
+                   needs                      on
+? marts.headcount  roles/bigquery.dataViewer  fin.ledger
+? share.monthly    roles/bigquery.dataEditor  acme.share
+
+Other reasons (1):
+? kpi.otd  dry run failed: it writes to its own table
+`
+	if got := Text(r, Options{}); got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
 	}
 }
