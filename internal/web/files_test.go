@@ -1,6 +1,7 @@
 package web
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"os"
@@ -8,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/ashish10alex/xf/internal/frontend"
@@ -451,4 +453,74 @@ func TestFilesRenameCheck(t *testing.T) {
 func fileExists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil
+}
+
+// Files dropped onto the tree from outside the page are copied in, with
+// the folders they go in; one already there is refused until replace says
+// to move it to the trash, and the check names what is taken.
+func TestFilesDrop(t *testing.T) {
+	trashHome(t)
+	root := t.TempDir()
+	writeTree(t, root, map[string]string{"assets/logo.png": "old", "definitions/orders.sqlx": "SELECT 1\n"})
+	_, ts, c := newTest(t, frontend.Deps{Root: root, Engine: newFakeEngine(testGraph())})
+	drop := func(rel, body string, replace bool) (int, errorView, okView) {
+		t.Helper()
+		u := ts.URL + "/api/files/drop?path=" + url.QueryEscape(rel)
+		if replace {
+			u += "&replace=1"
+		}
+		res, err := c.Post(u, "application/octet-stream", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = res.Body.Close() }()
+		var bad errorView
+		var ok okView
+		if res.StatusCode == http.StatusOK {
+			_ = json.NewDecoder(res.Body).Decode(&ok)
+		} else if res.StatusCode != http.StatusForbidden {
+			_ = json.NewDecoder(res.Body).Decode(&bad)
+		}
+		return res.StatusCode, bad, ok
+	}
+
+	if st, _, ok := drop("assets/icons/new.png", "\x89PNG", false); st != http.StatusOK || ok.Message != "copied assets/icons/new.png" {
+		t.Fatalf("drop into a new folder: %d %+v", st, ok)
+	}
+	if got := readFile(t, filepath.Join(root, "assets", "icons", "new.png")); got != "\x89PNG" {
+		t.Errorf("new.png = %q", got)
+	}
+
+	var check struct {
+		Exists []dropThere `json:"exists"`
+	}
+	postJSON(t, c, ts.URL+"/api/files/drop/check", map[string]any{"paths": []string{"assets/logo.png", "assets", "assets/other.png"}}, &check)
+	if want := []dropThere{{"assets/logo.png", "file"}, {"assets", "folder"}}; !slices.Equal(check.Exists, want) {
+		t.Errorf("check = %+v, want %+v", check.Exists, want)
+	}
+
+	if st, bad, _ := drop("assets/logo.png", "new", false); st != http.StatusConflict || bad.Kind != "exists" {
+		t.Errorf("over a file: %d %+v", st, bad)
+	}
+	if got := readFile(t, filepath.Join(root, "assets", "logo.png")); got != "old" {
+		t.Errorf("a refused drop wrote logo.png: %q", got)
+	}
+	if st, _, ok := drop("assets/logo.png", "new", true); st != http.StatusOK || ok.Message != "copied assets/logo.png, the one there to the trash" {
+		t.Errorf("replace: %d %+v", st, ok)
+	}
+	if got := readFile(t, filepath.Join(root, "assets", "logo.png")); got != "new" {
+		t.Errorf("logo.png = %q, want the dropped one", got)
+	}
+
+	for _, bad := range []string{"", "../x.png", "/etc/x", ".git/x", "assets/../../x"} {
+		if st, _, _ := drop(bad, "x", false); st == http.StatusOK {
+			t.Errorf("dropped to %q", bad)
+		}
+		if st := postStatus(t, c, ts.URL+"/api/files/drop/check", map[string]any{"paths": []string{bad}}, nil); st == http.StatusOK {
+			t.Errorf("checked %q", bad)
+		}
+	}
+	if left, _ := filepath.Glob(filepath.Join(root, "assets", ".xf-drop-*")); len(left) > 0 {
+		t.Errorf("temporary files left: %v", left)
+	}
 }

@@ -266,13 +266,15 @@ async function call(method, path, body, key) {
   }
 }
 
+// A Blob body (a file dropped onto the tree) goes as it is.
 async function request(method, path, body, key = S.key) {
-  const headers = body ? { 'Content-Type': 'application/json' } : {};
+  const raw = typeof Blob !== 'undefined' && body instanceof Blob;
+  const headers = body ? { 'Content-Type': raw ? 'application/octet-stream' : 'application/json' } : {};
   if (key) headers['X-Xf-Project'] = key;
   const res = await fetch(path, {
     method,
     headers,
-    body: body ? JSON.stringify(body) : undefined,
+    body: body ? (raw ? body : JSON.stringify(body)) : undefined,
     credentials: 'same-origin',
   });
   const text = await res.text();

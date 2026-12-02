@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"io/fs"
 	"net/http"
 	"os"
@@ -21,7 +23,8 @@ import (
 )
 
 // The file tree (ADR 0006): the project's files as git lists them, what
-// the page marks them with, and making, renaming and deleting them. A
+// the page marks them with, and making, renaming, deleting them and
+// copying in files dropped from outside the page. A
 // watcher of its own tells the pages when files come and go, so a git
 // checkout or a file made in a shell shows without a reload.
 
@@ -757,4 +760,116 @@ func (p *projectState) deleteFile(w http.ResponseWriter, r *http.Request) {
 	}
 	p.hub.send("files", struct{}{})
 	writeJSON(w, okView{OK: true, Message: "moved " + req.Path + " to the trash"})
+}
+
+// ---- files dropped from outside the page ----
+
+// maxDropBytes bounds one file dropped onto the tree from outside the page.
+const maxDropBytes = 100 << 20
+
+// dropThere is a path a drop would copy to that is taken already: by a
+// "file" or a "folder".
+type dropThere struct {
+	Path string `json:"path"`
+	Kind string `json:"kind"`
+}
+
+// dropCheck answers which of the paths a drop from outside the page would
+// copy files to are taken already, so the page asks once before replacing
+// them.
+func (p *projectState) dropCheck(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Paths []string `json:"paths"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	taken := []dropThere{}
+	for _, rel := range req.Paths {
+		at, err := p.projectPath(rel)
+		if err != nil {
+			sourceError(w, err)
+			return
+		}
+		if fi, err := os.Lstat(at); err == nil {
+			kind := "file"
+			if fi.IsDir() {
+				kind = "folder"
+			}
+			taken = append(taken, dropThere{Path: rel, Kind: kind})
+		}
+	}
+	writeJSON(w, struct {
+		Exists []dropThere `json:"exists"`
+	}{taken})
+}
+
+// dropFile writes the request's body to ?path=, a file dropped onto the
+// tree from outside the page (Finder, the desktop), making the folders it
+// goes in. A file or folder already there is refused, with kind "exists",
+// unless replace=1 says to move it to the trash first. The body goes to a
+// temporary file beside it first, so a drop cut short leaves nothing.
+func (p *projectState) dropFile(w http.ResponseWriter, r *http.Request) {
+	rel := r.URL.Query().Get("path")
+	replace := r.URL.Query().Get("replace") == "1"
+	at, err := p.projectPath(rel)
+	if err != nil {
+		sourceError(w, err)
+		return
+	}
+	exists := func() bool { _, err := os.Lstat(at); return err == nil }
+	if !replace && exists() {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusConflict)
+		_ = json.NewEncoder(w).Encode(errorView{Error: rel + " already exists", Kind: "exists"})
+		return
+	}
+	dir := filepath.Dir(at)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		writeError(w, err)
+		return
+	}
+	tmp, err := os.CreateTemp(dir, ".xf-drop-*")
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	kept := false
+	defer func() {
+		if !kept {
+			_ = tmp.Close()
+			_ = os.Remove(tmp.Name())
+		}
+	}()
+	if _, err := io.Copy(tmp, http.MaxBytesReader(w, r.Body, maxDropBytes)); err != nil {
+		if tooBig := (*http.MaxBytesError)(nil); errors.As(err, &tooBig) {
+			err = fmt.Errorf("%s is over %d MB", path.Base(rel), maxDropBytes>>20)
+		}
+		writeError(w, err)
+		return
+	}
+	if err := tmp.Close(); err != nil {
+		writeError(w, err)
+		return
+	}
+	_ = os.Chmod(tmp.Name(), 0o644) // CreateTemp makes it 0600
+	replaced := false
+	if replace && exists() {
+		if err := trash.Move(at); err != nil {
+			writeError(w, err)
+			return
+		}
+		replaced = true
+	}
+	if err := os.Rename(tmp.Name(), at); err != nil {
+		writeError(w, err)
+		return
+	}
+	kept = true
+	p.hub.send("files", struct{}{})
+	msg := "copied " + rel
+	if replaced {
+		msg += ", the one there to the trash"
+	}
+	writeJSON(w, okView{OK: true, Message: msg})
 }

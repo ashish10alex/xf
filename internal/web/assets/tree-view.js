@@ -49,18 +49,20 @@ function Row({ r, cur, focused }) {
         e.dataTransfer.setData('text/plain', r.path);
       }}
       onDragOver=${(e) => {
-        if (!T.drag) return;
+        const outside = (!T.drag || T.drag.files) && tr.hasFiles(e.dataTransfer);
+        if (!T.drag && !outside) return;
         e.stopPropagation();
-        if (tr.dragOver(tr.dropDir(r), r)) {
+        if (outside ? tr.outsideOver(tr.dropDir(r), r) : tr.dragOver(tr.dropDir(r), r)) {
           e.preventDefault();
-          e.dataTransfer.dropEffect = 'move';
+          e.dataTransfer.dropEffect = outside ? 'copy' : 'move';
         }
       }}
       onDrop=${(e) => {
         if (!T.drag) return;
         e.preventDefault();
         e.stopPropagation();
-        tr.dropInto(tr.dropDir(r));
+        if (T.drag.files) tr.dropFiles(tr.dropDir(r), tr.dropEntries(e.dataTransfer));
+        else tr.dropInto(tr.dropDir(r));
       }}
       onDragEnd=${() => tr.endDrag()}
       ref=${(el) => { if (el && cur) nearest(el); }}>
@@ -136,6 +138,16 @@ function Prompt() {
     return html`<div class="tree-prompt confirm">
       <div>move <b>${what}</b> to the trash?</div>
       <${Confirm} yes="move to trash" no="keep" danger onKey=${tr.key} />
+    </div>`;
+  }
+  if (p.kind === 'drop') {
+    const n = p.taken.length, all = p.drop.files.length;
+    const what = n === 1
+      ? html`<b>${p.taken[0].path}</b> already exists`
+      : html`${n === all ? 'all ' + n : n + ' of the ' + all} files already exist in <b>${p.path ? p.path + '/' : 'the project root'}</b>`;
+    return html`<div class="tree-prompt confirm">
+      <div class="warn">${what}. replace ${n === 1 ? 'it' : 'them'}? what is there goes to the trash</div>
+      <${Confirm} yes="replace" no=${n === all ? 'copy nothing' : 'skip ' + (n === 1 ? 'it' : 'those')} danger onKey=${(k) => tr.key(k === 'n' && n === all ? 'esc' : k)} />
     </div>`;
   }
   if (p.check) {
@@ -268,15 +280,17 @@ export function TreePane() {
   else if (!rows.length) body = html`<div class="dim pad">${T.filter ? 'no file matches' : 'no files'}</div>`;
   else body = rows.map((r) => html`<${Row} key=${r.path} r=${r} cur=${r.path === T.cursor} focused=${focused} />`);
   const dropRoot = T.drag && T.drag.over === '';
-  const dest = T.drag && T.drag.over !== null ? 'move to ' + (T.drag.over ? T.drag.over + '/' : 'project root') : '';
-  const note = dest || (focused ? 'a/A new · r rename · d delete' : tr.treeKey + ' hides');
+  const dest = T.drag && T.drag.over !== null ? (T.drag.files ? 'copy into ' : 'move to ') + (T.drag.over ? T.drag.over + '/' : 'project root') : '';
+  const asking = T.prompt && T.prompt.kind === 'drop' ? 'y replace · n skip those · esc copy nothing' : '';
+  const note = dest || asking || (focused ? 'a/A new · r rename · d delete' : tr.treeKey + ' hides');
   return html`<section class=${'pane tree-pane' + (focused ? ' focused' : '')} data-pane="tree" style=${style}
       onMouseDown=${() => { setFocus('tree'); redraw(); }}
       onDragOver=${(e) => {
-        if (!T.drag) return;
-        if (tr.dragOver('', null)) {
+        const outside = (!T.drag || T.drag.files) && tr.hasFiles(e.dataTransfer);
+        if (!T.drag && !outside) return;
+        if (outside ? tr.outsideOver('', null) : tr.dragOver('', null)) {
           e.preventDefault();
-          e.dataTransfer.dropEffect = 'move';
+          e.dataTransfer.dropEffect = outside ? 'copy' : 'move';
         }
       }}
       onDragLeave=${(e) => {
@@ -285,7 +299,8 @@ export function TreePane() {
       onDrop=${(e) => {
         if (!T.drag) return;
         e.preventDefault();
-        tr.dropInto('');
+        if (T.drag.files) tr.dropFiles('', tr.dropEntries(e.dataTransfer));
+        else tr.dropInto('');
       }}>
     <${ColumnTitle} />
     <div class="pane-body">

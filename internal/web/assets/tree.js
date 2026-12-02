@@ -50,7 +50,9 @@ export const T = {
   prompt: null,
   // drag is an in-progress drag-and-drop move: {from, over}, where over
   // is the destination folder path ('' for the project's root, null when
-  // not over a valid drop target).
+  // not over a valid drop target). A drag of files from outside the page
+  // (Finder, the desktop) is {from: '', files: true, over}: they are
+  // copied in.
   drag: null,
 };
 
@@ -876,7 +878,7 @@ export function dragOver(dir, r) {
   } else {
     cancelDragExpand();
   }
-  const ok = canDrop(T.drag.from, dir);
+  const ok = T.drag.files ? dir != null : canDrop(T.drag.from, dir);
   const next = ok ? dir : null;
   if (T.drag.over !== next) {
     T.drag.over = next;
@@ -887,6 +889,8 @@ export function dragOver(dir, r) {
 
 export function dragLeave() {
   cancelDragExpand();
+  // Files from outside get no dragend here: leaving the tree ends them.
+  if (T.drag && T.drag.files) { endDrag(); return; }
   if (T.drag && T.drag.over !== null) {
     T.drag.over = null;
     redraw();
@@ -932,6 +936,164 @@ async function askReplace(from, to) {
   return false;
 }
 
+// ---- files dropped from outside the page ----
+
+// maxDropFiles bounds one drop, which a folder as big as a home folder
+// would otherwise send file by file.
+export const maxDropFiles = 2000;
+
+// hasFiles says whether a drag carries files from outside the page.
+export const hasFiles = (dt) => !!dt && Array.from(dt.types || []).includes('Files');
+
+// Files dropped anywhere else on the page would open in the tab, leaving
+// xf web: only the tree (and the editors, which take them as text) takes
+// them.
+window.addEventListener('dragover', (e) => {
+  if (e.defaultPrevented || !hasFiles(e.dataTransfer)) return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect = 'none';
+});
+window.addEventListener('drop', (e) => { if (hasFiles(e.dataTransfer)) e.preventDefault(); });
+
+// outsideOver is dragOver for a drag of files from outside the page,
+// which starts one the first time it comes over the tree.
+export function outsideOver(dir, r) {
+  if (T.prompt) return false;
+  if (!T.drag) T.drag = { from: '', files: true, over: null };
+  return T.drag.files ? dragOver(dir, r) : false;
+}
+
+// dropEntries are what a drop's DataTransfer holds, read while the drop
+// event lasts (the browser empties it after): each item's file system
+// entry, which lets a folder be walked, or its File when there is none.
+export function dropEntries(dt) {
+  const out = [];
+  for (const it of Array.from(dt.items || [])) {
+    if (it.kind !== 'file') continue;
+    const entry = it.webkitGetAsEntry && it.webkitGetAsEntry();
+    if (entry) out.push({ entry });
+    else { const f = it.getAsFile(); if (f) out.push({ file: f, name: f.name }); }
+  }
+  if (!out.length) for (const f of Array.from(dt.files || [])) out.push({ file: f, name: f.name });
+  return out;
+}
+
+// readDropped walks the dropped entries into the files to copy, by path
+// below the drop ({path, file}), and the folders with nothing in them.
+export async function readDropped(items) {
+  const files = [], dirs = [];
+  const walk = async (entry, at) => {
+    const path = at ? at + '/' + entry.name : entry.name;
+    if (entry.isFile) {
+      files.push({ path, file: await new Promise((ok, fail) => entry.file(ok, fail)) });
+      return;
+    }
+    if (!entry.isDirectory) return;
+    const reader = entry.createReader();
+    let any = false;
+    for (;;) {
+      // readEntries gives a folder's entries a batch at a time.
+      const batch = await new Promise((ok, fail) => reader.readEntries(ok, fail));
+      if (!batch.length) break;
+      any = true;
+      for (const e of batch) {
+        await walk(e, path);
+        if (files.length > maxDropFiles) return;
+      }
+    }
+    if (!any) dirs.push(path);
+  };
+  for (const it of items) {
+    if (it.entry) await walk(it.entry, '');
+    else files.push({ path: it.name, file: it.file });
+    if (files.length > maxDropFiles) break;
+  }
+  return { files, dirs };
+}
+
+// dropFiles copies files dropped from outside the page into folder dir
+// ('' for the root), asking first when some are there already.
+export async function dropFiles(dir, items) {
+  endDrag();
+  let got;
+  try {
+    got = await readDropped(items);
+  } catch (e) {
+    say("can't read what was dropped: " + (e && e.message ? e.message : e));
+    return false;
+  }
+  if (got.files.length > maxDropFiles) { say('that drop holds over ' + maxDropFiles + ' files: copy it in another way'); return false; }
+  const at = (p) => (dir ? dir + '/' + p : p);
+  const files = got.files.map((f) => ({ to: at(f.path), file: f.file }));
+  const dirs = got.dirs.map(at);
+  if (!files.length && !dirs.length) { say('nothing to copy: drop files or folders'); return false; }
+  const dirty = files.find((f) => holdsDirty(f.to));
+  if (dirty) { say(unsavedIn(SRC.file)); return false; }
+  let taken;
+  try {
+    taken = (await post('/api/files/drop/check', { paths: files.map((f) => f.to) })).exists || [];
+  } catch (e) {
+    say(e.message);
+    return false;
+  }
+  const d = { dir, files, dirs, tops: [...new Set(items.map((it) => at(it.entry ? it.entry.name : it.name)))] };
+  if (taken.length) {
+    T.prompt = { kind: 'drop', path: dir, drop: d, taken };
+    setFocus('tree');
+    redraw();
+    return false;
+  }
+  return copyDropped(d, new Set());
+}
+
+// copyDropped copies a drop's files in, replacing those in replace, and
+// makes its empty folders.
+async function copyDropped(d, replace, skip = new Set()) {
+  const todo = d.files.filter((f) => !skip.has(f.to));
+  let done = 0, failed = '';
+  const one = async (f) => {
+    const q = '?path=' + encodeURIComponent(f.to) + (replace.has(f.to) ? '&replace=1' : '');
+    try {
+      await post('/api/files/drop' + q, f.file);
+      done++;
+      if (todo.length > 1) say('copying ' + done + ' of ' + todo.length + '…');
+    } catch (e) {
+      failed = failed || e.message;
+    }
+  };
+  // A few at a time: a big folder's files don't all wait on one request.
+  const queue = todo.slice();
+  await Promise.all(Array.from({ length: Math.min(4, queue.length) }, async () => {
+    while (queue.length && !failed) await one(queue.shift());
+  }));
+  for (const p of d.dirs) {
+    if (failed) break;
+    try { await post('/api/files/new', { path: p, dir: true }); } catch (e) { if (e.kind !== 'exists') failed = e.message; }
+  }
+  if (d.dir) setOpen(d.dir, true);
+  const shown = d.tops.find((p) => !skip.has(p)) || d.tops[0];
+  if (shown) reveal(shown, true);
+  if (SRC.file && replace.has(SRC.file)) showPlainFile(SRC.file);
+  await load();
+  const into = d.dir ? d.dir + '/' : 'the project root';
+  const what = done === 1 && todo.length === 1 ? todo[0].to.slice(d.dir ? d.dir.length + 1 : 0) : done + ' file' + (done === 1 ? '' : 's');
+  if (failed) say((done ? 'copied ' + done + ' of ' + todo.length + ' files into ' + into + ', then: ' : '') + failed);
+  else if (!todo.length) say('kept what was there: nothing copied');
+  else say('copied ' + what + ' into ' + into + (skip.size ? ', kept the ' + skip.size + ' there' : replace.size ? (replace.size === 1 ? ', the one there' : ', the ones there') + ' to the trash' : ''));
+  return !failed;
+}
+
+// dropKey is a key while a drop asks whether to replace what is there:
+// y replaces them, n copies only the rest, esc copies nothing.
+function dropKey(k) {
+  const p = T.prompt;
+  const taken = new Set(p.taken.map((t) => t.path));
+  if (k === 'y' || k === 'enter') { T.prompt = null; redraw(); copyDropped(p.drop, taken); return true; }
+  if (k === 'n') { T.prompt = null; redraw(); copyDropped(p.drop, new Set(), taken); return true; }
+  if (k === 'esc' || k === 'q') { T.prompt = null; say('copied nothing'); redraw(); return true; }
+  return true;
+}
+
 // promptKey is a key while the rename's confirmation shows.
 function confirmKey(k) {
   const p = T.prompt;
@@ -961,6 +1123,7 @@ export function key(k) {
   if (T.view === 'projects') return projectsKey(k);
   const p = T.prompt;
   if (p && p.kind === 'delete') return deleteKey(k);
+  if (p && p.kind === 'drop') return dropKey(k);
   if (p && p.check) return confirmKey(k);
   if (p || T.filtering) return false;
   const r = current();

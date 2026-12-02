@@ -791,6 +791,8 @@ func (s *Server) projectRoutes(mux *http.ServeMux) {
 	route("POST /api/files/new", (*projectState).newFile)
 	route("POST /api/files/rename", (*projectState).renameFile)
 	route("POST /api/files/delete", (*projectState).deleteFile)
+	route("POST /api/files/drop", (*projectState).dropFile)
+	route("POST /api/files/drop/check", (*projectState).dropCheck)
 	route("POST /api/search", (*projectState).search)
 	route("POST /api/search/replace", (*projectState).replace)
 	route("POST /api/search/undo", (*projectState).undoReplace)
