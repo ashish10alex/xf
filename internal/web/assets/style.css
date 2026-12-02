@@ -2338,6 +2338,9 @@ body.sc-dragging { user-select: none; cursor: grabbing !important; }
 .md-preview { flex: 1; overflow: auto; outline: none; }
 .md-doc { padding: 12px 20px 40px; max-width: 860px; font: 14px/1.6 var(--sans); word-wrap: break-word; }
 .md-doc > :first-child { margin-top: 0; }
+/* Zoomed, the preview has the window: the page sits in the middle, wider,
+   so a wide table shows more of itself. */
+.body.zoomed .md-doc { max-width: 1280px; margin: 0 auto; }
 .md-doc h1, .md-doc h2, .md-doc h3, .md-doc h4, .md-doc h5, .md-doc h6 { margin: 1.4em 0 0.5em; line-height: 1.25; font-weight: 600; }
 .md-doc h1 { font-size: 1.8em; padding-bottom: 0.3em; border-bottom: 1px solid var(--rule); }
 .md-doc h2 { font-size: 1.4em; padding-bottom: 0.3em; border-bottom: 1px solid var(--rule); }
