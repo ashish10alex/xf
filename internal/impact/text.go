@@ -181,6 +181,12 @@ func Text(r *Report, color, attention bool) string {
 		model += strings.Repeat(" ", modelW-utf8.RuneCountInString(model))
 		// A line per change: drops, retypes, adds.
 		changed := strings.Split(plain(row.Changed), "; ")
+		if row.changedLines != nil {
+			changed = nil
+			for _, c := range row.changedLines {
+				changed = append(changed, plain(c))
+			}
+		}
 		muted := row.Mark() == "ℹ️"
 		b.WriteString(mark + "  " + p.paint(model, ansiBold) + "  " + changeText(p, changed[0], muted) + "\n")
 		for _, c := range changed[1:] {

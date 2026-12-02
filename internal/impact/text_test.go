@@ -160,3 +160,18 @@ func TestAttentionMarkdownRenumbersRowsAndReaders(t *testing.T) {
 		t.Errorf("hidden %d, rows %d, readers %d of %d", l.Hidden, len(l.Rows), l.ReadersTotal, full)
 	}
 }
+
+// A rename's changes each have a line and a coloured verb, as any row's.
+func TestTextGivesARenamesChangesALineEach(t *testing.T) {
+	r := &Report{ChangedCount: 1,
+		AtRisk: []Table{{Table: "p.marts.cross_weekly", Type: "table", RenamedFrom: "p.marts.cross", Added: []string{"week"},
+			Columns: []Column{{Column: "month", Change: ColumnChange{Kind: Dropped}}}}},
+		Unchecked: []Unchecked{{Table: "p.marts.cross", RenamedTo: "p.marts.cross_weekly", Reason: "no table"}}}
+	text := Text(r, false, false)
+	if !strings.Contains(text, "cross → cross_weekly  renamed\n") || !strings.Contains(text, "drops month\n") || !strings.Contains(text, "adds week\n") {
+		t.Errorf("a line per change:\n%s", text)
+	}
+	if text := Text(r, true, false); !strings.Contains(text, "\x1b[1;31mdrops\x1b[0m month") || !strings.Contains(text, "\x1b[1;32madds\x1b[0m week") {
+		t.Errorf("verbs not coloured:\n%q", text)
+	}
+}

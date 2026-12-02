@@ -40,10 +40,13 @@ type LedgerRow struct {
 
 	id          int              // the row's place as it was built, before the ledger is sorted
 	affectedAll []ledgerAffected // affected naming every reader, for Text
-	unchecked   bool             // row (or either half of a renamed row) wasn't checked
-	changes     []ledgerChange   // structured "What changed" entries, for xf web
-	schemaNote  string           // secondary schema-source caveat (e.g. SQL fallback), for xf web
-	affected    []ledgerAffected // structured "Who is affected" entries, for xf web
+	// changedLines are Changed a change to a line, for Text; nil when
+	// Changed splits at its "; ".
+	changedLines []string
+	unchecked    bool             // row (or either half of a renamed row) wasn't checked
+	changes      []ledgerChange   // structured "What changed" entries, for xf web
+	schemaNote   string           // secondary schema-source caveat (e.g. SQL fallback), for xf web
+	affected     []ledgerAffected // structured "Who is affected" entries, for xf web
 }
 
 // ledgerChange is one structured entry in a row's "What changed" column for xf web.
@@ -762,6 +765,7 @@ func BuildLedger(r *Report) Ledger {
 		}
 		rowChanges := append([]ledgerChange{{verb: "renamed", label: "Renamed", muted: sev == SeverityLow}}, changes...)
 		row(RowRenamed, sev, model, []string{strings.Join(append([]string{"renamed"}, changed...), ", ")}, rowChanges, schemaNote, tables, of, true)
+		rows[len(rows)-1].changedLines = append([]string{"renamed"}, changed...)
 		if unchecked {
 			last := &rows[len(rows)-1]
 			last.unchecked = true
