@@ -643,8 +643,33 @@ func Run(ctx context.Context, res *changes.Result, g *project.Graph, deps Deps, 
 			renamed[string(d.ID)] = string(d.RenamedTo)
 		}
 	}
+	renamedFrom := map[string]string{}
+	for old, to := range renamed {
+		renamedFrom[to] = old
+	}
 	rctx := ReaderContext{
 		Renamed: renamed,
+		Reads: func(reader, table string) bool {
+			a := g.Actions[project.ActionID(reader)]
+			if a == nil || dependsOn(g, a.ID, project.ActionID(table)) {
+				return true
+			}
+			// A table it names outright rather than with ref()
+			var names []string
+			for _, t := range []string{table, renamedFrom[table]} {
+				if t == "" {
+					continue
+				}
+				names = append(names, TablePath(t))
+				if deps.ProdTarget != nil {
+					if prod := deps.ProdTarget(t); prod != "" {
+						names = append(names, TablePath(prod))
+					}
+				}
+			}
+			sql := actionSQL(a)
+			return slices.ContainsFunc(names, func(n string) bool { return Mentions(sql, n) })
+		},
 		ProjectReaders: func(table, column string) []lineage.ColumnLink {
 			links := GraphReaders(g, table, column)
 			links = append(links, StaticDAGReaders(g, table, column)...)

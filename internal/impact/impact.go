@@ -472,6 +472,11 @@ type ReaderContext struct {
 	// when column is "", that the project's compile knows and lineage may
 	// not: its property graphs (see GraphReaders). nil means none.
 	ProjectReaders func(table, column string) []lineage.ColumnLink
+	// Reads says whether reader, an action this branch changes, still
+	// reads table as the branch builds it. Lineage of prod runs names
+	// readers of the base's SQL, which a branch can move onto another
+	// table. nil means every reader still does.
+	Reads func(reader, table string) bool
 }
 
 // projectReaders is ctx.ProjectReaders of table and column, or nil.
@@ -589,6 +594,11 @@ func ImpactReaders(links []lineage.ColumnLink, table, name string, ctx ReaderCon
 	var readers []Reader
 	for _, l := range links {
 		r := AnnotateReader(l, name, ctx, also...)
+		if r.StillNamed && ctx.Reads != nil && !ctx.Reads(r.Table, table) {
+			// It names the column, but of another table: the branch
+			// moved it off this one.
+			r.StillNamed, r.ProbablyUpdated = false, true
+		}
 		if l.Consumer != nil {
 			readers = append(readers, r)
 			continue

@@ -315,3 +315,25 @@ func inspectProjectionItem(item []dagToken, stripped, column string) (propagates
 	}
 	return true, false
 }
+
+// dependsOn says whether reader reads table in g, directly or through the
+// actions it reads.
+func dependsOn(g *project.Graph, reader, table project.ActionID) bool {
+	seen := map[project.ActionID]bool{reader: true}
+	queue := []project.ActionID{reader}
+	for len(queue) > 0 {
+		id := queue[0]
+		queue = queue[1:]
+		for _, dep := range g.Dependencies(id) {
+			if dep == nil || seen[dep.ID] {
+				continue
+			}
+			if dep.ID == table {
+				return true
+			}
+			seen[dep.ID] = true
+			queue = append(queue, dep.ID)
+		}
+	}
+	return false
+}
