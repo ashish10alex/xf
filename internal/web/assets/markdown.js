@@ -39,7 +39,8 @@ let lastSyncMode = 'scroll';
 let lastPreviewScroll = -1;
 let lastSyncedEditorScroll = -1;
 // pendingHash is {root, file, hash} waiting for file's preview to paint
-// after following a cross-file link like DATAFLOW.md#cars.
+// after following a cross-file link like DATAFLOW.md#cars, or {root,
+// file, top} after ctrl+o or ctrl+i back to a place in another file.
 let pendingHash = null;
 // painted is {root, file} last drawn in box, so switching files resets
 // scroll while editing the same file keeps it.
@@ -435,9 +436,14 @@ export function markdownPainted(root, file) {
   pendingEditSync = false;
   painted = { root, file };
   if (pendingHash && pendingHash.root === root && pendingHash.file === file) {
-    const { hash } = pendingHash;
+    const { hash, top } = pendingHash;
     pendingHash = null;
     following = false;
+    if (top != null) {
+      box.scrollTop = top;
+      lastPreviewScroll = box.scrollTop;
+      return;
+    }
     if (!scrollToHash(hash, file) && changed) {
       box.scrollTop = 0;
       lastPreviewScroll = box.scrollTop;
@@ -459,14 +465,64 @@ export function markdownPainted(root, file) {
   if (fromEdit) syncPreview('cursor');
 }
 
+// ---- the preview's history ----
+
+// Following a link to a heading or to another Markdown file records
+// where the preview was, as a browser's history does: ctrl+o goes back
+// there and ctrl+i forward again. A place is {root, file, top}, top the
+// preview's scrollTop. A new link drops the places ahead.
+const historyMax = 100;
+export const H = { back: [], ahead: [] };
+
+// herePlace is where the preview is, null while it doesn't show.
+const herePlace = () => (box ? { root: SRC.root, file: SRC.file, top: box.scrollTop } : null);
+
+function remember(place) {
+  if (!place) return;
+  H.back.push(place);
+  if (H.back.length > historyMax) H.back.shift();
+  H.ahead = [];
+}
+
+// stepHistory is ctrl+o (n < 0) and ctrl+i (n > 0). Places in another
+// project are dropped on the way.
+function stepHistory(n) {
+  const from = n < 0 ? H.back : H.ahead;
+  const to = n < 0 ? H.ahead : H.back;
+  let e;
+  while ((e = from.pop()) && e.root !== SRC.root);
+  if (!e) { say(n < 0 ? 'nothing to go back to' : 'nothing to go forward to'); return true; }
+  const here = herePlace();
+  if (e.file === SRC.file) {
+    to.push(here);
+    following = false;
+    box.scrollTop = e.top;
+    lastPreviewScroll = box.scrollTop;
+    return true;
+  }
+  if (!hooks.openFile) { from.push(e); return true; }
+  const mine = pendingHash = { root: e.root, file: e.file, top: e.top };
+  to.push(here);
+  Promise.resolve(hooks.openFile(e.file, { edit: false })).then(() => {
+    if (SRC.file === e.file) return;
+    // Refused (unsaved changes): the place stays where it was.
+    if (pendingHash === mine) pendingHash = null;
+    if (to[to.length - 1] === here) to.pop();
+    from.push(e);
+  });
+  return true;
+}
+
 // follow is a click on a link in the preview: a place in the file
 // scrolls there, a file of the project opens in the source pane (and
 // scrolls to its heading or line when one is named), a web page opens
-// in the browser, and any other path is said to be missing.
+// in the browser, and any other path is said to be missing. ctrl+o comes
+// back from a heading or another Markdown file.
 export function follow(a) {
   const href = a.getAttribute('href') || '';
+  const here = herePlace();
   if (href.startsWith('#')) {
-    scrollToHash(href.slice(1));
+    if (scrollToHash(href.slice(1))) remember(here);
     return;
   }
   const file = a.dataset.file;
@@ -474,7 +530,7 @@ export function follow(a) {
     const i = href.indexOf('#');
     const hash = i >= 0 ? href.slice(i + 1) : '';
     if (file === SRC.file) {
-      scrollToHash(hash, file);
+      if (scrollToHash(hash, file)) remember(here);
       return;
     }
     const lineMatch = !isMarkdownFile(file) && /^L(\d+)(?:-L?\d+)?$/i.exec(hash);
@@ -487,6 +543,7 @@ export function follow(a) {
     if (hooks.openFile) {
       Promise.resolve(hooks.openFile(file, { edit: false })).then(() => {
         if (mine && pendingHash === mine && SRC.file !== file) pendingHash = null;
+        if (SRC.file === file && isMarkdownFile(file)) remember(here);
       });
     }
     return;
@@ -496,11 +553,14 @@ export function follow(a) {
 }
 
 // markdownKey is the preview's keys while pane 2 has them: it scrolls,
-// with the SQL pane's motions, and ⌘z or ctrl+z zooms it, as z does (the
-// preview has nothing to undo; main.js sends these from the other panes).
+// with the SQL pane's motions, ⌘z or ctrl+z zooms it, as z does (the
+// preview has nothing to undo; main.js sends these from the other panes),
+// and ctrl+o and ctrl+i walk the links followed.
 function markdownKey(k) {
   if (k === 'ctrl+z' || k === 'cmd+z') return togglePreviewZoom();
   if (!box) return false;
+  if (k === 'ctrl+o') return stepHistory(-1);
+  if (k === 'ctrl+i') return stepHistory(1);
   const line = 40, half = box.clientHeight / 2;
   const by = {
     j: line, down: line, 'ctrl+n': line, 'ctrl+e': line,

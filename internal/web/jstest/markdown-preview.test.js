@@ -8,7 +8,7 @@ import * as cm from '../assets/vendor/codemirror.mjs';
 import { gitHunks } from '../assets/git-hunks.js';
 import { S, hooks, rightShown, showPlainFile, previewShown, setFocus, handleKey } from '../assets/state.js';
 import { SRC, setSourceEditor, onEdit, sourceJumps } from '../assets/source.js';
-import { MD, setBox, render, markdownShown, markdownEdited, markdownCursor, markdownPainted, shownReady, shownHTML, shownError, follow, collectAnchors, previewYForLine, syncScrollTarget, syncCursorTarget, syncPreview } from '../assets/markdown.js';
+import { MD, H, setBox, render, markdownShown, markdownEdited, markdownCursor, markdownPainted, shownReady, shownHTML, shownError, follow, collectAnchors, previewYForLine, syncScrollTarget, syncCursorTarget, syncPreview } from '../assets/markdown.js';
 
 // The preview's own keys, before each test puts a stand-in in their place.
 const realMarkdownKey = hooks.markdownKey;
@@ -62,6 +62,7 @@ beforeEach(() => {
   S.boot = { root: '/p', autoHidePane2: true };
   Object.assign(SRC, { shown: true, root: '/p', file: '', view: null, dirty: false, stale: false, deleted: false, loading: false, error: '', editing: false, saving: false, conflict: null, diffing: false, inserting: false });
   Object.assign(MD, { root: '', file: '', html: '', error: '', ready: false });
+  Object.assign(H, { back: [], ahead: [] });
   setSourceEditor(null);
   setBox(null);
   postHandler = async () => ({ html: '' });
@@ -276,6 +277,95 @@ test('switching markdown files without a hash resets scroll while editing keeps 
   await render();
   markdownPainted('/p', 'docs/B.md');
   assert.equal(box.scrollTop, 0);
+});
+
+test('ctrl+o comes back from a heading link and ctrl+i goes there again', () => {
+  SRC.root = '/p';
+  SRC.file = 'README.md';
+  const box = fakeBox({ 'md-cars': fakeHeading(700) });
+  box.scrollTop = 150;
+  setBox(box);
+  hooks.markdownKey = realMarkdownKey;
+  setFocus('sql');
+
+  follow(fakeLink('#missing'));
+  assert.equal(box.scrollTop, 150, 'a missing heading goes nowhere');
+  follow(fakeLink('#cars'));
+  const atCars = 150 + 700 - 100 - 12;
+  assert.equal(box.scrollTop, atCars);
+
+  assert.equal(realMarkdownKey('ctrl+o'), true);
+  assert.equal(box.scrollTop, 150);
+  assert.equal(realMarkdownKey('ctrl+o'), true);
+  assert.equal(S.flash, 'nothing to go back to');
+  assert.equal(box.scrollTop, 150);
+  assert.equal(realMarkdownKey('ctrl+i'), true);
+  assert.equal(box.scrollTop, atCars);
+  assert.equal(realMarkdownKey('ctrl+i'), true);
+  assert.equal(S.flash, 'nothing to go forward to');
+});
+
+test('ctrl+o comes back from another Markdown file to where the preview was', async () => {
+  SRC.root = '/p';
+  SRC.file = 'docs/README.md';
+  SRC.view = { file: 'docs/README.md', text: '[Engines](DATAFLOW.md)', hash: 'h1', lang: 'markdown' };
+  const box = fakeBox();
+  box.scrollTop = 420;
+  setBox(box);
+  hooks.markdownKey = realMarkdownKey;
+  const opened = [];
+  hooks.openFile = async (file, opts) => {
+    opened.push({ file, opts });
+    SRC.file = file;
+    SRC.view = { file, text: '# ' + file, hash: file, lang: 'markdown' };
+  };
+  postHandler = async (_u, body) => ({ html: '<h1>' + body.file + '</h1>' });
+  await render();
+  markdownPainted('/p', 'docs/README.md');
+  box.scrollTop = 420;
+
+  follow(fakeLink('DATAFLOW.md', 'docs/DATAFLOW.md'));
+  await new Promise((r) => setTimeout(r, 0));
+  await render();
+  markdownPainted('/p', 'docs/DATAFLOW.md');
+  assert.equal(box.scrollTop, 0);
+  box.scrollTop = 90;
+
+  assert.equal(realMarkdownKey('ctrl+o'), true);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(opened.map((o) => o.file), ['docs/DATAFLOW.md', 'docs/README.md']);
+  await render();
+  markdownPainted('/p', 'docs/README.md');
+  assert.equal(box.scrollTop, 420);
+
+  assert.equal(realMarkdownKey('ctrl+i'), true);
+  await new Promise((r) => setTimeout(r, 0));
+  await render();
+  markdownPainted('/p', 'docs/DATAFLOW.md');
+  assert.equal(SRC.file, 'docs/DATAFLOW.md');
+  assert.equal(box.scrollTop, 90);
+});
+
+test('ctrl+o stays put when unsaved changes refuse the other file', async () => {
+  SRC.root = '/p';
+  SRC.file = 'docs/B.md';
+  const box = fakeBox({ 'md-x': fakeHeading(500) });
+  setBox(box);
+  hooks.markdownKey = realMarkdownKey;
+  hooks.openFile = async (file) => { SRC.file = file; };
+  box.scrollTop = 60;
+  follow(fakeLink('A.md', 'docs/A.md'));
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(SRC.file, 'docs/A.md');
+
+  hooks.openFile = async () => {}; // refused
+  realMarkdownKey('ctrl+o');
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(SRC.file, 'docs/A.md');
+  hooks.openFile = async (file) => { SRC.file = file; };
+  realMarkdownKey('ctrl+o');
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(SRC.file, 'docs/B.md', 'the place was kept');
 });
 
 test('non-markdown link with #L42 passes 0-based line to openFile', () => {
