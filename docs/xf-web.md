@@ -65,6 +65,7 @@ To set it up:
 
 It looks only at Google Chrome's windows, which is what `--app` opens when Chrome is installed (it tries Chrome before Edge and Chromium).
 Raycast runs scripts with a bare `PATH`, so the script takes your login shell's (zsh) before starting xf web; without it, xf web can't find `dataform`.
+Asking the shell can take a second or more, so it keeps that `PATH` in `~/Library/Caches/xf-raycast.path`, starts xf web with it, and asks the shell again afterwards: a change to your `PATH` reaches xf web from the next start on.
 It logs what it saw and did to `~/Library/Logs/xf-raycast.log`.
 To keep two xf builds apart (a release and a nightly, say), set `bins=` at the top of the script, or give a second script command `XF_BINS=~/go/bin/xf exec "$(dirname "$0")/xf.sh"`: each then brings forward only windows whose xf web runs one of its binaries, and starts the first of them that exists.
 

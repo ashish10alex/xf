@@ -90,9 +90,34 @@ done <<< "$windows"
 
 # None: start xf web in an app window (it opens your project list).
 # Raycast gives scripts a bare PATH, so take the login shell's, which has
-# xf, dataform and node (nvm, say), gcloud and dbt.
-shell_path=$(/bin/zsh -lic 'printf "\nXFPATH=%s\n" "$PATH"' 2>/dev/null | sed -n 's/^XFPATH=//p' | tail -1)
-[ -n "$shell_path" ] && export PATH="$shell_path"
+# xf, dataform and node (nvm, say), gcloud and dbt. Starting an interactive
+# shell can take a second or more (nvm, say), so use the PATH it gave last
+# time, kept in $path_cache, and ask the shell again after xf web starts.
+path_cache=~/Library/Caches/xf-raycast.path
+bare_path=$PATH
+# shell_path saves the login shell's PATH in $path_cache and prints it.
+shell_path() {
+  local p
+  p=$(PATH=$bare_path /bin/zsh -lic 'printf "\nXFPATH=%s\n" "$PATH"' 2>/dev/null </dev/null | sed -n 's/^XFPATH=//p' | tail -1)
+  [ -n "$p" ] || return 1
+  { printf '%s\n' "$p" > "$path_cache.$$" && mv -f "$path_cache.$$" "$path_cache"; } 2>/dev/null ||
+    rm -f "$path_cache.$$"
+  printf '%s\n' "$p"
+}
+# from_shell takes the login shell's PATH now; it fails when it gives none.
+from_shell() {
+  local p
+  p=$(shell_path) || { echo "the login shell gave no PATH" >> "$log"; return 1; }
+  export PATH="$p"
+  echo "PATH from the login shell" >> "$log"
+}
+cached_path=$(cat "$path_cache" 2>/dev/null)
+if [ -n "$cached_path" ]; then
+  export PATH="$cached_path"
+  echo "PATH from $path_cache" >> "$log"
+else
+  from_shell
+fi
 xf=
 if [ -n "$bins" ]; then
   IFS=: read -ra list <<< "$bins"
@@ -101,7 +126,15 @@ if [ -n "$bins" ]; then
   done
   [ -n "$xf" ] || { echo "None of $bins exists"; exit 1; }
 else
-  xf=$(command -v xf) || { echo "xf isn't on your shell's PATH"; exit 1; }
+  # A PATH from the cache can be stale: ask the shell before giving up.
+  xf=$(command -v xf) ||
+    { [ -n "$cached_path" ] && cached_path= && from_shell && xf=$(command -v xf); } ||
+    { echo "xf isn't on your shell's PATH"; exit 1; }
 fi
 echo "start $xf web" >> "$log"
 nohup "$xf" web --app >> "$log" 2>&1 &
+# Refresh the cache for next time. The refresh must not hold Raycast's
+# output pipe open, or Raycast waits for it.
+if [ -n "$cached_path" ]; then
+  (trap '' HUP; shell_path) </dev/null >/dev/null 2>&1 &
+fi
