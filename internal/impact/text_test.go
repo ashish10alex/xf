@@ -11,16 +11,20 @@ func TestTextIsTheLedgerWithEveryReaderUnderItsRow(t *testing.T) {
 		"Column impact · feat/x → main\n" +
 			"1 to fix before merging. 4 models compared with production schemas · 1 not checked · dataset marts · base 52863aa\n\n",
 		// A word for each mark, the models lined up, no Markdown.
-		"FIX  orders     drops discount, note; retypes amount (FLOAT64 → NUMERIC)\n" +
-			"     ↳ fin.margins reads discount · exact copy · outside the project\n",
+		// A line per change, and the readers under it in columns.
+		"FIX  orders     drops discount, note\n" +
+			"                retypes amount (FLOAT64 → NUMERIC)\n" +
+			"     ↳ fin.margins  exact copy  reads discount          outside the project\n",
 		// Past the five a pull request's table names.
-		"     ↳ rep.r6 reads discount · exact copy · not changed here\n",
+		"     ↳ rep.r6       exact copy  reads discount          not changed here\n",
+		"     ↳ daily        derived     reads discount, amount  not changed here\n",
 		"     ↳ readers couldn't be looked up: No access | denied\n" +
 			"low  customers  deleted\n" +
-			"     ↳ revenue · reads the table · probably updated\n" +
+			"     ↳ revenue  reads the table  probably updated\n" +
 			"?    ops        not checked: operation: a dry run of a script has no schema\n" +
 			"ok   daily      keeps every column\n" +
-			"ok   weekly     keeps every column; adds channel, region\n\n" +
+			"ok   weekly     keeps every column\n" +
+			"                adds channel, region\n\n" +
 			"FIX: a column or table something still reads is gone",
 		"Readers come from Dataplex lineage",
 	} {
@@ -40,7 +44,7 @@ func TestTextIsTheLedgerWithEveryReaderUnderItsRow(t *testing.T) {
 
 func TestTextColoursOnlyWhenAsked(t *testing.T) {
 	text := Text(markdownReport(), true, false)
-	for _, want := range []string{"\x1b[1;31mFIX\x1b[0m", "\x1b[1;31m1 to fix before merging.\x1b[0m", "\x1b[1m↳ fin.margins reads discount"} {
+	for _, want := range []string{"\x1b[1;31mFIX\x1b[0m", "\x1b[1;31m1 to fix before merging.\x1b[0m", "\x1b[1mfin.margins\x1b[0m  \x1b[2mexact copy\x1b[0m", "\x1b[32mprobably updated\x1b[0m"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("no %q in\n%q", want, text)
 		}
@@ -105,7 +109,7 @@ func TestTextWithAttentionKeepsWhatNeedsIt(t *testing.T) {
 	text := Text(markdownReport(), false, true)
 	for _, want := range []string{
 		"1 to fix before merging. 4 models compared with production schemas",
-		"FIX  orders  drops discount, note; retypes amount (FLOAT64 → NUMERIC)\n",
+		"FIX  orders  drops discount, note\n             retypes amount (FLOAT64 → NUMERIC)\n",
 		"?    ops     not checked: operation: a dry run of a script has no schema\n\n",
 		"Not shown: 3 more models, which keep their columns, are new, or change only what nothing reads or the base branch already changes.\n" +
 			"FIX: a column or table something still reads is gone · ?: not checked",

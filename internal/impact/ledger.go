@@ -39,7 +39,7 @@ type LedgerRow struct {
 	Number int
 
 	id          int              // the row's place as it was built, before the ledger is sorted
-	affectedAll []string         // Affected naming every reader, for Text
+	affectedAll []ledgerAffected // affected naming every reader, for Text
 	unchecked   bool             // row (or either half of a renamed row) wasn't checked
 	changes     []ledgerChange   // structured "What changed" entries, for xf web
 	schemaNote  string           // secondary schema-source caveat (e.g. SQL fallback), for xf web
@@ -691,13 +691,16 @@ func BuildLedger(r *Report) Ledger {
 			}
 		}
 		cells, full = append(own, cells...), append(slices.Clone(own), full...)
+		fullItems := append(slices.Clone(ownItems), readerItems...)
 		webItems = append(ownItems, webItems...)
 		for _, t := range tables {
 			if err := readersError(t); err != "" {
 				md := "❔ readers couldn't be looked up: " + cell(err)
 				cells = append(cells, md)
 				full = append(full, md)
-				webItems = append(webItems, ledgerAffected{kind: "error", md: md, target: "Readers couldn't be looked up", noteMD: cell(err), tone: "warn"})
+				item := ledgerAffected{kind: "error", md: md, target: "Readers couldn't be looked up", noteMD: cell(err), tone: "warn"}
+				webItems = append(webItems, item)
+				fullItems = append(fullItems, item)
 			}
 		}
 		switch {
@@ -705,16 +708,18 @@ func BuildLedger(r *Report) Ledger {
 		case kind == RowNew || kind == RowSafe:
 			cells, full = []string{"—"}, []string{"—"} // nothing it had is gone: its readers weren't looked up
 			webItems = []ledgerAffected{{kind: "none", md: "—", noteMD: "—", none: true}}
+			fullItems = webItems
 		default:
 			cells, full = []string{"nobody"}, []string{"nobody"}
 			webItems = []ledgerAffected{{kind: "none", md: "nobody", noteMD: "nobody", none: true}}
+			fullItems = webItems
 		}
 		id := len(rows)
 		for i := range list {
 			list[i].rowID = id
 		}
 		every = append(every, list...)
-		rows = append(rows, LedgerRow{Kind: kind, Severity: sev, Model: model, Changed: strings.Join(changed, "; "), Affected: cells, affectedAll: full, id: id,
+		rows = append(rows, LedgerRow{Kind: kind, Severity: sev, Model: model, Changed: strings.Join(changed, "; "), Affected: cells, affectedAll: fullItems, id: id,
 			changes: changes, schemaNote: schemaNote, affected: webItems})
 	}
 
@@ -763,9 +768,10 @@ func BuildLedger(r *Report) Ledger {
 			note := "❔ the old table wasn't checked: " + cell(u.Reason)
 			nobody := func(s string) bool { return s == "nobody" }
 			last.Affected = append(slices.DeleteFunc(last.Affected, nobody), note)
-			last.affectedAll = append(slices.DeleteFunc(last.affectedAll, nobody), note)
-			last.affected = append(slices.DeleteFunc(last.affected, func(a ledgerAffected) bool { return a.none }),
-				ledgerAffected{kind: "error", md: note, target: "Old table wasn't checked", noteMD: cell(u.Reason), tone: "warn"})
+			notChecked := ledgerAffected{kind: "error", md: note, target: "Old table wasn't checked", noteMD: cell(u.Reason), tone: "warn"}
+			none := func(a ledgerAffected) bool { return a.none }
+			last.affectedAll = append(slices.DeleteFunc(slices.Clone(last.affectedAll), none), notChecked)
+			last.affected = append(slices.DeleteFunc(last.affected, none), notChecked)
 		}
 		return true
 	}

@@ -419,7 +419,7 @@ It takes `xf impact`'s and `xf cost`'s other flags too: `--usd-per-tib` (or `usd
 
 ## Column impact in CI/CD
 
-`xf impact` checks a pull request's column impact and prints the report as text, a line per model with the readers it affects under it, with progress on stderr.
+`xf impact` checks a pull request's column impact and prints the report as text, with progress on stderr: a line per model and one more per change it makes, then the readers it affects under it, lined up in columns: who reads it, how, which columns, and what the branch does about it.
 `--output impact.md` also writes it as Markdown, ready to post as a PR comment, and `--json` prints it as JSON instead, for scripts (see [below](#impact-json)).
 
 ```
@@ -428,7 +428,7 @@ Column impact · feature/v2-marts → main
 1 to fix before merging. 2 models compared with prod tables in acme-prod · dataset marts · base 1125280
 
 FIX  orders  drops discount
-     ↳ finance.margins · exact copy · outside the project
+     ↳ finance.margins  exact copy  outside the project
 new  daily   new: nothing reads it yet
 
 FIX: a column or table something still reads is gone

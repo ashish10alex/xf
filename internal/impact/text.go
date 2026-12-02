@@ -35,7 +35,7 @@ var textMarks = map[string]struct {
 type textPainter bool
 
 func (color textPainter) paint(s string, styles ...string) string {
-	if !color || s == "" {
+	if !color || s == "" || len(styles) == 0 {
 		return s
 	}
 	return "\x1b[" + strings.Join(styles, ";") + "m" + s + "\x1b[0m"
@@ -132,33 +132,63 @@ func Text(r *Report, color, attention bool) string {
 		markW = max(markW, utf8.RuneCountInString(textMarks[row.Mark()].word))
 		modelW = max(modelW, utf8.RuneCountInString(plain(row.Model)))
 	}
+	// Every reader of every row, its cells lined up under the row: a
+	// terminal has the room a pull request's table hasn't, so there is no
+	// "Every reader" list.
+	type readerLine struct {
+		cells [4]string // who, how it reads, which columns, what the branch does about it
+		item  ledgerAffected
+		link  string
+	}
+	lines := make([][]readerLine, len(l.Rows))
+	widths := make([][4]int, len(l.Rows))
+	for i, row := range l.Rows {
+		for _, a := range row.affectedAll {
+			if a.none && a.md == "—" {
+				continue // nothing it had is gone, or it wasn't checked
+			}
+			_, link := plainWithLink(a.md)
+			var cells [4]string
+			switch {
+			case a.none:
+				cells[0] = plain(a.md)
+			case a.kind != "reader": // its own run, or a lookup that failed: a sentence
+				cells[0], _ = strings.CutPrefix(plain(a.md), "❔ ")
+			default:
+				how := a.link
+				if a.passThrough {
+					how += ", SELECT * pass-through"
+				}
+				cells = [4]string{plain(a.target), how, "", plain(a.noteMD)}
+				if len(a.columns) > 0 {
+					cells[2] = "reads " + plain(codeList(a.columns))
+				}
+			}
+			if a.kind == "reader" {
+				for c := range cells {
+					widths[i][c] = max(widths[i][c], utf8.RuneCountInString(cells[c]))
+				}
+			}
+			lines[i] = append(lines[i], readerLine{cells, a, link})
+		}
+	}
 	indent := strings.Repeat(" ", markW+2)
-	for _, row := range l.Rows {
+	changedIndent := strings.Repeat(" ", markW+2+modelW+2)
+	for i, row := range l.Rows {
 		m := textMarks[row.Mark()]
 		mark := p.paint(m.word, m.styles...) + strings.Repeat(" ", markW-utf8.RuneCountInString(m.word))
 		model := plain(row.Model)
 		model += strings.Repeat(" ", modelW-utf8.RuneCountInString(model))
-		b.WriteString(mark + "  " + p.paint(model, ansiBold) + "  " + plain(row.Changed) + "\n")
-		// Every reader under its row: a terminal has the room a pull
-		// request's table hasn't, so there is no "Every reader" list.
-		for _, a := range row.affectedAll {
-			if a == "—" {
-				continue // nothing it had is gone, or it wasn't checked
-			}
-			clean, link := plainWithLink(a)
-			text, unknown := strings.CutPrefix(clean, "❔ ")
-			text = "↳ " + text
-			switch {
-			case strings.HasPrefix(a, "**"):
-				text = p.paint(text, ansiBold) // still to fix
-			case unknown:
-				text = p.paint(text, ansiYellow)
-			default:
-				text = p.paint(text, ansiDim)
-			}
-			b.WriteString(indent + text + "\n")
-			if link != "" {
-				b.WriteString(indent + "  " + p.paint("↗ "+link, ansiDim) + "\n")
+		// A line per change: drops, retypes, adds.
+		changed := strings.Split(plain(row.Changed), "; ")
+		b.WriteString(mark + "  " + p.paint(model, ansiBold) + "  " + changed[0] + "\n")
+		for _, c := range changed[1:] {
+			b.WriteString(changedIndent + c + "\n")
+		}
+		for _, rl := range lines[i] {
+			b.WriteString(indent + readerText(p, rl.cells, widths[i], rl.item) + "\n")
+			if rl.link != "" {
+				b.WriteString(indent + "  " + p.paint("↗ "+rl.link, ansiDim) + "\n")
 			}
 		}
 	}
@@ -190,4 +220,50 @@ func Text(r *Report, color, attention bool) string {
 		}
 	}
 	return b.String()
+}
+
+// readerText is a reader's line under its row, its cells padded to
+// widths: its name bold while it is still to fix, and what the branch does
+// about it coloured by its tone.
+func readerText(p textPainter, cells [4]string, widths [4]int, a ledgerAffected) string {
+	switch {
+	case a.none:
+		return p.paint("↳ "+cells[0], ansiDim)
+	case a.kind != "reader":
+		styles := map[string][]string{"error": {ansiRed}, "warn": {ansiYellow}, "ok": {ansiGreen}}[a.tone]
+		if a.toFix {
+			styles = append([]string{ansiBold}, styles...)
+		}
+		return p.paint("↳ ", ansiDim) + p.paint(cells[0], orStyles(styles, []string{ansiDim})...)
+	}
+	status := map[string][]string{"error": {ansiRed}, "warn": {ansiYellow}, "ok": {ansiGreen}}[a.tone]
+	styles := [4][]string{nil, {ansiDim}, {ansiDim}, orStyles(status, []string{ansiDim})}
+	if a.toFix {
+		styles[0], styles[3] = []string{ansiBold}, append([]string{ansiBold}, status...)
+	}
+	last := 0
+	for i, c := range cells {
+		if c != "" {
+			last = i
+		}
+	}
+	var out strings.Builder
+	out.WriteString(p.paint("↳ ", ansiDim))
+	for i, c := range cells[:last+1] {
+		if widths[i] == 0 {
+			continue // no reader under this row has it
+		}
+		out.WriteString(p.paint(c, styles[i]...))
+		if i < last {
+			out.WriteString(strings.Repeat(" ", widths[i]-utf8.RuneCountInString(c)+2))
+		}
+	}
+	return out.String()
+}
+
+func orStyles(styles, otherwise []string) []string {
+	if len(styles) == 0 {
+		return otherwise
+	}
+	return styles
 }
