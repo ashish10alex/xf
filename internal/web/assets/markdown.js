@@ -7,7 +7,7 @@
 // source.js loads this module the first time the pane shows a Markdown
 // file.
 
-import { S, post, redraw, hooks, openLink, say } from './state.js';
+import { S, post, redraw, hooks, openLink, say, togglePreviewZoom } from './state.js';
 import { SRC, sourceEditor } from './source.js';
 import './markdown-view.js';
 
@@ -496,8 +496,10 @@ export function follow(a) {
 }
 
 // markdownKey is the preview's keys while pane 2 has them: it scrolls,
-// with the SQL pane's motions.
+// with the SQL pane's motions, and ⌘z or ctrl+z zooms it, as z does (the
+// preview has nothing to undo; main.js sends these from the other panes).
 function markdownKey(k) {
+  if (k === 'ctrl+z' || k === 'cmd+z') return togglePreviewZoom();
   if (!box) return false;
   const line = 40, half = box.clientHeight / 2;
   const by = {

@@ -10,6 +10,9 @@ import { S, hooks, rightShown, showPlainFile, previewShown, setFocus, handleKey 
 import { SRC, setSourceEditor, onEdit, sourceJumps } from '../assets/source.js';
 import { MD, setBox, render, markdownShown, markdownEdited, markdownCursor, markdownPainted, shownReady, shownHTML, shownError, follow, collectAnchors, previewYForLine, syncScrollTarget, syncCursorTarget, syncPreview } from '../assets/markdown.js';
 
+// The preview's own keys, before each test puts a stand-in in their place.
+const realMarkdownKey = hooks.markdownKey;
+
 let postHandler = async () => ({ html: '' });
 globalThis.fetch = async (url, init) => {
   const body = init && init.body ? JSON.parse(init.body) : null;
@@ -90,6 +93,37 @@ test("pane 2's keys go to the preview", () => {
   setFocus('sql');
   assert.equal(handleKey('j'), true);
   assert.deepEqual(keys, ['j']);
+});
+
+test('⌘z and ctrl+z zoom the preview, and esc unzooms it', () => {
+  lang = 'markdown';
+  showPlainFile('README.md');
+  setFocus('sql');
+  hooks.markdownKey = realMarkdownKey;
+  for (const k of ['cmd+z', 'ctrl+z']) {
+    assert.equal(handleKey(k), true);
+    assert.equal(S.zoomed, true, k + ' zooms');
+    assert.equal(handleKey(k), true);
+    assert.equal(S.zoomed, false, k + ' again unzooms');
+    handleKey(k);
+    assert.equal(handleKey('esc'), true);
+    assert.equal(S.zoomed, false, 'esc unzooms');
+  }
+});
+
+test('⌘z or ctrl+z from another pane gives the preview the keys and zooms it', async () => {
+  const { togglePreviewZoom } = await import('../assets/state.js');
+  lang = 'markdown';
+  showPlainFile('README.md');
+  setFocus('source');
+  assert.equal(togglePreviewZoom(), true);
+  assert.equal(S.focus, 'sql');
+  assert.equal(S.zoomed, true);
+  assert.equal(togglePreviewZoom(), true);
+  assert.equal(S.zoomed, false);
+  lang = 'python';
+  showPlainFile('scripts/load.py');
+  assert.equal(togglePreviewZoom(), false, 'no preview, no zoom');
 });
 
 test('the panes the preview stands for give it their keys', () => {

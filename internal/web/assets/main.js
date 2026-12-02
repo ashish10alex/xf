@@ -3,7 +3,7 @@
 import { h, render } from './vendor/preact.mjs';
 import { App, LostNotice } from './view.js';
 import { runScratch, toggleResults, toggleList, flushAllSaves, nextScratchTab, newDraft, closeTab, SC } from './scratch.js';
-import { S, start, onRedraw, handleKey, keyName, redraw, togglePanel, toggleTerm, isTermKey, isNewTermKey, newTerm, isTermCloseKey, closeTerm, toggleTermZoom, termHasKey, termFocused, activeTerm, toggleChecksTerm, toggleChecksTermZoom, isTermZoomKey, logTabKey, nextTab, toggleRight, openSymbols, isPaletteKey, isCommandsKey, isProjectsKey, isRevealKey, openScratchPalette, setPaletteQuery, isSaveKey, saveAndCompile, onMac, appWindow, newTab, hooks, leaveOverlay, lostShown, openLink } from './state.js';
+import { S, start, onRedraw, handleKey, keyName, redraw, togglePanel, toggleTerm, isTermKey, isNewTermKey, newTerm, isTermCloseKey, closeTerm, toggleTermZoom, termHasKey, termFocused, activeTerm, toggleChecksTerm, toggleChecksTermZoom, isTermZoomKey, logTabKey, nextTab, toggleRight, openSymbols, isPaletteKey, isCommandsKey, isProjectsKey, isRevealKey, openScratchPalette, setPaletteQuery, isSaveKey, saveAndCompile, onMac, appWindow, newTab, hooks, leaveOverlay, lostShown, openLink, previewShown, isPreviewZoomKey, togglePreviewZoom } from './state.js';
 import { SET, reopenAfterReload, openSettings, closeSettings } from './settings.js';
 import { T, closeThemePicker } from './theme.js';
 import { track } from './windows.js';
@@ -448,6 +448,19 @@ window.addEventListener('keydown', (e) => {
     redraw();
     return;
   }
+  // ⌘z or ctrl+z gives the Markdown preview the keys and zooms it, from
+  // anywhere in the project view, and puts it back. Where the key undoes
+  // (⌘z in an editor, ctrl+z in one off a Mac, either in a box) or is the
+  // shell's (the terminal), it stays there.
+  if (isPreviewZoomKey(e) && S.mode === 'project' && !S.overlay && !S.checks && !SET.open && !SC.open && previewShown() &&
+      !(t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement) && !(t instanceof Element && t.closest('.xterm')) &&
+      !(t instanceof Element && t.closest('.cm-editor') && (e.metaKey || !onMac))) {
+    e.preventDefault();
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    keyUsed(e, togglePreviewZoom());
+    redraw();
+    return;
+  }
   // The Scratch editor handles its own keys, vim's included.
   if (t instanceof Element && t.closest('.cm-editor')) return;
   // cmd+enter (ctrl+enter) runs the scratch query from anywhere in the view.
@@ -456,9 +469,9 @@ window.addEventListener('keydown', (e) => {
     runScratch();
     return;
   }
+  const typing = t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement;
   // The browser's own shortcuts (cmd+r, cmd+c, cmd+l…) stay the browser's.
   if (e.metaKey || e.altKey) return;
-  const typing = t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement;
   // An input handles its own keys; esc and the arrows it hands on are
   // handled where it is.
   if (typing && !(t.readOnly && S.overlay)) return;

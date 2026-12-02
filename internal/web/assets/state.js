@@ -1632,6 +1632,21 @@ function zoomTerm() {
   S.zoomed = true;
 }
 
+// isPreviewZoomKey is ⌘z or ctrl+z (ctrl+z alone off a Mac): the
+// Markdown preview's zoom. Read by code, as the terminal's zoom is.
+export const isPreviewZoomKey = (e) => e.code === 'KeyZ' && !e.altKey && !e.shiftKey &&
+  (e.ctrlKey ? !e.metaKey : onMac && e.metaKey);
+
+// togglePreviewZoom gives the Markdown preview the keys and zooms it, or
+// unzooms it when it is zoomed with them already.
+export function togglePreviewZoom() {
+  if (!previewShown()) return false;
+  if (S.focus === 'sql' && S.zoomed) { S.zoomed = false; return true; }
+  setFocus('sql');
+  S.zoomed = true;
+  return true;
+}
+
 // toggleTermZoom is ⌘z (alt+z) in the terminal, and the palette's "View:
 // zoom terminal": zoom it, or put it back.
 export function toggleTermZoom() {
