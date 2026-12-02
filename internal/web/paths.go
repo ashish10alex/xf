@@ -164,7 +164,9 @@ type dirEntry struct {
 // sourcePaths answers ctrl+x ctrl+f: the names in the folder dir names,
 // as typed before the name being completed ("", "includes/", "../"),
 // seen from file. A dir starting with ./ or ../ is relative to file's
-// folder; any other to the root, as vim's are to its current folder.
+// folder; any other to the root, as vim's are to its current folder. In
+// a Markdown file every one is relative to file's folder, as a link's
+// path is.
 func (p *projectState) sourcePaths(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		File string `json:"file"`
@@ -178,7 +180,7 @@ func (p *projectState) sourcePaths(w http.ResponseWriter, r *http.Request) {
 		Truncated bool       `json:"truncated,omitempty"`
 	}{Entries: []dirEntry{}}
 	base := ""
-	if d := req.Dir; d == "." || d == ".." || strings.HasPrefix(d, "./") || strings.HasPrefix(d, "../") {
+	if d := req.Dir; langOf(req.File) == "markdown" || d == "." || d == ".." || strings.HasPrefix(d, "./") || strings.HasPrefix(d, "../") {
 		if fd, ok := fileDir(req.File); ok {
 			base = fd
 		}

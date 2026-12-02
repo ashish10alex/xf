@@ -59,6 +59,8 @@ func TestSourcePaths(t *testing.T) {
 		"definitions/orders.sqlx":       "SELECT 1\n",
 		"definitions/staging/near.sqlx": "SELECT 1\n",
 		"includes/constants.js":         "module.exports = {}\n",
+		"docs/guide/README.md":          "# x\n",
+		"docs/guide/images/flow.png":    "x",
 		".git/config":                   "[core]\n",
 		".sqlfluff":                     "x\n",
 	})
@@ -81,7 +83,12 @@ func TestSourcePaths(t *testing.T) {
 		from, dir string
 		want      []string
 	}{
-		{"definitions/orders.sqlx", "", []string{".sqlfluff", "definitions/", "includes/"}},
+		{"definitions/orders.sqlx", "", []string{".sqlfluff", "definitions/", "docs/", "includes/"}},
+		// In Markdown every path is the file's folder's, as a link's is.
+		{"docs/guide/README.md", "", []string{"README.md", "images/"}},
+		{"docs/guide/README.md", "images/", []string{"flow.png"}},
+		{"docs/guide/README.md", "../../includes/", []string{"constants.js"}},
+		{"docs/guide/README.md", "../../../", nil},
 		{"definitions/orders.sqlx", "definitions/", []string{"orders.sqlx", "staging/"}},
 		{"definitions/orders.sqlx", "./", []string{"orders.sqlx", "staging/"}},
 		{"definitions/staging/near.sqlx", "../../includes/", []string{"constants.js"}},

@@ -270,7 +270,7 @@ As in vim, `gf` opens the file named under the cursor (or after it on the line),
 `gc` comments lines out, or back in when they are all commented already, as vim-commentary's does: `gcc` the line, `gc` and a motion its lines (`gcj`, `gcip`), and in visual mode the selection; `.` repeats it and `u` undoes it.
 `cmd+/` (`ctrl+/` off a Mac) does the same to the selection's lines, as VS Code's does, in insert mode too.
 A `.sqlx` or `.sql` file (and the Scratch editor) comments out with `--`, a `.js` file and a `.sqlx` file's `config { }` and `js { }` with `//`, a `.py` file with `#`; lines commented with `--`, `#` or one `/* */` around them come back in.
-In insert mode, `ctrl+x ctrl+f` completes a file name, as vim's does: the names in the folder typed so far, from the project's root (from the file's folder after `./` or `../`), names starting with a dot only after a dot; `ctrl+n` and `ctrl+p` move through them, and picking a folder goes on into it.
+In insert mode, `ctrl+x ctrl+f` completes a file name, as vim's does: the names in the folder typed so far, from the project's root (from the file's folder after `./` or `../`, and always in a Markdown file, as a link's path is), names starting with a dot only after a dot; `ctrl+n` and `ctrl+p` move through them, and picking a folder goes on into it.
 The last compile's errors and the file's dry run errors are marked on the lines they come from; `]e` and `[e` jump to the next and previous one, wrapping around, and show its message (in the Scratch editor too).
 The lines changed since git's index are marked beside the line numbers, as gitsigns marks them: a green bar for added lines, a blue one for changed lines, and a red notch where lines were taken out (a file git doesn't track yet is all added; one it ignores, or outside a repository, has no marks).
 The marks follow your typing, and update when you come back to the page after a `git add` or a commit.
@@ -348,7 +348,7 @@ It follows your typing, unsaved changes and all, and tracks the editor's scroll 
 Raw HTML in the file is drawn as GitHub draws it (a centred logo, `<details>`, `<kbd>`, `<picture>`), with scripts, styles, event handlers and forms left out.
 A link to a heading scrolls there, a link to a file of the project opens it in the source pane, and a web link opens in the browser.
 With the keys in the preview, `ctrl+o` goes back to where it was before a link to a heading or to another Markdown file, and `ctrl+i` forward again.
-In the editor, `ctrl+space` (in insert mode, with vim) completes a file name, as `ctrl+x ctrl+f` does, for a link's path.
+In the editor, `ctrl+space` (in insert mode, with vim) completes a file name, as `ctrl+x ctrl+f` does, for a link's path: from the file's folder, as the link reads it.
 `⌘z` or `ctrl+z` gives the preview the keys and zooms it to fill the window, from any pane, and again (or `esc`) puts it back; in the source pane's editor `⌘z` (`ctrl+z` off a Mac) still undoes.
 `autoHidePane2` leaves pane 2 shown beside a Markdown file.
 See [ADR 0027](adr/0027-xf-web-previews-markdown-in-pane-2.md) and [ADR 0048](adr/0048-xf-web-markdown-preview-keeps-safe-raw-html.md).
