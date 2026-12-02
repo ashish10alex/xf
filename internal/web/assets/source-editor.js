@@ -5,7 +5,7 @@
 // making it again, so its unsaved text and undo history stay.
 
 import * as cm from './vendor/codemirror.mjs';
-import { createEditor, formatText, jumpToError } from './editor.js';
+import { createEditor, formatText, jumpToError, inserting } from './editor.js';
 import { languageFor } from './sqlx.js';
 import { gitHunks, jumpToHunk, undoHunk, stageHunk } from './git-hunks.js';
 import { SRC, setSourceEditor, save, discard, recreateDeleted, closeDeleted, onEdit, onMode, onLeave, sourceJumps, altFile, altFileName, showingImage, imageZoom, imageReset, imageCycleBg, toggleImageSource } from './source.js';
@@ -181,6 +181,14 @@ export function sourceEditorDOM() {
   return made;
 }
 
+// completeMarkdownPath is ctrl+space in a Markdown file the editor can
+// change; elsewhere it leaves the key to the other completions.
+function completeMarkdownPath(view) {
+  if (!SRC.view || SRC.view.lang !== 'markdown' || view.state.readOnly || !inserting(view) || !view.state.selection.main.empty) return false;
+  completeFileName(view);
+  return true;
+}
+
 function mountSourceEditor(parent) {
   const dbt = () => !!(S.boot && S.boot.backend === 'dbt');
   const ed = createEditor(parent, {
@@ -191,6 +199,9 @@ function mountSourceEditor(parent) {
       { key: 'Mod-Shift-O', run: () => { if (hooks.openSymbols) hooks.openSymbols(); return true; }, preventDefault: true },
       { key: 'Ctrl-Shift-o', run: () => { if (hooks.openSymbols) hooks.openSymbols(); return true; }, preventDefault: true },
       { key: 'Ctrl-Shift-O', run: () => { if (hooks.openSymbols) hooks.openSymbols(); return true; }, preventDefault: true },
+      // In a Markdown file ctrl+space completes a file name, as ctrl+x
+      // ctrl+f does: a link's path is what the prose there asks for.
+      { key: 'Ctrl-Space', run: (view) => completeMarkdownPath(view) },
     ],
     // :e reads the file again; with unsaved changes it needs :e!.
     ex: {

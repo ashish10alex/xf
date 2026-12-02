@@ -142,7 +142,7 @@ function vimOwns(b) {
 // tab, which vim's normal mode leaves alone, does nothing there rather
 // than take focus out of the editor.
 const vimPlainKey = /^(Shift-)?(Enter|Backspace|Delete|Tab)$/;
-function inserting(view) {
+export function inserting(view) {
   const adapter = cm.getCM(view);
   const vim = adapter && adapter.state.vim;
   return !vim || vim.insertMode;

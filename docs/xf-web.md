@@ -348,6 +348,7 @@ It follows your typing, unsaved changes and all, and tracks the editor's scroll 
 Raw HTML in the file is drawn as GitHub draws it (a centred logo, `<details>`, `<kbd>`, `<picture>`), with scripts, styles, event handlers and forms left out.
 A link to a heading scrolls there, a link to a file of the project opens it in the source pane, and a web link opens in the browser.
 With the keys in the preview, `ctrl+o` goes back to where it was before a link to a heading or to another Markdown file, and `ctrl+i` forward again.
+In the editor, `ctrl+space` (in insert mode, with vim) completes a file name, as `ctrl+x ctrl+f` does, for a link's path.
 `⌘z` or `ctrl+z` gives the preview the keys and zooms it to fill the window, from any pane, and again (or `esc`) puts it back; in the source pane's editor `⌘z` (`ctrl+z` off a Mac) still undoes.
 `autoHidePane2` leaves pane 2 shown beside a Markdown file.
 See [ADR 0027](adr/0027-xf-web-previews-markdown-in-pane-2.md) and [ADR 0048](adr/0048-xf-web-markdown-preview-keeps-safe-raw-html.md).
