@@ -77,10 +77,13 @@ while IFS=$'\t' read -r id url title; do
     continue
   fi
   echo "focus $id $url" >> "$log"
+  # Activate Chrome first: activating it afterwards brings back the window
+  # that was key when Chrome was last in front (a browser window, say), on
+  # top of the one just raised.
   osascript -e "tell application \"Google Chrome\"" \
+    -e "activate" \
     -e "set minimized of window id $id to false" \
     -e "set index of window id $id to 1" \
-    -e "activate" \
     -e "end tell" >/dev/null
   exit 0
 done <<< "$windows"
