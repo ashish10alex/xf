@@ -181,9 +181,10 @@ func Text(r *Report, color, attention bool) string {
 		model += strings.Repeat(" ", modelW-utf8.RuneCountInString(model))
 		// A line per change: drops, retypes, adds.
 		changed := strings.Split(plain(row.Changed), "; ")
-		b.WriteString(mark + "  " + p.paint(model, ansiBold) + "  " + changed[0] + "\n")
+		muted := row.Mark() == "ℹ️"
+		b.WriteString(mark + "  " + p.paint(model, ansiBold) + "  " + changeText(p, changed[0], muted) + "\n")
 		for _, c := range changed[1:] {
-			b.WriteString(changedIndent + c + "\n")
+			b.WriteString(changedIndent + changeText(p, c, muted) + "\n")
 		}
 		for _, rl := range lines[i] {
 			b.WriteString(indent + readerText(p, rl.cells, widths[i], rl.item) + "\n")
@@ -267,3 +268,39 @@ func orStyles(styles, otherwise []string) []string {
 	}
 	return styles
 }
+
+// changeVerbs are the styles of the verb a change starts with: what goes
+// red, what changes yellow, what comes green, a new name cyan.
+var changeVerbs = []struct {
+	verb   string
+	styles []string
+}{
+	{"drops", []string{ansiBold, ansiRed}},
+	{"deleted", []string{ansiBold, ansiRed}},
+	{"retypes", []string{ansiBold, ansiYellow}},
+	{"not checked", []string{ansiBold, ansiYellow}},
+	{"adds", []string{ansiBold, ansiGreen}},
+	{"renamed", []string{ansiBold, ansiCyan}},
+	{"new", []string{ansiBold, ansiCyan}},
+}
+
+// changeText is a change with its verb coloured; one already made on the
+// base branch, or that keeps every column, dim. muted dims the verb too,
+// for a row whose change nothing reads.
+func changeText(p textPainter, change string, muted bool) string {
+	if strings.HasPrefix(change, "already changed on ") || strings.HasPrefix(change, "keeps every column") {
+		return p.paint(change, ansiDim)
+	}
+	for _, v := range changeVerbs {
+		if rest, ok := strings.CutPrefix(change, v.verb); ok && (rest == "" || !isLetter(rest[0])) {
+			styles := v.styles
+			if muted {
+				styles = []string{ansiDim}
+			}
+			return p.paint(v.verb, styles...) + rest
+		}
+	}
+	return change
+}
+
+func isLetter(c byte) bool { return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' }

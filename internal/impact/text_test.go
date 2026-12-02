@@ -44,7 +44,8 @@ func TestTextIsTheLedgerWithEveryReaderUnderItsRow(t *testing.T) {
 
 func TestTextColoursOnlyWhenAsked(t *testing.T) {
 	text := Text(markdownReport(), true, false)
-	for _, want := range []string{"\x1b[1;31mFIX\x1b[0m", "\x1b[1;31m1 to fix before merging.\x1b[0m", "\x1b[1mfin.margins\x1b[0m  \x1b[2mexact copy\x1b[0m", "\x1b[32mprobably updated\x1b[0m"} {
+	for _, want := range []string{"\x1b[1;31mFIX\x1b[0m", "\x1b[1;31m1 to fix before merging.\x1b[0m", "\x1b[1mfin.margins\x1b[0m  \x1b[2mexact copy\x1b[0m", "\x1b[32mprobably updated\x1b[0m",
+		"\x1b[1;31mdrops\x1b[0m discount, note\n", "\x1b[1;33mretypes\x1b[0m amount", "\x1b[2mdeleted\x1b[0m\n", "\x1b[1;32madds\x1b[0m channel, region", "\x1b[2mkeeps every column\x1b[0m"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("no %q in\n%q", want, text)
 		}
