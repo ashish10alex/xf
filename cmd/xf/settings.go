@@ -362,6 +362,8 @@ usage:
                               (the :Xf command of the plugin in nvim/)
   xf web [flags]             open the TUI's panes and keys in your browser
                               (--port, --no-open); ctrl+c quits
+  xf app [install]           (macOS) open xf web in a Mac app of its own, with its icon
+                              in the Dock; install puts xf.app in ~/Applications
   xf scratch [flags]         open a new empty SQL scratch query that runs in BigQuery,
                               in your browser (--project, --location, --port, --no-open)
   xf search [flags] [dir…]   find the Dataform and dbt projects in the folders (default:

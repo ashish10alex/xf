@@ -2655,9 +2655,10 @@ export const termKeyLabel = 'ctrl+`';
 export const paletteKey = onMac ? '⌘p' : 'ctrl+p';
 
 // appWindow is whether the page is in an app window (xf web with
-// webBrowser), which a browser hands ctrl+n, ctrl+t and ctrl+w. Off a Mac
-// a tab never sees ctrl+n, so ctrl+n/ctrl+p move only where ctrlNMoves.
-export const appWindow = matchMedia('(display-mode: standalone)').matches;
+// webBrowser), which a browser hands ctrl+n, ctrl+t and ctrl+w, or in the
+// Mac app's own (xf app), which sets xfApp before the page loads. Off a
+// Mac a tab never sees ctrl+n, so ctrl+n/ctrl+p move only where ctrlNMoves.
+export const appWindow = matchMedia('(display-mode: standalone)').matches || !!globalThis.xfApp;
 export const ctrlNMoves = onMac || appWindow;
 
 // openLink opens a web page in a new tab. An app window asks xf to open

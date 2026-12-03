@@ -51,7 +51,9 @@ import (
 func main() {
 	args := os.Args[1:]
 	run := func() error { return runTUI(args) }
-	if helpRequested(args) {
+	if len(args) == 0 && bundled() {
+		run = runBundle
+	} else if helpRequested(args) {
 		run = func() error { mainHelp(os.Stdout, tuiFlags()); return nil }
 	} else if versionRequested(args) {
 		run = func() error { fmt.Println(versionText()); return nil }
@@ -71,6 +73,8 @@ func main() {
 			run = func() error { return runWeb(args[1:]) }
 		case "scratch":
 			run = func() error { return runScratch(args[1:]) }
+		case "app":
+			run = func() error { return runApp(args[1:]) }
 		case "search":
 			run = func() error { return runSearch(args[1:]) }
 		case "update", "-update", "--update":

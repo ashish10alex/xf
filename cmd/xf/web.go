@@ -1,10 +1,12 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
 	"fmt"
+	"net"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -22,6 +24,7 @@ import (
 	"github.com/ashish10alex/xf/internal/frontend"
 	"github.com/ashish10alex/xf/internal/gcpauth"
 	"github.com/ashish10alex/xf/internal/gitbranch"
+	"github.com/ashish10alex/xf/internal/macapp"
 	"github.com/ashish10alex/xf/internal/session"
 	"github.com/ashish10alex/xf/internal/web"
 	"github.com/ashish10alex/xf/nvim"
@@ -123,6 +126,9 @@ type webStart struct {
 	warehouse, project, location string
 	// check opens the Checks page on that tab ("impact" or "cost").
 	check string
+	// native shows the page in the Mac app's own windows (xf app), not a
+	// browser.
+	native bool
 }
 
 // startWeb serves xf web for the project pf finds, or outside any, the
@@ -162,6 +168,11 @@ func startWeb(pf projectFlags, sf *settingFlags, o webStart) error {
 	cfg.Forge = webForge(sf)
 	browser, profile := webBrowser(sf, o.app)
 	open, link, note := pageOpener(browser, profile)
+	if o.native {
+		// The app's windows send a link elsewhere to the system's
+		// browser, as the TUI's u does.
+		open, link, note = nil, browserOpener(), ""
+	}
 	cfg.OpenURL = link
 	cfg.ClipboardRead = clipboard.ReadAll
 	cfg.ClipboardWrite = clipboard.WriteAll
@@ -220,6 +231,9 @@ func startWeb(pf projectFlags, sf *settingFlags, o webStart) error {
 	}
 	url := srv.URL(l)
 	fmt.Fprintln(os.Stderr, cmdName+":", url)
+	if o.native {
+		return serveNative(ctx, stop, srv, l, url, cfg.Log)
+	}
 	fmt.Fprintln(os.Stderr, cmdName+": ctrl+c quits")
 	if note != "" && !o.noOpen {
 		fmt.Fprintln(os.Stderr, cmdName+":", note)
@@ -232,6 +246,31 @@ func startWeb(pf projectFlags, sf *settingFlags, o webStart) error {
 		}()
 	}
 	return srv.Serve(ctx, l)
+}
+
+// serveNative serves xf web while the Mac app shows its page, on the main
+// thread, until either stops: xf web's end closes the app's windows, and
+// quitting the app stops xf web.
+func serveNative(ctx context.Context, stop func(), srv *web.Server, l net.Listener, url string, log func(string)) error {
+	stopped := make(chan struct{})
+	var serveErr error
+	go func() {
+		serveErr = srv.Serve(ctx, l)
+		// Here, not in startWeb's defer: ⌘Q ends the process inside
+		// AppKit once stopped closes, and startWeb never returns.
+		srv.Close()
+		close(stopped)
+	}()
+	o := macapp.Options{URL: url, Host: l.Addr().String(), Quit: stop, Stopped: stopped, Log: log}
+	if !bundled() {
+		// From a terminal: no bundle gives the Dock the icon, and macOS
+		// doesn't bring the app forward.
+		o.Icon, o.Activate = macapp.Icon, true
+	}
+	err := macapp.Run(o)
+	stop()
+	<-stopped
+	return cmp.Or(err, serveErr)
 }
 
 // webAutoExit is how long xf web waits, once every browser window has

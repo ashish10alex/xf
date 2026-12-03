@@ -54,6 +54,7 @@ A terminal editor (such as `nvim` from `$EDITOR`) can't open from a browser, so 
 
 **Back to xf web from Raycast (Mac).**
 An app window is a Chrome window, not an app, so Raycast's search doesn't list it.
+The Mac app (`xf app install`, below) is an app, so Raycast lists it with nothing to set up; the script command here is for a Chrome `--app` window.
 [`scripts/raycast/xf.sh`](../scripts/raycast/xf.sh) is a Raycast script command that does: typing `xf` in Raycast brings the xf web window you used last to the front (the project list or a project, skipping windows whose xf web has stopped), or starts `xf web --app` when none is open.
 To set it up:
 
@@ -69,7 +70,22 @@ Asking the shell can take a second or more, so it keeps that `PATH` in `~/Librar
 It logs what it saw and did to `~/Library/Logs/xf-raycast.log`.
 To keep two xf builds apart (a release and a nightly, say), set `bins=` at the top of the script, or give a second script command `XF_BINS=~/go/bin/xf exec "$(dirname "$0")/xf.sh"`: each then brings forward only windows whose xf web runs one of its binaries, and starts the first of them that exists.
 
-**xf as a Mac app (xf web).**
+**xf as a Mac app (`xf app`).**
+`xf app` opens xf web in an app of its own: native windows (WebKit, as in Safari) with xf's icon in the Dock and ⌘Tab, a menu bar, and the Window menu listing each window.
+`xf app install` writes `xf.app` in `~/Applications` (`--dir` for another folder), so Spotlight, Launchpad and Raycast list it; while it runs, right-click its Dock icon and choose *Options → Keep in Dock* to start it from there.
+The app starts xf web itself, on a free port, in your home folder (so on the list of projects), with your login shell's environment, so it finds `dataform`, `dbt`, `git` and `gcloud` as your terminal does; what xf web would print goes to `~/.local/state/xf/app.log`.
+It holds a copy of the `xf` that installed it, and when that `xf` changes (`brew upgrade`, `xf update`, a new build at the same path) the app takes the new one the next time it starts; `xf app uninstall` removes it.
+
+- `⌘N` opens another window on the page the app started on (the list of projects, from the Dock), `⌘W` closes one, `⌘Q` quits, `⌘=` / `⌘-` / `⌘0` zoom every window (kept for the next start), and `⌘R` reloads.
+  A project or Scratch opened "in a new tab" opens in a new window.
+- Closing a window, or quitting, with an unsaved file or setting asks first, as a browser's tab does.
+- Links to other sites (a merge request, a pipeline, a BigQuery job) open in your browser, and an exported CSV goes to Downloads.
+- Closing every window stops xf web after 45 seconds, as in a browser; until then, clicking xf in the Dock opens a window again.
+- `xf app` from a terminal does the same for the project there (or `--dir`); it takes `xf web`'s project and setting flags and `--port`, but not `--no-open`, `--app` or `--allow-host`.
+
+xf web's own tab and `--app` window keep working beside it: the app is one more way to open the page.
+
+**Or as an installed Chrome app.**
 Chrome can install the page as an app of its own, `xf.app`, with xf's icon, in the Dock, ⌘Tab, Spotlight and Raycast.
 Chrome's menu, **Cast, save and share → Install page as app** (or the install icon in the address bar), does it.
 The app is only a window onto `http://127.0.0.1:<port>` and cannot start xf web, so it needs two things:

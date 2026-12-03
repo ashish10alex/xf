@@ -1,0 +1,318 @@
+package macapp
+
+import (
+	"bytes"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"html"
+	"image"
+	"image/color"
+	"image/png"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// BundleID is the xf app's bundle identifier, which macOS keys its
+// windows' places, the Dock's entry and the web views' storage by.
+const BundleID = "dev.xf.app"
+
+// BundleName is the bundle's folder name, and so the app's name in
+// Spotlight, Launchpad and the Dock.
+const BundleName = "xf.app"
+
+// InBundle reports whether exe, xf's executable as macOS started it, is
+// the one in an app bundle: opened from Spotlight, Launchpad, the Dock or
+// Finder, not run from a terminal.
+func InBundle(exe string) bool {
+	return strings.HasSuffix(filepath.ToSlash(exe), ".app/Contents/MacOS/xf")
+}
+
+// Install writes the xf app at dir/xf.app and returns its path. Its
+// executable is a copy of exe, the xf that installs it: macOS ties a
+// process to its bundle by where its executable is, so a link to exe
+// would run as a bare program with no Dock icon of the app's. Refresh
+// copies exe again when it changes, so an upgrade of that xf (Homebrew's,
+// or a new build at the same path) is the app's too. An xf.app that is
+// there already is replaced, but only when it is one Install wrote.
+func Install(dir, exe, version string) (string, error) {
+	app := filepath.Join(dir, BundleName)
+	// The xf to copy is checked first, so a bad one leaves the app there.
+	if st, err := os.Stat(exe); err != nil {
+		return "", err
+	} else if !st.Mode().IsRegular() {
+		return "", fmt.Errorf("%s isn't a file", exe)
+	}
+	if InBundle(exe) && filepath.Dir(filepath.Dir(filepath.Dir(exe))) == app {
+		return "", fmt.Errorf("%s is the app's own copy of xf: install from the xf it came from", exe)
+	}
+	if _, err := os.Lstat(app); err == nil {
+		if !isOurs(app) {
+			return "", fmt.Errorf("%s is there already and isn't one xf app install wrote: move it away first", app)
+		}
+		if err := os.RemoveAll(app); err != nil {
+			return "", err
+		}
+	}
+	icns, err := ICNS(Icon)
+	if err != nil {
+		return "", err
+	}
+	contents := filepath.Join(app, "Contents")
+	for _, d := range []string{"MacOS", "Resources"} {
+		if err := os.MkdirAll(filepath.Join(contents, d), 0o755); err != nil {
+			return "", err
+		}
+	}
+	files := map[string][]byte{
+		"Info.plist":        []byte(InfoPlist(version)),
+		"PkgInfo":           []byte("APPL????"),
+		"Resources/xf.icns": icns,
+	}
+	for name, b := range files {
+		if err := os.WriteFile(filepath.Join(contents, name), b, 0o644); err != nil {
+			return "", err
+		}
+	}
+	if err := copyExe(exe, contents); err != nil {
+		return "", err
+	}
+	return app, nil
+}
+
+// source is the xf a bundle's executable is a copy of, as it was when
+// copied, in Contents/Resources/source.json.
+type source struct {
+	Path    string    `json:"path"`
+	Size    int64     `json:"size"`
+	ModTime time.Time `json:"modTime"`
+}
+
+// copyExe copies the xf at exe into the bundle's Contents as MacOS/xf and
+// notes where it came from. The copy is written beside it and renamed
+// over it, as writing a running or signed executable in place leaves one
+// macOS kills on launch.
+func copyExe(exe, contents string) error {
+	in, err := os.Open(exe)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	st, err := in.Stat()
+	if err != nil {
+		return err
+	}
+	dst := filepath.Join(contents, "MacOS", "xf")
+	tmp, err := os.CreateTemp(filepath.Dir(dst), ".xf-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := io.Copy(tmp, in); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmp.Name(), 0o755); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp.Name(), dst); err != nil {
+		return err
+	}
+	b, err := json.Marshal(source{Path: exe, Size: st.Size(), ModTime: st.ModTime()})
+	if err != nil {
+		return err
+	}
+	// Beside it and renamed, so a start that reads it meanwhile finds the
+	// old one or the new, never half of one.
+	dst = filepath.Join(contents, "Resources", "source.json")
+	if err := os.WriteFile(dst+".new", b, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(dst+".new", dst)
+}
+
+// Source is the xf that the bundle's executable at exe is a copy of, or
+// "" when it doesn't say.
+func Source(exe string) string {
+	s, _ := readSource(filepath.Dir(filepath.Dir(exe)))
+	return s.Path
+}
+
+func readSource(contents string) (source, error) {
+	var s source
+	b, err := os.ReadFile(filepath.Join(contents, "Resources", "source.json"))
+	if err == nil {
+		err = json.Unmarshal(b, &s)
+	}
+	return s, err
+}
+
+// Refresh copies the xf the bundle's executable at exe came from into the
+// bundle again when that xf has changed since, and reports whether it
+// did, when the app should start again from the new copy. An xf that is
+// gone leaves the copy as it is.
+func Refresh(exe string) (bool, error) {
+	contents := filepath.Dir(filepath.Dir(exe))
+	s, err := readSource(contents)
+	if err != nil {
+		return false, err
+	}
+	st, err := os.Stat(s.Path)
+	if err != nil || !st.Mode().IsRegular() || filepath.Clean(s.Path) == filepath.Clean(exe) {
+		return false, nil
+	}
+	if st.Size() == s.Size && st.ModTime().Equal(s.ModTime) {
+		return false, nil
+	}
+	return true, copyExe(s.Path, contents)
+}
+
+// SyncInfo writes the bundle's Info.plist again when it doesn't say
+// version, as after Refresh brought a new xf.
+func SyncInfo(exe, version string) error {
+	p := filepath.Join(filepath.Dir(filepath.Dir(exe)), "Info.plist")
+	want := []byte(InfoPlist(version))
+	if b, err := os.ReadFile(p); err == nil && bytes.Equal(b, want) {
+		return nil
+	}
+	return os.WriteFile(p, want, 0o644)
+}
+
+// Uninstall removes the xf app at dir/xf.app, when Install wrote it.
+func Uninstall(dir string) (string, error) {
+	app := filepath.Join(dir, BundleName)
+	if _, err := os.Lstat(app); err != nil {
+		return "", fmt.Errorf("no xf app at %s", app)
+	}
+	if !isOurs(app) {
+		return "", fmt.Errorf("%s isn't one xf app install wrote, so it is left alone", app)
+	}
+	return app, os.RemoveAll(app)
+}
+
+// isOurs reports whether the bundle at app is the xf app.
+func isOurs(app string) bool {
+	b, err := os.ReadFile(filepath.Join(app, "Contents", "Info.plist"))
+	return err == nil && bytes.Contains(b, []byte("<string>"+BundleID+"</string>"))
+}
+
+// Register tells Launch Services about the app at path, so Spotlight and
+// Launchpad list it, and the Dock shows its icon, without waiting for
+// macOS to find it.
+func Register(path string) error {
+	const lsregister = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+	if _, err := os.Stat(lsregister); err != nil {
+		return nil
+	}
+	out, err := exec.Command(lsregister, "-f", path).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("lsregister: %v: %s", err, bytes.TrimSpace(out))
+	}
+	return nil
+}
+
+// InfoPlist is the bundle's Info.plist.
+func InfoPlist(version string) string {
+	if version == "" {
+		version = "0"
+	}
+	v := html.EscapeString(strings.TrimPrefix(version, "v"))
+	return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleName</key>
+	<string>xf</string>
+	<key>CFBundleDisplayName</key>
+	<string>xf</string>
+	<key>CFBundleIdentifier</key>
+	<string>` + BundleID + `</string>
+	<key>CFBundleExecutable</key>
+	<string>xf</string>
+	<key>CFBundleIconFile</key>
+	<string>xf</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>` + v + `</string>
+	<key>CFBundleVersion</key>
+	<string>` + v + `</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>12.0</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.developer-tools</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSSupportsAutomaticGraphicsSwitching</key>
+	<true/>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+</dict>
+</plist>
+`
+}
+
+// ICNS is an .icns holding the 1024px PNG src and halvings of it down to
+// 128px, each entry a PNG as macOS 10.7 and later read them.
+func ICNS(src []byte) ([]byte, error) {
+	img, err := png.Decode(bytes.NewReader(src))
+	if err != nil {
+		return nil, err
+	}
+	if b := img.Bounds(); b.Dx() != 1024 || b.Dy() != 1024 {
+		return nil, errors.New("the icon must be 1024x1024")
+	}
+	var body bytes.Buffer
+	add := func(kind string, data []byte) {
+		body.WriteString(kind)
+		_ = binary.Write(&body, binary.BigEndian, uint32(8+len(data)))
+		body.Write(data)
+	}
+	add("ic10", src)                                        // 512@2x
+	for _, kind := range []string{"ic09", "ic08", "ic07"} { // 512, 256, 128
+		img = half(img)
+		var b bytes.Buffer
+		if err := png.Encode(&b, img); err != nil {
+			return nil, err
+		}
+		add(kind, b.Bytes())
+	}
+	var out bytes.Buffer
+	out.WriteString("icns")
+	_ = binary.Write(&out, binary.BigEndian, uint32(8+body.Len()))
+	out.Write(body.Bytes())
+	return out.Bytes(), nil
+}
+
+// half is img at half its size, each pixel the mean of four.
+func half(img image.Image) image.Image {
+	b := img.Bounds()
+	dst := image.NewNRGBA(image.Rect(0, 0, b.Dx()/2, b.Dy()/2))
+	for y := range b.Dy() / 2 {
+		for x := range b.Dx() / 2 {
+			// Mean in premultiplied colour, so a transparent pixel's colour
+			// doesn't bleed into the edge.
+			var r, g, bl, a uint32
+			for _, d := range [4][2]int{{0, 0}, {1, 0}, {0, 1}, {1, 1}} {
+				pr, pg, pb, pa := img.At(b.Min.X+2*x+d[0], b.Min.Y+2*y+d[1]).RGBA()
+				r, g, bl, a = r+pr, g+pg, bl+pb, a+pa
+			}
+			c := color.RGBA64{R: uint16(r / 4), G: uint16(g / 4), B: uint16(bl / 4), A: uint16(a / 4)}
+			dst.Set(x, y, c)
+		}
+	}
+	return dst
+}

@@ -178,6 +178,7 @@ xf web
 
 Press `?` for every key: `⌘p` (`ctrl+p`) finds an action, `r` runs it, `R` runs what your branch changed, `I` and `C` check its columns and cost, `E` edits its file.
 Outside a project, xf web lists the projects you have opened.
+On a Mac, `xf app install` adds xf web as an app of its own, with its icon in the Dock (see *xf as a Mac app* in [xf web](docs/xf-web.md)).
 To try it without a project of your own, use an example: `xf web --dir examples/dataform` or `xf web --dir examples/dbt`.
 
 Prefer the terminal?
