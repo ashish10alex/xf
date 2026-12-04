@@ -1632,6 +1632,20 @@ function zoomTerm() {
   S.zoomed = true;
 }
 
+// zoomLogKey zooms the log pane, or puts it back, on ⌘z, ctrl+z or alt+z
+// while it has the keys, on any tab (log, jobs, history, preview, the
+// terminal's outside the shell), as ⌘z zooms the terminal from inside it
+// and z zooms a pane. A box, an editor and the shell keep the key: there
+// it undoes or is the shell's. It says whether it took the key.
+export function zoomLogKey(e) {
+  if (!(isTermZoomKey(e) || isPreviewZoomKey(e))) return false;
+  if (S.mode !== 'project' || S.focus !== 'log' || !S.showLog || S.overlay || S.checks) return false;
+  const t = e.target;
+  if (typeof Element !== 'undefined' && t instanceof Element && t.closest('input, textarea, .xterm, .cm-editor')) return false;
+  S.zoomed = !S.zoomed;
+  return true;
+}
+
 // isPreviewZoomKey is ⌘z or ctrl+z (ctrl+z alone off a Mac): the
 // Markdown preview's zoom. Read by code, as the terminal's zoom is.
 export const isPreviewZoomKey = (e) => e.code === 'KeyZ' && !e.altKey && !e.shiftKey &&
@@ -3215,6 +3229,6 @@ export { cancelWorktreeName, closeBase, fetchBases, fetchBranches, moveBase, mov
 export { answerDefer, deferGroups, deferOn, toggleDefer } from './checks.js';
 export { answerProd, changedCursorRows, changedListed, changedPreview, checkStale, checksKey, checksTabs, closeChecks, closeChecksPopout, dockChecks, openChanged, openCost, openImpact, openTags, popoutChecks, requestChanged, runTags, scrollOverlay, setTagsQuery, tagsRun, takeChecksTermFocus, toggleChecksTerm, toggleChecksTermZoom, toggleTag } from './checks.js';
 export { actOnErrorRow, errorGroups, errorKinds, errorRows, errorsTabShown, pickSQLTab, runFix, runLogFix, showErrorsTab, sqlTabOn } from './errors-tab.js';
-export { activeTerm, termLabel, clearHistory, closeTerm, closeWatch, JOB_COLS, loadTerms, newTerm, jobsRows, jobsShown, logTabs, nextJobsSort, scrollLog, setJobsQuery, shownJobs, sortJobsBy, submitWatch } from './log-tabs.js';
+export { activeTerm, termLabel, clearHistory, closeTerm, closeWatch, JOB_COLS, loadTerms, newTerm, jobsRows, jobsShown, logTabs, nextJobsSort, openURL, scrollLog, setJobsQuery, shownJobs, sortJobsBy, submitWatch } from './log-tabs.js';
 export { addFound, closeScratchPicker, leaveFind, openScratchPicker, openScratchWarehouse, pickProject, pickScratchWarehouse, pickerKey, setPickerQuery, toggleFound } from './picker.js';
 export { endSQLSearch, setSQLSearchQuery } from './sql-pane.js';

@@ -903,11 +903,18 @@ function LogPane() {
     rest = [r.label, r.title].filter(Boolean).join(' · ');
     if (r.running) rest += r.cancelling ? (r.api ? ' · ctrl+c stops watching' : ' · ctrl+c force-kills') : ' · ctrl+c cancels';
   }
+  // The workflow invocation of the run shown, as u opens it: the kept
+  // run's in the history, else the run's (the last run's on the jobs tab
+  // before one has run here).
+  let runURL = '';
+  if (S.logTab === 'history') runURL = S.historyOpen && S.historyJobs ? S.historyJobs.url : '';
+  else if (S.logTab === 'log' || S.logTab === 'jobs') runURL = (r && r.url) || (S.logTab === 'jobs' && jobs && jobs.url) || '';
+  const runLink = runURL && html`<span class="tab-btn run-link" role="link" title="Open the workflow invocation in the Cloud console (u)"
+    onMouseDown=${(e) => { e.stopPropagation(); e.preventDefault(); st.openURL(runURL, 'the workflow invocation'); redraw(); }}>workflow ↗</span>`;
   const logRight = st.panelRight();
   return html`<${Pane} id="log" focused=${focused} cls="log-pane" style=${logRight ? sizedRight('logRight', S.zoomed) : sized('log', S.zoomed)}
       title=${html`${title}${rest ? html`<span class="dim"> · ${rest}</span>` : ''}`}
-      tabs=${panelPosBtn(S.zoomed)}
-      note=${r && r.url ? html`<a href=${r.url} target="_blank" rel="noopener">u workflow invocation ↗</a>` : ''}>${body}<//>`;
+      tabs=${html`${runLink}${panelPosBtn(S.zoomed)}`}>${body}<//>`;
 }
 
 // ---- the status line and the footer ----
@@ -1315,7 +1322,7 @@ function helpSections() {
   const panes = [[st.onMac ? '⌘b' : 'ctrl+b', 'show/hide the file tree'], ['ctrl+g', 'show/hide source control'], [st.projectsKey, 'show/hide open projects'], [st.revealKey, 'show the open file in the file tree'], [search.searchKey + (st.onMac ? '/ctrl+shift+f' : ''), 'search in files'], ['F4/shift+F4', 'next/prev search match'], ['ctrl+0', 'file tree / source control / search'], ['ctrl+1', 'source (left)'], ['ctrl+2', 'inspector / sql (right)'], ['ctrl+3', st.panelRight() ? 'panel (right)' : 'log (bottom)'], [st.rightKey(), 'show/hide pane 2 (right)'],
     ['z', 'zoom pane'], ['esc', 'unzoom'], ['O', 'lineage tab (again: the sql)'], ['M', 'dependency graph of the action (a page)'], ...(c.terminal ? [['ctrl+j/⌘j', 'show/hide the panel (bottom or right), on its last tab'], [st.termKeyLabel, 'show/hide terminal'], ['ctrl+shift+`', 'new terminal, in a tab of its own'], [st.termCloseLabel + ' in it', 'close that terminal'], [st.onMac ? '⌘z/⌥z in it' : 'alt+z in it', 'zoom terminal'], ['L', 'show/hide log']] : [['ctrl+j/⌘j', 'show/hide log']])];
   const target = [['u', 'open in ' + st.tablesSite()], ['y', 'copy `table` name'], ['Y', 'copy file path (again: absolute)']];
-  const log = [['g', 'top'], ['G', 'bottom'], ['u', 'open run in browser'], ['y', 'copy the run\'s command for a terminal']];
+  const log = [['g', 'top'], ['G', 'bottom'], ['u', 'open run in browser (or its title\'s workflow ↗)'], ['z, ' + (st.onMac ? '⌘z/ctrl+z' : 'ctrl+z/alt+z'), 'zoom the log pane, on any tab'], ['y', 'copy the run\'s command for a terminal']];
   if (c.history || c.terminal) log.push([(st.onMac ? '⌥⌘→/t' : 'ctrl+alt+→/t'), 'next tab: ' + [...(c.history ? ['log', 'jobs', 'history'] : ['log']), ...(c.terminal ? ['each terminal'] : [])].join(', ') + (st.onMac ? ' (⌥⌘← back; from the terminal too)' : ' (ctrl+alt+← back; from the terminal too)')]);
   if (c.history) log.push(['enter', 'open BigQuery job'], ['/', 'search the jobs (esc clears)'], ['S', 'sort the jobs by the next column'], ['X', 'clear history']);
   const right = [

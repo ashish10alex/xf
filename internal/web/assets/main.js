@@ -3,7 +3,7 @@
 import { h, render } from './vendor/preact.mjs';
 import { App, LostNotice } from './view.js';
 import { runScratch, toggleResults, toggleList, flushAllSaves, nextScratchTab, newDraft, closeTab, SC } from './scratch.js';
-import { S, start, onRedraw, handleKey, keyName, redraw, togglePanel, toggleTerm, isTermKey, isNewTermKey, newTerm, isTermCloseKey, closeTerm, toggleTermZoom, termHasKey, termFocused, activeTerm, toggleChecksTerm, toggleChecksTermZoom, isTermZoomKey, logTabKey, nextTab, toggleRight, openSymbols, isPaletteKey, isCommandsKey, isProjectsKey, isRevealKey, openScratchPalette, setPaletteQuery, isSaveKey, saveAndCompile, onMac, appWindow, newTab, hooks, leaveOverlay, lostShown, openLink, previewShown, isPreviewZoomKey, togglePreviewZoom } from './state.js';
+import { S, start, onRedraw, handleKey, keyName, redraw, togglePanel, toggleTerm, isTermKey, isNewTermKey, newTerm, isTermCloseKey, closeTerm, toggleTermZoom, termHasKey, termFocused, activeTerm, toggleChecksTerm, toggleChecksTermZoom, isTermZoomKey, logTabKey, nextTab, toggleRight, openSymbols, isPaletteKey, isCommandsKey, isProjectsKey, isRevealKey, openScratchPalette, setPaletteQuery, isSaveKey, saveAndCompile, onMac, appWindow, newTab, hooks, leaveOverlay, lostShown, openLink, previewShown, isPreviewZoomKey, togglePreviewZoom, zoomLogKey } from './state.js';
 import { SET, reopenAfterReload, openSettings, closeSettings } from './settings.js';
 import { T, closeThemePicker } from './theme.js';
 import { track } from './windows.js';
@@ -357,6 +357,14 @@ window.addEventListener('keydown', (e) => {
       ((t instanceof Element && t.closest('.xterm')) || (S.checks && S.caps.terminal && S.checksTerm && S.checksTermZoomed))) {
     e.preventDefault();
     if (S.checks) toggleChecksTermZoom(); else toggleTermZoom();
+    redraw();
+    return;
+  }
+  // ⌘z, ctrl+z or alt+z zooms the log pane on any tab while it has the
+  // keys (state.js zoomLogKey).
+  if (!SET.open && !SC.open && zoomLogKey(e)) {
+    e.preventDefault();
+    keyUsed(e, true);
     redraw();
     return;
   }

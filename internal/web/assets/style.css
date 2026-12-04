@@ -543,6 +543,8 @@ body.v-resizing { cursor: col-resize; user-select: none; }
 .body.panel-right { flex-direction: row; }
 .body.panel-right > .log-pane { flex: 0 1 36%; min-width: 220px; min-height: 0; }
 .panel-pos-btn { margin-left: auto; display: inline-flex; align-items: center; flex: none; }
+.run-link { margin-left: auto; flex: none; }
+.run-link + .panel-pos-btn { margin-left: 0; }
 /* The preview tab: Scratch's result panel, filling the log pane. */
 .pv-body { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: auto; margin: -6px 0 -4px; }
 .pv-body.sc-result { overflow: hidden; }

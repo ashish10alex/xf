@@ -4,7 +4,7 @@
 
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { S, handleKey, logTabKey, termReserved, nextTab } from '../assets/state.js';
+import { S, handleKey, logTabKey, termReserved, nextTab, zoomLogKey } from '../assets/state.js';
 
 globalThis.fetch = async () => new Response('{"rows":[]}', { headers: { 'Content-Type': 'application/json' } });
 
@@ -74,4 +74,25 @@ test('ctrl+` shows the terminal tab, and again hides the panel', () => {
   assert.equal(S.showLog, false);
   handleKey('ctrl+j');
   assert.equal(S.logTab, 'term');
+});
+
+test('ctrl+z and alt+z zoom the log pane on any tab while it has the keys, and again put it back', () => {
+  const z = (mods) => ({ key: 'z', code: 'KeyZ', ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, target: null, ...mods });
+  for (const tab of ['log', 'jobs', 'history', 'preview', 'term']) {
+    S.logTab = tab;
+    assert.equal(zoomLogKey(z({ ctrlKey: true })), true, tab);
+    assert.equal(S.zoomed, true, tab);
+    assert.equal(zoomLogKey(z({ altKey: true })), true, tab);
+    assert.equal(S.zoomed, false, tab);
+  }
+  // Off a Mac ⌘z is not the key, and z with shift is not either.
+  assert.equal(zoomLogKey(z({ metaKey: true })), false);
+  assert.equal(zoomLogKey(z({ ctrlKey: true, shiftKey: true })), false);
+  // Another pane with the keys, or an overlay open, leaves it alone.
+  S.focus = 'source';
+  assert.equal(zoomLogKey(z({ ctrlKey: true })), false);
+  S.focus = 'log';
+  S.overlay = 'palette';
+  assert.equal(zoomLogKey(z({ ctrlKey: true })), false);
+  assert.equal(S.zoomed, false);
 });
