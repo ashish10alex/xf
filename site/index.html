@@ -338,7 +338,7 @@ jobs:
           workload_identity_provider: projects/123456789/locations/global/workloadIdentityPools/github/providers/github
           service_account: xf-check@my-project.iam.gserviceaccount.com
 
-      - uses: ashish10alex/xf@v0.0.18
+      - uses: ashish10alex/xf@v0.0.19
         with:
           fail-on: critical  <span class="c"># a dropped column something still reads</span>
           fail-over: 1TB     <span class="c"># the changed actions scan more than 1 TiB</span></code></pre>
@@ -350,11 +350,11 @@ jobs:
                 <button type="button" class="copy" data-copy-active aria-label="Copy the GitLab CI include"><span class="copy-label">Copy</span></button>
               </div>
 <pre class="snip-code"><code>include:
-  - remote: https://raw.githubusercontent.com/ashish10alex/xf/v0.0.18/ci/gitlab/xf-check.yml
+  - remote: https://raw.githubusercontent.com/ashish10alex/xf/v0.0.19/ci/gitlab/xf-check.yml
 
 xf-check:
   variables:
-    XF_VERSION: v0.0.18
+    XF_VERSION: v0.0.19
     XF_FAIL_ON: critical
     XF_FAIL_OVER: 1TB
     <span class="c"># XF_DIR: analytics/dataform</span></code></pre>
@@ -367,7 +367,7 @@ xf-check:
               </div>
 <pre class="snip-code"><code>git fetch origin main                  <span class="c"># xf needs origin/main; it never fetches</span>
 npm i -g @dataform/cli
-curl -fsSL https://github.com/ashish10alex/xf/releases/download/v0.0.18/xf_linux_amd64.tar.gz | tar -xz xf
+curl -fsSL https://github.com/ashish10alex/xf/releases/download/v0.0.19/xf_linux_amd64.tar.gz | tar -xz xf
 export GOOGLE_APPLICATION_CREDENTIALS=/path/to/key.json  <span class="c"># or workload identity</span>
 
 set +e
@@ -823,6 +823,9 @@ exit "$code"</code></pre>
             <span class="cmd-label">Go 1.26+</span>
             <code id="get-go">go install github.com/ashish10alex/xf/cmd/xf@latest</code>
             <button type="button" class="copy" data-copy="get-go" aria-label="Copy the go install command"><span class="copy-label">Copy</span></button>
+          </li>
+          <li class="cmds-more" data-reveal>
+            On a Mac, <code>xf app install</code> then adds xf web as an app of its own, in <code>~/Applications</code>, with its icon in the Dock, ⌘Tab and Spotlight (<em>xf as a Mac app</em> in the <a href="https://github.com/ashish10alex/xf/blob/main/docs/xf-web.md">xf web guide</a>).
           </li>
           <li class="cmds-more" data-reveal>
             Windows: <code>winget install AshishAlex.xf</code>, or Scoop, in the <a href="https://github.com/ashish10alex/xf/blob/main/docs/windows.md">Windows guide</a>. Archives for every platform are on <a href="https://github.com/ashish10alex/xf/releases">GitHub Releases</a>.

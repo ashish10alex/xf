@@ -11,6 +11,7 @@ Dry runs are free in BigQuery and run nothing. A dbt project on Databricks is ch
 - Go 1.26+: `go install github.com/ashish10alex/xf/cmd/xf@latest`
 - Windows: `winget install AshishAlex.xf`, or Scoop ([Windows guide](https://xf.dataformtools.com/docs/windows.md))
 - Archives for every platform: [GitHub Releases](https://github.com/ashish10alex/xf/releases)
+- Mac app: after installing, `xf app install` adds xf web as an app of its own in `~/Applications`, with its icon in the Dock ([xf web guide](https://xf.dataformtools.com/docs/xf-web.md))
 
 xf needs the Dataform CLI or dbt, and `gcloud auth application-default login` for BigQuery, or a Databricks or Snowflake login. `xf update` updates it the way it was installed.
 
