@@ -52,10 +52,10 @@ func TestFirstLoadBudget(t *testing.T) {
 	}
 	t.Logf("first load: %d modules, %d bytes, %d levels", len(depth), bytes, deepest)
 	if len(depth) > maxFirstLoadModules {
-		t.Errorf("the first load fetches %d modules, budget %d", len(depth), maxFirstLoadModules)
+		t.Errorf("the first load fetches %d modules, budget %d: load the new module with import() when it isn't needed at start, or raise the budget and say why in the commit message", len(depth), maxFirstLoadModules)
 	}
 	if bytes > maxFirstLoadBytes {
-		t.Errorf("the first load fetches %d bytes of modules, budget %d", bytes, maxFirstLoadBytes)
+		t.Errorf("the first load fetches %d bytes of modules, budget %d: if the growth is wanted, raise maxFirstLoadBytes by 25_000 and say why in the commit message, not here", bytes, maxFirstLoadBytes)
 	}
 	if deepest > maxFirstLoadDepth {
 		t.Errorf("the first load's imports go %d levels deep, budget %d", deepest, maxFirstLoadDepth)
