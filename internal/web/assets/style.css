@@ -1368,14 +1368,19 @@ body.sc-dragging { user-select: none; cursor: grabbing !important; }
 .sc-card-bar { position: sticky; top: -7px; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; margin: -7px -10px 4px; padding: 3px 10px; border-bottom: 1px solid var(--rule); background: color-mix(in srgb, var(--panel) 88%, #000); }
 .sc-card-actions { margin-left: auto; font-size: 11px; color: var(--dim); text-align: right; }
 .sc-card-sep { opacity: 0.6; }
-.sc-card-nameline { display: flex; min-width: 0; white-space: nowrap; color: var(--blue); font-weight: 600; text-decoration: none; }
+.sc-card-nameline { display: block; overflow-wrap: anywhere; color: var(--blue); font-weight: 600; text-decoration: none; }
 .sc-card-nameline:hover { text-decoration: underline; text-underline-offset: 2px; }
-.sc-card-qual { overflow: hidden; text-overflow: ellipsis; min-width: 2ch; opacity: 0.75; }
-.sc-card-name { flex: none; }
+.sc-card-qual { opacity: 0.75; }
 .sc-card-link { border: 0; background: none; padding: 0; cursor: pointer; color: var(--dim); font: inherit; }
 .sc-card-link:hover { color: var(--blue); text-decoration: underline; }
 .sc-card-desc { color: var(--fg); font: 12px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; margin: 2px 0; white-space: normal; }
 .sc-card-meta { color: var(--dim); font-size: 11px; line-height: 1.4; margin: 1px 0; white-space: normal; overflow-wrap: anywhere; }
+.sc-card-layout { display: grid; grid-template-columns: max-content minmax(0, 1fr); column-gap: 8px; margin: 3px 0 1px; font-size: 11px; line-height: 1.4; }
+.sc-card-layout-key { font: 600 10px/1.5 var(--chrome); letter-spacing: 0.02em; }
+.sc-card-layout-val { color: var(--fg); overflow-wrap: anywhere; }
+.sc-card-part { color: var(--amber); }
+.sc-card-clus { color: var(--green); }
+.sc-card-tag { margin-left: 8px; padding: 0 4px; border: 1px solid color-mix(in srgb, currentColor 55%, transparent); border-radius: 3px; font: 600 9px/13px var(--chrome); letter-spacing: 0.04em; text-transform: uppercase; vertical-align: 1px; }
 .sc-card-line { margin: 2px 0; white-space: pre-wrap; }
 .sc-card-line b { font-weight: 600; }
 .sc-card-warn { color: var(--amber); font-size: 11px; margin: 2px 0; }

@@ -737,7 +737,7 @@ export function cardDOM(card) {
   bar.append(actions);
   root.append(bar);
 
-  // One line: when it does not fit, project.dataset gives way, never the table.
+  // The whole name, wrapping after a dot when it does not fit on one line.
   const name = url ? el('a', 'sc-card-nameline') : el('span', 'sc-card-nameline');
   if (url) {
     name.href = url;
@@ -747,7 +747,9 @@ export function cardDOM(card) {
   } else {
     name.title = full;
   }
-  name.append(el('span', 'sc-card-qual', `${card.project}.${card.dataset}.`), el('span', 'sc-card-name', card.table));
+  const qual = el('span', 'sc-card-qual');
+  qual.append(`${card.project}.`, document.createElement('wbr'), `${card.dataset}.`, document.createElement('wbr'));
+  name.append(qual, el('span', 'sc-card-name', card.table));
   root.append(name);
   // Quoted, as y copies it, so it pastes into a FROM.
   nameBtn.addEventListener('click', () => {
@@ -774,11 +776,28 @@ export function cardDOM(card) {
   if (mdl && mdl.file) meta.push(mdl.file);
   if (meta.length) root.append(el('div', 'sc-card-meta', meta.join(' · ')));
 
-  if (d) {
-    const layout = [];
-    if (d.partitionType) layout.push(`partition ${d.partitionField || 'ingestion time'} (${d.partitionType.toLowerCase()})`);
-    if (d.clusterFields && d.clusterFields.length) layout.push(`cluster ${d.clusterFields.join(', ')}`);
-    if (layout.length) root.append(el('div', 'sc-card-meta', layout.join(' · ')));
+  // Partitioning and clustering, each labelled as its columns are tagged in
+  // the schema below. Both name top-level columns only.
+  const keyOf = {};
+  const clusters = (d && d.clusterFields) || [];
+  if (d && (d.partitionType || clusters.length)) {
+    const layout = el('div', 'sc-card-layout');
+    if (d.partitionType) {
+      const field = d.partitionField || '_PARTITIONTIME (ingestion time)';
+      layout.append(el('span', 'sc-card-layout-key sc-card-part', 'partitioned by'),
+        el('span', 'sc-card-layout-val', `${field} · ${d.partitionType.toLowerCase()}`));
+      if (d.partitionField) keyOf[d.partitionField.toLowerCase()] = ['partition', 'sc-card-part'];
+    }
+    if (clusters.length) {
+      layout.append(el('span', 'sc-card-layout-key sc-card-clus', 'clustered by'),
+        el('span', 'sc-card-layout-val', clusters.join(', ')));
+      clusters.forEach((f, i) => {
+        const k = f.toLowerCase();
+        const tag = clusters.length > 1 ? `cluster ${i + 1}` : 'cluster';
+        keyOf[k] = keyOf[k] ? [keyOf[k][0] + ' · ' + tag, keyOf[k][1]] : [tag, 'sc-card-clus'];
+      });
+    }
+    root.append(layout);
   }
 
   if (cols.length) {
@@ -799,7 +818,10 @@ export function cardDOM(card) {
         if (colDesc) descSpan.title = colDesc;
         const name = el('span', 'sc-card-colname', f.name);
         if (depth) name.style.paddingLeft = 2 * depth + 'ch';
-        row.append(name, el('span', 'sc-card-coltype', typeText(f)), descSpan);
+        const type = el('span', 'sc-card-coltype', typeText(f));
+        const key = depth ? null : keyOf[f.name.toLowerCase()];
+        if (key) type.append(el('span', 'sc-card-tag ' + key[1], key[0]));
+        row.append(name, type, descSpan);
         table.append(row);
         const r = { row, parent, text: (f.name + '\n' + colDesc).toLowerCase() };
         rows.push(r);
