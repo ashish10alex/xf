@@ -363,6 +363,17 @@ func registerDelegate() error {
 		{Cmd: sel("xfZoomOut:"), Fn: func(self objc.ID, _ objc.SEL, _ objc.ID) { the.setZoom(the.zoom / 1.1) }},
 		{Cmd: sel("xfZoomReset:"), Fn: func(self objc.ID, _ objc.SEL, _ objc.ID) { the.setZoom(1) }},
 	})
+	if err != nil {
+		return err
+	}
+	// A key the page lets through (one it has no binding for, or one it
+	// acts on without preventDefault, such as Escape or an arrow key)
+	// goes back up AppKit's responder chain, and at its end NSWindow's
+	// noResponderFor: plays the alert sound. The page is the whole
+	// window, so a key it lets go of is not a mistake to beep at.
+	_, err = objc.RegisterClass("XFWindow", objc.GetClass("NSWindow"), nil, nil, []objc.MethodDef{
+		{Cmd: sel("noResponderFor:"), Fn: func(self objc.ID, _ objc.SEL, _ objc.SEL) {}},
+	})
 	return err
 }
 
@@ -537,7 +548,7 @@ func (a *app) newWindow(u string, from *opened) objc.ID {
 		}
 		cfg = a.config
 	}
-	win := send(send(class("NSWindow"), "alloc"), "initWithContentRect:styleMask:backing:defer:", frame, uint64(windowStyle), uint64(backingBuffered), false)
+	win := send(send(class("XFWindow"), "alloc"), "initWithContentRect:styleMask:backing:defer:", frame, uint64(windowStyle), uint64(backingBuffered), false)
 	send(win, "setReleasedWhenClosed:", true)
 	send(win, "setDelegate:", a.delegate)
 	send(win, "setTitle:", nsString("xf"))
