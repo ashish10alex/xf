@@ -87,8 +87,10 @@ hooks.sourceCommands = () => {
 // ---- the table editor (md-table-widget.js, ADR 0049) ----
 
 // The table editor is on or off for this browser, off at first. With it
-// on, a Markdown file's tables show as grids of cells. Its module comes
-// the first time a Markdown file shows with it on, into tableSlot.
+// on, a Markdown file's tables show as grids of cells; off, as text, with
+// an "edit as grid" button over the one the cursor is in. Its module
+// comes the first time a Markdown file shows, into tableSlot: tableExt,
+// its two extensions, {grids, text}.
 const tablesKey = 'xf-web:md-tables';
 let tablesOn = false;
 try { tablesOn = localStorage.getItem(tablesKey) === '1'; } catch { /* no storage */ }
@@ -105,6 +107,7 @@ const tableOpts = {
     view.dispatch({ selection: { anchor: Math.min(pos, view.state.doc.length) }, scrollIntoView: true });
     view.focus();
   },
+  on: () => setTables(true),
   // ctrl+w in a cell, as in the editor: the keys go back to the page.
   leaveEditor: () => {
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
@@ -134,14 +137,15 @@ hooks.holdTables = (on) => {
 // the setting and file v want. A restored editor state has the slot empty
 // again, so it is asked of the state, not remembered.
 function tablesShown(view, v) {
-  const want = tablesOn && !tablesHeld && !!v && v.lang === 'markdown';
-  const has = tableExt != null && tableSlot.get(view.state) === tableExt;
+  const want = !tablesHeld && !!v && v.lang === 'markdown' ? (tablesOn ? 'grids' : 'text') : '';
+  const now = tableSlot.get(view.state);
+  const has = tableExt == null ? '' : now === tableExt.grids ? 'grids' : now === tableExt.text ? 'text' : '';
   if (want === has) return;
   if (!want) { view.dispatch({ effects: tableSlot.reconfigure([]) }); return; }
-  if (tableExt) { view.dispatch({ effects: tableSlot.reconfigure(tableExt) }); return; }
+  if (tableExt) { view.dispatch({ effects: tableSlot.reconfigure(tableExt[want]) }); return; }
   if (!tableImport) tableImport = import('./md-table-widget.js');
   tableImport.then((m) => {
-    if (!tableExt) tableExt = m.tableEditor(tableOpts);
+    if (!tableExt) tableExt = { grids: m.tableEditor(tableOpts), text: m.tableText(tableOpts) };
     if (made && made.view === view) tablesShown(view, SRC.view);
   }, (e) => { tableImport = null; say(e.message); });
 }

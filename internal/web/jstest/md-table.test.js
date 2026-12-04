@@ -5,7 +5,7 @@ import {
   splitRow, findTables, parseTable, writeTable, formatTable, setCell, insertRow, deleteRow,
   insertCol, deleteCol, setAlign, nextAlign, cellAt, cellValue, alignOf, markerOf,
 } from '../assets/md-table.js';
-import { tableEditor, gridsIn, diff } from '../assets/md-table-widget.js';
+import { tableEditor, tableText, gridsIn, textTableAt, diff } from '../assets/md-table-widget.js';
 
 const doc = (s) => Text.of(s.split('\n'));
 const edit = (lines, f) => { const m = parseTable(lines); f(m); return writeTable(m).split('\n'); };
@@ -227,4 +227,26 @@ test('prose typed around tables moves them without reading the file again', () =
   // A pipe typed in prose may make a table: the text is read again.
   s = s.update({ changes: { from: s.doc.length, insert: '\n\n| x |\n|---|' } }).state;
   assert.equal(gridsIn(s).length, 2);
+});
+
+test('the "edit as grid" button is over the table shown as text that the cursor is in', () => {
+  const text = 'intro\n| a | b |\n|---|---|\n| 1 | 2 |\n\nend';
+  const at = (s) => (textTableAt(s) || {}).from ?? null;
+  // The table editor off: any table the cursor is in.
+  let s = EditorState.create({ doc: text, extensions: tableText({}) });
+  assert.equal(at(s), null);
+  s = s.update({ selection: { anchor: 10 } }).state;
+  assert.equal(at(s), 6);
+  s = s.update({ changes: { from: 0, insert: 'more ' } }).state;
+  assert.equal(at(s), 11);
+  s = s.update({ selection: { anchor: s.doc.length } }).state;
+  assert.equal(at(s), null);
+  assert.equal(at(EditorState.create({ doc: text, selection: { anchor: 10 }, extensions: [tableText({}), EditorState.readOnly.of(true)] })), null);
+  // On: only the table typed as text, until the button shows it as a grid.
+  s = EditorState.create({ doc: text, selection: { anchor: 10 }, extensions: tableEditor({}) });
+  assert.equal(at(s), null);
+  const end = text.indexOf('2 |') + 1;
+  s = s.update({ changes: { from: end, insert: '0' }, selection: { anchor: end + 1 } }).state;
+  assert.equal(at(s), 6);
+  assert.deepEqual(gridsIn(s), []);
 });

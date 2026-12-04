@@ -11,8 +11,11 @@
 // the cell's text. Moving up past the first row or down past the last
 // gives the keys back to the editor.
 //
-// source-editor.js loads this module the first time a Markdown file shows
-// with the table editor on.
+// With the table editor off, or a table typed as text, an "edit as grid"
+// button over the table the cursor is in shows it as a grid again.
+//
+// source-editor.js loads this module the first time a Markdown file
+// shows.
 
 import * as cm from './vendor/codemirror.mjs';
 import {
@@ -41,9 +44,9 @@ const redo = historyRun('Mod-y');
 // (esc in its text goes to the cell, esc there leaves); typing(view),
 // whether a key typed in the editor now would be text (no vim, or vim's
 // insert mode); off(view, pos), which turns the table editor off and puts
-// the cursor at pos; leaveEditor(), which gives the keys back to the page,
+// the cursor at pos; on(), which turns it on; leaveEditor(), which gives the keys back to the page,
 // as ctrl+w in the editor does; focused(), told that a cell has the keys.
-let opts = { say: () => {}, vim: () => false, typing: () => true, off: () => {}, leaveEditor: () => {}, focused: () => {} };
+let opts = { say: () => {}, vim: () => false, typing: () => true, off: () => {}, on: () => {}, leaveEditor: () => {}, focused: () => {} };
 
 // ---- the tables shown as grids ----
 
@@ -101,6 +104,9 @@ function decorate(state, tables, raw) {
     cm.Decoration.replace({ widget: new TableWidget(t.lines.join('\n')), block: true }).range(t.from, t.to)));
 }
 
+// asGrid shows the table typed as text as a grid again.
+const asGrid = cm.StateEffect.define();
+
 // tablesField is the file's tables, the one shown as text while it is
 // typed (raw: its start), and the grids that replace the others.
 const tablesField = cm.StateField.define({
@@ -130,6 +136,7 @@ const tablesField = cm.StateField.define({
       const t = tables.find((x) => within(x, raw));
       raw = t && typingIn(doc, t, head) ? t.from : null;
     }
+    if (tr.effects.some((e) => e.is(asGrid))) raw = null;
     const same = raw === v.raw && tr.startState.readOnly === tr.state.readOnly;
     if (!tr.docChanged && same) return v;
     if (moved && same) return { tables, raw, deco: moved };
@@ -222,7 +229,7 @@ const bar = [
   ['delrow', '− row', 'remove the row'],
   ['delcol', '− col', 'remove the column'],
   ['align', 'align', 'align the column: none, left, center, right'],
-  ['text', 'edit as text', 'show the tables as text (the palette\'s "View: Markdown tables as grids" brings the grids back)'],
+  ['text', 'edit as text', 'show the tables as text (the "edit as grid" button over a table brings the grids back)'],
 ];
 
 const shapeOf = (m) => m.rows.length + 'x' + m.ncols;
@@ -333,6 +340,70 @@ class TableWidget extends cm.WidgetType {
     return true;
   }
   ignoreEvent() { return true; }
+}
+
+// ---- the tables shown as text ----
+
+// textField is the file's tables while the table editor is off and they
+// all show as text.
+const textField = cm.StateField.define({
+  create: (state) => findTables(state.doc),
+  update(tables, tr) {
+    if (!tr.docChanged) return tables;
+    return mapTables(tr, tables) || findTables(tr.state.doc);
+  },
+});
+
+// textTableAt is the table shown as text that the cursor is in, or null:
+// with the table editor on, the one typed as text; off, any.
+export function textTableAt(state) {
+  if (state.readOnly) return null;
+  const sel = state.selection.main;
+  const v = state.field(tablesField, false);
+  const tables = v ? v.tables.filter((t) => t.from === v.raw) : state.field(textField, false) || [];
+  return tables.find((t) => within(t, sel.head) && within(t, sel.anchor)) || null;
+}
+
+// toGrid shows the table shown as text that the cursor is in as a grid,
+// and gives the keys to the cell the cursor is in.
+function toGrid(view) {
+  const t = textTableAt(view.state);
+  if (!t) return;
+  if (view.state.field(tablesField, false)) view.dispatch({ effects: [asGrid.of(null), fromGrid.of(null)] });
+  else opts.on();
+  const head = view.state.selection.main.head;
+  const g = gridAt(view.state, head);
+  if (g) enter(view, g.from, head);
+}
+
+// gridButton is the "edit as grid" button over the table shown as text
+// that the cursor is in, field the one whose changes move it.
+function gridButton(field) {
+  return cm.showTooltip.compute([field, 'selection'], (state) => {
+    const t = textTableAt(state);
+    if (!t) return null;
+    return {
+      pos: t.from,
+      above: true,
+      create: (view) => {
+        const dom = document.createElement('div');
+        dom.className = 'md-tbl-hint';
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.tabIndex = -1;
+        b.textContent = 'edit as grid';
+        b.title = 'show the tables as grids';
+        // The editor keeps the keys until the grid takes them.
+        dom.addEventListener('mousedown', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          toGrid(view);
+        });
+        dom.append(b);
+        return { dom };
+      },
+    };
+  });
 }
 
 // ---- the keys and the mouse ----
@@ -589,16 +660,32 @@ const theme = cm.EditorView.baseTheme({
   // change its height and move the lines below it.
   '.md-tbl-bar': { display: 'flex', visibility: 'hidden', gap: '4px', marginBottom: '4px', fontFamily: 'var(--chrome)', fontSize: '11px' },
   '.md-tbl:focus-within .md-tbl-bar': { visibility: 'visible' },
-  '.md-tbl-bar button': {
+  '.md-tbl-bar button, .md-tbl-hint button': {
     font: 'inherit', color: 'var(--dim)', background: 'transparent', border: '1px solid var(--rule)',
     borderRadius: '3px', padding: '0 6px', cursor: 'pointer',
   },
-  '.md-tbl-bar button:hover': { color: 'var(--fg)', borderColor: 'var(--focus)' },
+  '.md-tbl-bar button:hover, .md-tbl-hint button:hover': { color: 'var(--fg)', borderColor: 'var(--focus)' },
+  // Just the button over the line above the table, as the grid's bar is,
+  // while the editor has the keys.
+  '.cm-tooltip.md-tbl-hint': {
+    background: 'transparent !important', border: 'none !important', boxShadow: 'none',
+    padding: '0 0 2px', fontFamily: 'var(--chrome)', fontSize: '11px',
+  },
+  '.md-tbl-hint button': { backgroundColor: 'var(--panel)' },
+  '&:not(.cm-focused) .md-tbl-hint': { display: 'none' },
 });
 
 // tableEditor is the extension that shows a Markdown file's tables as
 // grids, o being opts (above).
 export function tableEditor(o) {
   opts = { ...opts, ...o };
-  return [tablesField, enterOnMove, enterOnFocus, theme];
+  return [tablesField, enterOnMove, enterOnFocus, gridButton(tablesField), theme];
+}
+
+// tableText is the extension for a Markdown file with the table editor
+// off: its tables show as text, with the button that brings the grids
+// back. o is opts (above).
+export function tableText(o) {
+  opts = { ...opts, ...o };
+  return [textField, gridButton(textField), theme];
 }
