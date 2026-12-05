@@ -1,0 +1,8 @@
+node_modules/
+out/
+blender/previews/
+blender/*.blend1
+assets/score-36s.wav
+.DS_Store
+__pycache__/
+*.pyc
