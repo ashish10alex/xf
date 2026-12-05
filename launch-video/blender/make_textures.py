@@ -48,22 +48,26 @@ def make_brushed_metal(w=1024, h=1024):
     img.save(os.path.join(OUT_DIR, "brushed_metal.png"))
 
 
-def make_arm_stripes(w=1024, h=256):
-    """Diagonal matte-obsidian and brushed-silver railway barrier arm texture."""
-    img = Image.new("RGB", (w, h), (16, 18, 19))
+def make_arm_stripes(w=2048, h=512, ss=4):
+    """4x supersampled antialiased diagonal matte-obsidian and brushed-silver railway barrier arm texture."""
+    sw, sh = w * ss, h * ss
+    img = Image.new("RGB", (sw, sh), (16, 18, 19))
     draw = ImageDraw.Draw(img)
-    silver = (198, 206, 212)
-    stripe_period = 148
-    stripe_w = 68
-    slant = 145
-    for x in range(-h - stripe_period, w + stripe_period * 2, stripe_period):
+    silver = (202, 210, 216)
+    # Match exact stripe density of v1 scaled cleanly to sw x sh
+    scale = sw / 1024.0
+    stripe_period = int(round(148 * scale))
+    stripe_w = int(round(68 * scale))
+    slant = int(round(145 * scale))
+    for x in range(-sh - stripe_period, sw + stripe_period * 2, stripe_period):
         poly = [
-            (x, h),
-            (x + stripe_w, h),
+            (x, sh),
+            (x + stripe_w, sh),
             (x + stripe_w + slant, 0),
             (x + slant, 0),
         ]
         draw.polygon(poly, fill=silver)
+    img = img.resize((w, h), Image.Resampling.LANCZOS)
     img.save(os.path.join(OUT_DIR, "arm_stripes.png"))
 
 

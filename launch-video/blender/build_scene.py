@@ -88,13 +88,32 @@ def setup_render(samples=64, width=1280, height=720):
     scene.render.resolution_percentage = 100
     scene.render.image_settings.file_format = "PNG"
 
-    # Cinema AgX color management
+    # Cinema AgX color management + razor-sharp Blackman-Harris AA filter
+    scene.cycles.pixel_filter_type = "BLACKMAN_HARRIS"
+    scene.cycles.filter_width = 1.5
     scene.view_settings.view_transform = "AgX"
     try:
         scene.view_settings.look = "AgX - Medium High Contrast"
     except Exception:
         pass
-    scene.view_settings.exposure = 0.15
+    scene.view_settings.exposure = 0.12
+
+    # Subtle optical Bloom in Blender 5.3 Compositor so the MacBook screen,
+    # Vane's eyes, cabochon jewel, and LED tip breathe real light into the room!
+    ng = bpy.data.node_groups.new("Studio_Compositor", "CompositorNodeTree")
+    ng.interface.new_socket(name="Image", in_out="OUTPUT", socket_type="NodeSocketColor")
+    rl = ng.nodes.new("CompositorNodeRLayers")
+    glare = ng.nodes.new("CompositorNodeGlare")
+    glare.inputs["Type"].default_value = "Bloom"
+    glare.inputs["Quality"].default_value = "High"
+    glare.inputs["Threshold"].default_value = 1.18
+    glare.inputs["Smoothness"].default_value = 0.25
+    glare.inputs["Strength"].default_value = 0.20
+    glare.inputs["Size"].default_value = 0.58
+    out_node = ng.nodes.new("NodeGroupOutput")
+    ng.links.new(rl.outputs["Image"], glare.inputs["Image"])
+    ng.links.new(glare.outputs["Image"], out_node.inputs["Image"])
+    scene.compositing_node_group = ng
 
 
 def load_image(path, colorspace="sRGB"):
@@ -106,17 +125,17 @@ def load_image(path, colorspace="sRGB"):
 def make_materials():
     mats = {}
 
-    # 1. Matte Bead-Blasted Obsidian Aluminum (Vane Body)
+    # 1. Matte Bead-Blasted Obsidian Aluminum (Vane Body — deep velvet obsidian matching V1 Refined!)
     m = bpy.data.materials.new("Vane_Obsidian")
     m.use_nodes = True
     nt = m.node_tree
     bsdf = nt.nodes["Principled BSDF"]
-    bsdf.inputs["Base Color"].default_value = (0.018, 0.021, 0.021, 1.0)
-    bsdf.inputs["Metallic"].default_value = 0.35
-    bsdf.inputs["Roughness"].default_value = 0.38
+    bsdf.inputs["Base Color"].default_value = (0.007, 0.009, 0.009, 1.0)
+    bsdf.inputs["Metallic"].default_value = 0.14
+    bsdf.inputs["Roughness"].default_value = 0.44
     if "Coat Weight" in bsdf.inputs:
-        bsdf.inputs["Coat Weight"].default_value = 0.12
-        bsdf.inputs["Coat Roughness"].default_value = 0.32
+        bsdf.inputs["Coat Weight"].default_value = 0.06
+        bsdf.inputs["Coat Roughness"].default_value = 0.36
     noise = nt.nodes.new("ShaderNodeTexNoise")
     noise.inputs["Scale"].default_value = 420.0
     noise.inputs["Detail"].default_value = 8.0
@@ -224,7 +243,7 @@ def make_materials():
     tex.image = load_image(os.path.join(TEX_DIR, "eyes_pass.png"), "sRGB")
     tex.extension = "EXTEND"
     nt.links.new(tex.outputs["Color"], bsdf.inputs["Emission Color"])
-    bsdf.inputs["Emission Strength"].default_value = 5.5
+    bsdf.inputs["Emission Strength"].default_value = 4.0
     mats["eyes"] = m
 
     # 8. Cabochon Status Jewel (Backlit Translucent Optical Glass — rich saturated AgX color)
@@ -262,59 +281,108 @@ def make_materials():
     bsdf.inputs["Base Color"].default_value = (0.14, 0.92, 0.28, 1.0)
     bsdf.inputs["Roughness"].default_value = 0.26
     bsdf.inputs["Emission Color"].default_value = (0.14, 0.92, 0.28, 1.0)
-    bsdf.inputs["Emission Strength"].default_value = 4.2
+    bsdf.inputs["Emission Strength"].default_value = 3.2
     mats["arm_tip"] = m
 
-    # 11. Dark Slate / Espresso Studio Desk
+    # 11. Rich Dark Espresso-Walnut Studio Desk (catches colored reflections & crisp contact shadows)
     m = bpy.data.materials.new("Studio_Desk")
     m.use_nodes = True
     nt = m.node_tree
     bsdf = nt.nodes["Principled BSDF"]
-    bsdf.inputs["Base Color"].default_value = (0.018, 0.021, 0.022, 1.0)
-    bsdf.inputs["Metallic"].default_value = 0.04
+    bsdf.inputs["Metallic"].default_value = 0.02
+    if "Coat Weight" in bsdf.inputs:
+        bsdf.inputs["Coat Weight"].default_value = 0.24
+        bsdf.inputs["Coat Roughness"].default_value = 0.18
     tex_coord = nt.nodes.new("ShaderNodeTexCoord")
+    mapping = nt.nodes.new("ShaderNodeMapping")
+    mapping.inputs["Scale"].default_value = (1.6, 8.5, 1.0)
     noise1 = nt.nodes.new("ShaderNodeTexNoise")
-    noise1.inputs["Scale"].default_value = 3.5
+    noise1.inputs["Scale"].default_value = 2.8
     noise1.inputs["Detail"].default_value = 10.0
-    noise1.inputs["Roughness"].default_value = 0.65
+    noise1.inputs["Roughness"].default_value = 0.62
+    noise1.inputs["Distortion"].default_value = 0.65
+    col_ramp = nt.nodes.new("ShaderNodeValToRGB")
+    col_ramp.color_ramp.elements[0].position = 0.25
+    col_ramp.color_ramp.elements[0].color = (0.011, 0.007, 0.006, 1.0)
+    col_ramp.color_ramp.elements[1].position = 0.78
+    col_ramp.color_ramp.elements[1].color = (0.027, 0.016, 0.011, 1.0)
     ramp = nt.nodes.new("ShaderNodeMapRange")
-    ramp.inputs["To Min"].default_value = 0.34
-    ramp.inputs["To Max"].default_value = 0.68
+    ramp.inputs["To Min"].default_value = 0.22
+    ramp.inputs["To Max"].default_value = 0.44
     bump = nt.nodes.new("ShaderNodeBump")
-    bump.inputs["Strength"].default_value = 0.08
-    bump.inputs["Distance"].default_value = 0.008
-    nt.links.new(tex_coord.outputs["Object"], noise1.inputs["Vector"])
+    bump.inputs["Strength"].default_value = 0.045
+    bump.inputs["Distance"].default_value = 0.005
+    nt.links.new(tex_coord.outputs["Object"], mapping.inputs["Vector"])
+    nt.links.new(mapping.outputs["Vector"], noise1.inputs["Vector"])
+    nt.links.new(noise1.outputs["Fac"], col_ramp.inputs["Fac"])
+    nt.links.new(col_ramp.outputs["Color"], bsdf.inputs["Base Color"])
     nt.links.new(noise1.outputs["Fac"], ramp.inputs["Value"])
     nt.links.new(ramp.outputs["Result"], bsdf.inputs["Roughness"])
     nt.links.new(noise1.outputs["Fac"], bump.inputs["Height"])
     nt.links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
     mats["desk"] = m
 
-    # 12. Space Black MacBook Pro Aluminum
+    # 12. Space Black MacBook Pro Aluminum (subtle edge sheen so hardware reads clearly in dark studio)
     m = bpy.data.materials.new("MacBook_SpaceBlack")
     m.use_nodes = True
     bsdf = m.node_tree.nodes["Principled BSDF"]
-    bsdf.inputs["Base Color"].default_value = (0.045, 0.048, 0.052, 1.0)
-    bsdf.inputs["Metallic"].default_value = 0.88
-    bsdf.inputs["Roughness"].default_value = 0.30
+    bsdf.inputs["Base Color"].default_value = (0.056, 0.060, 0.066, 1.0)
+    bsdf.inputs["Metallic"].default_value = 0.90
+    bsdf.inputs["Roughness"].default_value = 0.25
     mats["mac_alum"] = m
 
-    # 13. MacBook Screen (xf web dark screenshot!)
+    # 12b. Glossy Black MacBook Display Glass Bezel
+    m = bpy.data.materials.new("MacBook_BezelGlass")
+    m.use_nodes = True
+    bsdf = m.node_tree.nodes["Principled BSDF"]
+    bsdf.inputs["Base Color"].default_value = (0.003, 0.003, 0.004, 1.0)
+    bsdf.inputs["Metallic"].default_value = 0.05
+    bsdf.inputs["Roughness"].default_value = 0.04
+    if "Coat Weight" in bsdf.inputs:
+        bsdf.inputs["Coat Weight"].default_value = 1.0
+        bsdf.inputs["Coat Roughness"].default_value = 0.02
+    mats["mac_bezel"] = m
+
+    # 12c. Matte Sculpted MacBook Keycaps (catch colored screen spill light!)
+    m = bpy.data.materials.new("MacBook_Keycap")
+    m.use_nodes = True
+    bsdf = m.node_tree.nodes["Principled BSDF"]
+    bsdf.inputs["Base Color"].default_value = (0.015, 0.016, 0.018, 1.0)
+    bsdf.inputs["Metallic"].default_value = 0.02
+    bsdf.inputs["Roughness"].default_value = 0.32
+    if "Coat Weight" in bsdf.inputs:
+        bsdf.inputs["Coat Weight"].default_value = 0.18
+        bsdf.inputs["Coat Roughness"].default_value = 0.24
+    mats["mac_keycap"] = m
+
+    # 12d. Ultra-Subtle Backlit Keyboard Under-Glow (sleek Space Black, never white checkerboard!)
+    m = bpy.data.materials.new("MacBook_KeyBacklight")
+    m.use_nodes = True
+    bsdf = m.node_tree.nodes["Principled BSDF"]
+    bsdf.inputs["Base Color"].default_value = (0.003, 0.003, 0.004, 1.0)
+    bsdf.inputs["Roughness"].default_value = 0.80
+    bsdf.inputs["Emission Color"].default_value = (0.78, 0.88, 0.98, 1.0)
+    bsdf.inputs["Emission Strength"].default_value = 0.025
+    mats["mac_keybg"] = m
+
+    # 13. MacBook Screen (truly emissive glass display with silky anti-reflective sheen & optical bloom)
     m = bpy.data.materials.new("MacBook_Screen")
     m.use_nodes = True
     nt = m.node_tree
     bsdf = nt.nodes["Principled BSDF"]
     bsdf.inputs["Base Color"].default_value = (0.0, 0.0, 0.0, 1.0)
-    bsdf.inputs["Roughness"].default_value = 0.06
+    bsdf.inputs["Roughness"].default_value = 0.18
+    if "Specular IOR Level" in bsdf.inputs:
+        bsdf.inputs["Specular IOR Level"].default_value = 0.22
     if "Coat Weight" in bsdf.inputs:
-        bsdf.inputs["Coat Weight"].default_value = 0.7
-        bsdf.inputs["Coat Roughness"].default_value = 0.03
+        bsdf.inputs["Coat Weight"].default_value = 0.18
+        bsdf.inputs["Coat Roughness"].default_value = 0.10
     tex = nt.nodes.new("ShaderNodeTexImage")
     tex.name = "ScreenTex"
     screen_img = os.path.join(REPO_ROOT, "site", "xf-web-dark.webp")
     tex.image = load_image(screen_img, "sRGB")
     nt.links.new(tex.outputs["Color"], bsdf.inputs["Emission Color"])
-    bsdf.inputs["Emission Strength"].default_value = 2.4
+    bsdf.inputs["Emission Strength"].default_value = 2.15
     mats["mac_screen"] = m
 
     # 14. Dark Studio Backdrop / Curtains
@@ -755,25 +823,71 @@ def build_macbook(mats):
     bpy.ops.object.transform_apply(scale=True)
     bev = base.modifiers.new("Bevel", "BEVEL")
     bev.width = 0.045
-    bev.segments = 4
+    bev.segments = 6
     base.data.materials.append(mats["mac_alum"])
+    for p in base.data.polygons:
+        p.use_smooth = True
     base.parent = root
 
-    # Keyboard recessed dark well
+    # Keyboard recessed well with subtle white backlight seam
     bpy.ops.mesh.primitive_cube_add(size=1.0)
     kb = bpy.context.active_object
     kb.name = "MacBook_Keyboard"
-    kb.scale = (4.35, 1.75, 0.03)
-    kb.location = (0.0, 0.45, 0.135)
-    kb.data.materials.append(mats["rubber"])
+    kb.scale = (4.42, 1.78, 0.025)
+    kb.location = (0.0, 0.42, 0.132)
+    kb.data.materials.append(mats["mac_keybg"])
     kb.parent = root
+
+    # Sculpted 3D chiclet keycaps mesh (6 rows x 14 cols) so oblique UI shots show real hardware!
+    bm_keys = bmesh.new()
+    rows = 6
+    cols = 14
+    kb_w, kb_d = 4.30, 1.66
+    gap = 0.038
+    kw = (kb_w - gap * (cols + 1)) / cols
+    kd = (kb_d - gap * (rows + 1)) / rows
+    kh = 0.026
+    x_start = -kb_w * 0.5 + gap + kw * 0.5
+    y_start = 0.42 - kb_d * 0.5 + gap + kd * 0.5
+    z_base = 0.144
+    for r in range(rows):
+        c = 0
+        while c < cols:
+            # Make spacebar span 5 columns on front row (r == 0)
+            span = 5 if (r == 0 and c == 4) else 1
+            actual_w = kw * span + gap * (span - 1)
+            cx = x_start + c * (kw + gap) + (actual_w - kw) * 0.5
+            cy = y_start + r * (kd + gap)
+            hw, hd, hh = actual_w * 0.5, kd * 0.5, kh * 0.5
+            top_inset = 0.012
+            v0 = bm_keys.verts.new((cx - hw, cy - hd, z_base))
+            v1 = bm_keys.verts.new((cx + hw, cy - hd, z_base))
+            v2 = bm_keys.verts.new((cx + hw, cy + hd, z_base))
+            v3 = bm_keys.verts.new((cx - hw, cy + hd, z_base))
+            v4 = bm_keys.verts.new((cx - hw + top_inset, cy - hd + top_inset, z_base + kh))
+            v5 = bm_keys.verts.new((cx + hw - top_inset, cy - hd + top_inset, z_base + kh))
+            v6 = bm_keys.verts.new((cx + hw - top_inset, cy + hd - top_inset, z_base + kh))
+            v7 = bm_keys.verts.new((cx - hw + top_inset, cy + hd - top_inset, z_base + kh))
+            bm_keys.faces.new([v4, v5, v6, v7])
+            bm_keys.faces.new([v0, v1, v5, v4])
+            bm_keys.faces.new([v1, v2, v6, v5])
+            bm_keys.faces.new([v2, v3, v7, v6])
+            bm_keys.faces.new([v3, v0, v4, v7])
+            c += span
+    keys_mesh = bpy.data.meshes.new("MacBook_Keycaps")
+    bm_keys.to_mesh(keys_mesh)
+    bm_keys.free()
+    keys_obj = bpy.data.objects.new("MacBook_Keycaps", keys_mesh)
+    bpy.context.collection.objects.link(keys_obj)
+    keys_obj.data.materials.append(mats["mac_keycap"])
+    keys_obj.parent = root
 
     # Trackpad outline
     bpy.ops.mesh.primitive_cube_add(size=1.0)
     tp = bpy.context.active_object
     tp.name = "MacBook_Trackpad"
-    tp.scale = (1.95, 1.15, 0.015)
-    tp.location = (0.0, -1.08, 0.138)
+    tp.scale = (1.95, 1.15, 0.012)
+    tp.location = (0.0, -1.08, 0.139)
     tp.data.materials.append(mats["mac_alum"])
     tp.parent = root
 
@@ -784,38 +898,68 @@ def build_macbook(mats):
     lid_pivot.parent = root
     bpy.context.collection.objects.link(lid_pivot)
 
-    # Aluminum lid chassis
+    # Aluminum lid chassis (high bevel segments for zero edge jaggies)
     bpy.ops.mesh.primitive_cube_add(size=1.0)
     lid = bpy.context.active_object
     lid.name = "MacBook_Lid"
-    lid.scale = (5.4, 0.06, 3.45)
+    lid.scale = (5.4, 0.065, 3.45)
     lid.location = (0.0, 0.0, 1.725)
     bpy.ops.object.transform_apply(scale=True)
     bev = lid.modifiers.new("Bevel", "BEVEL")
-    bev.width = 0.025
-    bev.segments = 3
+    bev.width = 0.028
+    bev.segments = 6
     lid.data.materials.append(mats["mac_alum"])
+    for p in lid.data.polygons:
+        p.use_smooth = True
     lid.parent = lid_pivot
 
     # Glossy black glass bezel
     bpy.ops.mesh.primitive_plane_add(size=1.0)
     bezel = bpy.context.active_object
     bezel.name = "MacBook_Bezel"
-    bezel.scale = (5.26, 3.32, 1.0)
+    bezel.scale = (5.28, 3.34, 1.0)
     bezel.rotation_euler = (math.pi / 2.0, 0.0, 0.0)
-    bezel.location = (0.0, -0.032, 1.725)
-    bezel.data.materials.append(mats["rubber"])
+    bezel.location = (0.0, -0.034, 1.725)
+    bezel.data.materials.append(mats["mac_bezel"])
     bezel.parent = lid_pivot
 
-    # Emissive Retina Screen displaying xf web dark
+    # Subtle MacBook Pro top-center camera notch
+    bpy.ops.mesh.primitive_plane_add(size=1.0)
+    notch = bpy.context.active_object
+    notch.name = "MacBook_Notch"
+    notch.scale = (0.64, 0.088, 1.0)
+    notch.rotation_euler = (math.pi / 2.0, 0.0, 0.0)
+    notch.location = (0.0, -0.039, 1.735 + 3.12 * 0.5 - 0.044)
+    notch.data.materials.append(mats["mac_bezel"])
+    notch.parent = lid_pivot
+
+    # Emissive Retina Screen displaying xf UI
     bpy.ops.mesh.primitive_plane_add(size=1.0)
     scr = bpy.context.active_object
     scr.name = "MacBook_Screen"
     scr.scale = (5.06, 3.12, 1.0)
     scr.rotation_euler = (math.pi / 2.0, 0.0, 0.0)
-    scr.location = (0.0, -0.036, 1.735)
+    scr.location = (0.0, -0.037, 1.735)
     scr.data.materials.append(mats["mac_screen"])
     scr.parent = lid_pivot
+
+    # Dynamic Screen Spill Light casting colored screen glow onto keyboard, palmrest, desk, and Vane!
+    sld = bpy.data.lights.new("Screen_SpillLight", type="AREA")
+    sld.shape = "RECTANGLE"
+    sld.size = 4.6
+    sld.size_y = 2.7
+    sld.energy = 26.0
+    sld.color = (0.45, 0.85, 0.65)
+    if hasattr(sld, "spread"):
+        sld.spread = math.radians(105.0)
+    spill = bpy.data.objects.new("Screen_SpillLight", sld)
+    spill.location = (0.0, -0.14, 1.735)
+    # Local -Z of AREA light emits light; rotating +90 deg X points local -Z toward -Y (out from screen!)
+    spill.rotation_euler = (-math.radians(90.0), 0.0, 0.0)
+    spill.visible_glossy = False
+    spill.visible_camera = False
+    bpy.context.collection.objects.link(spill)
+    spill.parent = lid_pivot
 
     # Position MacBook in the right background beside Vane
     root.location = (3.45, 2.35, 0.0)
@@ -840,49 +984,73 @@ def build_environment_and_lights(mats):
         for p in pleat.data.polygons:
             p.use_smooth = True
 
-    # Subtle dark ambient world
+    # Pitch-dark moody studio world (no flat ambient wash — crisp contact shadows!)
     world = bpy.data.worlds.new("Studio_World")
     bpy.context.scene.world = world
     world.use_nodes = True
     bg = world.node_tree.nodes["Background"]
-    bg.inputs["Color"].default_value = (0.012, 0.015, 0.016, 1.0)
-    bg.inputs["Strength"].default_value = 0.25
+    bg.inputs["Color"].default_value = (0.008, 0.011, 0.012, 1.0)
+    bg.inputs["Strength"].default_value = 0.028
 
-    # 1. Soft Overhead-Left Key Softbox (silky studio window reflection & brass sheen)
+    def aim_obj(obj, target_vec):
+        d = Vector(target_vec) - obj.location
+        obj.rotation_euler = d.to_track_quat("-Z", "Y").to_euler()
+
+    # 1. Sculpted Directional Key Softbox (high upper-left off-axis -> deep contact shadows & clean curved visor highlight)
     ld = bpy.data.lights.new("Key_Softbox", type="AREA")
     ld.shape = "RECTANGLE"
-    ld.size = 4.2
-    ld.size_y = 2.6
-    ld.energy = 155.0
-    ld.color = (1.0, 0.97, 0.93)
+    ld.size = 1.65
+    ld.size_y = 1.05
+    ld.energy = 145.0
+    ld.color = (1.0, 0.96, 0.91)
+    if hasattr(ld, "spread"):
+        ld.spread = math.radians(52.0)
     key = bpy.data.objects.new("Key_Softbox", ld)
-    key.location = (-3.6, -4.2, 4.4)
-    key.rotation_euler = (math.radians(48), 0.0, -math.radians(38))
+    key.location = (-3.45, -2.55, 4.85)
+    aim_obj(key, (0.05, 0.0, 0.92))
     bpy.context.collection.objects.link(key)
 
-    # 2. Cool Crisp Rim Light (back-left) separating matte obsidian dome from dark backdrop
+    # 2. Crisp Cool-Emerald Architectural Rim Light (back-left) separating matte obsidian dome from dark backdrop
     rld = bpy.data.lights.new("Rim_Left", type="AREA")
     rld.shape = "RECTANGLE"
-    rld.size = 2.2
-    rld.size_y = 3.6
-    rld.energy = 190.0
-    rld.color = (0.80, 0.96, 0.90)
+    rld.size = 1.05
+    rld.size_y = 2.6
+    rld.energy = 175.0
+    rld.color = (0.76, 0.96, 0.88)
+    if hasattr(rld, "spread"):
+        rld.spread = math.radians(56.0)
     rim = bpy.data.objects.new("Rim_Left", rld)
-    rim.location = (-3.8, 2.2, 2.8)
-    rim.rotation_euler = (math.radians(68), 0.0, -math.radians(122))
+    rim.location = (-3.45, 2.05, 2.55)
+    aim_obj(rim, (0.0, 0.0, 1.15))
     bpy.context.collection.objects.link(rim)
 
-    # 3. Warm Brass Fill Kick (front-right low) so the chamfered brass plinth gleams
+    # 3. Tight Side-Right Warm Brass Specular Kick (positioned off-axis so it gleams on brass without reflecting in visor glass!)
     fld = bpy.data.lights.new("Brass_Fill", type="AREA")
     fld.shape = "RECTANGLE"
-    fld.size = 2.8
-    fld.size_y = 1.4
-    fld.energy = 58.0
-    fld.color = (1.0, 0.92, 0.78)
+    fld.size = 1.2
+    fld.size_y = 0.45
+    fld.energy = 32.0
+    fld.color = (1.0, 0.90, 0.72)
+    if hasattr(fld, "spread"):
+        fld.spread = math.radians(52.0)
     fill = bpy.data.objects.new("Brass_Fill", fld)
-    fill.location = (2.6, -4.2, 1.45)
-    fill.rotation_euler = (math.radians(74), 0.0, math.radians(32))
+    fill.location = (3.35, -1.65, 0.85)
+    aim_obj(fill, (0.0, -0.35, 0.25))
     bpy.context.collection.objects.link(fill)
+
+    # 4. Crisp Space Black MacBook Edge Rim Light (back-right high) so MacBook bezel & aluminum lid gleam!
+    mld = bpy.data.lights.new("MacBook_EdgeRim", type="AREA")
+    mld.shape = "RECTANGLE"
+    mld.size = 0.75
+    mld.size_y = 2.4
+    mld.energy = 62.0
+    mld.color = (0.72, 0.85, 0.98)
+    if hasattr(mld, "spread"):
+        mld.spread = math.radians(52.0)
+    mrim = bpy.data.objects.new("MacBook_EdgeRim", mld)
+    mrim.location = (5.2, 5.4, 3.6)
+    aim_obj(mrim, (3.45, 2.35, 1.6))
+    bpy.context.collection.objects.link(mrim)
 
 
 def setup_camera():

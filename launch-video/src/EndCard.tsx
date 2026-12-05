@@ -30,10 +30,10 @@ export const EndCard: React.FC = () => {
   const { fps, width } = useVideoConfig();
   const resScale = width / 1280;
 
-  const badgeScale = spring({ frame, fps, config: { damping: 14, stiffness: 200 } });
-  const copyOpacity = interpolate(frame, [4, 16], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
-  const copyY = interpolate(frame, [4, 18], [16, 0], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
-  const fadeOut = interpolate(frame, [48, 59], [1, 0], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
+  const badgeScale = spring({ frame, fps, config: { damping: 13, stiffness: 210 } });
+  const copyOpacity = interpolate(frame, [2, 11], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
+  const copyY = interpolate(frame, [2, 12], [14, 0], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
+  const fadeOut = interpolate(frame, [36, 45], [1, 0], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
 
   return (
     <AbsoluteFill
@@ -47,13 +47,12 @@ export const EndCard: React.FC = () => {
       }}
     >
       <style>{fontCss}</style>
-      {/* Subtle engineered ledger grid + phosphor glow */}
       <div
         style={{
           position: 'absolute',
           inset: 0,
           backgroundImage:
-            'radial-gradient(48% 55% at 50% 42%, rgba(110, 214, 130, 0.16), transparent 72%), linear-gradient(rgba(236, 241, 236, 0.03) 1px, transparent 1px), linear-gradient(90deg, rgba(236, 241, 236, 0.03) 1px, transparent 1px)',
+            'radial-gradient(48% 55% at 50% 42%, rgba(110, 214, 130, 0.18), transparent 72%), linear-gradient(rgba(236, 241, 236, 0.03) 1px, transparent 1px), linear-gradient(90deg, rgba(236, 241, 236, 0.03) 1px, transparent 1px)',
           backgroundSize: `100% 100%, ${44 * resScale}px ${44 * resScale}px, ${44 * resScale}px ${44 * resScale}px`,
         }}
       />
@@ -70,7 +69,6 @@ export const EndCard: React.FC = () => {
           transform: `scale(${resScale})`,
         }}
       >
-        {/* xf badge */}
         <div
           style={{
             width: 96,
@@ -85,13 +83,12 @@ export const EndCard: React.FC = () => {
             color: '#ffffff',
             letterSpacing: '-0.04em',
             transform: `scale(${badgeScale})`,
-            boxShadow: '0 0 60px rgba(26, 127, 55, 0.55), inset 0 1px 0 rgba(255,255,255,0.28)',
+            boxShadow: '0 0 65px rgba(26, 127, 55, 0.6), inset 0 1px 0 rgba(255,255,255,0.28)',
           }}
         >
           xf
         </div>
 
-        {/* Headline */}
         <div
           style={{
             opacity: copyOpacity,
@@ -140,7 +137,6 @@ export const EndCard: React.FC = () => {
             Dataform · dbt · BigQuery · Databricks · Snowflake
           </div>
 
-          {/* Install Pill + URL */}
           <div
             style={{
               marginTop: 14,
@@ -151,13 +147,14 @@ export const EndCard: React.FC = () => {
           >
             <div
               style={{
-                padding: '13px 22px',
+                padding: '14px 24px',
                 borderRadius: 10,
                 backgroundColor: '#121614',
                 border: '1px solid #2c352f',
                 fontFamily: '"Fragment Mono", monospace',
-                fontSize: 18,
-                color: '#ecf1ec',
+                fontSize: 20,
+                letterSpacing: '0.015em',
+                color: '#f2f7f2',
                 boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.06)',
               }}
             >
@@ -167,7 +164,7 @@ export const EndCard: React.FC = () => {
             <div
               style={{
                 fontFamily: '"Fragment Mono", monospace',
-                fontSize: 19,
+                fontSize: 20,
                 color: '#9de3a2',
               }}
             >
