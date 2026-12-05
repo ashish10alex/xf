@@ -28,8 +28,8 @@ type Options struct {
 	// Icon is the PNG the Dock shows when xf runs outside its bundle.
 	Icon []byte
 	// Activate brings the app to the front once its window is open, as
-	// a start from a terminal needs; macOS does it for a start from the
-	// Dock, and leaves it in the background for open -g.
+	// a start from a terminal needs, and a start from the Dock that a
+	// privacy prompt interrupted.
 	Activate bool
 	// Quit stops xf web, as ctrl+c in its terminal does.
 	Quit func()

@@ -141,13 +141,6 @@ func run(o Options) error {
 	}
 	buildMenu()
 	the.newWindow(o.URL, nil)
-	if o.Activate {
-		if responds(the.ns, "activate") {
-			send(the.ns, "activate")
-		} else {
-			send(the.ns, "activateIgnoringOtherApps:", true)
-		}
-	}
 	go func() {
 		<-o.Stopped
 		onMain(func() {
@@ -162,6 +155,13 @@ func run(o Options) error {
 	send(pool, "drain")
 	send(the.ns, "run")
 	return nil
+}
+
+// activate brings the app and its windows to the front. Not by
+// [NSApp activate], macOS 14's: macOS turns that down for an app the Dock
+// started, which then opens behind the app the user was in.
+func activate() {
+	send(the.ns, "activateIgnoringOtherApps:", true)
 }
 
 // stopRunLoop makes [NSApp run] return, so Run does and xf web shuts down
@@ -197,6 +197,12 @@ func registerDelegate() error {
 			the.mu.Unlock()
 			for _, f := range q {
 				f()
+			}
+		}},
+		{Cmd: sel("applicationDidFinishLaunching:"), Fn: func(self objc.ID, _ objc.SEL, _ objc.ID) {
+			// Once launched, as AppKit has it, not before [NSApp run].
+			if the.o.Activate {
+				activate()
 			}
 		}},
 		{Cmd: sel("applicationShouldHandleReopen:hasVisibleWindows:"), Fn: func(self objc.ID, _ objc.SEL, _ objc.ID, visible bool) bool {

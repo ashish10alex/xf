@@ -2,6 +2,7 @@ package macapp
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -123,6 +125,7 @@ func copyExe(exe, contents string) error {
 	if err := os.Chmod(tmp.Name(), 0o755); err != nil {
 		return err
 	}
+	sign(tmp.Name())
 	if err := os.Rename(tmp.Name(), dst); err != nil {
 		return err
 	}
@@ -137,6 +140,35 @@ func copyExe(exe, contents string) error {
 		return err
 	}
 	return os.Rename(dst+".new", dst)
+}
+
+// SignIdentity is the code-signing certificate sign uses when the
+// keychain has it, as scripts/macapp-cert.sh makes.
+const SignIdentity = "xf local"
+
+// sign signs the executable at path as the xf app. macOS keys privacy
+// grants (access to Documents) by the signature's designated requirement.
+// An ad hoc signature's is the executable's hash, whatever it says, so
+// each new build asks again; one by a certificate names the certificate,
+// which stays. Hence SignIdentity when there is one, and ad hoc as the
+// app otherwise. Only the executable is signed, not the bundle, as
+// SyncInfo rewrites Info.plist under a running app and a sealed one would
+// then be broken. Off a Mac, or with no codesign, the linker's signature
+// stays.
+func sign(path string) {
+	if runtime.GOOS != "darwin" {
+		return
+	}
+	for _, id := range []string{SignIdentity, "-"} {
+		// The first signing by the certificate may ask to let codesign
+		// use its key; a prompt nobody answers mustn't hold the app.
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		err := exec.CommandContext(ctx, "/usr/bin/codesign", "--force", "--sign", id, "--identifier", BundleID, path).Run()
+		cancel()
+		if err == nil {
+			return
+		}
+	}
 }
 
 // Source is the xf that the bundle's executable at exe is a copy of, or

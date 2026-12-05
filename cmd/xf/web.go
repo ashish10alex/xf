@@ -261,11 +261,13 @@ func serveNative(ctx context.Context, stop func(), srv *web.Server, l net.Listen
 		srv.Close()
 		close(stopped)
 	}()
-	o := macapp.Options{URL: url, Host: l.Addr().String(), Quit: stop, Stopped: stopped, Log: log}
+	// Brought forward from a terminal, which macOS doesn't do, and from the
+	// Dock too: a privacy prompt (access to Documents) while it starts
+	// takes the focus macOS would have given it.
+	o := macapp.Options{URL: url, Host: l.Addr().String(), Quit: stop, Stopped: stopped, Log: log, Activate: true}
 	if !bundled() {
-		// From a terminal: no bundle gives the Dock the icon, and macOS
-		// doesn't bring the app forward.
-		o.Icon, o.Activate = macapp.Icon, true
+		// No bundle gives the Dock the icon.
+		o.Icon = macapp.Icon
 	}
 	err := macapp.Run(o)
 	stop()

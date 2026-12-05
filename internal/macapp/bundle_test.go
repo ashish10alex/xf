@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"image/png"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -194,5 +195,29 @@ func TestICNS(t *testing.T) {
 	img, _ := png.Decode(bytes.NewReader(Icon))
 	if _, _, _, a := img.At(4, 4).RGBA(); a != 0 {
 		t.Errorf("corner alpha %d, want 0", a)
+	}
+}
+
+// The app's executable is signed as the app: by SignIdentity when the
+// keychain has it, which keeps the app's privacy grants (access to
+// Documents) across builds, else ad hoc.
+func TestInstallSigns(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("codesign is macOS's")
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, err := Install(t.TempDir(), exe, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command("/usr/bin/codesign", "-dv", filepath.Join(app, "Contents", "MacOS", "xf")).CombinedOutput()
+	if err != nil {
+		t.Fatalf("codesign: %v: %s", err, out)
+	}
+	if want := "Identifier=" + BundleID + "\n"; !strings.Contains(string(out), want) {
+		t.Errorf("signature:\n%s\nwant %s", out, want)
 	}
 }
