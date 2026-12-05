@@ -94,10 +94,10 @@ const BackgroundRefactorScreen: React.FC<{ f: number }> = ({ f }) => {
           <div style={{ color: C.dim, fontSize: 20 }}>4 models changed · agents ready to merge</div>
         </div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          <div style={{ padding: '16px 24px', borderRadius: 10, backgroundColor: '#238636', color: '#fff', fontWeight: 700, textAlign: 'center', opacity: 0.75 + 0.25 * pulse }}>
+          <div style={{ padding: '16px 24px', borderRadius: 10, backgroundColor: '#238636', color: '#fff', fontSize: 27, fontWeight: 700, textAlign: 'center', opacity: 0.8 + 0.2 * pulse }}>
             Merge pull request
           </div>
-          <div style={{ color: C.red, fontSize: 20, textAlign: 'center' }}>No cost or lineage gate yet</div>
+          <div style={{ color: C.red, fontSize: 23, fontWeight: 600, letterSpacing: '0.01em', textAlign: 'center' }}>No cost or lineage gate yet</div>
         </div>
       </div>
     </div>
@@ -122,8 +122,9 @@ const CostScene: React.FC<{ f: number }> = ({ f }) => {
   ];
 
   // Fast crisp snap so everything is legible by the time camera locks onto screen at f=28 (11.2s)
-  const cmdChars = Math.min(24, Math.floor(f * 2.5));
-  const cmd = 'xf cost --fail-over 1TB'.slice(0, cmdChars);
+  const cmdFull = 'xf cost --fail-over 1TiB';
+  const cmdChars = Math.min(cmdFull.length, Math.floor(f * 2.5));
+  const cmd = cmdFull.slice(0, cmdChars);
   const gateShow = f >= 34;
   const gatePulse = 0.85 + 0.15 * Math.sin((f - 34) * 0.4);
 
@@ -213,7 +214,7 @@ const CostScene: React.FC<{ f: number }> = ({ f }) => {
             opacity: gatePulse,
           }}
         >
-          <span>✗ Gate failed: 1.67 TiB exceeds 1.00 TiB limit</span>
+          <span>✗ Gate failed: 1.67 TiB exceeds the limit of 1.00 TiB</span>
           <span style={{ fontSize: 21, padding: '6px 14px', borderRadius: 8, backgroundColor: 'rgba(255,123,114,0.24)' }}>exit 1</span>
         </div>
       )}
@@ -260,12 +261,12 @@ const ImpactPRScene: React.FC<{ f: number }> = ({ f }) => {
           <span style={{ color: C.red }}>
             drops <b>discount_code</b>
             <br />
-            <span style={{ color: C.amber, fontSize: 19 }}>retypes order_total</span>
+            <span style={{ color: '#f0c451', fontSize: 22, fontWeight: 600, letterSpacing: '0.015em' }}>retypes order_total</span>
           </span>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             <div style={{ color: C.fg }}>
               <b style={{ color: C.red }}>finance.revenue_dashboard</b>{' '}
-              <span style={{ fontSize: 16, padding: '2px 8px', borderRadius: 6, backgroundColor: 'rgba(255,123,114,0.22)', color: C.red }}>outside project</span>
+              <span style={{ fontSize: 16, padding: '2px 8px', borderRadius: 6, backgroundColor: 'rgba(255,123,114,0.22)', color: C.red }}>outside the project</span>
             </div>
             <div style={{ color: C.fg }}>
               <b style={{ color: C.red }}>rpt_promotions</b>{' '}
@@ -347,7 +348,7 @@ const AgentGrillScene: React.FC<{ f: number }> = ({ f }) => {
 
         <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
           <span style={{ fontSize: 20, padding: '8px 16px', borderRadius: 8, backgroundColor: 'rgba(255,123,114,0.14)', border: '1px solid rgba(255,123,114,0.4)', color: C.red }}>
-            finance.revenue_dashboard · outside repo
+            finance.revenue_dashboard · outside the project
           </span>
           <span style={{ fontSize: 20, padding: '8px 16px', borderRadius: 8, backgroundColor: 'rgba(255,123,114,0.14)', border: '1px solid rgba(255,123,114,0.4)', color: C.red }}>
             rpt_promotions · dry run fails
@@ -510,7 +511,7 @@ const GatePassScene: React.FC<{ f: number }> = ({ f }) => {
   return (
     <div style={{ flex: 1, padding: '64px 76px', fontFamily: '"Fragment Mono", monospace', display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 26 }}>
       <div style={{ fontSize: 32, color: C.fg }}>
-        <span style={{ color: C.green }}>$</span> xf check --fail-on critical --fail-over 1TB
+        <span style={{ color: C.green }}>$</span> xf check --fail-on critical --fail-over 1TiB
       </div>
 
       <div

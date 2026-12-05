@@ -25,7 +25,7 @@ from mathutils import Vector, Matrix
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 LAUNCH_DIR = os.path.abspath(os.path.join(SCRIPT_DIR, ".."))
 TEX_DIR = os.path.join(SCRIPT_DIR, "textures")
-SCREEN_MP4 = os.path.join(LAUNCH_DIR, "out", "macbook_screen_v2.mp4")
+SCREEN_MP4 = os.path.join(LAUNCH_DIR, "out", "macbook_screen_v3.mp4")
 
 FPS = 24.0
 TOTAL_FRAMES = 818  # 818 / 24 = 34.083s (exact music cutoff -> 46-frame EndCard = 36.000s)
@@ -62,7 +62,8 @@ def parse_args():
         "h": 720,
         "step": 1,
         "frames": None,
-        "out_dir": "frames_v2",
+        "ranges": None,
+        "out_dir": "frames_v3",
     }
     i = 0
     while i < len(argv):
@@ -77,6 +78,16 @@ def parse_args():
             opts["step"] = int(argv[i + 1]); i += 2
         elif k == "--frames" and i + 1 < len(argv):
             opts["frames"] = [int(x.strip()) for x in argv[i + 1].split(",") if x.strip()]; i += 2
+        elif k == "--ranges" and i + 1 < len(argv):
+            rlist = []
+            for part in argv[i + 1].split(","):
+                part = part.strip()
+                if "-" in part:
+                    a, b = part.split("-", 1)
+                    rlist.extend(range(int(a), int(b) + 1))
+                elif part:
+                    rlist.append(int(part))
+            opts["ranges"] = rlist; i += 2
         elif k == "--out-dir" and i + 1 < len(argv):
             opts["out_dir"] = argv[i + 1]; i += 2
         elif k == "--res" and i + 1 < len(argv):
@@ -222,7 +233,38 @@ def set_screen_spill(color, energy):
         spill.data.energy = energy
 
 
-def aim_camera(cam, pos, target, lens=50.0, fstop=2.2, focus_pt=None, roll_deg=0.0):
+def set_text_shot_mode(is_text_shot):
+    """On the 4 text-heavy UI shots only: turn off bloom on text and dial back screen glare
+    so typography is razor-sharp while keeping subtle ambient bezel/room spill.
+    On all Vane & finale shots: restore full optical Bloom and glossy screen look."""
+    scene = bpy.context.scene
+    ng = getattr(scene, "compositing_node_group", None)
+    if ng is not None:
+        for node in ng.nodes:
+            if node.bl_idname == "CompositorNodeGlare":
+                node.inputs["Strength"].default_value = 0.0 if is_text_shot else 0.20
+                node.inputs["Threshold"].default_value = 4.0 if is_text_shot else 1.18
+    mat = bpy.data.materials.get("MacBook_Screen")
+    if mat is not None and mat.node_tree:
+        bsdf = mat.node_tree.nodes.get("Principled BSDF")
+        if bsdf is not None:
+            if is_text_shot:
+                bsdf.inputs["Roughness"].default_value = 0.30
+                if "Specular IOR Level" in bsdf.inputs:
+                    bsdf.inputs["Specular IOR Level"].default_value = 0.05
+                if "Coat Weight" in bsdf.inputs:
+                    bsdf.inputs["Coat Weight"].default_value = 0.04
+                bsdf.inputs["Emission Strength"].default_value = 1.55
+            else:
+                bsdf.inputs["Roughness"].default_value = 0.18
+                if "Specular IOR Level" in bsdf.inputs:
+                    bsdf.inputs["Specular IOR Level"].default_value = 0.22
+                if "Coat Weight" in bsdf.inputs:
+                    bsdf.inputs["Coat Weight"].default_value = 0.18
+                bsdf.inputs["Emission Strength"].default_value = 2.15
+
+
+def aim_camera(cam, pos, target, lens=50.0, fstop=2.2, focus_pt=None, roll_deg=0.0, use_dof=True):
     cam.location = Vector(pos)
     direction = Vector(target) - cam.location
     quat = direction.to_track_quat("-Z", "Y")
@@ -232,7 +274,7 @@ def aim_camera(cam, pos, target, lens=50.0, fstop=2.2, focus_pt=None, roll_deg=0
     else:
         cam.rotation_euler = quat.to_euler()
     cam.data.lens = lens
-    cam.data.dof.use_dof = True
+    cam.data.dof.use_dof = use_dof
     cam.data.dof.aperture_fstop = fstop
     focus_obj = bpy.data.objects["Cam_FocusTarget"]
     focus_obj.location = Vector(focus_pt if focus_pt is not None else target)
@@ -305,7 +347,9 @@ def evaluate_frame(f, eye_imgs):
             spill_col = (0.65, 0.42, 0.38)
             spill_energy = 24.0
 
-        # Dynamic cinematic push-in & subtle orbital sweep from Frame 1
+        # Dynamic cinematic push-in & subtle orbital sweep from Frame 1.
+        # Eased DOF (f/4.2) keeps Vane crisp as the hero focal subject while letting
+        # "Merge pull request" and "No cost or lineage gate yet" read cleanly behind him!
         c0 = Vector((-2.35, -7.85, 2.30))
         c1 = Vector((-1.15, -6.35, 1.82))
         look = lerp_vec(Vector((1.05, 0.35, 1.05)), Vector((0.55, 0.05, 1.08)), t)
@@ -314,7 +358,7 @@ def evaluate_frame(f, eye_imgs):
             lerp_vec(c0, c1, t),
             look,
             lens=lerp(46.0, 54.0, t),
-            fstop=1.8,
+            fstop=4.2,
             focus_pt=Vector((0.05, -0.80, 1.12)),
         )
 
@@ -399,9 +443,9 @@ def evaluate_frame(f, eye_imgs):
         spill_energy = 44.0
 
     # =========================================================================
-    # SHOT 3B (f 266..337, 11.04s..14.00s): OBLIQUE 3D MACBOOK MACRO (xf cost)
-    # Steep ~26 deg oblique angle showing Space Black lid edge, glossy bezel,
-    # backlit 3D keyboard catching crimson glow, & Vane tip in lower-left bokeh!
+    # SHOT 3B (f 266..337, 11.04s..14.00s): NEAR FACE-ON ~86% FILL (xf cost)
+    # Razor-sharp UI text filling ~86% of frame, slight cinematic drift,
+    # zero DOF blur / zero bloom on text, sleek bezel framing (no keyboard/robot).
     # =========================================================================
     elif f <= 337:
         sf = f - 266  # 0..71
@@ -411,21 +455,17 @@ def evaluate_frame(f, eye_imgs):
         dial_deg = 145.0
         vane_rot_z = -math.radians(10.0)
         spill_col = (1.0, 0.22, 0.16)
-        spill_energy = 42.0
+        spill_energy = 38.0
 
-        # Aim slightly low (v=-0.10) so physical keyboard keys & palmrest show cleanly beneath screen!
-        p0 = screen_world_point(-0.08, -0.09)
-        p1 = screen_world_point(0.04, -0.11)
+        p0 = screen_world_point(-0.015, 0.032)
+        p1 = screen_world_point(0.015, 0.022)
         look = lerp_vec(p0, p1, t)
-        # Steep oblique angle (~26 deg front-left) + slight low elevation
-        c0 = p0 + fwd * 7.25 - right * 3.45 - up * 0.25
-        c1 = p1 + fwd * 6.85 - right * 2.55 - up * 0.12
-        aim_camera(cam, lerp_vec(c0, c1, t), look, lens=40.0, fstop=2.8, focus_pt=scr_center, roll_deg=lerp(-3.5, -1.8, t))
+        c0 = p0 + fwd * 8.00 - right * 0.50 + up * 0.04
+        c1 = p1 + fwd * 7.62 - right * 0.12 + up * 0.02
+        aim_camera(cam, lerp_vec(c0, c1, t), look, lens=48.0, fstop=11.0, focus_pt=scr_center, roll_deg=lerp(-0.5, -0.1, t), use_dof=False)
 
     # =========================================================================
-    # SHOT 4 (f 338..434, 14.04s..18.04s, Bar 8): OPPOSITE OBLIQUE 3D MACRO (xf check)
-    # ~25 deg oblique from front-right showing right aluminum bevel, glossy bezel,
-    # backlit keys, and warm dark espresso desk catching crimson/amber spill!
+    # SHOT 4 (f 338..434, 14.04s..18.04s, Bar 8): NEAR FACE-ON ~86% FILL (xf check)
     # =========================================================================
     elif f <= 434:
         sf = f - 338  # 0..96
@@ -434,63 +474,57 @@ def evaluate_frame(f, eye_imgs):
         arm_deg = 180.0
         dial_deg = 145.0
         spill_col = (1.0, 0.24, 0.18)
-        spill_energy = 40.0
+        spill_energy = 36.0
 
-        p0 = screen_world_point(0.08, -0.08)
-        p1 = screen_world_point(-0.04, -0.10)
+        p0 = screen_world_point(0.015, 0.032)
+        p1 = screen_world_point(-0.015, 0.022)
         look = lerp_vec(p0, p1, t)
-        c0 = p0 + fwd * 7.30 + right * 3.35 + up * 0.35
-        c1 = p1 + fwd * 6.85 + right * 2.35 + up * 0.15
-        aim_camera(cam, lerp_vec(c0, c1, t), look, lens=40.0, fstop=2.8, focus_pt=scr_center, roll_deg=lerp(3.2, 1.4, t))
+        c0 = p0 + fwd * 8.00 + right * 0.50 + up * 0.04
+        c1 = p1 + fwd * 7.62 + right * 0.12 + up * 0.02
+        aim_camera(cam, lerp_vec(c0, c1, t), look, lens=48.0, fstop=11.0, focus_pt=scr_center, roll_deg=lerp(0.5, 0.1, t), use_dof=False)
 
     # =========================================================================
-    # SHOT 5 (f 435..530, 18.08s..22.04s, MID-BREAK DROP): OVER-THE-SHOULDER 3D!
-    # Vane's obsidian silhouette & glowing amber->green jewel sit in rich lower-left
-    # foreground bokeh while the clean de-cluttered xf-checks prompt fills the angled screen!
+    # SHOT 5 (f 435..530, 18.08s..22.04s, MID-BREAK DROP): NEAR FACE-ON ~86% FILL (Fix Prompt)
+    # Prompt dominates cleanly (~86% screen fill), near face-on, no robot or keyboard crowding.
     # =========================================================================
     elif f <= 530:
         sf = f - 435  # 0..95
         t = ease_in_out(sf / 95.0)
-        # Approval hits at Remotion local frame 56 -> sf = 56
         if sf < 56:
             state = "warn"
             arm_deg = 166.0
             dial_deg = 70.0
             spill_col = (0.95, 0.56, 0.22)
-            spill_energy = 34.0
+            spill_energy = 32.0
         else:
             state = "pass"
             t_sec = (sf - 56) / FPS
             arm_deg = spring_settle(166.0, 118.0, t_sec, omega=15.0, zeta=0.45)
             dial_deg = spring_settle(70.0, 20.0, t_sec, omega=15.0, zeta=0.50)
             spill_col = (0.30, 0.90, 0.48)
-            spill_energy = 40.0
+            spill_energy = 38.0
         vane_rot_z = -math.radians(32.0)
 
-        # True over-the-shoulder angle: Vane's glowing bokeh silhouette frames the far lower-left edge
-        # while 100% of the clean xf-checks fix prompt stays completely unobstructed!
-        p0 = screen_world_point(-0.14, -0.07)
-        p1 = screen_world_point(-0.04, -0.08)
+        p0 = screen_world_point(-0.012, 0.030)
+        p1 = screen_world_point(0.012, 0.026)
         look = lerp_vec(p0, p1, t)
-        c0 = Vector((-0.05, -3.55, 2.08))
-        c1 = Vector((0.35, -3.15, 1.96))
-        aim_camera(cam, lerp_vec(c0, c1, t), look, lens=37.0, fstop=2.4, focus_pt=scr_center, roll_deg=lerp(-2.0, -0.6, t))
+        c0 = p0 + fwd * 7.98 - right * 0.45 + up * 0.03
+        c1 = p1 + fwd * 7.58 - right * 0.10 + up * 0.01
+        aim_camera(cam, lerp_vec(c0, c1, t), look, lens=48.0, fstop=11.0, focus_pt=scr_center, roll_deg=lerp(-0.4, 0.0, t), use_dof=False)
 
     # =========================================================================
-    # SHOT 6 (f 531..626, 22.08s..26.04s, Bar 12): OBLIQUE 3D MACRO (xf web)
-    # Glides smoothly left -> right across SQLX edit -> 1.39 TiB -> 18.42 GiB ($8.87 -> $0.11)!
-    # Screen spill light shifts live from warm amber to glowing emerald green on keyboard & desk!
+    # SHOT 6 (f 531..626, 22.08s..26.04s, Bar 12): NEAR FACE-ON ~86% FILL (xf web)
+    # Both SQLX editor & live 1.39 TiB -> 18.42 GiB ($8.87 -> $0.11) pane crisp & edge-to-edge!
     # =========================================================================
     elif f <= 626:
         sf = f - 531  # 0..95
         t = ease_in_out(sf / 95.0)
-        # Partition filter drop triggers at Remotion local frame 44 -> sf = 44
         if sf < 44:
             state = "warn"
             arm_deg = 166.0
             dial_deg = 70.0
             spill_col = (0.98, 0.62, 0.18)
-            spill_energy = 36.0
+            spill_energy = 34.0
         else:
             state = "pass"
             t_sec = (sf - 44) / FPS
@@ -498,15 +532,14 @@ def evaluate_frame(f, eye_imgs):
             dial_deg = spring_settle(70.0, 0.0, t_sec, omega=16.0, zeta=0.45)
             gt = ease_out_cubic(min(1.0, (sf - 44) / 14.0))
             spill_col = (lerp(0.98, 0.24, gt), lerp(0.62, 0.94, gt), lerp(0.18, 0.44, gt))
-            spill_energy = lerp(36.0, 48.0, gt)
+            spill_energy = lerp(34.0, 44.0, gt)
 
-        # Sweeping 3D orbital glide: left-oblique (SQLX editor + bezel + keys) -> right-oblique (18.42 GiB $0.11!)
-        p0 = screen_world_point(-0.14, -0.10)
-        p1 = screen_world_point(0.14, -0.06)
+        p0 = screen_world_point(-0.018, 0.030)
+        p1 = screen_world_point(0.018, 0.026)
         look = lerp_vec(p0, p1, t)
-        c0 = p0 + fwd * 6.95 - right * 2.85 + up * 0.22
-        c1 = p1 + fwd * 6.55 + right * 2.65 + up * 0.12
-        aim_camera(cam, lerp_vec(c0, c1, t), look, lens=40.0, fstop=2.8, focus_pt=look, roll_deg=lerp(-2.8, 2.2, t))
+        c0 = p0 + fwd * 8.00 - right * 0.45 + up * 0.03
+        c1 = p1 + fwd * 7.62 + right * 0.40 + up * 0.02
+        aim_camera(cam, lerp_vec(c0, c1, t), look, lens=48.0, fstop=11.0, focus_pt=scr_center, roll_deg=lerp(-0.4, 0.3, t), use_dof=False)
 
     # =========================================================================
     # SHOT 7 (f 627..674, 26.08s..28.04s, CLIMAX DOWNBEAT!): VANE GREEN GATE SNAP & HOP!
@@ -607,6 +640,7 @@ def evaluate_frame(f, eye_imgs):
     crown.rotation_euler = (0.0, 0.0, math.radians(dial_deg))
     set_vane_visual_state(state, eye_imgs, energy_mult=energy_mult)
     set_screen_spill(spill_col, spill_energy)
+    set_text_shot_mode(266 <= f <= 626)
 
 
 def configure_v2_cycles(opts):
@@ -662,7 +696,12 @@ def main():
     eye_imgs = preload_eye_images()
 
     scene = bpy.context.scene
-    frame_list = opts["frames"] if opts["frames"] else list(range(opts["start"], opts["end"] + 1, opts["step"]))
+    if opts["frames"]:
+        frame_list = opts["frames"]
+    elif opts["ranges"]:
+        frame_list = opts["ranges"]
+    else:
+        frame_list = list(range(opts["start"], opts["end"] + 1, opts["step"]))
     total = len(frame_list)
     t_start = time.time()
 
