@@ -64,13 +64,28 @@ const MenuBar: React.FC<{ app: string; right?: string }> = ({ app, right = 'feat
 
 /**
  * 0:00 - 0:10.04 (frames 0..240 @ 24fps):
- * Background laptop screen visible in creamy bokeh behind Vane's opening hook.
- * High-contrast, large-text diff & PR so even blurred in DOF its red/amber/green color story reads!
+ * v4 Opening: face-on readable Pull Request creation on the laptop (0:00-0:04):
+ * user types the PR title, page shows "No cost or lineage gate yet", and cursor
+ * glides down toward "Merge pull request" right as Vane pops up at 0:04 to inspect & block it!
  */
 const BackgroundRefactorScreen: React.FC<{ f: number }> = ({ f }) => {
-  const pulse = Math.sin(f * 0.25) > 0 ? 1 : 0.45;
+  const prTitleFull = 'Refactor fct_orders & fct_order_items';
+  const typedLen = Math.min(prTitleFull.length, Math.max(0, Math.floor((f - 4) * 1.05)));
+  const titleDone = typedLen >= prTitleFull.length;
+  const caretOn = !titleDone && Math.floor(f / 5) % 2 === 0;
+
+  // Cursor moves smoothly from the PR title input (right pane top) down onto "Merge pull request" (f 44..88)
+  const moveT = interpolate(f, [44, 86], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
+  const easeT = moveT * moveT * (3 - 2 * moveT);
+  const cursorX = interpolate(easeT, [0, 1], [1220, 1185]);
+  const cursorY = interpolate(easeT, [0, 1], [295, 760]);
+  const cursorOp = interpolate(f, [40, 46], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
+  const hoveringMerge = f >= 80;
+  const pulse = Math.sin(f * 0.28) > 0 ? 1 : 0.65;
+
   return (
-    <div style={{ flex: 1, padding: '32px 42px', display: 'grid', gridTemplateColumns: '1.1fr 0.9fr', gap: 24, fontFamily: '"Fragment Mono", monospace' }}>
+    <div style={{ position: 'relative', flex: 1, padding: '32px 42px', display: 'grid', gridTemplateColumns: '1.08fr 0.92fr', gap: 24, fontFamily: '"Fragment Mono", monospace' }}>
+      {/* Left: SQLX Diff Preview */}
       <div style={{ backgroundColor: '#0f1311', border: `1px solid ${C.rule}`, borderRadius: 14, padding: '26px 30px', display: 'flex', flexDirection: 'column', gap: 16, fontSize: 25, lineHeight: 1.5 }}>
         <div style={{ color: C.amber, fontSize: 20 }}>● definitions/marts/fct_orders.sqlx</div>
         <div style={{ color: C.red, backgroundColor: 'rgba(255,123,114,0.16)', padding: '8px 14px', borderRadius: 8 }}>
@@ -87,19 +102,109 @@ const BackgroundRefactorScreen: React.FC<{ f: number }> = ({ f }) => {
         </div>
       </div>
 
+      {/* Right: Open Pull Request Form -> Ready to Merge */}
       <div style={{ backgroundColor: '#0f1311', border: `1px solid ${C.rule}`, borderRadius: 14, padding: '26px 30px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', fontSize: 24 }}>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          <div style={{ color: C.purple, fontSize: 20 }}>● Pull Request #418</div>
-          <div style={{ color: C.fg, fontSize: 30, fontWeight: 700 }}>feat/orders-v2 → main</div>
-          <div style={{ color: C.dim, fontSize: 20 }}>4 models changed · agents ready to merge</div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <span style={{ color: C.purple, fontSize: 20 }}>● Open Pull Request #418</span>
+            <span style={{ fontSize: 17, color: C.dim }}>feat/orders-v2 → main</span>
+          </div>
+
+          {/* Interactive PR Title Input Box */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div style={{ fontSize: 16, color: C.dim }}>Title</div>
+            <div
+              style={{
+                padding: '14px 18px',
+                borderRadius: 10,
+                backgroundColor: '#0a0d0b',
+                border: `2px solid ${!titleDone ? C.cyan : C.rule}`,
+                color: C.fg,
+                fontSize: 23,
+                fontWeight: 700,
+                minHeight: 62,
+                display: 'flex',
+                alignItems: 'center',
+                boxShadow: !titleDone ? '0 0 24px rgba(121, 192, 255, 0.14)' : 'none',
+              }}
+            >
+              <span>{prTitleFull.slice(0, typedLen)}</span>
+              {caretOn && <span style={{ display: 'inline-block', width: 3, height: 26, backgroundColor: C.cyan, marginLeft: 3 }} />}
+            </div>
+          </div>
+
+          <div style={{ color: C.dim, fontSize: 19, marginTop: 4 }}>
+            4 models changed · agents ready to merge
+          </div>
+
+          {/* Warning status box highlighting missing gate */}
+          <div
+            style={{
+              marginTop: 6,
+              padding: '14px 18px',
+              borderRadius: 10,
+              backgroundColor: 'rgba(255, 123, 114, 0.10)',
+              border: '1px solid rgba(255, 123, 114, 0.35)',
+              color: C.red,
+              fontSize: 21,
+              fontWeight: 600,
+              display: 'flex',
+              alignItems: 'center',
+              gap: 10,
+            }}
+          >
+            <span>⚠</span>
+            <span>No cost or lineage gate yet</span>
+          </div>
         </div>
+
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          <div style={{ padding: '16px 24px', borderRadius: 10, backgroundColor: '#238636', color: '#fff', fontSize: 27, fontWeight: 700, textAlign: 'center', opacity: 0.8 + 0.2 * pulse }}>
+          <div
+            style={{
+              padding: '18px 24px',
+              borderRadius: 10,
+              backgroundColor: hoveringMerge ? '#2ea043' : '#238636',
+              color: '#fff',
+              fontSize: 27,
+              fontWeight: 700,
+              textAlign: 'center',
+              opacity: hoveringMerge ? 1 : 0.85 + 0.15 * pulse,
+              boxShadow: hoveringMerge ? '0 0 34px rgba(46, 160, 67, 0.55), inset 0 0 0 2px rgba(255,255,255,0.35)' : 'none',
+              transform: hoveringMerge ? 'scale(1.015)' : 'scale(1)',
+            }}
+          >
             Merge pull request
           </div>
-          <div style={{ color: C.red, fontSize: 23, fontWeight: 600, letterSpacing: '0.01em', textAlign: 'center' }}>No cost or lineage gate yet</div>
+          <div style={{ color: C.dim, fontSize: 19, textAlign: 'center' }}>
+            Deploys straight to analytics-prod
+          </div>
         </div>
       </div>
+
+      {/* Crisp macOS Pointer Cursor gliding toward Merge pull request */}
+      {cursorOp > 0 && (
+        <svg
+          width="42"
+          height="42"
+          viewBox="0 0 28 28"
+          style={{
+            position: 'absolute',
+            left: cursorX,
+            top: cursorY,
+            opacity: cursorOp,
+            filter: 'drop-shadow(0 4px 10px rgba(0,0,0,0.65))',
+            pointerEvents: 'none',
+          }}
+        >
+          <path
+            d="M4 2 L4 23 L9.5 17.8 L13.6 25.4 L17.0 23.6 L12.9 16.0 L20.2 16.0 Z"
+            fill="#ffffff"
+            stroke="#0b0d0c"
+            strokeWidth="2"
+            strokeLinejoin="round"
+          />
+        </svg>
+      )}
     </div>
   );
 };

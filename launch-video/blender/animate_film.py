@@ -25,7 +25,7 @@ from mathutils import Vector, Matrix
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 LAUNCH_DIR = os.path.abspath(os.path.join(SCRIPT_DIR, ".."))
 TEX_DIR = os.path.join(SCRIPT_DIR, "textures")
-SCREEN_MP4 = os.path.join(LAUNCH_DIR, "out", "macbook_screen_v3.mp4")
+SCREEN_MP4 = os.path.join(LAUNCH_DIR, "out", "macbook_screen_v4.mp4")
 
 FPS = 24.0
 TOTAL_FRAMES = 818  # 818 / 24 = 34.083s (exact music cutoff -> 46-frame EndCard = 36.000s)
@@ -318,96 +318,147 @@ def evaluate_frame(f, eye_imgs):
     scr_center = screen_world_point(0.0, 0.0)
 
     # =========================================================================
-    # SHOT 1 (f 1..145, 0.00s..6.00s): VANE IN FRAME FROM FRAME 1!
-    # Dynamic push-in & arc; shallow DOF blurs risky refactor code behind him.
-    # f=49 (2.00s): glances right at PR diff. f=97 (4.00s): Amber + spring drop!
+    # SHOT 1A (f 1..96, 0:00.00..0:04.00): FACE-ON READABLE PR CREATION!
+    # User types PR title, page shows "No cost or lineage gate yet", cursor glides
+    # onto "Merge pull request" right as Bar 3 downbeat hits at 0:04!
     # =========================================================================
-    if f <= 145:
-        sf = f - 1  # 0..144
-        t = ease_in_out(sf / 144.0)
+    if f <= 96:
+        sf = f - 1  # 0..95
+        t = ease_in_out(sf / 95.0)
+        # Park Vane cleanly out of frame until his 0:04 pop-up!
+        vane_loc = Vector((-6.0, 0.0, 0.0))
+        spill_col = (0.58, 0.44, 0.42)
+        spill_energy = 26.0
 
-        # Gentle breathing micro-bob on desk so Vane feels alive from Frame 1
-        vane_loc.z = math.sin(sf * 0.08) * 0.012
-        arm_deg = 74.0 + math.sin(sf * 0.08) * 1.4
+        p0 = screen_world_point(-0.015, 0.018)
+        p1 = screen_world_point(0.012, 0.008)
+        look = lerp_vec(p0, p1, t)
+        c0 = p0 + fwd * 7.82 - right * 0.35 + up * 0.03
+        c1 = p1 + fwd * 7.45 - right * 0.08 + up * 0.01
+        aim_camera(cam, lerp_vec(c0, c1, t), look, lens=52.0, fstop=11.0, focus_pt=scr_center, roll_deg=lerp(-0.3, 0.0, t), use_dof=False)
 
-        # On 2.00s bass swell (f=49), Vane turns attentively toward MacBook Pro screen
-        if f >= 49:
-            gt = ease_in_out((f - 49) / 22.0)
+    # =========================================================================
+    # SHOT 1B (f 97..145, 0:04.00..0:06.00, Bar 3 downbeat): VANE POPS UP!
+    # Vane springs up in front of the laptop on the 4.00s beat, lands on beat 2,
+    # turns to inspect the PR, and flips skeptical Amber! Focus pulled onto screen!
+    # =========================================================================
+    elif f <= 145:
+        sf = f - 97  # 0..48 (2.0s)
+        t = ease_in_out(sf / 48.0)
+
+        # Crisp elastic pop-up landing right on the beat (sf 0..18)
+        if sf < 8:
+            p = ease_out_cubic(sf / 8.0)
+            vane_loc.z = lerp(-2.15, 0.28, p)
+            sq = lerp(0.92, 1.05, p)
+            vane_scale = Vector((1.0 / math.sqrt(sq), 1.0 / math.sqrt(sq), sq))
+        elif sf < 14:
+            p = ease_in_cubic((sf - 8) / 6.0)
+            vane_loc.z = lerp(0.28, 0.0, p)
+            sq = lerp(1.05, 0.94, p)
+            vane_scale = Vector((1.0 / math.sqrt(sq), 1.0 / math.sqrt(sq), sq))
+        elif sf < 22:
+            t_land = (sf - 14) / FPS
+            sq = 1.0 - 0.06 * math.exp(-t_land * 11.0) * math.cos(t_land * 34.0)
+            vane_scale = Vector((1.0 / math.sqrt(sq), 1.0 / math.sqrt(sq), sq))
+
+        # Swivel toward the laptop PR screen to inspect it (sf 15..30)
+        if sf >= 15:
+            gt = ease_in_out((sf - 15) / 15.0)
             vane_rot_z = lerp(0.0, -math.radians(26.0), gt)
 
-        # On 4.00s Bar 3 downbeat (f=97), Vane spots the 1.39 TiB risk -> Amber Warn + spring-bounced drop!
-        if f >= 97:
+        # Spot the missing gate & risky diff at sf=28 (5.17s) -> skeptical Amber!
+        if sf >= 28:
             state = "warn"
-            t_sec = (f - 97) / FPS
-            arm_deg = spring_settle(74.0, 166.0, t_sec, omega=17.5, zeta=0.34)
+            t_sec = (sf - 28) / FPS
+            arm_deg = spring_settle(74.0, 158.0, t_sec, omega=18.0, zeta=0.35)
             dial_deg = spring_settle(0.0, 70.0, t_sec, omega=16.0, zeta=0.45)
             spill_col = (0.95, 0.56, 0.22)
             spill_energy = 32.0
         else:
-            spill_col = (0.65, 0.42, 0.38)
-            spill_energy = 24.0
+            arm_deg = 74.0 + math.sin(sf * 0.22) * 2.0
+            spill_col = (0.62, 0.44, 0.40)
+            spill_energy = 26.0
 
-        # Dynamic cinematic push-in & subtle orbital sweep from Frame 1.
-        # Eased DOF (f/4.2) keeps Vane crisp as the hero focal subject while letting
-        # "Merge pull request" and "No cost or lineage gate yet" read cleanly behind him!
-        c0 = Vector((-2.35, -7.85, 2.30))
-        c1 = Vector((-1.15, -6.35, 1.82))
-        look = lerp_vec(Vector((1.05, 0.35, 1.05)), Vector((0.55, 0.05, 1.08)), t)
+        # Wide desk shot with focus pulled onto the laptop screen (f/5.6) so PR text is sharp!
+        c0 = Vector((-1.95, -7.70, 2.18))
+        c1 = Vector((-1.40, -6.85, 1.96))
+        look = lerp_vec(Vector((0.92, 0.28, 1.08)), Vector((0.68, 0.14, 1.10)), t)
         aim_camera(
             cam,
             lerp_vec(c0, c1, t),
             look,
-            lens=lerp(46.0, 54.0, t),
-            fstop=4.2,
-            focus_pt=Vector((0.05, -0.80, 1.12)),
+            lens=lerp(46.0, 50.0, t),
+            fstop=5.6,
+            focus_pt=scr_center,
         )
 
     # =========================================================================
-    # SHOT 2 (f 146..241, 6.04s..10.00s): BIG SUB-BASS HIT -> TIGHT VANE MACRO!
-    # Vane swivels fiercely to viewer, flips Crimson, cocks arm on 8.04s breath,
-    # and accelerates downward right into the 10.04s MASSIVE DROP SLAM!
+    # SHOT 2 (f 146..241, 0:06.04..0:10.00, 6.03s sub-bass hit -> 10.04s DROP!):
+    # Vane scans the PR, turns FIERCE CRIMSON, cocks arm during 8.04s quiet breath,
+    # and SLAMS the barrier flat horizontal JUST BEFORE 10.040s (f=226..241) so
+    # xf cost lands DEAD-ON the music drop at f=242!
     # =========================================================================
     elif f <= 241:
         sf = f - 146  # 0..95
         t = ease_in_out(sf / 95.0)
-        vane_rot_z = lerp(-math.radians(26.0), math.radians(7.0), ease_out_cubic(sf / 24.0))
+        # Scan PR first (sf 0..18), then whip fiercely toward viewer (sf 18..36)!
+        if sf < 18:
+            vane_rot_z = lerp(-math.radians(26.0), -math.radians(16.0), ease_in_out(sf / 18.0))
+        else:
+            vane_rot_z = lerp(-math.radians(16.0), math.radians(7.0), ease_out_cubic((sf - 18) / 20.0))
 
-        if f < 169:
+        shake_z = 0.0
+        if f < 170:
             state = "warn"
-            arm_deg = 166.0
+            arm_deg = 158.0
             dial_deg = 70.0
             spill_col = (0.95, 0.52, 0.18)
             spill_energy = 30.0
         elif f < 194:
-            # Eyes lock fierce crimson; crown dial snaps to 145 deg!
+            # Eyes snap fierce crimson; crown dial locks to 145 deg!
             state = "critical"
-            t_sec = (f - 169) / FPS
-            arm_deg = 166.0
+            t_sec = (f - 170) / FPS
+            arm_deg = 158.0
             dial_deg = spring_settle(70.0, 145.0, t_sec, omega=19.0, zeta=0.40)
             spill_col = (1.0, 0.18, 0.14)
             spill_energy = 34.0
-        elif f < 234:
-            # Bar 5 quiet breath (8.04s..9.70s): arm cocks upward in dramatic anticipation!
+        elif f < 217:
+            # Bar 5 quiet breath (8.04s..9.00s): arm cocks upward in dramatic anticipation!
             state = "critical"
             dial_deg = 145.0
-            ct = ease_in_out((f - 194) / 36.0)
-            arm_deg = lerp(166.0, 142.0, ct)
+            ct = ease_in_out((f - 194) / 23.0)
+            arm_deg = lerp(158.0, 134.0, ct)
             spill_col = (1.0, 0.14, 0.12)
             spill_energy = 28.0
-        else:
-            # Final 8 frames (f=234..241): rapid whip acceleration straight down to 180 deg on f=242!
+        elif f < 226:
+            # Rapid whip acceleration downward (f=217..225) hitting 180 deg dead-on f=226 (9.38s)!
             state = "critical"
             dial_deg = 145.0
-            wt = (f - 234) / 8.0  # reaches 7/8 on f=241, hits 1.0 dead-on f=242!
-            arm_deg = lerp(142.0, 180.0, ease_in_cubic(wt))
+            wt = (f - 217) / 9.0
+            arm_deg = lerp(134.0, 180.0, ease_in_cubic(wt))
             spill_col = (1.0, 0.12, 0.10)
-            spill_energy = 36.0
+            spill_energy = 38.0
+        else:
+            # SLAM IMPACT (f=226..241, 9.38s..10.00s): damped spring bounce + chassis recoil + crimson flash!
+            t_sec = (f - 226) / FPS
+            state = "critical"
+            dial_deg = 145.0
+            arm_deg = slam_bounce(180.0, 7.2, t_sec, omega=28.0, zeta=0.26)
+            flash = math.exp(-t_sec * 6.5)
+            energy_mult = 1.0 + 1.15 * flash
+            sq = 1.0 - 0.032 * math.exp(-t_sec * 10.0) * math.cos(t_sec * 34.0)
+            vane_scale = Vector((1.0 / math.sqrt(sq), 1.0 / math.sqrt(sq), sq))
+            shake_z = -0.055 * math.exp(-t_sec * 12.0) * math.sin(t_sec * 42.0)
+            spill_col = (1.0, 0.12, 0.10)
+            spill_energy = 44.0
 
         c0 = Vector((-0.82, -5.25, 1.54))
-        c1 = Vector((-0.42, -4.35, 1.36))
+        c1 = Vector((-0.36, -4.22, 1.34))
+        pos = lerp_vec(c0, c1, t) + Vector((0.0, 0.0, shake_z))
         aim_camera(
             cam,
-            lerp_vec(c0, c1, t),
+            pos,
             Vector((0.05, -0.45, 1.14)),
             lens=lerp(62.0, 68.0, t),
             fstop=1.8,
@@ -415,41 +466,12 @@ def evaluate_frame(f, eye_imgs):
         )
 
     # =========================================================================
-    # SHOT 3A (f 242..265, 10.04s..11.00s): MASSIVE DROP — BARRIER SLAM IMPACT!
-    # Arm hits 180 deg dead-on f=242 with damped spring bounce + chassis recoil!
-    # =========================================================================
-    elif f <= 265:
-        sf = f - 242  # 0..23 (1.0s)
-        t_sec = sf / FPS
-        state = "critical"
-        dial_deg = 145.0
-        vane_rot_z = math.radians(7.0)
-
-        # Damped post-impact spring bounce (180 -> 187 -> 176.5 -> 181.5 -> 180)
-        arm_deg = slam_bounce(180.0, 7.2, t_sec, omega=27.0, zeta=0.26)
-        # Brief crimson energy flash & subtle chassis squash-recoil on frame 0..8
-        flash = math.exp(-t_sec * 6.5)
-        energy_mult = 1.0 + 1.15 * flash
-        sq = 1.0 - 0.032 * math.exp(-t_sec * 10.0) * math.cos(t_sec * 34.0)
-        vane_scale = Vector((1.0 / math.sqrt(sq), 1.0 / math.sqrt(sq), sq))
-
-        # Tight impact camera with tiny vertical recoil jolt decaying cleanly
-        shake_z = -0.055 * math.exp(-t_sec * 12.0) * math.sin(t_sec * 42.0)
-        c0 = Vector((-0.42, -4.35, 1.36))
-        c1 = Vector((-0.34, -4.18, 1.33))
-        pos = lerp_vec(c0, c1, ease_out_cubic(sf / 23.0)) + Vector((0.0, 0.0, shake_z))
-        aim_camera(cam, pos, Vector((0.05, -0.45, 1.14)), lens=68.0, fstop=1.8, focus_pt=Vector((0.05, -0.82, 1.12)))
-        spill_col = (1.0, 0.12, 0.10)
-        spill_energy = 44.0
-
-    # =========================================================================
-    # SHOT 3B (f 266..337, 11.04s..14.00s): NEAR FACE-ON ~86% FILL (xf cost)
-    # Razor-sharp UI text filling ~86% of frame, slight cinematic drift,
-    # zero DOF blur / zero bloom on text, sleek bezel framing (no keyboard/robot).
+    # SHOT 3 (f 242..337, 10.04s..14.00s): LANDS DEAD-ON THE 10.040s DROP!
+    # Pushed in ~12% closer than v3 (lens=52mm), near face-on, zero DOF/bloom on text!
     # =========================================================================
     elif f <= 337:
-        sf = f - 266  # 0..71
-        t = ease_in_out(sf / 71.0)
+        sf = f - 242  # 0..95 (full 4.00s right on the drop!)
+        t = ease_in_out(sf / 95.0)
         state = "critical"
         arm_deg = 180.0
         dial_deg = 145.0
@@ -457,15 +479,15 @@ def evaluate_frame(f, eye_imgs):
         spill_col = (1.0, 0.22, 0.16)
         spill_energy = 38.0
 
-        p0 = screen_world_point(-0.015, 0.032)
-        p1 = screen_world_point(0.015, 0.022)
+        p0 = screen_world_point(-0.012, 0.015)
+        p1 = screen_world_point(0.012, 0.008)
         look = lerp_vec(p0, p1, t)
-        c0 = p0 + fwd * 8.00 - right * 0.50 + up * 0.04
-        c1 = p1 + fwd * 7.62 - right * 0.12 + up * 0.02
-        aim_camera(cam, lerp_vec(c0, c1, t), look, lens=48.0, fstop=11.0, focus_pt=scr_center, roll_deg=lerp(-0.5, -0.1, t), use_dof=False)
+        c0 = p0 + fwd * 7.72 - right * 0.35 + up * 0.03
+        c1 = p1 + fwd * 7.42 - right * 0.08 + up * 0.01
+        aim_camera(cam, lerp_vec(c0, c1, t), look, lens=52.0, fstop=11.0, focus_pt=scr_center, roll_deg=lerp(-0.3, 0.0, t), use_dof=False)
 
     # =========================================================================
-    # SHOT 4 (f 338..434, 14.04s..18.04s, Bar 8): NEAR FACE-ON ~86% FILL (xf check)
+    # SHOT 4 (f 338..434, 14.04s..18.04s, Bar 8): PUSHED-IN FACE-ON (xf check)
     # =========================================================================
     elif f <= 434:
         sf = f - 338  # 0..96
@@ -476,16 +498,15 @@ def evaluate_frame(f, eye_imgs):
         spill_col = (1.0, 0.24, 0.18)
         spill_energy = 36.0
 
-        p0 = screen_world_point(0.015, 0.032)
-        p1 = screen_world_point(-0.015, 0.022)
+        p0 = screen_world_point(0.012, 0.015)
+        p1 = screen_world_point(-0.012, 0.008)
         look = lerp_vec(p0, p1, t)
-        c0 = p0 + fwd * 8.00 + right * 0.50 + up * 0.04
-        c1 = p1 + fwd * 7.62 + right * 0.12 + up * 0.02
-        aim_camera(cam, lerp_vec(c0, c1, t), look, lens=48.0, fstop=11.0, focus_pt=scr_center, roll_deg=lerp(0.5, 0.1, t), use_dof=False)
+        c0 = p0 + fwd * 7.72 + right * 0.35 + up * 0.03
+        c1 = p1 + fwd * 7.42 + right * 0.08 + up * 0.01
+        aim_camera(cam, lerp_vec(c0, c1, t), look, lens=52.0, fstop=11.0, focus_pt=scr_center, roll_deg=lerp(0.3, 0.0, t), use_dof=False)
 
     # =========================================================================
-    # SHOT 5 (f 435..530, 18.08s..22.04s, MID-BREAK DROP): NEAR FACE-ON ~86% FILL (Fix Prompt)
-    # Prompt dominates cleanly (~86% screen fill), near face-on, no robot or keyboard crowding.
+    # SHOT 5 (f 435..530, 18.08s..22.04s, MID-BREAK DROP): PUSHED-IN FACE-ON (Fix Prompt)
     # =========================================================================
     elif f <= 530:
         sf = f - 435  # 0..95
@@ -505,16 +526,15 @@ def evaluate_frame(f, eye_imgs):
             spill_energy = 38.0
         vane_rot_z = -math.radians(32.0)
 
-        p0 = screen_world_point(-0.012, 0.030)
-        p1 = screen_world_point(0.012, 0.026)
+        p0 = screen_world_point(-0.010, 0.012)
+        p1 = screen_world_point(0.010, 0.008)
         look = lerp_vec(p0, p1, t)
-        c0 = p0 + fwd * 7.98 - right * 0.45 + up * 0.03
-        c1 = p1 + fwd * 7.58 - right * 0.10 + up * 0.01
-        aim_camera(cam, lerp_vec(c0, c1, t), look, lens=48.0, fstop=11.0, focus_pt=scr_center, roll_deg=lerp(-0.4, 0.0, t), use_dof=False)
+        c0 = p0 + fwd * 7.55 - right * 0.30 + up * 0.02
+        c1 = p1 + fwd * 7.22 - right * 0.06 + up * 0.01
+        aim_camera(cam, lerp_vec(c0, c1, t), look, lens=52.0, fstop=11.0, focus_pt=scr_center, roll_deg=lerp(-0.25, 0.0, t), use_dof=False)
 
     # =========================================================================
-    # SHOT 6 (f 531..626, 22.08s..26.04s, Bar 12): NEAR FACE-ON ~86% FILL (xf web)
-    # Both SQLX editor & live 1.39 TiB -> 18.42 GiB ($8.87 -> $0.11) pane crisp & edge-to-edge!
+    # SHOT 6 (f 531..626, 22.08s..26.04s, Bar 12): PUSHED-IN FACE-ON (xf web)
     # =========================================================================
     elif f <= 626:
         sf = f - 531  # 0..95
@@ -534,12 +554,12 @@ def evaluate_frame(f, eye_imgs):
             spill_col = (lerp(0.98, 0.24, gt), lerp(0.62, 0.94, gt), lerp(0.18, 0.44, gt))
             spill_energy = lerp(34.0, 44.0, gt)
 
-        p0 = screen_world_point(-0.018, 0.030)
-        p1 = screen_world_point(0.018, 0.026)
+        p0 = screen_world_point(-0.014, 0.012)
+        p1 = screen_world_point(0.014, 0.008)
         look = lerp_vec(p0, p1, t)
-        c0 = p0 + fwd * 8.00 - right * 0.45 + up * 0.03
-        c1 = p1 + fwd * 7.62 + right * 0.40 + up * 0.02
-        aim_camera(cam, lerp_vec(c0, c1, t), look, lens=48.0, fstop=11.0, focus_pt=scr_center, roll_deg=lerp(-0.4, 0.3, t), use_dof=False)
+        c0 = p0 + fwd * 7.82 - right * 0.28 + up * 0.02
+        c1 = p1 + fwd * 7.52 + right * 0.22 + up * 0.01
+        aim_camera(cam, lerp_vec(c0, c1, t), look, lens=52.0, fstop=11.0, focus_pt=scr_center, roll_deg=lerp(-0.25, 0.2, t), use_dof=False)
 
     # =========================================================================
     # SHOT 7 (f 627..674, 26.08s..28.04s, CLIMAX DOWNBEAT!): VANE GREEN GATE SNAP & HOP!
@@ -572,13 +592,14 @@ def evaluate_frame(f, eye_imgs):
         t = ease_in_out(sf / 47.0)
         c0 = Vector((-1.90, -8.25, 2.26))
         c1 = Vector((-1.40, -7.55, 2.10))
+        # Pull focus onto the laptop screen (f/5.6) so "All pre-merge gates passed" is razor-sharp!
         aim_camera(
             cam,
             lerp_vec(c0, c1, t),
             Vector((0.82, 0.20, 1.18)),
             lens=45.0,
-            fstop=1.9,
-            focus_pt=Vector((0.05, -0.80, 1.12)),
+            fstop=5.6,
+            focus_pt=scr_center,
         )
 
     # =========================================================================
@@ -624,13 +645,13 @@ def evaluate_frame(f, eye_imgs):
             t = ease_in_out(sf / 36.0)
             pos = lerp_vec(c_wide, c_mid, t)
             look = lerp_vec(l_wide, l_mid, t)
-            fpt = lerp_vec(Vector((0.05, -0.80, 1.12)), scr_center, t)
-            aim_camera(cam, pos, look, lens=lerp(45.0, 50.0, t), fstop=2.0, focus_pt=fpt)
+            # Keep focus on laptop screen (f/5.6) so xf.dataformtools.com is tack-sharp!
+            aim_camera(cam, pos, look, lens=lerp(45.0, 50.0, t), fstop=5.6, focus_pt=scr_center)
         else:
             t = ease_in_cubic((sf - 36) / 59.0)
             pos = lerp_vec(c_mid, c_zoom, t)
             look = lerp_vec(l_mid, l_zoom, t)
-            aim_camera(cam, pos, look, lens=lerp(50.0, 68.0, t), fstop=lerp(2.0, 4.0, t), focus_pt=scr_center)
+            aim_camera(cam, pos, look, lens=lerp(50.0, 68.0, t), fstop=5.6, focus_pt=scr_center)
 
     # Apply transforms & visual state
     vane.location = vane_loc
@@ -640,7 +661,7 @@ def evaluate_frame(f, eye_imgs):
     crown.rotation_euler = (0.0, 0.0, math.radians(dial_deg))
     set_vane_visual_state(state, eye_imgs, energy_mult=energy_mult)
     set_screen_spill(spill_col, spill_energy)
-    set_text_shot_mode(266 <= f <= 626)
+    set_text_shot_mode((f <= 96) or (242 <= f <= 626))
 
 
 def configure_v2_cycles(opts):
