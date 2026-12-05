@@ -130,3 +130,16 @@ func TestScratchPreview(t *testing.T) {
 		t.Errorf("preview scratch = %+v", f)
 	}
 }
+
+// A hover card's ▷ query makes the same scratch for any table it shows,
+// an action's or not, in the location the card gives.
+func TestScratchTable(t *testing.T) {
+	bq, _ := fakeScratchBQ(t)
+	_, ts, c := newScratchTest(t, frontend.Deps{}, bq)
+	var f scratchFile
+	postJSON(t, c, ts.URL+"/api/scratch/create", map[string]any{"form": "table", "location": "EU",
+		"table": map[string]string{"project": "other", "dataset": "shop", "table": "daily_orders"}}, &f)
+	if f.SQL != "SELECT *\nFROM `other.shop.daily_orders`\nLIMIT 100\n" || f.From != "shop.daily_orders" || f.Location != "EU" {
+		t.Errorf("table scratch = %+v", f)
+	}
+}

@@ -1375,6 +1375,10 @@ body.sc-dragging { user-select: none; cursor: grabbing !important; }
 .sc-card-link:hover { color: var(--blue); text-decoration: underline; }
 .sc-card-desc { color: var(--fg); font: 12px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; margin: 2px 0; white-space: normal; }
 .sc-card-meta { color: var(--dim); font-size: 11px; line-height: 1.4; margin: 1px 0; white-space: normal; overflow-wrap: anywhere; }
+/* rtl cuts a long path from the left, so the file's name shows; the bdi keeps the text's own order. */
+.sc-card-file { color: var(--dim); font-size: 11px; line-height: 1.4; margin: 1px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; direction: rtl; text-align: left; }
+.sc-card-query { color: var(--green); }
+.sc-card-colhead { color: var(--dim); font: 600 9px/16px var(--chrome); letter-spacing: 0.06em; text-transform: uppercase; opacity: 0.8; }
 .sc-card-layout { display: grid; grid-template-columns: max-content minmax(0, 1fr); column-gap: 8px; margin: 3px 0 1px; font-size: 11px; line-height: 1.4; }
 .sc-card-layout-key { font: 600 10px/1.5 var(--chrome); letter-spacing: 0.02em; }
 .sc-card-layout-val { color: var(--fg); overflow-wrap: anywhere; }
@@ -1395,7 +1399,8 @@ body.sc-dragging { user-select: none; cursor: grabbing !important; }
 .sc-card-row > span { padding: 1px 0; }
 .sc-card-colname { color: var(--fg); white-space: nowrap; }
 .sc-card-coltype { color: var(--t-fn); font-size: 11px; white-space: nowrap; }
-.sc-card-coldesc { color: var(--dim); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 44ch; }
+/* Up to two lines, then cut; the whole text is its title. */
+.sc-card-coldesc { color: var(--dim); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; max-width: 44ch; }
 .sc-card code { font: 11.5px var(--mono); background: var(--bg-2); padding: 0 3px; border-radius: 3px; }
 .sc-fn { min-width: 0; max-width: min(64ch, 80vw); overflow-y: auto; }
 .sc-fn-compact { padding: 0; max-width: 52ch; white-space: normal; }

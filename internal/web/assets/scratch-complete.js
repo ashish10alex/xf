@@ -10,7 +10,7 @@
 // waits twice for the same answer.
 
 import * as cm from './vendor/codemirror.mjs';
-import { get, copy, openLink } from './state.js';
+import { S, hooks, get, post, say, copy, openLink } from './state.js';
 import { SC, fmtBytes, onClearMeta, onDbx, onSf, onDemand, site } from './scratch.js';
 import { functionOptions, clauseOptions, inPivotAggregate, valueOptions, isFunctionName, functionAt, functionCard, functionExtensions } from './scratch-functions.js';
 
@@ -700,9 +700,20 @@ function flash(btn, text) {
   btn.flashing = setTimeout(() => { btn.textContent = was; delete btn.dataset.was; }, 1500);
 }
 
+// queryTable opens a new Scratch on a SELECT * … LIMIT 100 of the card's
+// table, left to run (as the declarations table's preview is).
+export async function queryTable(card) {
+  if (!S.caps.scratch) { say('scratch queries need BigQuery access, which this project lacks'); return; }
+  try {
+    const f = await post('/api/scratch/create', { form: 'table', location: (card.detail && card.detail.location) || '',
+      table: { project: card.project, dataset: card.dataset, table: card.table } });
+    if (hooks.openScratch) await hooks.openScratch(f.id);
+  } catch (e) { say(e.message); }
+}
+
 // cardDOM is the compact editor hover card of a table: a strip of the kind
-// and the actions, the name on one line (a link to BigQuery), concise
-// metadata, and a single-line scrollable schema table.
+// and the actions, the name on one line (a link to BigQuery), the stats on
+// a line, the file on its own, and a scrollable schema table.
 export function cardDOM(card) {
   const root = el('div', 'sc-card');
   const d = card.detail, mdl = card.model;
@@ -719,6 +730,13 @@ export function cardDOM(card) {
   const ref = refText(card);
   const url = consoleURL(card);
   const nameBtn = el('button', 'sc-card-link sc-card-copyname', '⧉\u00a0name');
+  // First, so it is where the eye lands: the card's table in a new Scratch.
+  if (S.caps.scratch) {
+    const queryBtn = el('button', 'sc-card-link sc-card-query', '▷\u00a0query');
+    queryBtn.title = 'New Scratch query: SELECT * FROM ' + ref + ' LIMIT 100, not run (s, on a card K showed or you clicked in)';
+    queryBtn.addEventListener('click', () => queryTable(card));
+    actions.append(queryBtn, el('span', 'sc-card-sep', ' · '));
+  }
   nameBtn.title = 'Copy ' + ref + ' (y, on a card K showed or you clicked in)';
   if (url) {
     const openBtn = el('button', 'sc-card-link sc-card-open', '↗\u00a0bigquery');
@@ -772,9 +790,16 @@ export function cardDOM(card) {
   if (d && d.location) meta.push(d.location);
   if (d && d.numRows >= 0) meta.push(d.numRows.toLocaleString() + ' rows');
   if (d && d.numBytes >= 0) meta.push(fmtBytes(d.numBytes));
-  if (d && d.modified && stamp(d.modified)) meta.push(stamp(d.modified));
-  if (mdl && mdl.file) meta.push(mdl.file);
+  if (d && d.modified && stamp(d.modified)) meta.push('modified ' + stamp(d.modified));
   if (meta.length) root.append(el('div', 'sc-card-meta', meta.join(' · ')));
+  // On its own line, cut from the left when long: the file's name is the
+  // end of it.
+  if (mdl && mdl.file) {
+    const file = el('div', 'sc-card-file');
+    file.title = mdl.file;
+    file.append(el('bdi', '', mdl.file));
+    root.append(file);
+  }
 
   // Partitioning and clustering, each labelled as its columns are tagged in
   // the schema below. Both name top-level columns only.
@@ -807,6 +832,9 @@ export function cardDOM(card) {
     find.hidden = true;
     root.append(find);
     const table = el('div', 'sc-card-table');
+    const head = el('div', 'sc-card-row sc-card-head-row');
+    for (const h of ['column', 'type', 'description']) head.append(el('span', 'sc-card-colhead', h));
+    table.append(head);
     // A record's fields follow it, indented, each with its type, as the
     // BigQuery console lists them; their own fields further in.
     const rows = [];
@@ -877,7 +905,7 @@ export function cardDOM(card) {
 
 // keyedCard gives the keys to a card K showed, as a language server's
 // hover window has them after a second K: f filters its columns, u opens
-// its table in BigQuery, y copies its name (as ⧉ name does), j/k (and the arrows, ctrl+d/ctrl+u, g/G) scroll
+// its table in BigQuery, s starts a Scratch query of it, y copies its name (as ⧉ name does), j/k (and the arrows, ctrl+d/ctrl+u, g/G) scroll
 // it, and esc, q or K close it, the keys going back to the editor. In the filter, esc or enter comes back to
 // the card, the filter kept. close takes the card away.
 export function keyedCard(dom, view, close) {
@@ -904,6 +932,7 @@ export function keyedCard(dom, view, close) {
         input.select();
       },
       u: () => { const open = dom.querySelector('.sc-card-open'); if (open) open.click(); },
+      s: () => { const q = dom.querySelector('.sc-card-query'); if (q) { back(); q.click(); } },
       y: () => { const name = dom.querySelector('.sc-card-copyname'); if (name) name.click(); },
       j: () => scroll(line), ArrowDown: () => scroll(line),
       k: () => scroll(-line), ArrowUp: () => scroll(-line),

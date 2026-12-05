@@ -334,14 +334,44 @@ func (p *projectState) scratchTarget(w http.ResponseWriter, r *http.Request) {
 func (p *projectState) scratchCreate(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		ID          project.ActionID `json:"id"`
-		Form        string           `json:"form"` // "compiled", "columns", "preview" or "empty"
+		Form        string           `json:"form"` // "compiled", "columns", "preview", "table" or "empty"
 		Incremental bool             `json:"incremental"`
 		// Project and Location are for an empty scratch, which has no
-		// model to take them from.
+		// model to take them from, and Location for a "table" one.
 		Project  string `json:"project"`
 		Location string `json:"location"`
+		// Table is the table a "table" scratch selects from: any table a
+		// hover card shows, which need not be an action's.
+		Table struct {
+			Project string `json:"project"`
+			Dataset string `json:"dataset"`
+			Table   string `json:"table"`
+		} `json:"table"`
 	}
 	if !readJSON(w, r, &req) {
+		return
+	}
+	if req.Form == "table" {
+		// A hover card's ▷ query: the preview's SQL, left to run.
+		t := req.Table
+		if t.Project == "" || t.Dataset == "" || t.Table == "" {
+			writeError(w, errors.New("a table scratch needs the table's project, dataset and name"))
+			return
+		}
+		def := p.scratchDefaults(r.Context())
+		m := scratchMeta{From: strings.Join(strings.Fields(t.Dataset+"."+t.Table), " "), Project: def.Project, Location: cmp.Or(req.Location, def.Location)}
+		sql := "SELECT *\nFROM " + p.dialect().table(t.Project, t.Dataset, t.Table) + "\nLIMIT 100\n"
+		id := newScratchID()
+		if err := p.writeScratch(id, m, sql); err != nil {
+			writeError(w, err)
+			return
+		}
+		f, err := p.readScratch(id)
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		writeJSON(w, f)
 		return
 	}
 	if req.Form == "empty" {
@@ -436,7 +466,7 @@ func (p *projectState) scratchCreate(w http.ResponseWriter, r *http.Request) {
 		}
 		sql = "SELECT *\nFROM " + p.dialect().table(a.Target.Database, a.Target.Schema, a.Target.Name) + "\nLIMIT 100\n"
 	default:
-		writeError(w, errors.New(`form must be "compiled", "columns" or "preview"`))
+		writeError(w, errors.New(`form must be "compiled", "columns", "preview", "table" or "empty"`))
 		return
 	}
 	id := newScratchID()
