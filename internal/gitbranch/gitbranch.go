@@ -1,6 +1,6 @@
 // Package gitbranch lists the branches of a project's checkout, switches
-// between them and fetches origin's, for the B switcher of the TUI and xf
-// web. It never stashes, forces or discards: a switch is a plain git
+// between them and fetches origin's, for xf web's B switcher. It never
+// stashes, forces or discards: a switch is a plain git
 // switch, and when git refuses its message is the error.
 package gitbranch
 

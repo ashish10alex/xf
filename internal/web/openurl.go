@@ -5,7 +5,7 @@ import (
 	"net/url"
 )
 
-// openURL opens a link in the system's browser, as the TUI's u does. An
+// openURL opens a link in the system's browser. An
 // app window asks for it: Chrome sends a link opened there to a new window
 // rather than a tab of the last one, which the system's opener uses. A tab
 // opens its links itself, since its browser may be on another device.

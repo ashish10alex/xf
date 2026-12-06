@@ -10,8 +10,8 @@ import (
 	"github.com/ashish10alex/xf/internal/gitbranch"
 )
 
-// The base is the branch R, I and C compare with (defaultBranch), as in
-// the TUI (see ui/basepick.go). b in R and on the Checks page, or a click
+// The base is the branch R, I and C compare with (defaultBranch).
+// b in R and on the Checks page, or a click
 // on the base where they or the status line name it, lists the branches
 // to compare with; a pick saves it as the project's defaultBranch and
 // applies at once, as a change on the settings page does. Every page of

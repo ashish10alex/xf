@@ -15,7 +15,7 @@ import (
 )
 
 // The settings page edits xf's two config files, the user's and the open
-// project's .xf/config.json, the files the TUI and xf lsp read too. A
+// project's .xf/config.json, the files the CLI and xf lsp read too. A
 // change some part of xf web reads as it goes (the source pane's autosave,
 // the Scratch view's sizes, the editor o uses, the themes, the base R
 // compares with) applies at once; the rest apply when the project reopens, which the page offers.

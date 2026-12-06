@@ -71,7 +71,7 @@ func reportActive(t *testing.T, c, tui *Client, file string) {
 				return
 			}
 		case <-timeout:
-			t.Fatal("the active file didn't reach the TUI")
+			t.Fatal("the active file didn't reach the client")
 		}
 	}
 }

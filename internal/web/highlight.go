@@ -10,7 +10,7 @@ import (
 	"github.com/ashish10alex/xf/internal/project"
 )
 
-// sqlOf is the SQL pane's text for a, as the TUI builds it: every section
+// sqlOf is the SQL pane's text for a: every section
 // in one scroll, each under a "-- title" comment, highlighted, tabs as
 // four spaces and without carriage returns.
 func sqlOf(a *project.Action, incremental bool) sqlView {

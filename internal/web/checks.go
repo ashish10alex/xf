@@ -430,8 +430,7 @@ type dryRunError struct {
 }
 
 // dryRunErrorsLocked are the failed dry runs of the graph's actions as
-// compiled now, and whether any failed for want of credentials (see the
-// TUI's dryRunErrors).
+// compiled now, and whether any failed for want of credentials.
 func (p *projectState) dryRunErrorsLocked() (errs []dryRunError, auth bool) {
 	g := p.st.Graph
 	if p.deps.DryRun == nil || g == nil {

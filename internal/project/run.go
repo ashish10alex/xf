@@ -72,7 +72,7 @@ type RunResult struct {
 }
 
 // RunReport is a run's actions and what each cost, for a table of them. It
-// is plain data: the TUI draws it, and it travels as JSON.
+// is plain data: xf web renders it, and it travels as JSON.
 type RunReport struct {
 	// State is the run's own state, as its tool names it (RUNNING,
 	// SUCCEEDED, FAILED, CANCELLED, CANCELING for a workflow invocation).

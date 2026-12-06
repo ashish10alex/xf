@@ -41,7 +41,7 @@ type part struct {
 }
 
 // script is what one dry run sends: its parts joined by project.Script, so
-// it is the same text the TUI dry-runs for the action.
+// it is the same text xf web dry-runs for the action.
 type script struct {
 	label  string // "full" or "incremental" for an incremental table's two queries
 	action *project.Action

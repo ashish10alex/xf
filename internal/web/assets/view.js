@@ -1072,7 +1072,7 @@ function Footer() {
     }
     const jobs = st.shownJobs();
     if (jobs) {
-      // As the TUI: u opens an API run's page, else the selected job.
+      // u opens an API run's page, else the selected job.
       const row = st.jobsRows(jobs)[S.jobsCursor];
       list = [...(row && row.jobUrl ? [['enter', 'BigQuery job']] : []), ['S', 'sort'], ...list.filter(([k]) => k === st.logTabLabel || k === '⌫' || k === 'X')];
       if (jobs.url) list.unshift(['u', 'open run']);
@@ -1300,7 +1300,7 @@ function Palette() {
   <//>`;
 }
 
-// helpSections lists every key, as the TUI's ? does, leaving out what this
+// helpSections lists every key for the ? overlay, leaving out what this
 // project can't do.
 function helpSections() {
   const c = S.caps;

@@ -1,5 +1,4 @@
-// Keys are named as the TUI's bindings name them, so state.js's handlers
-// can be the TUI's. setup.js says the platform isn't a Mac, so these are
+// setup.js says the platform isn't a Mac, so these are
 // the ctrl (Windows and Linux) forms of cmd+s and cmd+p.
 
 import { test } from 'node:test';
@@ -8,7 +7,7 @@ import { keyName, isSaveKey, isPaletteKey, isCommandsKey, isProjectsKey, onMac }
 
 const key = (k, mods = {}) => ({ key: k, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, ...mods });
 
-test('keyName names keys as the TUI does', () => {
+test('keyName normalizes keyboard events', () => {
   for (const [e, want] of [
     [key('j'), 'j'],
     [key('G', { shiftKey: true }), 'G'],

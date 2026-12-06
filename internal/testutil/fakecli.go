@@ -24,8 +24,7 @@ var (
 )
 
 // FakeCLI returns the path of a stand-in for the named command, one of
-// "dataform", "dbt", "xf-wait" (waits for a line on stdin, like a TUI
-// waiting for input), "xf-fail" (exits 1 at once), "xf-echo" (prints its arguments as JSON) or
+// "dataform", "dbt", "xf-wait" (waits for a line on stdin), "xf-fail" (exits 1 at once), "xf-echo" (prints its arguments as JSON) or
 // "gcloud": package fakecli,
 // built on first use, under that name. Its behaviour is set with FAKE_*
 // environment variables; see fakecli's fakeDataform and fakeDBT.

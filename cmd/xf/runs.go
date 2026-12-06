@@ -19,7 +19,7 @@ import (
 	"github.com/ashish10alex/xf/internal/warehouse"
 )
 
-// keptRuns is a project's kept runs, as the TUI's history has them.
+// keptRuns is a project's kept runs, as xf web's history has them.
 type keptRuns struct {
 	store *runhistory.Store
 	root  string
@@ -54,7 +54,7 @@ func (k *keptRuns) client() warehouse.Warehouse {
 	return k.wh
 }
 
-// addRunJobs has the TUI follow the BigQuery jobs of the runs of a Dataform
+// addRunJobs has xf web follow the BigQuery jobs of the runs of a Dataform
 // project, and keep its runs: a CLI run gets a report of its jobs, as an
 // API run has, and both are put in the project's history.
 func addRunJobs(deps *frontend.Deps, root string, b dataform.Backend, client *remote.Client) {

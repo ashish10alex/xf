@@ -288,8 +288,8 @@ export function logKey(k) {
   if (S.logTab === 'preview') return false;
   const rows = tableRows();
   if (k === 'u') {
-    // As the TUI's u: in a table of jobs, an API run's page, or else the
-    // selected job in BigQuery; in the history, the run's page.
+    // u opens an API run's page in a table of jobs (or the selected job in
+    // BigQuery), and in the history opens the run's page.
     const table = rows && shownJobs();
     if (table && table.url) openURL(table.url, 'the workflow invocation');
     else if (rows) openJob(rows[S.jobsCursor]);

@@ -1,7 +1,7 @@
-// Package engine keeps one Dataform project compiled and dry-runs its SQL
-// for every front end at once: the TUI and the language server. It compiles
-// on start, when project files change and when asked, keeps the last good
-// compile on hand while the project is broken, and sends the same SQL to
+// Package engine keeps one Dataform or dbt project compiled and dry-runs its
+// SQL for every client at once: xf web, the CLI and the language server. It
+// compiles on start, when project files change and when asked, keeps the last
+// good compile on hand while the project is broken, and sends the same SQL to
 // BigQuery only once. It also keeps the project's Changed Actions (see
 // package changes) up to date once a client has asked for them, and checks
 // their column impact when asked (see package impact). It knows nothing of

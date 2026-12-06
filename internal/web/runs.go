@@ -17,7 +17,7 @@ import (
 	"github.com/ashish10alex/xf/internal/runhistory"
 )
 
-// The run is the server's, not a page's: one at a time, as in the TUI,
+// The run is the server's, not a page's: one at a time,
 // shown by every page, and still going when the page that started it is
 // closed. Its log and its report (an API run's actions and their jobs)
 // are kept here, and sent to the pages as they grow.
@@ -192,7 +192,7 @@ func (p *projectState) git(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, gitView{Run: frontend.APIGitParts(g, err, "run"), Check: frontend.APIGitParts(g, err, "check")})
 }
 
-// gitTimeout bounds one read of the checkout, as the TUI's does.
+// gitTimeout bounds one read of the checkout.
 const gitTimeout = 10 * time.Second
 
 // runRequest asks for a run: of actions (the Actions pane's), of the
@@ -500,8 +500,7 @@ func (p *projectState) syncReport() {
 	}
 }
 
-// finishLocked ends the log with how the run ended, as the TUI's log pane
-// does.
+// finishLocked ends the log with how the run ended.
 func (p *projectState) finishLocked(res project.RunResult) {
 	secs := fmt.Sprintf("%.1fs", res.Duration.Seconds())
 	r := &p.run
@@ -552,7 +551,7 @@ func terminalCommand(root, cmdline string) string {
 	return cmdrun.ShellJoin([]string{"cd", root}) + " && " + cmdline
 }
 
-// cancelRun asks the run to stop as ctrl+c does in the TUI; asked again,
+// cancelRun asks the run to stop; asked again,
 // it force-kills it, or for a run in GCP stops watching it.
 func (p *projectState) cancelRun(w http.ResponseWriter, r *http.Request) {
 	p.mu.Lock()

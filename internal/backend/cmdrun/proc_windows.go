@@ -14,7 +14,7 @@ import (
 )
 
 // isolate gives the process a hidden console of its own, so neither it nor
-// the tools it starts open a window, and a ctrl+c in the TUI's console
+// the tools it starts open a window, and a ctrl+c in xf's console
 // never reaches it. It starts suspended, so attach can put it in a Job
 // Object before it starts anything. It must not get
 // CREATE_NEW_PROCESS_GROUP: that would make it ignore Ctrl+C.

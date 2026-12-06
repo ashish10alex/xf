@@ -1,4 +1,4 @@
-// xf web's page: draws App and sends it every key the TUI has.
+// xf web's page: draws App and wires keyboard and mouse events.
 
 import { h, render } from './vendor/preact.mjs';
 import { App, LostNotice } from './view.js';
@@ -164,7 +164,7 @@ window.addEventListener('keydown', (e) => {
 
 // ctrl+, (ctrl on a Mac too, where cmd+, is the browser's own settings)
 // shows and hides the settings page from anywhere, the editors included,
-// as VS Code's settings key does; the TUI keeps ",". An open overlay or the
+// as VS Code's settings key does. An open overlay or the
 // theme picker closes first, as its esc does. While the page asks about an
 // unsaved draft only its own keys answer.
 window.addEventListener('keydown', async (e) => {

@@ -14,9 +14,9 @@ import (
 	"github.com/ashish10alex/xf/internal/session"
 )
 
-// The status line's branch and the B switcher, as in the TUI (see
-// ui/branchview.go). The server reads the branch and sends it to every
-// page as a "branch" event when HEAD or another watched git file changes
+// The status line's branch and the B switcher. The server reads the branch
+// and sends it to every page as a "branch" event when HEAD or another watched
+// git file changes
 // and after a switch or fetch; a page also asks for it at start, when a
 // compile starts and when it gets focus back. Unsaved edits in the source
 // pane are the page's to know, so the page refuses a switch for them; a

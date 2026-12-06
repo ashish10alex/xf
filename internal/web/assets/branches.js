@@ -1,5 +1,5 @@
 // The branch: the indicator's parts, B's switcher and b's base picker
-// (the branch R, I and C compare with), as the TUI's.
+// (the branch R, I and C compare with).
 
 import { openCheck, requestChanged } from './checks.js';
 import { S, get, getAs, goToProject, hooks, post, postAs, projectURL, redraw, say } from './state.js';

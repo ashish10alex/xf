@@ -1,6 +1,6 @@
-/* xf web: the TUI's panes as an instrument panel. Hairline boxes with
-   their titles set into the border, phosphor green for focus, amber for
-   what is under way, and the compile ramp the TUI animates. */
+/* xf web: panes as an instrument panel. Hairline boxes with their titles
+   set into the border, phosphor green for focus, amber for what is under
+   way, and an animated compile ramp. */
 
 @font-face {
   font-family: "Fragment Mono";
@@ -88,7 +88,7 @@ a { color: var(--blue); }
 .app.center { align-items: center; justify-content: center; gap: 6px; }
 .gone p { margin: 0; }
 
-/* The compile ramp: the TUI's looping gradient, as a hairline. */
+/* The compile ramp: looping gradient as a hairline. */
 .compile-bar {
   position: fixed; left: 0; right: 0; top: 0; height: 2px;
   opacity: 0; transition: opacity 0.3s;
@@ -111,7 +111,7 @@ a { color: var(--blue); }
 
 /* ---- the panes ---- */
 
-/* The panes stack full width, as in the TUI: each sizes itself to its
+/* The panes stack full width: each sizes itself to its
    content, within limits, and the SQL takes what is left. A splitter
    between two panes drags the one it belongs to. */
 .body {

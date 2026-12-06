@@ -1,6 +1,6 @@
 // Package commanduse counts how often the palette's commands are done, so
-// the palette can list the most used first, as VS Code's does. The counts
-// are the user's, for every project and both the TUI and xf web: one JSON
+// the palette can list recently/frequently used commands first, as VS
+// Code's does. The counts are the user's, across projects: one JSON
 // file beside the sessions (see package session), keyed by the command's
 // title.
 package commanduse
@@ -70,8 +70,8 @@ func (s *Store) loadLocked() map[string]Use {
 }
 
 // Add counts a use of the command titled title, and returns the counts
-// with it. The file is read again first, so uses the other xf (the TUI or
-// xf web) added since are kept.
+// with it. The file is read again first, so uses another xf web instance
+// added since are kept.
 func (s *Store) Add(title string) (map[string]Use, error) {
 	if s == nil {
 		return map[string]Use{}, nil

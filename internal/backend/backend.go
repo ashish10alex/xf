@@ -1,6 +1,6 @@
 // Package backend is what xf needs from the tool that compiles a project,
 // such as Dataform or dbt. Each tool's package implements Backend; the
-// engine, the TUI and the language server only see the project.Graph it
+// engine, xf web and the language server only see the project.Graph it
 // builds.
 package backend
 

@@ -42,7 +42,7 @@ func (color textPainter) paint(s string, styles ...string) string {
 }
 
 // Plain strips ledger Markdown (links, backticks, bold, escaped pipes) for
-// plain-text renderers such as terminals and the TUI.
+// plain-text renderers such as terminals.
 func Plain(md string) string { return plain(md) }
 
 // plain is a ledger cell without its Markdown: no links, backticks, bold or

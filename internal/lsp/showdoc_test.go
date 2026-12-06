@@ -74,12 +74,12 @@ func activeIn(t *testing.T, c *client, tui *remote.Client, file string) {
 		case <-tui.Editor():
 			return
 		case <-timeout:
-			t.Fatal("the active file didn't reach the TUI")
+			t.Fatal("the active file didn't reach the client")
 		}
 	}
 }
 
-// The TUI's o asks the editor used last to open the file, through its xf
+// xf web's o asks the editor used last to open the file, through its xf
 // lsp's window/showDocument; an editor that can't is never asked.
 func TestShowDocumentReachesTheLastActiveEditor(t *testing.T) {
 	root := testdata(t, "projects", "navigation")

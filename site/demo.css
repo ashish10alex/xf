@@ -90,7 +90,7 @@
   padding: 6px 10px 4px;
 }
 
-/* The compile ramp: the TUI's looping gradient, as a hairline. */
+/* The compile ramp: looping gradient as a hairline. */
 .xfd .compile-bar {
   position: absolute; left: 0; right: 0; top: 0; height: 2px;
   opacity: 0; transition: opacity 0.3s;

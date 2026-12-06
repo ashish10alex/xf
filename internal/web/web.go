@@ -1,9 +1,8 @@
-// Package web is xf web: the TUI's panes in a browser. A Server serves
+// Package web is xf web: the browser UI. A Server serves
 // projects to the browser tabs on this machine, each tab one project,
 // named in its URL (see projects.go). It is a client of each project's
-// engine as the TUI is, given the same frontend.Deps,
-// and it works out what the TUI works out (finding actions, lineage, run
-// commands, reports) in Go, mostly through package ui's exported helpers:
+// engine, given frontend.Deps, and works out actions, lineage, run
+// commands and reports in Go (using package frontend's helpers):
 // the page only draws what it is sent and keeps its own view state, such
 // as the selection and the focused pane.
 //
@@ -110,8 +109,7 @@ type Config struct {
 	// them (by its config key: webTheme, webThemeLight or webThemeDark)
 	// to the user's config file, or with a root to that project's, where
 	// an empty id takes the key out; nil keeps xf's own, and the page's
-	// picker then changes them for this run only. It is not the TUI's:
-	// the TUI follows the terminal, the page the browser.
+	// picker then changes them for this run only.
 	Theme    func(root string) webtheme.Choice
 	SetTheme func(root, key, id string) error
 	// Settings reads and writes the config files for the settings page;
@@ -154,7 +152,7 @@ type Config struct {
 
 // Project is an open project.
 type Project struct {
-	// Deps are the project's, as the TUI would get them.
+	// Deps are the project's side effects and engine connection.
 	Deps frontend.Deps
 	// SaveSession keeps what to restore when xf next opens the project;
 	// nil keeps nothing.
@@ -692,7 +690,7 @@ func (s *Server) boot(w http.ResponseWriter, r *http.Request) {
 		s.startScratchPicker = false
 	}
 	s.mu.Unlock()
-	// ?q filters the projects as the TUI's picker does, or is a path.
+	// ?q filters the remembered projects, or is a path.
 	out := []pickerProject{}
 	now := time.Now()
 	home, _ := os.UserHomeDir()
@@ -786,8 +784,7 @@ func (s *Server) toOpen(root, tool string) (session.Project, bool) {
 	return session.Project{Root: filepath.Clean(root), Backend: tool}, true
 }
 
-// forget drops a remembered project from the picker, as the TUI's
-// picker's x does.
+// forget drops a remembered project from the picker.
 func (s *Server) forget(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Root string `json:"root"`

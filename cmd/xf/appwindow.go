@@ -17,7 +17,7 @@ import (
 // An app window is a Chromium browser's window for one page, with no tabs
 // or address bar (--app=URL). Unlike a tab it gets ctrl+n, ctrl+t and
 // ctrl+w, which off a Mac a browser keeps for itself in a tab, so xf web's
-// ctrl+n moves there as it does in the TUI.
+// ctrl+n moves down in lists there too.
 
 // appBrowser finds the browser webBrowser names for an app window: for
 // "app" the first Chrome, Edge or Chromium found, else the path or name it

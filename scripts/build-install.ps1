@@ -1,5 +1,5 @@
 # Installs xf into $GOBIN (or GOPATH\bin) on Windows, as `go install` does.
-# A running xf.exe (the TUI, or an editor's xf lsp) can't be replaced, but it
+# A running xf.exe (xf web, or an editor's xf lsp) can't be replaced, but it
 # can be renamed: the new build is made first, then the old one is moved
 # aside and removed once nothing runs it.
 $ErrorActionPreference = 'Stop'

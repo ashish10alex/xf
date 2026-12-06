@@ -44,7 +44,7 @@ func compiledState(ctx context.Context, client *remote.Client) engine.State {
 }
 
 // compileError explains the engine's ErrStale on the command line, where
-// its hint (the TUI's e key) means nothing: it gives the compile's own
+// its hint (the e key) means nothing: it gives the compile's own
 // error, on one line, or its first compile error and how many there are,
 // from st, the engine's state once the check gave up. Any other error is
 // returned as is.

@@ -26,7 +26,7 @@ import (
 )
 
 const (
-	// dryRunTimeout bounds one dry run, as the TUI's does.
+	// dryRunTimeout bounds one dry run.
 	dryRunTimeout = time.Minute
 	// tableTimeout bounds one table lookup, and tableMaxAge is how long
 	// its answer is shown before the table is looked up again.
@@ -263,7 +263,7 @@ func (p *projectState) close() {
 	}
 	p.py.stop()
 	if run.running && !run.api && run.cancel != nil {
-		run.cancel() // as q does in the TUI; an API run carries on in GCP
+		run.cancel() // an API run carries on in GCP
 	}
 	if p.save != nil {
 		p.save(sess)
@@ -531,8 +531,8 @@ type projectBoot struct {
 	CommandUses map[string]commanduse.Use `json:"commandUses"`
 }
 
-// capabilities says what this project can do, as the TUI hides the keys
-// and panes of what it can't.
+// capabilities says what this project can do so the page hides keys and
+// panes of what it can't.
 type capabilities struct {
 	Run        bool `json:"run"`
 	API        bool `json:"api"`
@@ -639,7 +639,7 @@ func (p *projectState) boot() *projectBoot {
 }
 
 // commandUsed counts a use of the palette command a page did, and answers
-// with the counts, the TUI's uses among them.
+// with the counts.
 func (p *projectState) commandUsed(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Title string `json:"title"`
@@ -1170,8 +1170,7 @@ func nonNil[T any](s []T) []T {
 // hasTable reports whether a's target is a table or view in BigQuery.
 func hasTable(a *project.Action) bool { return a.Kind.HasTable() && a.Target.Database != "" }
 
-// sqlNoteLocked says what a's SQL is when it isn't the current compile's
-// (see the TUI's sqlNote).
+// sqlNoteLocked says what a's SQL is when it isn't the current compile's.
 func (p *projectState) sqlNoteLocked(a *project.Action) string {
 	switch {
 	case a.SQL == project.SQLCompiled:
@@ -1268,7 +1267,7 @@ func (p *projectState) startDryRunsLocked(g *project.Graph, actions []*project.A
 	return starts
 }
 
-// detailsLocked are the lines under a's row (see the TUI's actionDetails):
+// detailsLocked are the lines under a's row:
 // how it changed on the branch, its dry runs, when its table was last
 // updated and its partitioning. auth reports a dry run that failed for
 // want of credentials.
@@ -1372,7 +1371,7 @@ func (p *projectState) updatedLocked(a *project.Action) (detail, bool) {
 }
 
 // columnsLocked is a's columns from its dry run's schema, or why there
-// are none (see the TUI's columns).
+// are none.
 func (p *projectState) columnsLocked(g *project.Graph, a *project.Action, incremental bool) columnsView {
 	why := func(reason string, failed bool) columnsView {
 		return columnsView{Fields: []warehouse.Column{}, Reason: reason, Failed: failed}

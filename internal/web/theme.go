@@ -58,7 +58,7 @@ func themeOwn(root string) []string {
 // webThemeLight or webThemeDark), and tells the pages it reaches. It goes
 // to the user's config file, so every project without its own, or with
 // "scope": "project" to the project the request names, where a theme of
-// "" takes the key out so the user's applies. The TUI keeps its own.
+// "" takes the key out so the user's applies.
 func (s *Server) setTheme(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Key   string `json:"key"`

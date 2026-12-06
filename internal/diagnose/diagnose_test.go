@@ -455,7 +455,7 @@ func TestCostText(t *testing.T) {
 }
 
 // TestDryRunSendsActionSQL checks that diagnostics dry-run exactly the SQL
-// the TUI does for each action, so one cached dry run serves both.
+// xf web does for each action, so one cached dry run serves both.
 func TestDryRunSendsActionSQL(t *testing.T) {
 	checked := 0
 	for _, name := range []string{"basic", "incremental", "navigation"} {
@@ -473,7 +473,7 @@ func TestDryRunSendsActionSQL(t *testing.T) {
 			DryRunFile(context.Background(), p, file, src, f.run)
 			for _, q := range a.DryRunQueries() {
 				if !slices.Contains(f.queries, q.SQL) {
-					t.Errorf("%s: %s: diagnostics did not send the TUI's %q query:\n%s", name, a.ID, q.Label, q.SQL)
+					t.Errorf("%s: %s: diagnostics did not send xf's %q query:\n%s", name, a.ID, q.Label, q.SQL)
 				}
 				checked++
 			}

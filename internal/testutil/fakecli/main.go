@@ -262,7 +262,7 @@ func fakeGcloud(args []string) int {
 }
 
 // fakeWait waits for a line on stdin (or for it to close), standing in for
-// a long-running program such as the xf TUI in a terminal.
+// a long-running program in a terminal.
 func fakeWait([]string) int {
 	_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
 	return 0

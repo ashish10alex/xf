@@ -81,7 +81,7 @@ func TestDryRunDbtPlacesErrors(t *testing.T) {
 	}
 }
 
-// A dbt file's dry runs send the SQL the TUI and xf web do, and have the
+// A dbt file's dry runs send the SQL xf web does, and have the
 // same cost hint as a Dataform file's.
 func TestDryRunDbtSendsActionSQL(t *testing.T) {
 	p := dbtProject(t, "dbt-v2.json")

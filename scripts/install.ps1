@@ -81,7 +81,7 @@ A company proxy or firewall (such as Zscaler) is probably scanning or blocking t
 
         New-Item -ItemType Directory -Force $dir | Out-Null
         $exe = Join-Path $dir 'xf.exe'
-        # A running xf.exe (the TUI, or an editor's xf lsp) can't be replaced,
+        # A running xf.exe (xf web, or an editor's xf lsp) can't be replaced,
         # but it can be renamed: move it aside and remove it once nothing runs it.
         Get-ChildItem -Path $dir -Filter 'xf.exe.old-*' | Remove-Item -ErrorAction SilentlyContinue
         if (Test-Path $exe) { Move-Item $exe "$exe.old-$(Get-Date -Format yyyyMMddHHmmss)" }

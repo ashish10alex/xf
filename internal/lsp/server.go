@@ -477,7 +477,7 @@ type editorFollower interface {
 }
 
 // documentShower is an Engine through which other xf processes have the
-// editor open files: the TUI's o key.
+// editor open files (xf web's o key).
 type documentShower interface {
 	HandleShowDocument(open func(ctx context.Context, file string, line int) error)
 }

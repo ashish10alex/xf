@@ -1,5 +1,4 @@
-// The SQL pane's vim buffer is a port of the TUI's: these are the cases of
-// internal/ui/buffer_test.go and search_test.go, so the two stay alike.
+// Tests for the SQL pane's read-only vim buffer and search motions.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

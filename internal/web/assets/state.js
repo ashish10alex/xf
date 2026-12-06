@@ -1,5 +1,5 @@
-// The page's state and everything that changes it: the server's answers
-// and events, and every key, as the TUI handles them (internal/ui/app.go).
+// The page's state and everything that changes it: the server's answers,
+// events, and keyboard handlers.
 // The state is one mutable object; changing it and calling redraw() draws
 // the page again.
 
@@ -43,8 +43,7 @@ export const S = {
   plainFile: '', lastPane: null,
   recent: [],
   // commandUses are how often the palette's commands were done, by title
-  // ({count, last}). It lists the last used first; the TUI lists the most
-  // used first.
+  // ({count, last}); lists the most recently used first.
   commandUses: {},
   back: [],         // the actions backspace goes back to
   focus: 'source',  // source, tree, sql, actions, lineage, run, log
@@ -1056,7 +1055,7 @@ async function fetchView(reset, fallback) {
   } catch (e) {
     if (seq !== viewSeq) return;
     if (e.status === 404) {
-      // Gone in a recompile: nothing is selected, as in the TUI.
+      // Gone in a recompile: nothing is selected.
       if (fallback && fallback !== id) { selectAction(fallback); return; }
       // A file picked whose action is gone still opens, with nothing
       // selected until a compile gives it one; a file already open in the
@@ -2237,7 +2236,7 @@ export function byRecent(cmds) {
 }
 
 // countUse counts a use of the command titled title, here at once and on
-// the server, whose answer has the TUI's uses too.
+// the server.
 function countUse(title) {
   const u = S.commandUses[title] || { count: 0 };
   S.commandUses[title] = { count: u.count + 1, last: new Date().toISOString() };
@@ -2290,7 +2289,7 @@ export function checksCommands() {
 // {title, key, run, state}, for agent.js to read and pick from.
 export const paletteCommands = () => commands();
 
-// commands are what the palette's ">" lists, as the TUI's do.
+// commands are what the palette's ">" lists.
 function commands() {
   const out = [];
   const add = (title, key, run, state) => out.push({ title, key, run, state });
@@ -2653,9 +2652,8 @@ export function openProjects() {
 // ---- keys ----
 
 // paletteKey finds a file in xf web, as quick open does in VS Code, and
-// "#" in it an action: cmd+p on a Mac, ctrl+p elsewhere. The TUI's / can't
-// be it here, where / searches the focused pane as in vim (docs/adr/0005,
-// 0014).
+// "#" in it an action: cmd+p on a Mac, ctrl+p elsewhere. / searches the
+// focused pane as in vim (docs/adr/0005, 0014).
 export const onMac = /Mac|iPhone|iPad/.test(navigator.platform);
 // logTabLabel names the log pane's next-tab key in footers.
 export const logTabLabel = onMac ? '⌥⌘→' : 'ctrl+alt+→';
@@ -2676,7 +2674,7 @@ export const appWindow = matchMedia('(display-mode: standalone)').matches || !!g
 export const ctrlNMoves = onMac || appWindow;
 
 // openLink opens a web page in a new tab. An app window asks xf to open
-// it with the system's opener, as the TUI's u does, which puts it in a tab
+// it with the system's opener, which puts it in a tab
 // of the last browser window: Chrome would open a new window for it. An
 // app window is on xf's machine, as xf started it; a tab may not be.
 export function openLink(url) {
@@ -2687,8 +2685,8 @@ export function openLink(url) {
 
 // paletteKeyMovesDown is whether the palette's key, pressed again in the
 // open palette, moves down, as in VS Code's quick open. Off a Mac in an
-// app window it doesn't: there ctrl+p moves up and ctrl+n down, as in the
-// TUI. A tab off a Mac never gets ctrl+n, so there ctrl+p moves down.
+// app window it doesn't: there ctrl+p moves up and ctrl+n down.
+// A tab off a Mac never gets ctrl+n, so there ctrl+p moves down.
 export const paletteKeyMovesDown = onMac || !appWindow;
 
 // commandsKey opens the palette on its ">" commands, as VS Code's command
@@ -2727,8 +2725,8 @@ export function isProjectsKey(e) {
   return mod && !e.altKey && e.shiftKey && (e.key === 'w' || e.key === 'W');
 }
 
-// keyName names a key as the TUI's bindings do: "j", "G", "ctrl+d",
-// "enter", "shift+tab", "space".
+// keyName normalizes a KeyboardEvent to a short key string: "j", "G",
+// "ctrl+d", "enter", "shift+tab", "space".
 export function keyName(e) {
   const named = {
     Enter: 'enter', Escape: 'esc', Tab: 'tab', Backspace: 'backspace', ArrowUp: 'up', ArrowDown: 'down',
@@ -2820,11 +2818,10 @@ function matchVimTreeKey(k) {
   return handleKey(k) || used;
 }
 
-// handleKey is the TUI's handleKey: overlays first, then the focused
-// pane's keys, then the global ones. It reports whether it used the key.
+// handleKey dispatches a key: overlays first, then the focused pane's
+// keys, then the global ones. It reports whether it used the key.
 export function handleKey(k) {
-  // ctrl+n and ctrl+p move as ↓ and ↑ do, wherever they do (the TUI's
-  // Down and Up bindings).
+  // ctrl+n and ctrl+p move as ↓ and ↑ do in lists.
   if (k === 'ctrl+n') k = 'down';
   if (k === 'ctrl+p') k = 'up';
   if (vimSeqHeld.length && (S.mode !== 'project' || S.overlay || S.checks || S.inspector || S.depGraph || S.sqlSearch.typing ||
@@ -2975,7 +2972,7 @@ export function handleKey(k) {
     case 'E': hooks.toggleSource(); return true;
     case 'e': showErrorsOrSay(); return true;
     case 'B': openBranches(); return true;
-    // Panes are ctrl+0…3, not tab as in the TUI: tab goes round pane 2's
+    // Panes are ctrl+0…3: tab goes round pane 2's
     // errors, sql, columns and lineage tabs (ADR 0009). The log pane's
     // are ⌥⌘←/→ (ADR 0023). Elsewhere tab does nothing, so the browser
     // doesn't move focus either.

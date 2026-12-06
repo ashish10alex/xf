@@ -210,7 +210,7 @@ func printGoogleCloud(w io.Writer, c googleCloud, dbt bool) {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	_, _ = fmt.Fprintln(tw, "\ngoogle cloud")
 	for _, r := range append(c.ADC.Rows(dbt), c.Gcloud.Rows(c.ADC)...) {
-		// As in the TUI's project info, a note follows its value closely.
+		// As in xf web's project info, a note follows its value closely.
 		line := "  " + r[0] + "\t" + r[1]
 		if r[2] != "" {
 			line += "\t" + r[2]
@@ -289,7 +289,7 @@ func printConfig(w io.Writer, l config.Loaded, root string) {
 	}
 }
 
-// settingRow is a setting as xf config and the TUI's project info show it:
+// settingRow is a setting as xf config and xf web's project info show it:
 // its value, and where the value came from.
 type settingRow struct {
 	key, value, from string

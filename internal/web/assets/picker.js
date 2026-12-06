@@ -45,8 +45,7 @@ export function pickerKey(k) {
   return false;
 }
 
-// setPickerQuery lists the projects that every word of q is in, as the
-// TUI's picker does (see ui.ProjectMatches).
+// setPickerQuery lists the projects that every word of q matches.
 let pickerSeq = 0;
 export async function setPickerQuery(q) {
   S.pickerQuery = q;

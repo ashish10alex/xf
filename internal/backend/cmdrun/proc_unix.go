@@ -9,7 +9,7 @@ import (
 )
 
 // isolate puts the run in its own process group: it can be signalled as a
-// group, and a terminal ctrl+c aimed at the TUI never reaches it directly.
+// group, and a terminal ctrl+c aimed at xf never reaches it directly.
 func isolate(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 }

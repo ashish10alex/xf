@@ -1,7 +1,7 @@
 // Package remote shares one project engine (see package engine) between
 // processes. `xf serve` runs the engine and listens on a per-project Unix
-// socket; the TUI and `xf lsp` connect as clients, starting a server when
-// none is listening and starting a new one if theirs goes away. Messages
+// socket; `xf web`, `xf lsp` and the CLI connect as clients, starting a server
+// when none is listening and starting a new one if theirs goes away. Messages
 // are JSON-RPC, framed as in LSP (see package jsonrpc).
 //
 // A client first says which xf build it is (xf/hello): a server of an

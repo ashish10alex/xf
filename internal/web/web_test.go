@@ -1022,7 +1022,7 @@ func TestChangeEditor(t *testing.T) {
 
 func TestCommandUsesAreCountedAndBooted(t *testing.T) {
 	uses := commanduse.Open(filepath.Join(t.TempDir(), "commands.json"))
-	if _, err := uses.Add("Run"); err != nil { // as the TUI would
+	if _, err := uses.Add("Run"); err != nil {
 		t.Fatal(err)
 	}
 	s, ts, c := newTest(t, frontend.Deps{Engine: newFakeEngine(testGraph()), CommandUses: uses})
@@ -1253,7 +1253,7 @@ func TestOperationWithOutputShowsUpdated(t *testing.T) {
 }
 
 // A file with no action shown last opens again when xf next opens the
-// project, while it is still there; the last action stays for the TUI.
+// project, while it is still there, keeping the last selected action too.
 func TestSessionFileWithNoAction(t *testing.T) {
 	root := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(root, "includes"), 0o755); err != nil {

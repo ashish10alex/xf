@@ -1,6 +1,6 @@
-// The SQL pane's read-only vim buffer, as the TUI's (internal/ui/buffer.go
-// and search.go): a cursor, h/j/k/l and word motions, charwise and
-// linewise visual selections that y copies, and / * # n N searches. It is
+// The SQL pane's read-only vim buffer: a cursor, h/j/k/l and word motions,
+// charwise and linewise visual selections that y copies, and / * # n N
+// searches. It is
 // view state only, so it lives in the page; the text comes from xf.
 
 export const VISUAL_NONE = 0, VISUAL_CHAR = 1, VISUAL_LINE = 2;
