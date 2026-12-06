@@ -313,30 +313,6 @@ func TestSetUserKey(t *testing.T) {
 	}
 }
 
-func TestThemeIsTheUsers(t *testing.T) {
-	f := newFixture(t)
-	f.write(t, filepath.Join(f.userDir, "config.json"), `{"theme": "dark"}`)
-	f.write(t, filepath.Join(f.root, ProjectFile), `{"theme": "light", "runMode": "api"}`)
-	l, err := f.load(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if l.Theme != "dark" || l.RunMode != "api" || len(l.Warnings) != 1 || !strings.Contains(l.Warnings[0], "theme is ignored") {
-		t.Errorf("theme %q, runMode %q, warnings %q", l.Theme, l.RunMode, l.Warnings)
-	}
-
-	// A project's theme with none of the user's leaves it unset.
-	f.write(t, filepath.Join(f.userDir, "config.json"), `{}`)
-	if l, err = f.load(nil); err != nil || l.Theme != "" || l.IsSet(KeyTheme) {
-		t.Errorf("theme %q set %v, %v", l.Theme, l.IsSet(KeyTheme), err)
-	}
-
-	f.write(t, filepath.Join(f.userDir, "config.json"), `{"theme": "sepia"}`)
-	if _, err = f.load(nil); err == nil || !strings.Contains(err.Error(), "must be") {
-		t.Errorf("a bad theme: %v", err)
-	}
-}
-
 func TestWebThemeIsTheProjectsToo(t *testing.T) {
 	f := newFixture(t)
 	f.write(t, filepath.Join(f.userDir, "config.json"), `{"webTheme": "light", "webThemeDark": "nord"}`)
@@ -344,18 +320,18 @@ func TestWebThemeIsTheProjectsToo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if l.WebTheme != "light" || l.WebThemeDark != "nord" || l.Theme != "" || len(l.Warnings) != 0 {
-		t.Errorf("webTheme %q, dark %q, theme %q, warnings %q", l.WebTheme, l.WebThemeDark, l.Theme, l.Warnings)
+	if l.WebTheme != "light" || l.WebThemeDark != "nord" || len(l.Warnings) != 0 {
+		t.Errorf("webTheme %q, dark %q, warnings %q", l.WebTheme, l.WebThemeDark, l.Warnings)
 	}
 	// A project's file wins over the user's for the keys it sets, and
 	// leaves the others.
-	f.write(t, filepath.Join(f.root, ProjectFile), `{"webTheme": "dracula", "theme": "dark"}`)
+	f.write(t, filepath.Join(f.root, ProjectFile), `{"webTheme": "dracula"}`)
 	l, err = f.load(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if l.WebTheme != "dracula" || l.WebThemeDark != "nord" || l.Theme != "" || len(l.Warnings) != 1 || !strings.Contains(l.Warnings[0], "theme is ignored") {
-		t.Errorf("webTheme %q, dark %q, theme %q, warnings %q", l.WebTheme, l.WebThemeDark, l.Theme, l.Warnings)
+	if l.WebTheme != "dracula" || l.WebThemeDark != "nord" || len(l.Warnings) != 0 {
+		t.Errorf("webTheme %q, dark %q, warnings %q", l.WebTheme, l.WebThemeDark, l.Warnings)
 	}
 	f.write(t, filepath.Join(f.root, ProjectFile), `{"webTheme": "sepia"}`)
 	if _, err = f.load(nil); err == nil || !strings.Contains(err.Error(), "must be") {
@@ -424,13 +400,6 @@ func TestVimKeysAreTheUsers(t *testing.T) {
 	}
 }
 
-func TestNextTheme(t *testing.T) {
-	got := []string{NextTheme(""), NextTheme(ThemeAuto), NextTheme(ThemeLight), NextTheme(ThemeDark)}
-	if want := []string{"light", "light", "dark", "auto"}; !reflect.DeepEqual(got, want) {
-		t.Errorf("got %q, want %q", got, want)
-	}
-}
-
 func TestSourceAutosaveMsIsANumber(t *testing.T) {
 	for _, content := range []string{`{"sourceAutosaveMs": 1500}`, `{"sourceAutosaveMs": "1500"}`} {
 		f := newFixture(t)
@@ -455,7 +424,6 @@ func TestCheck(t *testing.T) {
 		{KeyDbtCompileWithHooks, "true", true}, {KeyDbtCompileWithHooks, "yes", false},
 		{KeyRunMode, "api", true}, {KeyRunMode, "remote", false},
 		{KeyWebTheme, "dark", true}, {KeyWebTheme, "blue", false}, {KeyWebTheme, "dracula", true}, {KeyWebTheme, "auto", true},
-		{KeyTheme, "dracula", false},
 		{KeyWebThemeLight, "catppuccin-latte", true}, {KeyWebThemeDark, "light", true}, {KeyWebThemeDark, "auto", false}, {KeyWebThemeLight, "", false},
 		{KeyWebAutoExitSeconds, "0", true}, {KeyWebAutoExitSeconds, "45", true}, {KeyWebAutoExitSeconds, "-5", false},
 		{KeyWebOpenProjectIn, "same-tab", true}, {KeyWebOpenProjectIn, "new-tab", true}, {KeyWebOpenProjectIn, "window", false},
@@ -556,9 +524,9 @@ func TestCheckFile(t *testing.T) {
 			errs: []Problem{{Line: 3, Key: KeySourceAutosaveMs, Message: "whole number"}}},
 		{name: "unknown key", text: "{\n  \"dataformLocaton\": \"eu\"\n}", user: false,
 			warns: []Problem{{Line: 2, Key: "dataformLocaton", Message: "unknown key \"dataformLocaton\" (known: dataformBin"}}},
-		{name: "user-only key in a project's file", text: "{\n  \"theme\": \"dark\"\n}", user: false,
-			errs: []Problem{{Line: 2, Key: KeyTheme, Message: "user config only"}}},
-		{name: "user-only key in the user's file", text: "{\"theme\": \"dark\"}", user: true},
+		{name: "user-only key in a project's file", text: "{\n  \"webAutoExitSeconds\": 90\n}", user: false,
+			errs: []Problem{{Line: 2, Key: KeyWebAutoExitSeconds, Message: "user config only"}}},
+		{name: "user-only key in the user's file", text: "{\"webAutoExitSeconds\": 90}", user: true},
 		{name: "web theme in a project's file", text: "{\"webTheme\": \"dracula\"}", user: false},
 		{name: "vim keys taken", text: "{\n  \"vimNextHunk\": \"K\"\n}", user: true,
 			errs: []Problem{{Line: 2, Key: KeyVimNextHunk, Message: "vimHover already has K"}}},

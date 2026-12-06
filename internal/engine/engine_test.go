@@ -344,19 +344,3 @@ func TestDryRunOff(t *testing.T) {
 		t.Errorf("got %v", err)
 	}
 }
-
-func TestSetThemeTellsSubscribersOnce(t *testing.T) {
-	e := New(Config{})
-	states, cancel := e.Subscribe()
-	defer cancel()
-	<-states
-	e.SetTheme("dark")
-	if s := <-states; s.Theme != "dark" {
-		t.Fatalf("theme %q", s.Theme)
-	}
-	e.SetTheme("dark") // unchanged: nobody is told
-	e.SetTheme("light")
-	if s := <-states; s.Theme != "light" {
-		t.Errorf("theme %q after light, the unchanged set should say nothing", s.Theme)
-	}
-}

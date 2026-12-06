@@ -45,8 +45,7 @@ var flagUsage = map[string]string{
 	config.KeyQueryHistoryProjects: "BigQuery billing `projects` to scan INFORMATION_SCHEMA.JOBS for SELECT-only external/BI readers: auto (table's project + lineageProjects), org (JOBS_BY_ORGANIZATION), or comma-separated GCP project IDs (default: none, off so BigQuery stays free)",
 	config.KeyQueryHistoryDays:     "lookback `days` (1..90) for SELECT-only external/BI readers in warehouse query history; 0 disables external readers on Snowflake and Databricks too (default: 14)",
 	config.KeyQueryHistoryMaxGB:    "BigQuery maximumBytesBilled cap in `GiB` for each INFORMATION_SCHEMA.JOBS scan; 0 disables the cap, e.g. on slot reservations (default: 10)",
-	config.KeyEditor:               "`command` o opens files and projects with when no editor is connected, e.g. code, cursor, zed or nvim (default: $VISUAL, then $EDITOR, then " + config.DefaultEditor + ")",
-	config.KeyTheme:                "`theme` of the TUI: auto (follow the terminal), light or dark; the palette's View: theme changes it (default: auto)",
+	config.KeyEditor:               "`command` o opens files and projects with when no editor is connected, e.g. code, cursor or zed (default: $VISUAL, then $EDITOR, then " + config.DefaultEditor + ")",
 	config.KeyWebTheme:             "`theme` of xf web: auto (follow the browser, with webThemeLight and webThemeDark) or a theme's id, e.g. dracula or catppuccin-mocha; the page's ◐ button picks it; a project's .xf/config.json can set its own (default: auto)",
 	config.KeyWebThemeLight:        "theme xf web's auto shows while the browser is light, a theme's id, e.g. catppuccin-latte (default: " + webtheme.DefaultLight + ")",
 	config.KeyWebThemeDark:         "theme xf web's auto shows while the browser is dark, a theme's id, e.g. tokyo-night (default: " + webtheme.DefaultDark + ")",
@@ -113,8 +112,7 @@ var keyValue = map[string]string{
 	config.KeyQueryHistoryProjects: `"auto", "org", or comma-separated GCP project IDs, e.g. "acme-bi,acme-prod"`,
 	config.KeyQueryHistoryDays:     "days, 1..90 (default 14; 0 disables external readers)",
 	config.KeyQueryHistoryMaxGB:    "GiB, e.g. 10 (0 for unlimited)",
-	config.KeyEditor:               `command, e.g. "code" or "nvim"`,
-	config.KeyTheme:                `"auto", "light" or "dark"`,
+	config.KeyEditor:               `command, e.g. "code" or "cursor"`,
 	config.KeyWebTheme:             `"auto" or a theme, e.g. "dracula"`,
 	config.KeyWebThemeLight:        `a theme, e.g. "github-light"`,
 	config.KeyWebThemeDark:         `a theme, e.g. "nord"`,
@@ -205,9 +203,6 @@ func (sf *settingFlags) load(root string) (config.Loaded, error) {
 	if l.RunMode != "" && l.RunMode != "cli" && l.RunMode != "api" {
 		return l, fmt.Errorf("--run-mode must be cli or api, not %q", l.RunMode)
 	}
-	if t := l.Theme; t != "" && t != config.ThemeAuto && t != config.ThemeLight && t != config.ThemeDark {
-		return l, fmt.Errorf("--%s must be auto, light or dark, not %q", config.Flags[config.KeyTheme], t)
-	}
 	if t := l.WebTheme; t != "" {
 		if err := config.Check(config.KeyWebTheme, t); err != nil {
 			return l, fmt.Errorf("--%s: %w", config.Flags[config.KeyWebTheme], err)
@@ -279,21 +274,6 @@ func (sf *settingFlags) apply(l *config.Loaded) {
 	})
 }
 
-// given lists the flags that were given, as arguments to pass on (to the
-// xf in the nvim split), leaving out skip.
-func (sf *settingFlags) given(skip ...string) []string {
-	var args []string
-	sf.fs.Visit(func(f *flag.Flag) {
-		for _, s := range skip {
-			if f.Name == s {
-				return
-			}
-		}
-		args = append(args, "--"+f.Name, f.Value.String())
-	})
-	return args
-}
-
 // resolveBin finds the dataform binary the settings name, or the default.
 func resolveBin(l config.Loaded) (string, error) {
 	return dataform.ResolveBinaryFrom(l.DataformBin, l.Sources[config.KeyDataformBin], os.Getenv, exec.LookPath)
@@ -346,45 +326,41 @@ func printFlags(w io.Writer, fs *flag.FlagSet) {
 	})
 }
 
-// mainHelp is xf's full help: what it does, its commands, flags, config
-// file, API runs and main keys. flags is the top-level flag set.
-func mainHelp(w io.Writer, flags *flag.FlagSet) {
+// mainHelp is xf's full help: what it does, its commands, config file and
+// checks.
+func mainHelp(w io.Writer) {
 	p := func(s string) { _, _ = io.WriteString(w, s) }
-	p(`xf: a lazygit-style terminal UI for Dataform and dbt projects.
+	p(`xf: pre-merge checks, browser UI (xf web) and language server for Dataform and dbt projects.
 
-Run it in a project's root, the directory with workflow_settings.yaml or
+Run commands in a project's root, the directory with workflow_settings.yaml or
 dataform.json (Dataform) or dbt_project.yml (dbt), or pass --dir.
 
 usage:
-  xf [flags]                 open the TUI for the project in the working directory,
-                              or outside any project, pick a project xf has opened or found
-  xf --nvim [flags] [file…]  open neovim with the files and xf in a split beside it
-                              (the :Xf command of the plugin in nvim/)
-  xf web [flags]             open the TUI's panes and keys in your browser
-                              (--port, --no-open); ctrl+c quits
+  xf web [flags]             open xf in your browser: SQL, columns, lineage,
+                              checks, source editor and Scratch (--port, --no-open)
   xf app [install]           (macOS) open xf web in a Mac app of its own, with its icon
                               in the Dock; install puts xf.app in ~/Applications
-  xf scratch [flags]         open a new empty SQL scratch query that runs in BigQuery,
-                              in your browser (--project, --location, --port, --no-open)
-  xf search [flags] [dir…]   find the Dataform and dbt projects in the folders (default:
-                              the working directory) and below, for the picker to list
-  xf init [--force]          write .xf/config.json with the project's Dataform
-                              repository and the region it lives in
-  xf config [flags]          show the settings xf would use and where each came from;
-                             --auth adds the Google accounts, --json prints JSON
-  xf impact [flags]          print the column impact of the branch's changes;
-                              -o writes Markdown too (--fail-on to gate CI)
+  xf scratch [flags]         open a new empty SQL scratch query in your browser
+                              (--warehouse, --project, --location, --port, --no-open)
   xf cost [flags]            print what the branch's changed actions would scan in
                               BigQuery and what that costs (--fail-over to gate CI)
+  xf impact [flags]          print the column impact of the branch's changes;
+                              -o writes Markdown too (--fail-on to gate CI)
   xf check [flags]           both, in one report for a pull request; --comment posts
                               it on the pull request (merge request) in CI
   xf run [flags]             dataform run (dbt build) with its own flags; --defer reads
                               upstream tables not built in dev from prod, --dry-run plans
   xf watch [flags] <id|url>  follow a Dataform workflow by its ID or console URL until it
                               ends, then print what each action's BigQuery job cost
-  xf lsp                    language server for editors (LSP on stdin and stdout)
-  xf serve [--dir dir]       the engine xf and xf lsp share; started for you and
-                              stopped a few seconds after the last of them leaves
+  xf search [flags] [dir…]   find the Dataform and dbt projects in the folders (default:
+                              the working directory) and below, for xf web to list
+  xf init [--force]          write .xf/config.json with the project's Dataform
+                              repository and the region it lives in
+  xf config [flags]          show the settings xf would use and where each came from;
+                              --auth adds the Google accounts, --json prints JSON
+  xf lsp                     language server for editors (LSP on stdin and stdout)
+  xf serve [--dir dir]       the engine xf web, xf lsp and the CLI share; started for
+                              you and stopped a few seconds after the last one leaves
   xf stop                    stop your xf engines and list the xf processes still
                               running (close them before upgrading on Windows)
   xf update                  update xf to the latest release, the way it was installed
@@ -394,12 +370,8 @@ usage:
   xf help                    this help; xf <command> --help for a command's flags
   xf --version               the version of xf: the commit it was built from and when
 
-flags:
-`)
-	printFlags(w, flags)
-	p(`
 config:
-  Every flag except --nvim and --config can be set in a JSON file instead,
+  Every setting flag (other than --config) can be set in a JSON file instead,
   and the vim* keys of xf web's editor are set only there. Later sources win:
 
     defaults < ~/.config/xf/config.json < .xf/config.json < flags
@@ -431,59 +403,45 @@ config:
     }
 
 API runs:
-  With runMode api (or a in the Run pane), r runs the selected action in GCP
-  through the Dataform API instead of ` + "`dataform run`" + `. Dataform compiles the
+  With runMode api (or a in xf web's Run pane), r runs the selected action in
+  GCP through the Dataform API instead of ` + "`dataform run`" + `. Dataform compiles the
   branch pushed to origin, not the files on disk; the log warns when they
   differ, then follows the workflow invocation. Dataform repositories live in
   a region such as europe-west2, not a multi-region like EU, so set
   dataformLocation (` + "`xf init`" + ` looks it up). Credentials are Application
-  Default Credentials: gcloud auth application-default login. , in the TUI
-  and ` + "`xf config --auth`" + ` show which account that is.
+  Default Credentials: gcloud auth application-default login. ` + "`xf config --auth`" + `
+  shows which account that is.
 
 run changed:
-  R lists the actions whose compiled output differs from the merge-base with
-  defaultBranch (origin/<branch>, else the local branch; nothing is fetched),
-  and runs them all. The first R of the day compiles that commit, cached under
-  the user cache directory; after that / and the Actions pane mark them. With
-  the API toggle on, it compares the branch pushed to origin instead.
+  R in xf web lists the actions whose compiled output differs from the
+  merge-base with defaultBranch (origin/<branch>, else the local branch;
+  nothing is fetched), and runs them all. The first check of the day compiles
+  that commit, cached under the user cache directory. With the API toggle on,
+  it compares the branch pushed to origin instead.
 
 column impact:
-  I (or xf impact) checks what the Changed Actions do to their tables' columns:
-  each changed table, view and incremental table is dry run and compared with
-  its table in BigQuery: the action's default target, or with
+  ` + "`xf impact`" + ` (or I in xf web) checks what the Changed Actions do to their
+  tables' columns: each changed table, view and incremental table is dry run
+  and compared with its table in BigQuery: the action's default target, or with
   prodCompilerOptions set (e.g. --default-database=acme-prod) the table a
-  compile with those options names. Without them the first I or C asks for
-  them, and the reports say the default targets, which may be dev tables,
-  were compared. An action new on the branch is listed as new, and a change
-  the base branch already made is marked as its, and counts as low. Dataplex Data
-  Lineage is asked who reads the columns it drops or retypes, and the tables
-  it deletes. The report is the Markdown a pull
-  request gets; y copies it. It needs the Data Lineage API and
-  roles/datalineage.viewer, and lineage runs about 2 h behind prod runs. In
-  a dbt project (xf web and xf impact), dbtProdTarget (e.g. prod) compiles
-  the branch with that target, dry runs that and compares it with the tables
-  it builds; without it, with the tables xf's target builds.
+  compile with those options names. Without them the reports say the default
+  targets, which may be dev tables, were compared. An action new on the branch
+  is listed as new, and a change the base branch already made is marked as its,
+  and counts as low. Dataplex Data Lineage is asked who reads the columns it
+  drops or retypes, and the tables it deletes. It needs the Data Lineage API
+  and roles/datalineage.viewer, and lineage runs about 2 h behind prod runs. In
+  a dbt project, dbtProdTarget (e.g. prod) compiles the branch with that
+  target, dry runs that and compares it with the tables it builds; without it,
+  with the tables xf's target builds.
 
 query cost:
-  C (or xf cost) estimates what the Changed Actions would scan in BigQuery: each
-  one with a query is dry run, as it is on the branch and as it was at the
-  merge-base, in Dataform and dbt projects. An incremental table counts its
-  incremental run. With prodCompilerOptions set (dbtProdTarget in dbt), the
-  dry runs are of the project compiled with them, so they read the tables
-  prod runs read. A read
-  of a partitioned table that never names its partition column is marked. y
-  copies the report as Markdown; xf cost --fail-over 100GB fails a CI job.
-
-keys (? in xf lists them all):
-  /      find an action       r      run                  R      run changed actions
-  I      column impact of the changes                     C      query cost of the changes
-  d / D  deps / dependents    f      full refresh         a      run via the API
-  s      run the selected action only (r runs its whole file)
-  c      compile              e      errors (y copies)    0-4    focus a pane
-  tab    next pane            z      zoom the pane        L      show/hide the log
-  O      show/hide lineage    o      open in editor        q      quit
-  u      open an API run in the browser (log pane)
-  ctrl+c cancel the run
+  ` + "`xf cost`" + ` (or C in xf web) estimates what the Changed Actions would scan in
+  BigQuery: each one with a query is dry run, as it is on the branch and as it
+  was at the merge-base, in Dataform and dbt projects. An incremental table
+  counts its incremental run. With prodCompilerOptions set (dbtProdTarget in
+  dbt), the dry runs are of the project compiled with them, so they read the
+  tables prod runs read. A read of a partitioned table that never names its
+  partition column is marked. ` + "`xf cost --fail-over 100GB`" + ` fails a CI job.
 `)
 }
 

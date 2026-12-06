@@ -2,7 +2,6 @@
 
 xf runs natively on Windows 10 22H2 and Windows 11, x64 and ARM64, from PowerShell or cmd.
 Use **Windows Terminal** or **VS Code's integrated terminal**; the old console host (conhost) isn't supported.
-Everything above works the same, except `xf --nvim` (see [neovim on Windows](#neovim-on-windows)).
 
 ## Install
 
@@ -35,7 +34,7 @@ xf --help
 
 To build from source instead, install Go and [`just`](https://github.com/casey/just) (`winget install Casey.Just`), clone the repo and run `just install`.
 It installs into `$(go env GOPATH)\bin`; add that to your `PATH` as above.
-Use `just install` rather than `go install ./cmd/xf` to update: Windows can't overwrite an `xf.exe` that's running (a TUI or an editor's `xf lsp`), so `just install` builds first, then moves the running one aside.
+Use `just install` rather than `go install ./cmd/xf` to update: Windows can't overwrite an `xf.exe` that's running (`xf web` or an editor's `xf lsp`), so `just install` builds first, then moves the running one aside.
 
 ## Behind a company proxy
 
@@ -81,7 +80,7 @@ If it removes `xf.exe`, restore it from **Windows Security → Protection histor
 ## Upgrading
 
 xf's background engine runs from its own copy of xf (in `%LocalAppData%\xf\bin`), so it doesn't stop you replacing `xf.exe`.
-The TUI and editors' language servers run `xf.exe` itself, though, and Windows won't replace a file in use.
+`xf web` and editors' language servers run `xf.exe` itself, though, and Windows won't replace a file in use.
 Before upgrading, run:
 
 ```powershell
@@ -109,13 +108,12 @@ For winget and Scoop, `xf update` prints the command to run, as they can't repla
 
 ## neovim on Windows
 
-The language server works as on macOS: install the plugin as in [step 4](neovim.md#permanent-install-the-plugin) and `vim.lsp.enable("xf")`.
-`xf --nvim` and the `:Xf` split aren't supported on Windows; run xf in a Windows Terminal pane beside neovim instead.
-It follows neovim's buffers, and `o` opens files in the neovim you used last.
+The language server works as on macOS: install the plugin as in [neovim](neovim.md) and `vim.lsp.enable("xf")`.
+`xf web` follows neovim's active buffers through `xf lsp`, and `o` opens files in the neovim you used last.
 
 ## VS Code (testing only)
 
-`editors/vscode` is a test-only VS Code extension that runs `xf lsp` in Dataform and dbt projects and opens the TUI beside the editor (**xf: Open**), where `o` opens files back in VS Code.
+`editors/vscode` is a test-only VS Code extension that runs `xf lsp` in Dataform and dbt projects.
 It isn't published; build it with `just vsix target=win32-x64` (or `win32-arm64`) and install it with `code --install-extension editors/vscode/xf-win32-x64.vsix`.
 Disable Dataform Tools while you use it, so two language servers don't answer.
 See [its README](../editors/vscode/README.md).

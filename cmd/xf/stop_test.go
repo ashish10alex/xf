@@ -23,8 +23,9 @@ func TestXfRole(t *testing.T) {
 	}{
 		{"engine", proc{Name: "xf", Mine: true, Args: []string{"xf", "serve", "--dir", "/p"}}, roleServe},
 		{"lsp", proc{Name: "xf", Mine: true, Args: []string{"/usr/local/bin/xf", "lsp"}}, roleLSP},
-		{"tui", proc{Name: "xf", Mine: true, Args: []string{"xf"}}, roleTUI},
-		{"tui with flags", proc{Name: "xf", Mine: true, Args: []string{"xf", "--dir", "x"}}, roleTUI},
+		{"bare", proc{Name: "xf", Mine: true, Args: []string{"xf"}}, roleXF},
+		{"flags", proc{Name: "xf", Mine: true, Args: []string{"xf", "--dir", "x"}}, roleXF},
+		{"web", proc{Name: "xf", Mine: true, Args: []string{"xf", "web"}}, "web"},
 		{"other command", proc{Name: "xf", Mine: true, Args: []string{"xf", "config"}}, "config"},
 		{"ctrl-c helper", proc{Name: "xf", Mine: true, Args: []string{"xf", "__ctrlc", "12"}}, ""},
 		{"another user's", proc{Name: "xf", Args: []string{"xf", "serve"}}, ""},

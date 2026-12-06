@@ -25,8 +25,6 @@ type settingMeta struct {
 	live          bool
 }
 
-var themes = []string{config.ThemeAuto, config.ThemeLight, config.ThemeDark}
-
 // webThemes are the ids of xf web's themes of kind, or with kind "" auto
 // and every theme.
 func webThemes(kind string) []string {
@@ -97,7 +95,6 @@ var settingMetas = map[string]settingMeta{
 	config.KeyPanelPosition:        {"Editor", "choice", []string{config.PanelBottom, config.PanelRight}, true},
 	config.KeyWrapLines:            {"Editor", "bool", nil, true},
 	config.KeyShowHiddenFiles:      {"Editor", "bool", nil, true},
-	config.KeyTheme:                {"Appearance", "choice", themes, true},
 	config.KeyWebTheme:             {"Appearance", "choice", webThemes(""), true},
 	config.KeyWebThemeLight:        {"Appearance", "choice", webThemes(webtheme.Light), true},
 	config.KeyWebThemeDark:         {"Appearance", "choice", webThemes(webtheme.Dark), true},

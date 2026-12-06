@@ -1,7 +1,7 @@
 {
   "name": "xf-test",
   "displayName": "xf (test)",
-  "description": "Test-only extension: xf's language server and TUI in VS Code. Not published.",
+  "description": "Test-only extension: xf's language server in VS Code. Not published.",
   "version": "0.0.1",
   "private": true,
   "publisher": "ashish10alex",
@@ -33,13 +33,6 @@
         "extensions": [
           ".sqlx"
         ]
-      }
-    ],
-    "commands": [
-      {
-        "command": "xf.open",
-        "title": "Open",
-        "category": "xf"
       }
     ],
     "configuration": {

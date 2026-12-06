@@ -73,7 +73,7 @@ In the SQL pane `B` stays vim's "previous WORD", so press `1` first or use the p
 ## Defer to prod
 
 With defer to prod on, an upstream table that isn't built in dev is read from prod instead, as dbt's `--defer` does: you can dry run and run the models you changed without building everything upstream first.
-It is xf web's (the TUI doesn't have it); turn it on or off with the palette's "Defer to prod" or by clicking it in the status line.
+Turn it on or off in `xf web` with the palette's "Defer to prod" or by clicking it in the status line.
 The switch is the project's engine's, so nvim's dry runs (`xf lsp`) follow it too, and it is remembered for the project on your machine only.
 `deferToProd` (`true`) starts it on where it was never switched.
 

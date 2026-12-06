@@ -28,11 +28,11 @@ type proc struct {
 const (
 	roleServe = "serve"
 	roleLSP   = "lsp"
-	roleTUI   = "tui"
+	roleXF    = "xf"
 )
 
 // xfRole says what p is if it is an xf of this user's: roleServe, roleLSP,
-// roleTUI or another subcommand's name; "" when it isn't one. binDir is
+// roleXF or another subcommand's name; "" when it isn't one. binDir is
 // where engines run from copies of xf (see engineBinDir).
 func xfRole(p proc, binDir string) string {
 	if !p.Mine {
@@ -46,7 +46,7 @@ func xfRole(p proc, binDir string) string {
 		if isCopy {
 			return roleServe
 		}
-		return roleTUI
+		return roleXF
 	}
 	switch arg := p.Args[1]; {
 	case arg == "serve" || arg == "lsp":
@@ -54,7 +54,7 @@ func xfRole(p proc, binDir string) string {
 	case arg == "__ctrlc":
 		return "" // the helper a cancel runs for a moment
 	case strings.HasPrefix(arg, "-"):
-		return roleTUI
+		return roleXF
 	default:
 		return arg
 	}
@@ -105,7 +105,7 @@ func argValue(args []string, name string) string {
 // editor would only start its language server again.
 func runStop(args []string) error {
 	fs := flag.NewFlagSet("xf stop", flag.ContinueOnError)
-	commandUsage(fs, "xf stop", "Stops every xf engine (xf serve) you are running, then lists the xf processes\nstill running (the TUI, xf lsp) and the app each runs in. On Windows those\nkeep xf.exe from being replaced: close them before upgrading xf.")
+	commandUsage(fs, "xf stop", "Stops every xf engine (xf serve) you are running, then lists the xf processes\nstill running (xf web, xf lsp) and the app each runs in. On Windows those\nkeep xf.exe from being replaced: close them before upgrading xf.")
 	if help, err := parseArgs(fs, args); help || err != nil {
 		return err
 	}
@@ -167,7 +167,7 @@ func printRemaining(w io.Writer, procs []proc, binDir string, self int, goos str
 			continue
 		}
 		what := "xf " + role
-		if role == roleTUI {
+		if role == roleXF {
 			what = "xf"
 		}
 		line := fmt.Sprintf("  %-8s pid %-7d", what, p.PID)

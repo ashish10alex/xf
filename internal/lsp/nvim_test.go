@@ -182,8 +182,7 @@ vim.cmd("qa!")
 }
 
 // TestNvimShowsDocuments has the language server ask neovim, with the real
-// plugin and config, to open a file at a line (the TUI's o key): over the
-// current window, or with xf in a split, in the editor window beside it.
+// plugin and config, to open a file at a line (xf web's o key).
 func TestNvimShowsDocuments(t *testing.T) {
 	nvim, err := exec.LookPath("nvim")
 	if err != nil {
@@ -203,15 +202,10 @@ func TestNvimShowsDocuments(t *testing.T) {
 	if _, err := os.Stat(target); err != nil {
 		t.Fatal(err)
 	}
-	for _, split := range []bool{false, true} {
-		t.Run(fmt.Sprintf("split=%v", split), func(t *testing.T) {
-			if split && filepath.Separator == '\\' {
-				t.Skip("the :Xf split isn't supported on Windows")
-			}
-			out := filepath.Join(t.TempDir(), "active")
-			result := filepath.Join(t.TempDir(), "result.json")
-			script := filepath.Join(t.TempDir(), "run.lua")
-			lua := fmt.Sprintf(`
+	out := filepath.Join(t.TempDir(), "active")
+	result := filepath.Join(t.TempDir(), "result.json")
+	script := filepath.Join(t.TempDir(), "run.lua")
+	lua := fmt.Sprintf(`
 vim.opt.rtp:append(%q)
 vim.cmd("filetype on")
 vim.cmd("runtime plugin/xf.lua")
@@ -229,10 +223,6 @@ local function seen(text)
 end
 vim.cmd.edit(%q)
 seen("BufEnter\t")
-if %v then
-  vim.g.xf_cmd = { "sh", "-c", "read x" }
-  vim.cmd("Xf") -- focuses xf
-end
 local c = vim.lsp.get_clients({ name = "xf" })[1]
 c:notify("xf/activeFile", { event = "Show", file = %q })
 local shown = seen("shown\t")
@@ -242,45 +232,36 @@ f:write(vim.json.encode({
   file = vim.fn.expand("%%:p"),
   line = vim.fn.line("."),
   buftype = vim.bo.buftype,
-  windows = vim.fn.winnr("$"),
-  xf = require("xf").has_split(),
 }))
 f:close()
 vim.cmd("qa!")
-`, nvimDir, self, out, report, split, report, result)
-			if err := os.WriteFile(script, []byte(lua), 0o644); err != nil {
-				t.Fatal(err)
-			}
-			cmd := exec.Command(nvim, "--headless", "-u", "NONE", "-i", "NONE", "-n", "-c", "luafile "+script)
-			cmd.Env = append(os.Environ(), fakeLSPEnv+"="+out, fakeShowEnv+"="+target+":4", "NVIM=")
-			if b, err := cmd.CombinedOutput(); err != nil {
-				t.Fatalf("nvim: %v\n%s", err, b)
-			}
-			data, err := os.ReadFile(result)
-			if err != nil {
-				t.Fatal(err)
-			}
-			var got struct {
-				Shown   bool
-				File    string
-				Line    int
-				Buftype string
-				Windows int
-				Xf      bool
-			}
-			if err := json.Unmarshal(data, &got); err != nil {
-				t.Fatalf("%v: %s", err, data)
-			}
-			log, _ := os.ReadFile(out)
-			if !got.Shown || !strings.Contains(string(log), "shown\t<nil>") {
-				t.Fatalf("the editor didn't say it showed the file:\n%s", log)
-			}
-			if got.File != target || got.Line != 5 || got.Buftype != "" {
-				t.Errorf("at %s:%d (buftype %q), want %s:5 in an editor window", got.File, got.Line, got.Buftype, target)
-			}
-			if split && (got.Windows != 2 || !got.Xf) {
-				t.Errorf("%d windows, xf split %v; want xf and the editor", got.Windows, got.Xf)
-			}
-		})
+`, nvimDir, self, out, report, report, result)
+	if err := os.WriteFile(script, []byte(lua), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(nvim, "--headless", "-u", "NONE", "-i", "NONE", "-n", "-c", "luafile "+script)
+	cmd.Env = append(os.Environ(), fakeLSPEnv+"="+out, fakeShowEnv+"="+target+":4", "NVIM=")
+	if b, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("nvim: %v\n%s", err, b)
+	}
+	data, err := os.ReadFile(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Shown   bool
+		File    string
+		Line    int
+		Buftype string
+	}
+	if err := json.Unmarshal(data, &got); err != nil {
+		t.Fatalf("%v: %s", err, data)
+	}
+	log, _ := os.ReadFile(out)
+	if !got.Shown || !strings.Contains(string(log), "shown\t<nil>") {
+		t.Fatalf("the editor didn't say it showed the file:\n%s", log)
+	}
+	if got.File != target || got.Line != 5 || got.Buftype != "" {
+		t.Errorf("at %s:%d (buftype %q), want %s:5 in an editor window", got.File, got.Line, got.Buftype, target)
 	}
 }

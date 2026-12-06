@@ -37,7 +37,7 @@ func TestWebSettings(t *testing.T) {
 		}
 	}
 	write(filepath.Join(home, "cfg", "xf", "config.json"), `{"sourceAutosaveMs": 1500}`)
-	write(filepath.Join(root, ".xf", "config.json"), `{"editor": "code", "webTheme": "dracula", "theme": "dark"}`)
+	write(filepath.Join(root, ".xf", "config.json"), `{"editor": "code", "webTheme": "dracula", "webAutoExitSeconds": 90}`)
 
 	fs := flag.NewFlagSet("xf web", flag.ContinueOnError)
 	sf := addSettingFlags(fs, config.Keys...)
@@ -57,8 +57,8 @@ func TestWebSettings(t *testing.T) {
 	if k := keyOf(t, v, config.KeyWebTheme); k.Project == nil || *k.Project != "dracula" || k.Value != "dracula" || k.UserOnly || k.Kind != "choice" {
 		t.Errorf("webTheme = %+v: a project file sets it", k)
 	}
-	if k := keyOf(t, v, config.KeyTheme); k.Project != nil || !k.UserOnly || k.Kind != "choice" {
-		t.Errorf("theme = %+v: a project file doesn't set it", k)
+	if k := keyOf(t, v, config.KeyWebAutoExitSeconds); k.Project != nil || !k.UserOnly || k.Kind != "number" {
+		t.Errorf("webAutoExitSeconds = %+v: a project file doesn't set it", k)
 	}
 	if k := keyOf(t, v, config.KeyDefaultBranch); k.Flag == nil || *k.Flag != "trunk" || k.Value != "trunk" || !k.Live {
 		t.Errorf("defaultBranch = %+v", k)
@@ -71,7 +71,7 @@ func TestWebSettings(t *testing.T) {
 			t.Errorf("a Dataform project lists %s", k.Key)
 		}
 	}
-	if !strings.Contains(strings.Join(v.Warnings, "\n"), "theme is ignored") {
+	if !strings.Contains(strings.Join(v.Warnings, "\n"), "webAutoExitSeconds is ignored") {
 		t.Errorf("warnings = %v", v.Warnings)
 	}
 
@@ -79,7 +79,7 @@ func TestWebSettings(t *testing.T) {
 	if _, err := s.Set(root, "project", config.KeySourceAutosaveMs, "soon", false); err == nil {
 		t.Error("wrote a bad value")
 	}
-	if _, err := s.Set(root, "project", config.KeyTheme, "dark", false); err == nil {
+	if _, err := s.Set(root, "project", config.KeyWebAutoExitSeconds, "90", false); err == nil {
 		t.Error("wrote a user-only key to the project file")
 	}
 	file, err := s.Set(root, "project", config.KeySourceAutosaveMs, "2000", false)

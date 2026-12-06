@@ -200,18 +200,14 @@ func InfoEntries(deps Deps, o InfoRead) []InfoEntry {
 }
 
 // infoEditor says which editor xf works with now: the one that last said
-// which file is active, or the neovim it runs beside, or the editor
-// setting's command.
+// which file is active, or the editor setting's command.
 func infoEditor(deps Deps, o InfoRead) [][3]string {
 	following := "following off (F)"
 	if o.Following {
 		following = "following on"
 	}
-	switch {
-	case o.LastEditor != "":
+	if o.LastEditor != "" {
 		return [][3]string{{"connected", "yes", following}, {"active file", o.LastEditor, ""}}
-	case deps.FullScreen != nil:
-		return [][3]string{{"connected", "neovim, beside xf", following}}
 	}
 	out := [][3]string{{"connected", "no", "no editor has said which file is active"}}
 	if deps.Open != nil && deps.Info.EditorCommand != "" {

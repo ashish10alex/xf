@@ -561,11 +561,6 @@ func (p *projectState) applySettings(v SettingsView, changed ...string) {
 		case config.KeyDefaultBranch:
 			// As b does: R, I and C compare with it from now on.
 			p.applyBase(cmp.Or(valueOf(v, config.KeyDefaultBranch), config.DefaultBranch))
-		case config.KeyTheme:
-			// As the TUI's View: theme does: every open TUI changes.
-			if t := valueOf(v, config.KeyTheme); t == config.ThemeAuto || t == config.ThemeLight || t == config.ThemeDark {
-				p.deps.Engine.SetTheme(t)
-			}
 		}
 	}
 }

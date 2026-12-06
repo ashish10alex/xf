@@ -1,6 +1,5 @@
 // xf in VS Code, for testing only: xf lsp for each Dataform or dbt project
-// in the workspace, the TUI in a terminal beside the editor ("xf: Open"),
-// which follows the active editor and opens files back in it (o).
+// in the workspace.
 //
 // Never published: it exists to prove the editor experience on Windows.
 
@@ -18,8 +17,6 @@ const dbtMarkers = ["dbt_project.yml"];
 
 /** @type {Map<string, Project>} by root */
 const projects = new Map();
-/** @type {Map<string, vscode.Terminal>} by root */
-const terminals = new Map();
 /** @type {vscode.LogOutputChannel} */
 let output;
 /** @type {vscode.ExtensionContext} */
@@ -32,14 +29,8 @@ async function activate(context) {
   output = vscode.window.createOutputChannel("xf", { log: true });
   context.subscriptions.push(
     output,
-    vscode.commands.registerCommand("xf.open", openTUI),
     vscode.window.onDidChangeActiveTextEditor((ed) => follow(ed, "BufEnter")),
     vscode.window.onDidChangeWindowState((s) => s.focused && follow(vscode.window.activeTextEditor, "FocusGained")),
-    vscode.window.onDidCloseTerminal((t) => {
-      for (const [root, term] of terminals) {
-        if (term === t) terminals.delete(root);
-      }
-    }),
     vscode.workspace.onDidChangeWorkspaceFolders(() => findProjects()),
     vscode.workspace.onDidOpenTextDocument((doc) => startFor(doc)),
   );
@@ -47,7 +38,7 @@ async function activate(context) {
   await Promise.all(vscode.workspace.textDocuments.map(startFor));
   follow(vscode.window.activeTextEditor, "BufEnter");
   // For the tests.
-  return { projects, terminals };
+  return { projects };
 }
 
 async function deactivate() {
@@ -167,76 +158,4 @@ function follow(editor, event) {
 }
 
 // running reports whether term's process is still alive.
-async function running(term) {
-  if (term.exitStatus !== undefined) return false;
-  const pid = await term.processId;
-  if (!pid) return false;
-  try {
-    process.kill(pid, 0); // signal 0 only checks that the process exists
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-// openTUI runs xf in a terminal beside the editor, as the terminal's own
-// process, for the project of the active file (or one picked); it focuses
-// the one already open for that project.
-async function openTUI() {
-  let p = vscode.window.activeTextEditor && projectOf(vscode.window.activeTextEditor.document.uri.fsPath);
-  if (!p) {
-    const all = [...projects.values()];
-    if (all.length === 0) {
-      vscode.window.showWarningMessage("xf: no Dataform or dbt project in this workspace");
-      return;
-    }
-    if (all.length === 1) {
-      p = all[0];
-    } else {
-      const pick = await vscode.window.showQuickPick(
-        all.map((q) => ({ label: path.basename(q.root), description: q.root, project: q })),
-        { placeHolder: "Open xf for which project?" },
-      );
-      if (!pick) return;
-      p = pick.project;
-    }
-  }
-  const open = terminals.get(p.root);
-  if (open) {
-    if (await running(open)) {
-      open.show();
-      return;
-    }
-    // Quit (q): a terminal hidden from the user stays listed, with no exit
-    // status, after its process exits; show() would show nothing.
-    terminals.delete(p.root);
-    open.dispose();
-  }
-  const xf = xfPath();
-  if (!fs.existsSync(xf)) {
-    vscode.window.showErrorMessage(`xf: ${xf} doesn't exist; set xf.path`);
-    return;
-  }
-  const term = vscode.window.createTerminal({
-    name: `xf: ${path.basename(p.root)}`,
-    shellPath: xf,
-    shellArgs: [],
-    cwd: p.root,
-    // xf follows this editor rather than opening its palette.
-    env: { XF_BESIDE: "1" },
-    location: { viewColumn: vscode.ViewColumn.Beside },
-    // Extensions that set up new terminals type into them: the Python
-    // extensions send their venv's activation command, which xf would read
-    // as keys (D, r, a, e: a run and the errors window). They leave alone a
-    // terminal hidden from the user, which show() then reveals.
-    hideFromUser: true,
-    // Not revived after a reload: python-envs activates every terminal open
-    // when it starts, hidden or not, and this extension no longer knows a
-    // revived one.
-    isTransient: true,
-  });
-  terminals.set(p.root, term);
-  term.show();
-}
-
 module.exports = { activate, deactivate };

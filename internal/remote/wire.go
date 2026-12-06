@@ -47,11 +47,8 @@ const (
 	methodActiveFile = "xf/activeFile"
 	methodRecompile  = "xf/recompile"
 	// methodFocus takes focusParams (see engine.Engine.Focus).
-	methodFocus = "xf/focus"
-	// methodSetTheme takes setThemeParams; the server sets the engine's
-	// theme and every client is told with the next xf/state.
-	methodSetTheme = "xf/setTheme"
-	methodDryRun   = "xf/dryRun"
+	methodFocus  = "xf/focus"
+	methodDryRun = "xf/dryRun"
 	// methodForgetFailedDryRuns has the engine try failed dry runs again
 	// (see engine.Engine.ForgetFailedDryRuns); it takes no params.
 	methodForgetFailedDryRuns = "xf/forgetFailedDryRuns"
@@ -119,7 +116,6 @@ type wireState struct {
 	// Changes are the live Changed Actions, sent with every state.
 	Changes         *changes.Result `json:"changes,omitempty"`
 	ImpactSignature string          `json:"impactSignature,omitempty"`
-	Theme           string          `json:"theme,omitempty"`
 	Defer           bool            `json:"defer,omitempty"`
 }
 
@@ -171,10 +167,6 @@ type helloParams struct {
 
 type recompileParams struct {
 	Reason string `json:"reason"`
-}
-
-type setThemeParams struct {
-	Theme string `json:"theme"`
 }
 
 type setDeferParams struct {

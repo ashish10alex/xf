@@ -88,14 +88,10 @@ const (
 	// KeyEditor is the command o opens files with when no editor is
 	// connected, e.g. code or nvim.
 	KeyEditor = "editor"
-	// KeyTheme is the colour theme of the TUI: auto, light or dark.
-	// KeyWebTheme is xf web's: auto or one of its themes (webtheme.All),
-	// and KeyWebThemeLight and KeyWebThemeDark the themes its auto shows
-	// while the browser is light or dark. The TUI's is the user's to set
-	// (the user's config file); xf web's can also be a project's, which
-	// wins over the user's. Neither follows the other: the TUI goes by the
-	// terminal, xf web by the browser.
-	KeyTheme         = "theme"
+	// KeyWebTheme is xf web's colour theme: auto or one of its themes
+	// (webtheme.All), and KeyWebThemeLight and KeyWebThemeDark the themes
+	// its auto shows while the browser is light or dark. xf web's can also
+	// be a project's, which wins over the user's.
 	KeyWebTheme      = "webTheme"
 	KeyWebThemeLight = "webThemeLight"
 	KeyWebThemeDark  = "webThemeDark"
@@ -235,24 +231,8 @@ const (
 	MinForgePollSeconds     = 5
 )
 
-// Themes are the values of the theme setting; ThemeAuto follows the
-// terminal's background (TUI) or the browser's colour scheme (xf web).
-const (
-	ThemeAuto  = "auto"
-	ThemeLight = "light"
-	ThemeDark  = "dark"
-)
-
-// NextTheme is the theme after t when cycling auto, light, dark.
-func NextTheme(t string) string {
-	switch t {
-	case ThemeAuto, "":
-		return ThemeLight
-	case ThemeLight:
-		return ThemeDark
-	}
-	return ThemeAuto
-}
+// ThemeAuto follows the browser's colour scheme (xf web).
+const ThemeAuto = "auto"
 
 // DefaultBranch is the branch R compares against when defaultBranch isn't
 // set.
@@ -299,7 +279,6 @@ var Titles = map[string]string{
 	KeySchemaSuffix:         "Schema suffix",
 	KeyDatabaseSuffix:       "Database suffix",
 	KeyEditor:               "Editor command",
-	KeyTheme:                "TUI theme",
 	KeyWebTheme:             "Web theme",
 	KeyWebThemeLight:        "Web theme when light",
 	KeyWebThemeDark:         "Web theme when dark",
@@ -371,7 +350,6 @@ var Defaults = func() map[string]string {
 		KeySchemaSuffix:         "datasetSuffix of the workflow settings",
 		KeyDatabaseSuffix:       "projectSuffix of the workflow settings",
 		KeyEditor:               DefaultEditor + " ($VISUAL/$EDITOR first)",
-		KeyTheme:                ThemeAuto,
 		KeyWebTheme:             ThemeAuto,
 		KeyWebThemeLight:        webtheme.DefaultLight,
 		KeyWebThemeDark:         webtheme.DefaultDark,
@@ -404,11 +382,11 @@ var Defaults = func() map[string]string {
 }()
 
 // Keys lists every key in the order they are documented.
-var Keys = []string{KeyDataformBin, KeyDbtBin, KeyDbtTarget, KeyDbtProdTarget, KeyDbtCompileWithHooks, KeyDatabricksWarehouse, KeyDatabricksProfile, KeySnowflakeWarehouse, KeySnowflakeConnection, KeyRunMode, KeyDataformLocation, KeyDataformRepo, KeyDefaultBranch, KeyTablePrefix, KeySchemaSuffix, KeyDatabaseSuffix, KeyDevCompilerOptions, KeyProdCompilerOptions, KeyLineageProjects, KeyQueryHistoryProjects, KeyQueryHistoryDays, KeyQueryHistoryMaxGB, KeyDeferToProd, KeyUSDPerTiB, KeyEditor, KeyTheme, KeyWebTheme, KeyWebThemeLight, KeyWebThemeDark, KeyScratchWarnGB, KeyScratchConfirmGB, KeySourceAutosaveMs, KeyDiffStyle, KeyPythonLanguageServer, KeySqlfluffBin, KeySqlfluffConfig, KeyAutoHidePane2, KeyPane2Tab, KeyPanelPosition, KeyWrapLines, KeyShowHiddenFiles, KeyWebAutoExitSeconds, KeyWebOpenProjectIn, KeyWebBrowser, KeyWebBrowserProfile, KeyForgePollSeconds,
+var Keys = []string{KeyDataformBin, KeyDbtBin, KeyDbtTarget, KeyDbtProdTarget, KeyDbtCompileWithHooks, KeyDatabricksWarehouse, KeyDatabricksProfile, KeySnowflakeWarehouse, KeySnowflakeConnection, KeyRunMode, KeyDataformLocation, KeyDataformRepo, KeyDefaultBranch, KeyTablePrefix, KeySchemaSuffix, KeyDatabaseSuffix, KeyDevCompilerOptions, KeyProdCompilerOptions, KeyLineageProjects, KeyQueryHistoryProjects, KeyQueryHistoryDays, KeyQueryHistoryMaxGB, KeyDeferToProd, KeyUSDPerTiB, KeyEditor, KeyWebTheme, KeyWebThemeLight, KeyWebThemeDark, KeyScratchWarnGB, KeyScratchConfirmGB, KeySourceAutosaveMs, KeyDiffStyle, KeyPythonLanguageServer, KeySqlfluffBin, KeySqlfluffConfig, KeyAutoHidePane2, KeyPane2Tab, KeyPanelPosition, KeyWrapLines, KeyShowHiddenFiles, KeyWebAutoExitSeconds, KeyWebOpenProjectIn, KeyWebBrowser, KeyWebBrowserProfile, KeyForgePollSeconds,
 	KeyVimMode, KeyVimNextHunk, KeyVimPrevHunk, KeyVimUndoHunk, KeyVimStageHunk, KeyVimNextError, KeyVimPrevError, KeyVimHover, KeyVimDefinition, KeyVimMenu, KeyVimLeader, KeyVimBufferPrev, KeyVimBufferNext, KeyVimBuffers, KeyVimBufferDelete, KeyVimFiles, KeyVimFileTree, KeyVimFormat}
 
 // userKeys are the keys only the user's config file sets.
-var userKeys = []string{KeyTheme, KeyPane2Tab, KeyPanelPosition, KeyWrapLines, KeyShowHiddenFiles, KeyWebAutoExitSeconds, KeyWebOpenProjectIn, KeyWebBrowser, KeyWebBrowserProfile, KeyForgePollSeconds,
+var userKeys = []string{KeyPane2Tab, KeyPanelPosition, KeyWrapLines, KeyShowHiddenFiles, KeyWebAutoExitSeconds, KeyWebOpenProjectIn, KeyWebBrowser, KeyWebBrowserProfile, KeyForgePollSeconds,
 	KeyVimMode, KeyVimNextHunk, KeyVimPrevHunk, KeyVimUndoHunk, KeyVimStageHunk, KeyVimNextError, KeyVimPrevError, KeyVimHover, KeyVimDefinition, KeyVimMenu, KeyVimLeader, KeyVimBufferPrev, KeyVimBufferNext, KeyVimBuffers, KeyVimBufferDelete, KeyVimFiles, KeyVimFileTree, KeyVimFormat}
 
 // Flags maps each key to the flag that sets it; the vim keys, the
@@ -437,7 +415,6 @@ var Flags = map[string]string{
 	KeySchemaSuffix:         "schema-suffix",
 	KeyDatabaseSuffix:       "database-suffix",
 	KeyEditor:               "editor",
-	KeyTheme:                "theme",
 	KeyWebTheme:             "web-theme",
 	KeyScratchWarnGB:        "scratch-warn-gb",
 	KeyScratchConfirmGB:     "scratch-confirm-gb",
@@ -527,9 +504,9 @@ type Settings struct {
 	TablePrefix, SchemaSuffix, DatabaseSuffix string
 	// Editor is the command o opens files with when no editor is connected
 	Editor string
-	// Theme is auto, light or dark, WebTheme auto or a theme's id, and
-	// WebThemeLight and WebThemeDark a theme's id
-	Theme, WebTheme, WebThemeLight, WebThemeDark string
+	// WebTheme is auto or a theme's id, and WebThemeLight and WebThemeDark
+	// a theme's id
+	WebTheme, WebThemeLight, WebThemeDark string
 	// ScratchWarnGB and ScratchConfirmGB are GiB, as a number
 	ScratchWarnGB, ScratchConfirmGB string
 	// USDPerTiB is the BigQuery on-demand price in dollars per TiB scanned
@@ -685,8 +662,6 @@ func (s *Settings) field(key string) *string {
 		return &s.DatabaseSuffix
 	case KeyEditor:
 		return &s.Editor
-	case KeyTheme:
-		return &s.Theme
 	case KeyWebTheme:
 		return &s.WebTheme
 	case KeyWebThemeLight:
@@ -938,8 +913,7 @@ func Load(opts Options) (Loaded, error) {
 		if err := l.parse(data, shown, c.base, home); err != nil {
 			return l, err
 		}
-		// The TUI's theme, auto-exit and vim keys are the user's: a project's file
-		// doesn't set them.
+		// User-only keys (auto-exit, vim keys, etc.) cannot be set by a project's file.
 		for _, k := range userKeys {
 			if i == 0 || l.Sources[k] != shown {
 				continue
@@ -1119,8 +1093,6 @@ func valueOf(key string, raw json.RawMessage, base, home string) (string, error)
 		return "", fmt.Errorf("%s must be \"%s\" or \"%s\", not %q", key, PythonPyrefly, PythonOff, v)
 	case key == KeyWebOpenProjectIn && v != OpenSameTab && v != OpenNewTab:
 		return "", fmt.Errorf("%s must be \"%s\" or \"%s\", not %q", key, OpenSameTab, OpenNewTab, v)
-	case key == KeyTheme && v != ThemeAuto && v != ThemeLight && v != ThemeDark:
-		return "", fmt.Errorf("%s must be \"auto\", \"light\" or \"dark\", not %q", key, v)
 	case key == KeyWebTheme && v != ThemeAuto && !webThemeOK(v):
 		return "", fmt.Errorf("%s must be \"auto\" or a theme (%s), not %q", key, webtheme.IDs(), v)
 	case (key == KeyWebThemeLight || key == KeyWebThemeDark) && !webThemeOK(v):
@@ -1363,8 +1335,8 @@ func userFile() (string, error) {
 	return filepath.Join(UserDir(os.Getenv, home), "config.json"), nil
 }
 
-// UserOnly reports whether only the user's file sets key, as with the
-// theme, webAutoExitSeconds and the vim keys: a project's file can't.
+// UserOnly reports whether only the user's file sets key, as with
+// webAutoExitSeconds and the vim keys: a project's file can't.
 func UserOnly(key string) bool { return slices.Contains(userKeys, key) }
 
 // Check reports why value can't be key's, typed as a person types it: true

@@ -83,7 +83,6 @@ Evaluated across 15 pre-merge Dataform + BigQuery scenarios (~200-model syntheti
 ## Optional
 
 - [README](https://raw.githubusercontent.com/ashish10alex/xf/main/README.md)
-- [The TUI](https://xf.dataformtools.com/docs/tui.md)
 - [Neovim](https://xf.dataformtools.com/docs/neovim.md)
 - [Windows](https://xf.dataformtools.com/docs/windows.md)
 - [Source on GitHub](https://github.com/ashish10alex/xf)

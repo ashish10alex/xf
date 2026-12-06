@@ -21,7 +21,6 @@ import (
 	"github.com/ashish10alex/xf/internal/cost"
 	"github.com/ashish10alex/xf/internal/databricks"
 	"github.com/ashish10alex/xf/internal/deferral"
-	"github.com/ashish10alex/xf/internal/frontend"
 	"github.com/ashish10alex/xf/internal/impact"
 	"github.com/ashish10alex/xf/internal/lineage"
 	"github.com/ashish10alex/xf/internal/lsp"
@@ -796,34 +795,4 @@ func catalogTables(open func(root string) *projectWarehouse) func(root string, g
 		}
 		return nil
 	}
-}
-
-// databricksTUINote and snowflakeTUINote are the TUI's line for an on-demand
-// warehouse project.
-const (
-	databricksTUINote = "Databricks project: dry runs, columns and cost are off here; xf web checks models on demand"
-	snowflakeTUINote  = "Snowflake project: dry runs, columns and cost are off here; xf web checks models on demand"
-)
-
-// hideDatabricks takes the warehouse's features out of the TUI's deps for a
-// dbt project whose target is Databricks or Snowflake (ADR 0042, ADR 0044):
-// their checks bill a warehouse and run only when asked, which the TUI, in
-// maintenance mode, doesn't do.
-func hideDatabricks(deps *frontend.Deps, b backend.Backend, root string) {
-	d, ok := b.(*dbt.Backend)
-	if !ok {
-		return
-	}
-	var note string
-	switch t, _ := dbt.TargetOf(root, d.Target, os.Getenv); t.Type {
-	case project.Databricks:
-		note = databricksTUINote
-	case project.Snowflake:
-		note = snowflakeTUINote
-	default:
-		return
-	}
-	deps.DryRun, deps.ForgetFailedDryRuns, deps.QueryCost, deps.ColumnImpact = nil, nil, nil, nil
-	deps.Deferral, deps.SetDefer = nil, nil
-	deps.Notice = strings.TrimPrefix(deps.Notice+"; "+note, "; ")
 }

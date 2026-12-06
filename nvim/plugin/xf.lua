@@ -1,12 +1,8 @@
 -- xf follows the active buffer: tell the xf language server
--- (lsp/xf.lua) which file is active, and it tells every xf running for the
+-- (lsp/xf.lua) which file is active, and it tells xf web running for the
 -- project. Does nothing until the language server is attached, so turn it on
 -- with vim.lsp.enable("xf"); it also gives go to definition, hovers,
 -- completion and diagnostics, in Dataform and dbt projects.
---
--- :Xf opens xf in a split on the right (lua/xf.lua), where o opens the
--- selected action's file back in the editor. `xf --nvim` starts neovim
--- with that split open, loading this plugin if your config doesn't.
 --
 -- Install with lazy.nvim:  { dir = "/path/to/xf/nvim" }
 -- or:                      vim.opt.rtp:append("/path/to/xf/nvim")
@@ -55,10 +51,6 @@ local function notify(event, buf)
     c:notify("xf/activeFile", { event = event, file = file })
   end
 end
-
-vim.api.nvim_create_user_command("Xf", function()
-  require("xf").open()
-end, { desc = "Open xf in a split, or focus it" })
 
 local group = vim.api.nvim_create_augroup("xf", { clear = true })
 

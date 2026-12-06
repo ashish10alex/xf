@@ -181,10 +181,6 @@ Outside a project, xf web lists the projects you have opened.
 On a Mac, `xf app install` adds xf web as an app of its own, with its icon in the Dock (see *xf as a Mac app* in [xf web](docs/xf-web.md)).
 To try it without a project of your own, use an example: `xf web --dir examples/dataform` or `xf web --dir examples/dbt`.
 
-Prefer the terminal?
-`xf` opens the same panes as a TUI, and `xf --nvim` opens neovim with xf in a split beside it.
-The TUI is in maintenance mode: it keeps working, but new features go to xf web.
-
 ## Documentation
 
 - [Checking a branch](docs/checks.md): query cost (`xf cost`) and column impact (`xf impact`), in xf and in CI; `xf check`, its GitHub Action and its GitLab template, which put both on a pull request, and `xf check init`, which writes the CI job; and the agent skill for both.
@@ -192,15 +188,11 @@ The TUI is in maintenance mode: it keeps working, but new features go to xf web.
 - [xf web](docs/xf-web.md): the browser UI, with the source editor, file tree, source control, search, Scratch queries, the dependency inspector and settings.
 - [dbt projects](docs/dbt.md): what works in a dbt project and how it differs.
 - [Settings and API runs](docs/settings.md): the config files, running through the Dataform API, and which Google account xf uses.
-- [The TUI](docs/tui.md): the terminal UI, its keys, and the project list.
-- [neovim](docs/neovim.md): `xf --nvim`, the plugin and the language server.
+- [neovim](docs/neovim.md): the plugin and the language server (`xf lsp`).
 - [Windows](docs/windows.md): installing, upgrading and what differs on Windows.
 - [Troubleshooting](docs/troubleshooting.md).
 
 ## Development
-
-New features go to xf web (`internal/web`) only; the TUI (`internal/ui`) takes fixes for what breaks it and nothing new.
-What both front ends share (the side effects they're given, and how they find, word and run things) is in `internal/frontend`. xf web must not import `internal/ui` or a terminal library, which a test in `internal/web` checks.
 
 `just test`, `just lint` and `just build` do what they say.
 GitHub CI runs only on Windows, on pushes to `main`, pull requests and `v*` tags, so `just check` runs `go vet` and `go test` on your machine, and `just check-linux` runs the same in a Linux container (it needs Docker running) for changes that may behave differently there.

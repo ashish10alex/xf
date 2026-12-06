@@ -4,9 +4,8 @@
 xf web
 ```
 
-opens the same panes in your browser: actions, a target section, run, SQL with its columns and lineage, the log with its jobs and history, and every overlay (`/`, `R`, `T`, `I`, `C`, `e`, `?`).
-The panes stack as they do in the TUI.
-Every key does what it does there, the SQL pane's vim keys included, but a few.
+opens the project in your browser: actions, a target section, run, SQL with its columns and lineage, the log with its jobs and history, and overlays (`R`, `T`, `I`, `C`, `e`, `?`).
+Press `?` for every key; the SQL pane has read-only vim navigation.
 `cmd+p` (`ctrl+p` on Linux and Windows) finds a file, and `#` typed in it an action; pressed again in the open palette it moves down the list, as in VS Code ([why](adr/0014-xf-web-cmd-p-finds-files.md)), but in an app window on Linux and Windows, where ctrl+p moves up and ctrl+n down.
 `/` searches the focused pane as in vim (the SQL, zoomed or not, the columns or the source), so off a Mac ctrl+p moves up only in a box other than the palette and in an editor's completions ([why](adr/0005-xf-web-finds-actions-with-cmd-p.md)). ctrl+n moves down on a Mac, but on Linux and Windows a browser tab never gets it: the browser opens a new window instead, and the arrows move.
 An app window does get it (below).
@@ -26,14 +25,14 @@ Drag the line between two panes to resize them; a double-click on it gives the p
 It takes the same flags as `xf`; outside any project it lists the projects xf has opened before, and typing searches them by name, path or tool; `ctrl+y` copies the full path of the project (or folder) under the cursor, since `y` would type into the search.
 
 xf web listens on 127.0.0.1 only, on a free port (`--port` picks one), and opens the URL it prints (`--no-open` just prints it).
-`--app`, or `webBrowser` set to `app` in your user config, opens it in an app window of Chrome, Edge or Chromium (the first found; in WSL, Windows's own, from `/mnt/c`, unless WSL can't run Windows programs, when xf web says how to fix that and tries a Linux one) instead of a tab: a window with no tabs or address bar, which gets ctrl+n (down, as in the TUI), so on Linux and Windows ctrl+n moves there as it does on a Mac.
+`--app`, or `webBrowser` set to `app` in your user config, opens it in an app window of Chrome, Edge or Chromium (the first found; in WSL, Windows's own, from `/mnt/c`, unless WSL can't run Windows programs, when xf web says how to fix that and tries a Linux one) instead of a tab: a window with no tabs or address bar, which gets ctrl+n (down in lists), so on Linux and Windows ctrl+n moves there as it does on a Mac.
 `webBrowser` can name the browser instead, by path or name (`msedge`, `/Applications/Chromium.app`); with none found, or when the browser won't start, xf web says so and opens a tab.
 A link the app window opens (a merge request, a pipeline, a BigQuery job) goes to the system's browser, which Chrome gives to the profile it used last, opening a new window when that profile has none; set `webBrowserProfile` to a profile directory (`Profile 1`; chrome://version names it, at the end of *Profile Path*) and the app window opens in that profile, and its links open as tabs of that profile's window.
 It answers only its own page: a request must name 127.0.0.1 or localhost, and the browser's `Origin` and `Sec-Fetch-Site` headers must say it came from xf web's page, or that you opened it, so another site can't drive it.
 There is no token on this machine, so a reload, a restart on the same `--port`, and several xf webs at once all keep working.
 Runs belong to xf web, not to a tab: a run carries on when you close the tab, every open tab shows it, and reloading picks it up again.
 Each tab has its own selection.
-`esc` in pane 2 (once a zoomed pane is unzoomed) asks to close the project, and `y` (or `enter`) closes it, cancelling a local run as `q` does in the TUI, and every open tab goes back to the list of projects, where you can open another; any other key stays.
+`esc` in pane 2 (once a zoomed pane is unzoomed) asks to close the project, and `y` (or `enter`) closes it, cancelling any local run, and every open tab goes back to the list of projects, where you can open another; any other key stays.
 `q` and `ctrl+c` don't close it.
 The Scratch view, the settings page and the Checks page ask the same way before going back, and their × or ← in the top bar goes at once.
 Closing any overlay or page (the palette, whether its pick ran or not, help, the Scratch view, the settings) gives the keys back to the source pane (in vim's normal mode with `vimMode` on, else ready to type), unless what ran gave them to the file tree, Search or the log.
@@ -122,7 +121,7 @@ It shows compile warnings too, which the status line counts (`⚠ 1 warning`) bu
 The language server puts the same warning on the file's first line.
 
 **Without the Dataform CLI (xf web only).**
-When `dataform` isn't on your `PATH` (and no `--dataform-bin`, `$DATAFORM_BIN` or `dataformBin` names one), xf web still opens a Dataform project, so you can read and edit its files, search them and use source control; the TUI and the other commands stop and say how to install it, as before.
+When `dataform` isn't on your `PATH` (and no `--dataform-bin`, `$DATAFORM_BIN` or `dataformBin` names one), xf web still opens a Dataform project, so you can read and edit its files, search them and use source control; the CLI commands stop and say how to install it, as before.
 The compile fails, so pane 2 opens on its errors tab, and above the error it shows the command that installs the CLI, `npm i -g @dataform/cli`.
 `enter` on that row, or its **run in terminal** button, types the command into the log pane's terminal tab, runs it and shows the tab; **copy** copies it (where there is no terminal tab, on Windows, `enter` copies it).
 Once the command ends and the terminal is back at its prompt, xf web finds `dataform` and compiles again by itself; after installing it elsewhere, `cmd+s` (`ctrl+s`) compiles. xf web finds the CLI on the `PATH` it started with, which a global npm install reaches when it uses the same Node: with nvm, switching the default Node to one without the CLI is a common way to lose it.
@@ -238,14 +237,14 @@ See [ADR 0047](adr/0047-xf-web-draws-the-dependency-graph.md).
 **Settings (xf web only).**
 The gear at the foot of the rail (below), or `ctrl+,`, opens the settings page.
 It has two tabs, `o` and `s` switch between them, and it opens on the one it showed last.
-The **Overview** is the project info that `,` shows in the TUI, read-only: a line on top says how things stand (the tool and its version, the Google sign-in, the branch and what it compares with, the editor), then each section lists its labels and values, in two columns on a wide window.
+The **Overview** is the project info, read-only: a line on top says how things stand (the tool and its version, the Google sign-in, the branch and what it compares with, the editor), then each section lists its labels and values, in two columns on a wide window.
 A click on a path copies it, and `r` reads it all again.
 Outside a project it is **Tools & sign-in**: the tools xf found and the Google accounts.
 The **Settings** are every key xf knows (those of the project's tool), organized into sidebar groups: **Tool** (Dataform, dbt), **Warehouse** (BigQuery — including `usdPerTiB` for BigQuery's price per TiB, applied live to query cost reports — Databricks, Snowflake) and **General** (Git, Editor, Appearance, App, Vim), with what each does. Inside a project, warehouses it doesn't build in are hidden unless a key is set in the file or by a flag, or matched by search.
 The **Global** scope edits your user config (`~/.config/xf/config.json`), the **Project** scope the project's `.xf/config.json`, which wins over it, and the **Vim** section the keys of the editor's own vim commands (in your user config: `vimNextHunk` `]g`, `vimPrevHunk` `[g`, `vimUndoHunk` `guh`, `vimStageHunk` `gsh`, `vimNextError` `]e`, `vimPrevError` `[e`, `vimHover` `K`, `vimDefinition` `gd`, `vimMenu` `gm`, `vimBufferPrev` `<leader>[`, `vimBufferNext` `<leader>]`, `vimBuffers` `<leader>b`, `vimBufferDelete` `<leader>x`, `vimFiles` `<leader>f`, `vimFileTree` `<leader>nt`, `vimFormat` (no key unless you set one, e.g. `<leader>=`; see Formatting SQL), and `vimLeader` `<Space>`, which `<leader>` stands for), written as vim writes keys (`]c`, `<C-k>`), no two the same; each key says the value in use and where it comes from (a file, a flag given to xf web, or the default).
 A field saves on its own when you press enter, leave it or pick a choice, with the check the file's value gets, and **reset** (`x`) takes the key out of the file.
 The keys xf web reads as it goes (`sourceAutosaveMs`, the scratch sizes, `editor`, `theme`, `webTheme`, `webThemeLight`, `webThemeDark`, `webAutoExitSeconds`, `vimMode`, the vim keys) apply at once, in every open tab; the rest apply when the project reopens, which a banner offers (**Reopen now**, `R`).
-The TUI and `xf lsp` read the same files, so a change there applies to them the next time they open the project (`theme` changes open TUIs at once).
+The CLI and `xf lsp` read the same files, so a change there applies to them the next time they open the project.
 Each setting shows its field on the right and, under it, where its value comes from; a field set in no file shows the value in use, dimmed.
 A green bar marks a setting the file sets, with its default and **reset**.
 **Changed** in the sidebar (`c`) shows only those.
@@ -418,15 +417,11 @@ Matches in the file the source pane shows change in its editor, where `u` undoes
 A match whose file changed after the search is skipped, not replaced elsewhere.
 See [ADR 0016](adr/0016-xf-web-searches-files-with-cmd-shift-f.md).
 
-The TUI and xf web each have their own colour theme.
-The TUI's is `auto`, `light` or `dark`: in `auto` it follows your terminal, drawing plain text in your terminal's own text colour and picking the accents for its background.
-`>` *View: theme* in the TUI cycles it, saves it to the `theme` key of your user config file and changes every open TUI. xf web has themes of its own: xf Light and xf Dark (its own look), One Dark Pro, Dracula, GitHub Light, Dark and Dark Dimmed, Tokyo Night, Storm and Day, Catppuccin Latte, Frappé, Macchiato and Mocha, Night Owl and Light Owl, Nord, Ayu Light, Mirage and Dark, Monokai Pro Classic and Shades of Purple.
+xf web has themes of its own: xf Light and xf Dark (its own look), One Dark Pro, Dracula, GitHub Light, Dark and Dark Dimmed, Tokyo Night, Storm and Day, Catppuccin Latte, Frappé, Macchiato and Mocha, Night Owl and Light Owl, Nord, Ayu Light, Mirage and Dark, Monokai Pro Classic and Shades of Purple.
 Each one colours the whole page, not only the code, with the theme's own palette; the focused pane is the theme's green and what is under way its yellow.
 The `◐` button, or `>` *View: colour theme*, lists them: moving through the list shows each one, enter keeps it (saved as `webTheme`) and esc goes back.
 `auto` follows your browser's colour scheme: picking it goes on to ask for the theme to show while the browser is light (`webThemeLight`, xf Light by default) and then the one for dark (`webThemeDark`, xf Dark by default), each previewed as you move; esc on the way keeps what you had.
 `webTheme` values from before, `light` and `dark`, still mean xf's own.
 In a project the picker saves for every project, or for this project alone: `tab` switches, and it opens on this project when its `.xf/config.json` already sets a theme.
 A project's own theme (any of `webTheme`, `webThemeLight`, `webThemeDark` in its `.xf/config.json`) wins over your user config for the keys it sets, shows as `· project` on the `◐` button, and the picker's *inherit* row takes it out again.
-The TUI's `theme` stays yours alone.
 See [ADR 0021](adr/0021-xf-web-theme-can-be-a-projects.md).
-Inside tmux, the TUI draws in true colour when your terminal supports it, as tmux reports, so your terminal's palette doesn't change xf's colours.

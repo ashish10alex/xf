@@ -592,25 +592,3 @@ func TestStagedStateAndFocusOverTheWire(t *testing.T) {
 		t.Errorf("after the compile: %+v", st)
 	}
 }
-
-// A theme one client sets reaches every client with the engine's state.
-func TestThemeReachesEveryClient(t *testing.T) {
-	path := socketPath(t)
-	g := loadGraph(t, "basic.json")
-	startServer(t, path, "/proj", engine.Config{Compile: func(context.Context) (*project.Graph, error) { return g, nil }}, time.Minute)
-	a, b := connect(t, path, noStart), connect(t, path, noStart)
-	sa, cancelA := a.Subscribe()
-	defer cancelA()
-	sb, cancelB := b.Subscribe()
-	defer cancelB()
-	next(t, sa, compiled(1))
-	next(t, sb, compiled(1))
-
-	a.SetTheme("dark")
-	if st := next(t, sb, func(s engine.State) bool { return s.Theme != "" }); st.Theme != "dark" {
-		t.Errorf("theme %q", st.Theme)
-	}
-	if st := next(t, sa, func(s engine.State) bool { return s.Theme != "" }); st.Theme != "dark" {
-		t.Errorf("the setter's theme %q", st.Theme)
-	}
-}

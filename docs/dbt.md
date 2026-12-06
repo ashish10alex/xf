@@ -51,7 +51,6 @@ Compile errors show against the file dbt names (`e`).
   Without `dbtProdTarget`, it compares with the tables xf's target builds, and when nothing picks that target either (no `dbtTarget`, `--dbt-target` or `$DBT_TARGET`) the report says it compared with the profile's default target.
   It isn't asked for, as `prodCompilerOptions` is.
   A dbt v2 project with hooks is only parsed (see above), so it can't be checked.
-  The TUI has no `I` in dbt projects.
 
 ## Databricks
 
@@ -88,7 +87,6 @@ Browsing, lineage, compiles and runs work as they do on BigQuery; what asks the 
   The run is of the model as it was then, not as the branch has it; `--fail-over`, `--fail-over-delta` and `--fail-on-unestimated` don't apply. `--fail-on-unfiltered` does, on a changed model whose SQL reads a partitioned or clustered table without naming its key columns.
   dbt's query comment is on by default: a project that turns `query-comment` off gets no runs, and the report says why.
 - Defer to prod is hidden.
-- The TUI shows browsing, lineage, compiles and runs, and says on its status line that dry runs, columns and cost are off.
 
 Where xf connects:
 
@@ -118,7 +116,7 @@ Browsing, lineage, compiles and runs work as they do on BigQuery; what asks the 
 - **`xf check`'s preflight** probes the Snowflake account and virtual warehouse via `SHOW WAREHOUSES` in Cloud Services (waking nothing).
 - **Query cost** (`C`, `xf cost`, and `xf check`'s cost) is each changed model's latest run with the prod target from `SNOWFLAKE.ACCOUNT_USAGE.QUERY_HISTORY` (30 days, falling back to `INFORMATION_SCHEMA.QUERY_HISTORY` for 7 days if `ACCOUNT_USAGE` is not granted), matched by dbt's JSON query comment.
   As on Databricks, `--fail-over`, `--fail-over-delta` and `--fail-on-unestimated` don't apply; `--fail-on-unfiltered` does, on a changed model whose SQL reads a clustered table without naming its clustering keys.
-- Defer to prod is hidden, and the TUI (in maintenance mode) hides dry runs, columns and cost with a status line note.
+- Defer to prod is hidden.
 
 Where xf connects:
 

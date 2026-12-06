@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -19,24 +18,19 @@ import (
 	"github.com/ashish10alex/xf/internal/frontend"
 	"github.com/ashish10alex/xf/internal/remote"
 	"github.com/ashish10alex/xf/internal/web"
-	"github.com/ashish10alex/xf/nvim"
 )
 
-// editorOpener opens files for the TUI's o key in the editor used last,
+// editorOpener opens files for xf web's o key in the editor used last,
 // with show (remote.Client.ShowDocument). When no editor has said which
-// file is active, it opens them with inNvim, the neovim xf runs beside, if
-// there is one, and else with editor, the editor setting's command, in the
-// project at root.
-func editorOpener(show func(ctx context.Context, file string, line int) error, inNvim func(file string, line int) error, editor, root string) func(file string, line int) (frontend.Opening, error) {
+// file is active, it opens them with editor, the editor setting's command,
+// in the project at root.
+func editorOpener(show func(ctx context.Context, file string, line int) error, editor, root string) func(file string, line int) (frontend.Opening, error) {
 	return func(file string, line int) (frontend.Opening, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		err := show(ctx, file, line)
 		if !errors.Is(err, remote.ErrNoEditor) {
 			return frontend.Opening{}, err
-		}
-		if inNvim != nil {
-			return frontend.Opening{}, inNvim(file, line)
 		}
 		if strings.TrimSpace(editor) == "" {
 			return frontend.Opening{}, err
@@ -45,34 +39,16 @@ func editorOpener(show func(ctx context.Context, file string, line int) error, i
 	}
 }
 
-// Why neovim with xf beside it can't be opened.
-var (
-	errNvimWindows = errors.New("neovim with xf beside it isn't supported on Windows")
-	errNvimNested  = errors.New("already inside neovim: press enter to open it here")
-)
-
-// goos is the OS; tests change it.
-var goos = runtime.GOOS
-
 // openWith opens the project at root with editor, the editor setting's
 // command, and in it file (an absolute path) at a 0-based line; file ""
 // opens the project alone. A window editor has it when openWith returns.
-// A terminal editor is left for the caller to run, and neovim for the
-// caller to replace xf with (see frontend.Opening).
+// A terminal editor is returned in Opening.Run so xf web can tell the user
+// to pick a GUI editor.
 func openWith(editor, root, file string, line int) (frontend.Opening, error) {
 	args, kind := editorArgs(editor, root, file, line)
 	prog, err := exec.LookPath(args[0])
 	if err != nil {
-		return frontend.Opening{}, fmt.Errorf("%s isn't on PATH (set %s in xf's config, e.g. nvim)", args[0], config.KeyEditor)
-	}
-	if kind == editorNvim {
-		switch {
-		case goos == "windows":
-			return frontend.Opening{}, errNvimWindows
-		case os.Getenv(nvim.ServerEnv) != "":
-			return frontend.Opening{}, errNvimNested
-		}
-		return frontend.Opening{Leave: true}, nil
+		return frontend.Opening{}, fmt.Errorf("%s isn't on PATH (set %s in xf's config, e.g. code)", args[0], config.KeyEditor)
 	}
 	cmd := exec.Command(prog, args[1:]...)
 	cmd.Dir = root
@@ -97,9 +73,6 @@ func defaultEditor(getenv func(string) string) (editor, source string) {
 	return config.DefaultEditor, "default: o opens files with it when no editor is connected"
 }
 
-// first is the first of two values.
-func first[A, B any](a A, _ B) A { return a }
-
 // editorKind is how an editor is run.
 type editorKind int
 
@@ -108,8 +81,6 @@ const (
 	editorWindow editorKind = iota
 	// editorTerminal draws in the terminal it is started from.
 	editorTerminal
-	// editorNvim is neovim, which xf runs beside (xf --nvim).
-	editorNvim
 )
 
 // editorArgs is the command that opens the project at root with editor,
@@ -123,9 +94,7 @@ func editorArgs(editor, root, file string, line int) (args []string, kind editor
 	name := strings.ToLower(filepath.Base(args[0]))
 	name = strings.TrimSuffix(strings.TrimSuffix(strings.TrimSuffix(name, ".exe"), ".cmd"), ".bat")
 	switch name {
-	case "nvim":
-		kind = editorNvim
-	case "vim", "vi", "hx", "nano", "micro":
+	case "nvim", "vim", "vi", "hx", "nano", "micro":
 		kind = editorTerminal
 	}
 	if file == "" {

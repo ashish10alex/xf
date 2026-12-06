@@ -1,4 +1,4 @@
-// Command xf is a lazygit-style terminal UI for Dataform projects.
+// Command xf is a CLI, web UI (xf web) and language server (xf lsp) for Dataform and dbt projects.
 package main
 
 import (
@@ -10,7 +10,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"log"
 	"os"
 	"os/exec"
@@ -23,7 +22,6 @@ import (
 	"syscall"
 	"time"
 
-	tea "charm.land/bubbletea/v2"
 	"github.com/atotto/clipboard"
 
 	"github.com/ashish10alex/xf/internal/backend"
@@ -42,56 +40,67 @@ import (
 	"github.com/ashish10alex/xf/internal/lsp"
 	"github.com/ashish10alex/xf/internal/project"
 	"github.com/ashish10alex/xf/internal/remote"
-	"github.com/ashish10alex/xf/internal/session"
-	"github.com/ashish10alex/xf/internal/ui"
 	"github.com/ashish10alex/xf/internal/warehouse"
-	"github.com/ashish10alex/xf/nvim"
 )
 
 func main() {
 	args := os.Args[1:]
-	run := func() error { return runTUI(args) }
 	if len(args) == 0 && bundled() {
-		run = runBundle
-	} else if helpRequested(args) {
-		run = func() error { mainHelp(os.Stdout, tuiFlags()); return nil }
-	} else if versionRequested(args) {
-		run = func() error { fmt.Println(versionText()); return nil }
-	} else if len(args) > 0 {
-		switch args[0] {
-		case "lsp":
-			run = func() error { return runLSP(args[1:]) }
-		case "serve":
-			run = func() error { return runServe(args[1:]) }
-		case "stop":
-			run = func() error { return runStop(args[1:]) }
-		case "init":
-			run = func() error { return runInit(args[1:]) }
-		case "config":
-			run = func() error { return runConfig(args[1:]) }
-		case "web":
-			run = func() error { return runWeb(args[1:]) }
-		case "scratch":
-			run = func() error { return runScratch(args[1:]) }
-		case "app":
-			run = func() error { return runApp(args[1:]) }
-		case "search":
-			run = func() error { return runSearch(args[1:]) }
-		case "update", "-update", "--update":
-			run = func() error { return runUpdate(args[1:]) }
-		case "skills":
-			run = func() error { return runSkills(args[1:]) }
-		case "impact":
-			os.Exit(runImpact(args[1:]))
-		case "cost":
-			os.Exit(runCost(args[1:]))
-		case "check":
-			os.Exit(runCheck(args[1:]))
-		case "run":
-			os.Exit(runRun(args[1:]))
-		case "watch":
-			os.Exit(runWatch(args[1:]))
+		if err := runBundle(); err != nil {
+			fmt.Fprintln(os.Stderr, "xf:", err)
+			os.Exit(1)
 		}
+		return
+	}
+	if len(args) == 0 || helpRequested(args) {
+		mainHelp(os.Stdout)
+		return
+	}
+	if versionRequested(args) {
+		fmt.Println(versionText())
+		return
+	}
+	var run func() error
+	switch args[0] {
+	case "lsp":
+		run = func() error { return runLSP(args[1:]) }
+	case "serve":
+		run = func() error { return runServe(args[1:]) }
+	case "stop":
+		run = func() error { return runStop(args[1:]) }
+	case "init":
+		run = func() error { return runInit(args[1:]) }
+	case "config":
+		run = func() error { return runConfig(args[1:]) }
+	case "web":
+		run = func() error { return runWeb(args[1:]) }
+	case "scratch":
+		run = func() error { return runScratch(args[1:]) }
+	case "app":
+		run = func() error { return runApp(args[1:]) }
+	case "search":
+		run = func() error { return runSearch(args[1:]) }
+	case "update", "-update", "--update":
+		run = func() error { return runUpdate(args[1:]) }
+	case "skills":
+		run = func() error { return runSkills(args[1:]) }
+	case "impact":
+		os.Exit(runImpact(args[1:]))
+	case "cost":
+		os.Exit(runCost(args[1:]))
+	case "check":
+		os.Exit(runCheck(args[1:]))
+	case "run":
+		os.Exit(runRun(args[1:]))
+	case "watch":
+		os.Exit(runWatch(args[1:]))
+	default:
+		if strings.HasPrefix(args[0], "-") {
+			fmt.Fprintf(os.Stderr, "xf: unknown flag %q (see xf --help)\n", args[0])
+		} else {
+			fmt.Fprintf(os.Stderr, "xf: unknown command %q (see xf --help)\n", args[0])
+		}
+		os.Exit(1)
 	}
 	if err := run(); err != nil {
 		if err != errQuiet {
@@ -101,170 +110,11 @@ func main() {
 	}
 }
 
-// piped says f is a pipe or a file, as stdin is in "xf cost --json | xf", a
-// typo for a JSON viewer: the TUI would take the terminal from the command
-// before it. Windows is left out, as some of its terminals (mintty) give
-// programs pipes.
-func piped(f *os.File) bool {
-	if runtime.GOOS == "windows" {
-		return false
-	}
-	st, err := f.Stat()
-	return err == nil && (st.Mode()&os.ModeNamedPipe != 0 || st.Mode().IsRegular())
-}
-
 // errQuiet ends xf with status 1 and nothing more to say.
 var errQuiet = errors.New("quiet")
 
-// tuiFlagSet is xf's own flag set, with the project flags and the flags
-// of every setting.
-func tuiFlagSet() (*flag.FlagSet, projectFlags, *settingFlags, *bool) {
-	fs := flag.NewFlagSet("xf", flag.ContinueOnError)
-	inNvim := fs.Bool("nvim", false, "open neovim with the files and xf in a split beside it")
-	pf := addProjectFlags(fs)
-	sf := addSettingFlags(fs, config.Keys...)
-	fs.Usage = func() { mainHelp(fs.Output(), fs) }
-	return fs, pf, sf, inNvim
-}
-
-// tuiFlags is xf's flag set, for the help.
-func tuiFlags() *flag.FlagSet {
-	fs, _, _, _ := tuiFlagSet()
-	return fs
-}
-
-func runTUI(args []string) error {
-	fs, pf, sf, inNvim := tuiFlagSet()
-	if help, err := parseArgs(fs, args); help || err != nil {
-		return err
-	}
-	if fs.NArg() > 0 && !*inNvim {
-		return fmt.Errorf("unexpected arguments: %v (see xf --help)", fs.Args())
-	}
-	root, name, err := pf.find()
-	if errors.Is(err, backend.ErrNoProject) && *pf.dir == "" && *pf.backend == "" {
-		// Outside any project, offer the ones xf has opened before.
-		if projects := rememberedProjects(); len(projects) > 0 && interactive() {
-			p, ok, inEditor, err := pickProject(projects, sf)
-			if err != nil {
-				return err
-			}
-			if !ok {
-				return errQuiet
-			}
-			return openPicked(fs, sf, *inNvim, inEditor, p)
-		}
-		// Bare xf with nothing to open says where to go next and succeeds:
-		// it was asked nothing it could not do. winget's validation runs it
-		// so, and fails a package whose command exits with an error.
-		if len(args) == 0 {
-			noProjectHint(os.Stdout)
-			return nil
-		}
-	}
-	if err != nil {
-		return err
-	}
-	if piped(os.Stdin) {
-		return errors.New("the TUI opens on a terminal and reads nothing from a pipe; to view JSON from one, use jq or fx")
-	}
-	return openProject(fs, sf, *inNvim, root, name)
-}
-
-// noProjectHint is what bare xf says outside any project, with none it has
-// opened before to pick.
-func noProjectHint(w io.Writer) {
-	_, _ = io.WriteString(w, `xf: no Dataform or dbt project here.
-
-  xf web            pick or find a project in your browser
-  xf search <dir>   find the projects in a folder, for xf to list
-  xf --dir <dir>    open the project in dir
-  xf --help         every command and flag
-`)
-}
-
-// openProject opens the TUI for the project at root, or neovim with the
-// TUI beside it, with the flags parsed into fs and sf.
-func openProject(fs *flag.FlagSet, sf *settingFlags, inNvim bool, root, name string) error {
-	settings, err := sf.load(root)
-	if err != nil {
-		return err
-	}
-	// besideNvim replaces xf with neovim and an xf for this project in a
-	// split beside it. The split's xf gets the same flags as this one; the
-	// language server only those it has.
-	besideNvim := func(files []string, line int) error {
-		var lspFlags []string
-		fs.Visit(func(f *flag.Flag) {
-			if f.Name == "config" || slices.ContainsFunc(engineKeys, func(k string) bool { return config.Flags[k] == f.Name }) {
-				lspFlags = append(lspFlags, "--"+f.Name, f.Value.String())
-			}
-		})
-		return launchNvim(append(projectArgs(root, name), sf.given("nvim")...), lspFlags, files, line)
-	}
-	if inNvim {
-		return besideNvim(fs.Args(), 0)
-	}
-	b, err := openBackend(name, root, settings)
-	if err != nil {
-		return err
-	}
-	client, err := connect(context.Background(), root, b, nil)
-	if err != nil {
-		return err
-	}
-	defer client.Close()
-
-	deps := projectDeps(root, name, b, settings, client)
-	hideDatabricks(&deps, b, root)
-	// Nobody types within half a second of starting xf, while the
-	// terminal answers its queries.
-	deps.StartupQuiet = 500 * time.Millisecond
-	var openInNvim func(file string, line int) error
-	// An editor that runs xf beside itself, as VS Code's "xf: Open" does,
-	// says so with $XF_BESIDE; neovim's split has $NVIM.
-	deps.Beside = os.Getenv(besideEnv) != ""
-	if server := os.Getenv(nvim.ServerEnv); server != "" {
-		deps.Beside = true
-		openInNvim = func(file string, line int) error { return callNvim(nvim.EditArgs(server, file, line)) }
-		deps.FullScreen = func() error { return callNvim(nvim.FullScreenArgs(server)) }
-	}
-	deps.Open = editorOpener(client.ShowDocument, openInNvim, editorOf(settings), root)
-	sessionFile := ""
-	if dir := sessionDir(); dir != "" {
-		sessionFile = session.Path(dir, root)
-		// The visit is recorded now as well as on quitting, so the picker
-		// lists a project whose xf was killed, or closed with its neovim.
-		_ = session.Visit(sessionFile, root, name, time.Now())
-		deps.Resume = session.Load(sessionFile)
-	}
-	final, err := tea.NewProgram(ui.New(deps), colorOptions()...).Run()
-	if m, ok := final.(ui.Model); ok {
-		if notice := m.ExitNotice(); notice != "" {
-			fmt.Fprintln(os.Stderr, "xf:", notice)
-		}
-		if sessionFile != "" {
-			s := m.Session()
-			s.Backend, s.LastVisited = name, time.Now()
-			if err := session.Save(sessionFile, s); err != nil {
-				fmt.Fprintln(os.Stderr, "xf: could not save the session:", err)
-			}
-		}
-		// o with neovim as the editor: neovim takes xf's place, in the
-		// project so that its working directory is the project's.
-		if file, line, ok := m.Leaving(); ok && err == nil {
-			client.Close()
-			if err := os.Chdir(root); err != nil {
-				return err
-			}
-			return besideNvim([]string{file}, line+1)
-		}
-	}
-	return err
-}
-
-// projectDeps are what the TUI, or xf web, needs of the project at root,
-// compiled by b's engine through client: all but the editor's.
+// projectDeps are what xf web needs of the project at root, compiled by b's
+// engine through client: all but the editor's.
 func projectDeps(root, name string, b backend.Backend, settings config.Loaded, client *remote.Client) frontend.Deps {
 	deps := frontend.Deps{
 		Backend:             name,
@@ -274,8 +124,6 @@ func projectDeps(root, name string, b backend.Backend, settings config.Loaded, c
 		Copy:                clipboard.WriteAll,
 		OpenURL:             browserOpener(),
 		Notice:              strings.Join(settings.Warnings, "; "),
-		Theme:               settings.Theme,
-		SaveTheme:           saveTheme,
 		Info:                projectInfo(root, name, b, settings),
 		CommandUses:         commandUses(),
 		DryRun:              client.DryRun,
@@ -296,8 +144,6 @@ func projectDeps(root, name string, b backend.Backend, settings config.Loaded, c
 		}
 		deps.RunCommand = func(o project.RunOptions) string { return r.RunCommand(root, o) }
 	}
-	// API runs are Dataform's; without them the TUI hides their keys and
-	// panes. Column impact in dbt projects is xf web's (see openWebProject).
 	switch b := b.(type) {
 	case dataform.Backend:
 		addDataformDeps(&deps, root, b.Bin, settings, client)
@@ -316,28 +162,7 @@ func projectDeps(root, name string, b backend.Backend, settings config.Loaded, c
 	return deps
 }
 
-// openPicked opens the project picked in the picker: in the TUI, or with
-// inEditor (o with neovim as the editor) in neovim with the TUI beside it,
-// started in the project.
-func openPicked(fs *flag.FlagSet, sf *settingFlags, inNvim, inEditor bool, p session.Project) error {
-	if inEditor {
-		if err := os.Chdir(p.Root); err != nil {
-			return err
-		}
-	}
-	return openProject(fs, sf, inNvim || inEditor, p.Root, p.Backend)
-}
-
-// editorOf is the command o opens files and projects with: the editor
-// setting, else the default (see defaultEditor).
-func editorOf(settings config.Loaded) string {
-	return cmp.Or(settings.Editor, first(defaultEditor(os.Getenv)))
-}
-
-// besideEnv, when set, says xf runs beside an editor, which it follows.
-const besideEnv = "XF_BESIDE"
-
-// addDataformDeps gives the TUI what only Dataform projects have: runs
+// addDataformDeps gives xf web what only Dataform projects have: runs
 // through the Dataform API and column impact, and Run Changed.
 func addDataformDeps(deps *frontend.Deps, root, bin string, settings config.Loaded, client *remote.Client) {
 	deps.StartAPIRun = func(ctx context.Context, opts dataformapi.Options) (*project.Run, error) {
@@ -471,7 +296,7 @@ func saveProdOptions(ctx context.Context, bin, root, options string) error {
 	return err
 }
 
-// addChangesDeps gives the TUI Run Changed and the query cost of the
+// addChangesDeps gives xf web Run Changed and the query cost of the
 // changes, and the base they compare with, which b changes and saves.
 func addChangesDeps(deps *frontend.Deps, root string, settings config.Loaded, client *remote.Client) {
 	deps.ChangedActions = client.ChangedActions
@@ -484,45 +309,6 @@ func addChangesDeps(deps *frontend.Deps, root string, settings config.Loaded, cl
 			return err
 		}
 	}
-}
-
-// launchNvim replaces xf with neovim, opening files beside a split that
-// runs this xf with tuiFlags, and its language server with lspFlags. A
-// positive line is the 1-based line of the first file to start on.
-func launchNvim(tuiFlags, lspFlags, files []string, line int) error {
-	if runtime.GOOS == "windows" {
-		return errors.New("xf --nvim isn't supported on Windows: use xf lsp from neovim's own config instead (see the README)")
-	}
-	if os.Getenv(nvim.ServerEnv) != "" {
-		return nvim.ErrNested
-	}
-	prog, err := exec.LookPath("nvim")
-	if err != nil {
-		return err
-	}
-	exe, err := os.Executable()
-	if err != nil {
-		return err
-	}
-	cache, err := os.UserCacheDir()
-	if err != nil {
-		return err
-	}
-	rt, err := nvim.Install(filepath.Join(cache, "xf"))
-	if err != nil {
-		return fmt.Errorf("installing the neovim plugin: %w", err)
-	}
-	args, err := nvim.Args(nvim.LaunchOptions{
-		Runtime: rt,
-		Xf:      append([]string{exe}, tuiFlags...),
-		LSP:     append([]string{exe, "lsp"}, lspFlags...),
-		Files:   files,
-		Line:    line,
-	})
-	if err != nil {
-		return err
-	}
-	return syscall.Exec(prog, append([]string{"nvim"}, args...), os.Environ())
 }
 
 // browserOpener opens URLs with the system's opener (open on macOS, the
@@ -547,19 +333,6 @@ func browserOpener() func(url string) error {
 		}
 		return err
 	}
-}
-
-// callNvim runs nvim with args, which ask the neovim xf runs inside to do
-// something, and returns what went wrong.
-func callNvim(args []string) error {
-	out, err := exec.Command("nvim", args...).CombinedOutput()
-	if err != nil {
-		if msg := strings.TrimSpace(string(out)); msg != "" {
-			return errors.New(msg)
-		}
-		return err
-	}
-	return nil
 }
 
 // connect attaches to the project's xf serve, starting one that compiles
@@ -630,7 +403,7 @@ func serveFlagSet() (*flag.FlagSet, projectFlags, *settingFlags, *bool) {
 	pf := addProjectFlags(fs)
 	sf := addSettingFlags(fs, engineKeys...)
 	onPath := fs.Bool("dataform-on-path", false, "look dataform up on PATH each time it is needed, as xf web does for a Dataform project opened before the CLI is installed")
-	commandUsage(fs, "xf serve [flags]", "Runs the engine (compiles, watches files, dry-runs) that xf and xf lsp\nshare for a project. They start it when they need it; it stops a few seconds\nafter the last of them leaves, and logs beside its socket.")
+	commandUsage(fs, "xf serve [flags]", "Runs the engine (compiles, watches files, dry-runs) that xf web, xf lsp and\nthe CLI share for a project. They start it when they need it; it stops a few\nseconds after the last of them leaves, and logs beside its socket.")
 	return fs, pf, sf, onPath
 }
 
@@ -801,7 +574,7 @@ func addStages(cfg *engine.Config, b backend.Stager, root string, logger *log.Lo
 
 // savedCompiles compiles the project with b, saving every clean compile
 // under the user cache directory, and loads the one an earlier server
-// saved, so the TUI shows it without waiting for the CLI (see package
+// saved, so xf web shows it without waiting for the CLI (see package
 // compilecache). take fingerprints the project. Compiles are kept apart by
 // kind, what else picks a compile's output (dbt's target); "" for none.
 func savedCompiles(root string, b backend.Backend, kind string, take func(now time.Time) (compilecache.Fingerprint, error), logger *log.Logger) (compile func(context.Context) (*project.Graph, error), saved func() *engine.Saved) {

@@ -1,8 +1,7 @@
 -- A neovim started in xf web's terminal tab finds this file: the tab's
 -- shell puts its directory first in XDG_DATA_DIRS and sets $XF_NVIM to
--- { runtime, cmd, lsp_cmd }. Once neovim has started it loads xf's plugin
--- and enables xf's language server, each unless your config already did,
--- as `xf --nvim` does, without opening the :Xf split.
+-- { runtime, lsp_cmd }. Once neovim has started it loads xf's plugin
+-- and enables xf's language server, each unless your config already did.
 local opts = vim.env.XF_NVIM
 if not opts or opts == "" then
   return

@@ -300,7 +300,6 @@ func encodeState(st engine.State, sent **project.Graph) wireState {
 		Changes:    st.Changes,
 		// The signature travels with the changes it is of.
 		ImpactSignature: st.ImpactSignature,
-		Theme:           st.Theme,
 		Defer:           st.Defer,
 	}
 	if st.Graph != nil && st.Graph != *sent {
@@ -345,13 +344,6 @@ func (s *server) handle(ctx context.Context, jc *jsonrpc.Conn, m *jsonrpc.Messag
 			return
 		}
 		s.cfg.Engine.Focus(p.Action)
-	case methodSetTheme:
-		var p setThemeParams
-		if err := json.Unmarshal(m.Params, &p); err != nil {
-			bad(err)
-			return
-		}
-		s.cfg.Engine.SetTheme(p.Theme)
 	case methodSetDefer:
 		var p setDeferParams
 		if err := json.Unmarshal(m.Params, &p); err != nil {

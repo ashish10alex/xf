@@ -24,7 +24,7 @@ func TestPrintConfigJSON(t *testing.T) {
 	if err := os.WriteFile(userFile, []byte(`{"editor": "nvim", "edtor": "x"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	fs, _, sf, _ := tuiFlagSet()
+	fs, sf := testSettingFlagSet()
 	if help, err := parseArgs(fs, nil); help || err != nil {
 		t.Fatal(help, err)
 	}

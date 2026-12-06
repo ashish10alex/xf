@@ -295,9 +295,6 @@ func (c *Client) apply(ws wireState, serverCompiles *int) {
 	st.Compiling, st.Reason, st.Started = ws.Compiling, ws.Reason, ws.Started
 	st.WatchErr = textErr(ws.WatchErr)
 	st.Changes, st.ImpactSignature = ws.Changes, ws.ImpactSignature
-	if ws.Theme != "" {
-		st.Theme = ws.Theme
-	}
 	st.Defer = ws.Defer
 	st.Saved, st.Outdated = ws.Saved, ws.Outdated
 	st.Partial, st.Focus = ws.Partial, ws.Focus
@@ -392,12 +389,6 @@ func (c *Client) Focus(id project.ActionID) {
 	c.focus = id
 	c.mu.Unlock()
 	c.notify(methodFocus, focusParams{Action: id})
-}
-
-// SetTheme tells the server, and so every client, the colour theme (auto,
-// light or dark) to show.
-func (c *Client) SetTheme(theme string) {
-	c.notify(methodSetTheme, setThemeParams{Theme: theme})
 }
 
 // ActiveFile tells the server, and so every client, the file (an absolute

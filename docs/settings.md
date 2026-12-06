@@ -60,7 +60,7 @@ To see which settings are in effect and where each came from:
 xf config
 ```
 
-Inside the TUI, `,` shows the settings the running xf started with, beside the project's full path, the xf and `dataform` or `dbt` binaries and their versions, the Google accounts, the git branch, the editor and where the engine logs.
+Inside `xf web`, `,` (Settings → Overview) shows the settings the running xf started with, beside the project's full path, the xf and `dataform` or `dbt` binaries and their versions, the Google accounts, the git branch, the editor and where the engine logs.
 `y` there copies it all, for a bug report.
 
 ## Which Google account xf uses
@@ -117,27 +117,23 @@ xf config --auth --json
 `type` is the credential file's own: `authorized_user` (a user login), `service_account`, `impersonated_service_account`, `external_account`, or `metadata_server` for credentials that come from the machine, as in Cloud Shell.
 `adc` or `gcloud` has an `error` when its lookup failed, e.g. no login or no gcloud on `PATH`; the command still exits 0.
 
-`o` opens the selected action's file in the editor you used last (one running `xf lsp`), or in the neovim xf runs beside.
-With neither, it uses the `editor` setting's command.
+`o` opens the selected action's file in the editor you used last (one running `xf lsp`), or with the `editor` setting's command.
 Unset, that is `$VISUAL`, then `$EDITOR`, then `code` (VS Code):
 
 ```json
 {
-  "editor": "nvim"
+  "editor": "code"
 }
 ```
 
-| `editor` | `o` on an action | `o` on a project in the projects list |
-|---|---|---|
-| `code`, `cursor`, `windsurf`, `codium`, `zed`, `subl` | opens the project's folder with the file at the action's line: in the window that has the project, or a new one | opens the project's folder; the list stays |
-| `nvim` | replaces xf with neovim on the file and xf in a split beside it, as `xf --nvim` does; not while a run is in progress | the same, for that project |
-| `vim`, `vi`, `hx`, `nano`, `micro` | takes over xf's terminal, in the project, until you quit it | the same, on the folder; quitting returns to the list |
-| anything else | gets the file, without a line | gets the folder |
+| `editor` | `o` on an action |
+|---|---|
+| `code`, `cursor`, `windsurf`, `codium`, `zed`, `subl` | opens the project's folder with the file at the action's line: in the window that has the project, or a new one |
+| anything else (GUI editor) | gets the file, without a line |
 
 The folder is always the project's root, also when that is a subfolder of a repository.
-In the list, `o` uses the editor of the project under the cursor, so a project's `.xf/config.json` can name its own.
 The command can carry arguments (`"code --reuse-window"`), and `--editor` sets it for one run.
-`nvim` isn't opened from inside a neovim terminal (press `enter` there) or on Windows; the footer says why.
+Terminal editors (`nvim`, `vim`, `hx`, …) can't be launched from `xf web`; pick a GUI editor or connect an editor running `xf lsp`.
 
 `xf --help` documents every flag and key.
 If `dataform` isn't on your `PATH`, point xf at it with `--dataform-bin`, `$DATAFORM_BIN` or `"dataformBin"` in a config file; for `dbt`, with `--dbt-bin`, `$DBT_BIN` or `"dbtBin"`.

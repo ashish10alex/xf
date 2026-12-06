@@ -1,7 +1,5 @@
-// Package frontend is what xf's front ends share: the side effects they
-// are given (Deps), and how they find, word and run things, so that xf web
-// and the TUI (package ui) show a project the same way. Nothing here
-// draws; a front end lays these rows and words out as it likes.
+// Package frontend holds the side effects xf web is given (Deps), and how
+// xf web and the CLI find, word and run things. Nothing here draws.
 package frontend
 
 import (
@@ -34,20 +32,11 @@ type Engine interface {
 	// Focus asks for an action's SQL to be compiled ahead of the rest of
 	// the project, without waiting for it (see engine.Engine.Focus).
 	Focus(id project.ActionID)
-	// SetTheme makes theme (auto, light or dark) the colour theme every
-	// client shows (see engine.Engine.SetTheme).
-	SetTheme(theme string)
 }
 
-// Deps are the side effects a front end needs. main wires them to the
-// engine and internal/dataform; tests pass fakes.
+// Deps are the side effects xf web needs. main wires them to the engine
+// and internal/dataform; tests pass fakes.
 type Deps struct {
-	// Theme is the saved colour theme: auto (follow the terminal's
-	// background), light or dark; "" is auto.
-	Theme string
-	// SaveTheme saves a theme the user chose to their config file; nil
-	// keeps it for this run only.
-	SaveTheme func(theme string) error
 	// CommandUses counts the palette's commands as they are done, which
 	// the palette lists most used first; nil keeps them in their order.
 	CommandUses *commanduse.Store
@@ -63,12 +52,6 @@ type Deps struct {
 	Engine Engine
 	// Now returns the current time (for the compile animation's timer).
 	Now func() time.Time
-	// StartupQuiet is how long after starting keypresses are ignored: a
-	// terminal's replies to xf's startup queries (background colour, modes,
-	// keyboard protocol) can arrive split, and their tail then reads as keys,
-	// such as "1u" from the keyboard reply, where u opens the browser. 0
-	// ignores none.
-	StartupQuiet time.Duration
 	// StartRun starts a run with the project's tool (`dataform run`, `dbt
 	// build`); nil hides the Run pane. Cancelling ctx cancels the run.
 	StartRun func(ctx context.Context, opts project.RunOptions) (*project.Run, error)
@@ -174,18 +157,10 @@ type Deps struct {
 	Editor <-chan project.EditorEvent
 	// Notice is shown in the footer at startup (e.g. why watching is off).
 	Notice string
-	// Beside says xf runs beside the editor (in a neovim split), which it
-	// follows: rather than open the palette after the first compile, it
-	// shows the editor's file, or failing that the first action.
-	Beside bool
 	// Open opens a project file (an absolute path) at a 0-based line in
-	// the editor: the one used last, through its xf lsp, or the neovim xf
-	// runs beside (see nvim/lua/xf.lua), or failing those the editor
-	// setting's; nil hides the o key.
+	// the editor: the one used last, through its xf lsp, or failing that
+	// the editor setting's; nil hides the o key.
 	Open func(file string, line int) (Opening, error)
-	// FullScreen shows xf full screen in the editor it runs beside, or
-	// puts it back in its split; nil hides the Z key.
-	FullScreen func() error
 	// Runs is the project's kept runs, for the log pane's jobs and history
 	// tabs; nil leaves the pane without them.
 	Runs RunHistory

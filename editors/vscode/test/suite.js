@@ -114,38 +114,6 @@ async function run() {
     await definitionAt(fct, 'ref("stg_orders")', "stg_orders.sqlx");
     return `pid ${pid} -> ${p.client._serverProcess.pid}`;
   });
-  await check("xf: Open, then o opens the file in VS Code", async () => {
-    const legacy = ex("dataform", "definitions", "marts", "legacy_orders.sqlx");
-    await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(legacy));
-    await vscode.commands.executeCommand("xf.open");
-    const term = api.terminals.get(ex("dataform"));
-    if (!term) throw new Error("no terminal");
-    const pid = await term.processId;
-    // Hidden at creation, so the Python extensions don't type into it.
-    if (!term.creationOptions.hideFromUser) throw new Error("the xf terminal isn't created hidden from the user");
-    // The TUI follows legacy_orders; move the editor to a file outside the
-    // project, which it doesn't follow, then press o until the TUI, once
-    // compiled, sends the editor back.
-    const other = path.join(os.tmpdir(), "xf-outside.sql");
-    await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(other), vscode.ViewColumn.One);
-    await eventually("o to open legacy_orders.sqlx", 120000, async () => {
-      term.sendText("o", false);
-      await sleep(1500);
-      const ed = vscode.window.activeTextEditor;
-      return ed && ed.document.uri.fsPath.toLowerCase() === legacy.toLowerCase();
-    });
-    await vscode.commands.executeCommand("xf.open"); // focuses, doesn't start another
-    if (vscode.window.terminals.filter((t) => t.name === term.name).length !== 1) throw new Error("a second xf");
-    // After q, xf: Open starts a new one.
-    term.sendText("q", false);
-    await sleep(3000);
-    await vscode.commands.executeCommand("xf.open");
-    const again = api.terminals.get(ex("dataform"));
-    if (!again || again === term) throw new Error("xf: Open didn't start xf again after q");
-    const pid2 = await again.processId;
-    again.sendText("q", false);
-    return `TUI pid ${pid}, then ${pid2}`;
-  });
 
   const failed = results.filter((r) => r.startsWith("FAIL"));
   log(failed.length === 0 ? "PASS" : `FAILED ${failed.length}`);

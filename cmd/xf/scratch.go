@@ -35,7 +35,6 @@ func (noEngine) Subscribe() (<-chan engine.State, func()) {
 }
 func (noEngine) Recompile(string)       {}
 func (noEngine) Focus(project.ActionID) {}
-func (noEngine) SetTheme(string)        {}
 
 // scratchHome is where scratches live outside a project: tmp in xf's user
 // config folder, where the user's config.json is (~/.config/xf, or
@@ -115,8 +114,6 @@ func standaloneScratch(sf *settingFlags, wh, projectID, location string, applyFl
 		Engine:      noEngine{},
 		Copy:        clipboard.WriteAll,
 		OpenURL:     browserOpener(),
-		Theme:       settings.Theme,
-		SaveTheme:   saveTheme,
 		CommandUses: commandUses(),
 	}
 	p := &web.Project{

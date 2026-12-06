@@ -37,7 +37,6 @@ type fakeEngine struct {
 	states     chan engine.State
 	recompiles int
 	focused    []project.ActionID
-	themes     []string
 }
 
 func newFakeEngine(g *project.Graph) *fakeEngine {
@@ -58,12 +57,6 @@ func (f *fakeEngine) Focus(id project.ActionID) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.focused = append(f.focused, id)
-}
-
-func (f *fakeEngine) SetTheme(theme string) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.themes = append(f.themes, theme)
 }
 
 // testGraph is a table reading a declaration, with an assertion generated
@@ -1079,12 +1072,8 @@ func TestThemeIsSavedAndSent(t *testing.T) {
 	}
 	postJSON(t, c, ts.URL+"/api/theme", map[string]string{"theme": "dracula"}, nil)
 	postJSON(t, c, ts.URL+"/api/theme", map[string]string{"key": "webThemeLight", "theme": "catppuccin-latte"}, nil)
-	eng.mu.Lock()
-	engineGot := append([]string(nil), eng.themes...)
-	eng.mu.Unlock()
-	// The TUI keeps its own theme: the engine isn't told.
-	if strings.Join(saved, ",") != "webTheme=dracula,webThemeLight=catppuccin-latte" || len(engineGot) != 0 {
-		t.Errorf("saved %q, engine %q", saved, engineGot)
+	if strings.Join(saved, ",") != "webTheme=dracula,webThemeLight=catppuccin-latte" {
+		t.Errorf("saved %q", saved)
 	}
 	for _, body := range []string{`{"theme":"sepia"}`, `{"key":"webThemeDark","theme":"auto"}`, `{"key":"theme","theme":"dark"}`} {
 		res, err := c.Post(ts.URL+"/api/theme", "application/json", strings.NewReader(body))

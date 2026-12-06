@@ -12,23 +12,9 @@
 -- dbt_filetypes are the filetypes a dbt project's SQL may have.
 local dbt_filetypes = { sql = true, ["sql.jinja"] = true, ["jinja.sql"] = true, dbt = true }
 
--- show_document opens the files xf's o key asks for (window/showDocument).
--- With xf in a split beside this neovim (:Xf), they open in its editor
--- window, as the split's own o does, rather than over xf; otherwise
--- neovim's own handler opens them.
-local function show_document(err, result, ctx, config)
-  local ok, xf = pcall(require, "xf")
-  if not err and result and ok and xf.has_split() and vim.startswith(result.uri, "file:") then
-    xf.edit(vim.uri_to_fname(result.uri), result.selection and result.selection.start.line)
-    return { success = true }
-  end
-  return vim.lsp.handlers["window/showDocument"](err, result, ctx, config)
-end
-
 ---@type vim.lsp.Config
 return {
   cmd = { "xf", "lsp" },
-  handlers = { ["window/showDocument"] = show_document },
   filetypes = { "sqlx", "javascript", "sql", "sql.jinja", "jinja.sql", "dbt" },
   root_dir = function(bufnr, on_dir)
     local markers = { "workflow_settings.yaml", "dataform.json" }

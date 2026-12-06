@@ -31,7 +31,7 @@ import (
 	"github.com/atotto/clipboard"
 )
 
-// runWeb is xf web: the TUI in a browser (see package web), for the
+// runWeb is xf web: the browser UI (see package web), for the
 // project in the working directory or, outside any, the projects xf has
 // opened before. It runs until ctrl+c, ctrl+c in the projects page, or
 // every page has been closed for webAutoExitSeconds.
@@ -52,7 +52,7 @@ func serveWeb(scratch bool, args []string) error {
 	sf := addSettingFlags(fs, config.Keys...)
 	port := fs.Int("port", 0, "the `port` to listen on, on 127.0.0.1 (default: any free port)")
 	noOpen := fs.Bool("no-open", false, "print the URL without opening a browser")
-	app := fs.Bool("app", false, "open the page in an app window of Chrome, Edge or Chromium, where ctrl+n moves as in the TUI instead of opening a browser window: --web-browser app for this run")
+	app := fs.Bool("app", false, "open the page in an app window of Chrome, Edge or Chromium, where ctrl+n moves in lists instead of opening a browser window: --web-browser app for this run")
 	allowHost := fs.String("allow-host", "", "also answer requests to these comma-separated `names`, such as a tailscale serve's; every request then needs the token the printed URL carries")
 	var projectFlag, locationFlag, warehouseFlag *string
 	if scratch {
@@ -73,9 +73,10 @@ func serveWeb(scratch bool, args []string) error {
 				"it is by default with --allow-host). A run going holds that off until it ends.")
 	} else {
 		commandUsage(fs, "xf web [flags]",
-			"Open xf in a browser: the TUI's panes and keys, for the project in the working\n"+
-				"directory (or --dir), or outside any project, the projects xf has opened or\n"+
-				"xf search found.\n"+
+			"Open xf in a browser: each action's compiled SQL, columns, lineage, dry-run\n"+
+				"cost, source editor and Checks page, for the project in the working directory\n"+
+				"(or --dir), or outside any project, the projects xf has opened or xf search\n"+
+				"found.\n"+
 				"It listens on 127.0.0.1 only and answers only its own page (with --allow-host,\n"+
 				"the URL it prints carries a token every request needs). Runs belong to xf web,\n"+
 				"not to a tab. q in a project goes back to the projects, where typing a path\n"+
@@ -169,8 +170,7 @@ func startWeb(pf projectFlags, sf *settingFlags, o webStart) error {
 	browser, profile := webBrowser(sf, o.app)
 	open, link, note := pageOpener(browser, profile)
 	if o.native {
-		// The app's windows send a link elsewhere to the system's
-		// browser, as the TUI's u does.
+		// The app's windows send a link elsewhere to the system's browser.
 		open, link, note = nil, browserOpener(), ""
 	}
 	cfg.OpenURL = link
@@ -334,9 +334,7 @@ func webBrowser(sf *settingFlags, app bool) (browser, profile string) {
 }
 
 // openWebProject connects to the engine of the project at root and makes
-// what xf web needs of it, as openProject does for the TUI: the same
-// deps, but for the neovim it would run beside, and the session that
-// remembers the selection.
+// what xf web needs of it.
 func openWebProject(sf *settingFlags, root, name string) (*web.Project, error) {
 	settings, err := sf.load(root)
 	if err != nil {
@@ -362,7 +360,7 @@ func openWebProject(sf *settingFlags, root, name string) (*web.Project, error) {
 	ed := newWebEditor(root, settings)
 	ed.load = func() (config.Loaded, error) { return sf.load(root) }
 	deps.Open = func(file string, line int) (frontend.Opening, error) {
-		return editorOpener(client.ShowDocument, nil, ed.get(), root)(file, line)
+		return editorOpener(client.ShowDocument, ed.get(), root)(file, line)
 	}
 	p := &web.Project{Deps: deps, Close: client.Close, Editor: ed.hook(), Warehouse: lazyClient()}
 	if d, ok := b.(*dbt.Backend); ok {
@@ -412,8 +410,8 @@ func openWebProject(sf *settingFlags, root, name string) (*web.Project, error) {
 
 // nvimTermEnv is what xf web's terminal tab adds to its shells'
 // environment, so a neovim started there loads xf's plugin and language
-// server as one `xf --nvim` starts does. The plugin is installed once;
-// when it can't be, the shells get nothing added.
+// server. The plugin is installed once; when it can't be, the shells get
+// nothing added.
 var nvimTermEnv = sync.OnceValue(func() []string {
 	exe, err := os.Executable()
 	if err != nil {
@@ -427,7 +425,7 @@ var nvimTermEnv = sync.OnceValue(func() []string {
 	if err != nil {
 		return nil
 	}
-	env, err := nvim.TermEnv(rt, []string{exe}, []string{exe, "lsp"})
+	env, err := nvim.TermEnv(rt, []string{exe, "lsp"})
 	if err != nil {
 		return nil
 	}

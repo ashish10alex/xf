@@ -11,34 +11,27 @@ import (
 	"testing"
 
 	"github.com/ashish10alex/xf/internal/remote"
-	"github.com/ashish10alex/xf/nvim"
 )
 
-// o opens files in the editor used last; with none, in the neovim xf runs
-// beside; with neither, in the editor setting's; with none of them, it
-// says there is no editor.
+// o opens files in the editor used last; with none, in the editor setting's;
+// with none of them, it says there is no editor.
 func TestEditorOpener(t *testing.T) {
-	var inNvim []string
-	nvimOpen := func(file string, line int) error { inNvim = append(inNvim, file); return nil }
 	showing := func(err error) func(context.Context, string, int) error {
 		return func(context.Context, string, int) error { return err }
 	}
 	boom := errors.New("the editor didn't open it")
 
-	if _, err := editorOpener(showing(nil), nvimOpen, "code", "/p")("/p/a.sqlx", 3); err != nil || len(inNvim) != 0 {
-		t.Errorf("with an editor: %v, nvim asked %v", err, inNvim)
+	if _, err := editorOpener(showing(nil), "code", "/p")("/p/a.sqlx", 3); err != nil {
+		t.Errorf("with an editor: %v", err)
 	}
-	if _, err := editorOpener(showing(boom), nvimOpen, "code", "/p")("/p/a.sqlx", 3); !errors.Is(err, boom) || len(inNvim) != 0 {
-		t.Errorf("when the editor fails: %v, nvim asked %v", err, inNvim)
+	if _, err := editorOpener(showing(boom), "code", "/p")("/p/a.sqlx", 3); !errors.Is(err, boom) {
+		t.Errorf("when the editor fails: %v", err)
 	}
-	if _, err := editorOpener(showing(remote.ErrNoEditor), nvimOpen, "code", "/p")("/p/a.sqlx", 3); err != nil || len(inNvim) != 1 {
-		t.Errorf("with no editor, beside nvim: %v, nvim asked %v", err, inNvim)
-	}
-	_, err := editorOpener(showing(remote.ErrNoEditor), nil, "", "/p")("/p/a.sqlx", 3)
+	_, err := editorOpener(showing(remote.ErrNoEditor), "", "/p")("/p/a.sqlx", 3)
 	if !errors.Is(err, remote.ErrNoEditor) || err.Error() != "no editor connected" {
 		t.Errorf("with no editor at all: %v", err)
 	}
-	_, err = editorOpener(showing(remote.ErrNoEditor), nil, "xf-no-such-editor", "/p")("/p/a.sqlx", 3)
+	_, err = editorOpener(showing(remote.ErrNoEditor), "xf-no-such-editor", "/p")("/p/a.sqlx", 3)
 	if err == nil || !strings.Contains(err.Error(), "xf-no-such-editor isn't on PATH") {
 		t.Errorf("with an editor setting that isn't installed: %v", err)
 	}
@@ -59,31 +52,18 @@ func fakeEditors(t *testing.T, names ...string) {
 	t.Setenv("PATH", dir)
 }
 
-// A terminal editor is left for xf to run, in the project; neovim replaces
-// xf, where it can.
+// Terminal editors (vim, nvim, ...) are returned in Opening.Run so xf web
+// can tell the user to pick a GUI editor.
 func TestOpenWith(t *testing.T) {
 	fakeEditors(t, "vim", "nvim")
 	root := t.TempDir()
-	t.Setenv(nvim.ServerEnv, "")
-	// Windows comes last; before it, as anywhere neovim can replace xf.
-	goos = "linux"
-	defer func() { goos = runtime.GOOS }()
 
 	o, err := openWith("vim", root, "", 0)
-	if err != nil || o.Run == nil || o.Leave || o.Run.Dir != root || !slices.Equal(o.Run.Args[1:], []string{root}) {
+	if err != nil || o.Run == nil || o.Run.Dir != root || !slices.Equal(o.Run.Args[1:], []string{root}) {
 		t.Errorf("vim on a project: %+v, %v", o, err)
 	}
-	if o, err := openWith("nvim", root, filepath.Join(root, "a.sqlx"), 3); err != nil || !o.Leave || o.Run != nil {
+	if o, err := openWith("nvim", root, filepath.Join(root, "a.sqlx"), 3); err != nil || o.Run == nil {
 		t.Errorf("nvim: %+v, %v", o, err)
-	}
-	t.Setenv(nvim.ServerEnv, "/tmp/nvim.sock")
-	if o, err := openWith("nvim", root, "", 0); !errors.Is(err, errNvimNested) || o.Leave {
-		t.Errorf("nvim inside neovim: %+v, %v", o, err)
-	}
-	t.Setenv(nvim.ServerEnv, "")
-	goos = "windows"
-	if o, err := openWith("nvim", root, "", 0); !errors.Is(err, errNvimWindows) || o.Leave {
-		t.Errorf("nvim on Windows: %+v, %v", o, err)
 	}
 }
 
@@ -117,13 +97,13 @@ func TestEditorArgs(t *testing.T) {
 		{"code --reuse-window", "/p/a.sqlx", []string{"code", "--reuse-window", "/p", "--goto", "/p/a.sqlx:4"}, editorWindow},
 		{"/usr/local/bin/cursor", "/p/a.sqlx", []string{"/usr/local/bin/cursor", "/p", "--goto", "/p/a.sqlx:4"}, editorWindow},
 		{"zed", "/p/a.sqlx", []string{"zed", "/p", "/p/a.sqlx:4"}, editorWindow},
-		{"nvim", "/p/a.sqlx", []string{"nvim", "+4", "/p/a.sqlx"}, editorNvim},
+		{"nvim", "/p/a.sqlx", []string{"nvim", "+4", "/p/a.sqlx"}, editorTerminal},
 		{"vim", "/p/a.sqlx", []string{"vim", "+4", "/p/a.sqlx"}, editorTerminal},
 		{"hx", "/p/a.sqlx", []string{"hx", "/p/a.sqlx:4"}, editorTerminal},
 		{"idea", "/p/a.sqlx", []string{"idea", "/p/a.sqlx"}, editorWindow},
 		{"code", "", []string{"code", "/p"}, editorWindow},
 		{"idea", "", []string{"idea", "/p"}, editorWindow},
-		{"nvim", "", []string{"nvim", "/p"}, editorNvim},
+		{"nvim", "", []string{"nvim", "/p"}, editorTerminal},
 		{"vim", "", []string{"vim", "/p"}, editorTerminal},
 	} {
 		got, kind := editorArgs(c.editor, "/p", c.file, 3)

@@ -5,13 +5,6 @@ import (
 	"github.com/ashish10alex/xf/internal/webtheme"
 )
 
-// saveTheme saves the TUI's colour theme the user chose to their config
-// file; the theme is the user's, so never the project's.
-func saveTheme(theme string) error {
-	_, err := config.SetUserKey(config.KeyTheme, theme)
-	return err
-}
-
 // webTheme is the theme xf web starts with, with the themes its auto
 // shows, and saves what the page picks: webTheme is the --web-theme flag,
 // until the page changes it, else the config files', the project's at
@@ -49,14 +42,4 @@ func webTheme(sf *settingFlags) (get func(root string) webtheme.Choice, set func
 		return err
 	}
 	return get, set
-}
-
-// pickerTheme is the theme the project picker shows: the user's, which no
-// project can set.
-func pickerTheme(sf *settingFlags) string {
-	l, err := sf.load("")
-	if err != nil {
-		return ""
-	}
-	return l.Theme
 }

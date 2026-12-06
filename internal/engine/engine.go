@@ -158,22 +158,6 @@ type State struct {
 	ImpactSignature string
 	// Defer is whether defer to prod is on (see Engine.SetDefer).
 	Defer bool
-	// Theme is the TUI's colour theme (auto, light or dark) a client last
-	// set, "" until one has; every TUI on the engine follows it. xf web
-	// keeps its own.
-	Theme string
-}
-
-// SetTheme makes theme the one every client shows, telling them if it
-// changed.
-func (e *Engine) SetTheme(theme string) {
-	e.updateIf(func(s State) (State, bool) {
-		if s.Theme == theme {
-			return s, false
-		}
-		s.Theme = theme
-		return s, true
-	})
 }
 
 // Begin is the state once a compile for reason has started at at.

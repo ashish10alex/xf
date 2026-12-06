@@ -15,18 +15,29 @@ import (
 	"github.com/ashish10alex/xf/internal/testutil"
 )
 
+func testSettingFlagSet() (*flag.FlagSet, *settingFlags) {
+	fs := flag.NewFlagSet("xf web", flag.ContinueOnError)
+	addProjectFlags(fs)
+	sf := addSettingFlags(fs, config.Keys...)
+	return fs, sf
+}
+
 func TestHelpDocumentsEveryFlagAndKey(t *testing.T) {
 	var b bytes.Buffer
-	mainHelp(&b, tuiFlags())
+	mainHelp(&b)
 	help := b.String()
 	for _, k := range config.Keys {
-		for _, want := range []string{k, "--" + config.Flags[k]} {
-			if !strings.Contains(help, want) {
-				t.Errorf("help doesn't mention %s", want)
+		want := []string{k}
+		if fl := config.Flags[k]; fl != "" {
+			want = append(want, "--"+fl)
+		}
+		for _, w := range want {
+			if !strings.Contains(help, w) {
+				t.Errorf("help doesn't mention %s", w)
 			}
 		}
 	}
-	for _, want := range []string{"--config path", "--nvim", "xf init", "xf config", ".xf/config.json", "multi-region", "run changed"} {
+	for _, want := range []string{"--config path", "xf web", "xf init", "xf config", ".xf/config.json", "multi-region", "run changed"} {
 		if !strings.Contains(help, want) {
 			t.Errorf("help doesn't mention %q", want)
 		}
@@ -34,7 +45,7 @@ func TestHelpDocumentsEveryFlagAndKey(t *testing.T) {
 }
 
 func TestHelpRequested(t *testing.T) {
-	for args, want := range map[string]bool{"help": true, "--help": true, "-h": true, "": false, "config": false, "--nvim": false} {
+	for args, want := range map[string]bool{"help": true, "--help": true, "-h": true, "": false, "config": false, "web": false} {
 		if got := helpRequested(strings.Fields(args)); got != want {
 			t.Errorf("helpRequested(%q) = %v", args, got)
 		}
@@ -50,8 +61,8 @@ func TestFlagsWinOverConfig(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, config.ProjectFile), []byte(`{"runMode": "api", "dataformRepo": "shop"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	fs, _, sf, _ := tuiFlagSet()
-	if help, err := parseArgs(fs, []string{"--run-mode", "cli", "--nvim", "a.sqlx"}); help || err != nil {
+	fs, sf := testSettingFlagSet()
+	if help, err := parseArgs(fs, []string{"--run-mode", "cli"}); help || err != nil {
 		t.Fatal(help, err)
 	}
 	l, err := sf.load(root)
@@ -61,11 +72,8 @@ func TestFlagsWinOverConfig(t *testing.T) {
 	if l.RunMode != "cli" || l.Sources[config.KeyRunMode] != "--run-mode" || l.DataformRepo != "shop" {
 		t.Errorf("settings = %+v, sources %v", l.Settings, l.Sources)
 	}
-	if got := strings.Join(sf.given("nvim"), " "); got != "--run-mode cli" {
-		t.Errorf("given = %q", got)
-	}
 
-	fs, _, sf, _ = tuiFlagSet()
+	fs, sf = testSettingFlagSet()
 	_, _ = parseArgs(fs, []string{"--run-mode", "remote"})
 	if _, err := sf.load(root); err == nil || !strings.Contains(err.Error(), "--run-mode must be cli or api") {
 		t.Errorf("bad --run-mode: err = %v", err)
@@ -130,7 +138,7 @@ func TestServeMatchesClientDbtTarget(t *testing.T) {
 		return b
 	}
 	for _, args := range [][]string{nil, {"--dbt-target", "prod"}, {"--dbt-target", ""}} {
-		fs, _, sf, _ := tuiFlagSet()
+		fs, sf := testSettingFlagSet()
 		client := open(fs, sf, append([]string{"--dbt-bin", bin}, args...))
 		sfs, _, ssf, _ := serveFlagSet()
 		server := open(sfs, ssf, serveArgs(root, client)[1:])
@@ -176,7 +184,7 @@ func TestServeMatchesClientDataformNames(t *testing.T) {
 		{[]string{"--schema-suffix", "ci", "--table-prefix", "tmp"}, dataform.Names{SchemaSuffix: "ci", TablePrefix: "tmp"}},
 		{[]string{"--schema-suffix", ""}, dataform.Names{}},
 	} {
-		fs, _, sf, _ := tuiFlagSet()
+		fs, sf := testSettingFlagSet()
 		client := open(fs, sf, append([]string{"--dataform-bin", bin}, tt.args...))
 		if client.Names != tt.want {
 			t.Errorf("%v: client names %+v, want %+v", tt.args, client.Names, tt.want)
@@ -189,9 +197,8 @@ func TestServeMatchesClientDataformNames(t *testing.T) {
 	}
 }
 
-// xf web opens a Dataform project whose CLI isn't on PATH, which the TUI
-// refuses, and the xf serve it starts listens where it dials, also once
-// the CLI is installed.
+// xf web opens a Dataform project whose CLI isn't on PATH, and the xf serve
+// it starts listens where it dials, also once the CLI is installed.
 func TestWebOpensDataformWithoutTheCLI(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
@@ -200,7 +207,7 @@ func TestWebOpensDataformWithoutTheCLI(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "workflow_settings.yaml"), []byte("defaultProject: p\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	tfs, _, tsf, _ := tuiFlagSet()
+	tfs, tsf := testSettingFlagSet()
 	if help, err := parseArgs(tfs, nil); help || err != nil {
 		t.Fatal(help, err)
 	}

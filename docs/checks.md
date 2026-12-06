@@ -88,7 +88,7 @@ If your default targets are prod already, `enter` with every box empty: that sav
 Commit the file and nobody on the team is asked again.
 The settings page shows the same form; in a dbt project, `dbtProdTarget` there is a pick of your profile's targets.
 
-Until it is set, in a file or with the flag, every report says so: under "against" in the TUI, under the summary of `xf impact`'s text (on stderr with `--json`), and as the last line of the Markdown:
+Until it is set, in a file or with the flag, every report says so: in `xf web`, under the summary of `xf impact`'s text (on stderr with `--json`), and as the last line of the Markdown:
 
 ```
 Compared with the project's default targets (`acme-dev`), which may be dev tables. Set `prodCompilerOptions` to compare with prod.
@@ -111,8 +111,8 @@ The report lists them with the most bytes first:
   BigQuery's estimate, in binary units as it bills (1 GiB is 2³⁰ bytes), priced at $6.25 per TiB.
   `≤` marks an upper bound, which is what BigQuery gives for clustered tables, and `≥` a lower bound; the total carries the mark too.
 - **Columns.** In xf web and `xf cost`, each action has what it scanned and cost at the merge-base, on the branch, and the change, with a total row under them; a dataset every action is in is named once, over the action column.
-- **Incremental tables** count their incremental run, the one that recurs; the full rebuild is in the notes when it scans another amount (in the TUI, always beside it).
-- **Change** is against the same action at the commit where your branch left `main`, dry run now, so both sides read today's tables: `+1.20 GiB`, `0 B` (`no change` in the TUI), or `new`.
+- **Incremental tables** count their incremental run, the one that recurs; the full rebuild is in the notes when it scans another amount.
+- **Change** is against the same action at the commit where your branch left `main`, dry run now, so both sides read today's tables: `+1.20 GiB`, `0 B`, or `new`.
   The branch's own figures show first and the change fills in after, since it needs the merge-base compiled.
 - **⚠ no partition filter** marks a query that reads a partitioned table by name and never names its partition column (`_PARTITIONTIME` or `_PARTITIONDATE` for a table partitioned by ingestion time), so nothing can be pruned.
   It is a check of the compiled SQL's text: a column that is selected but not filtered on passes, and a table read through a view isn't judged, since the view may filter it.
@@ -128,7 +128,7 @@ The report lists them with the most bytes first:
 In a Dataform project with `prodCompilerOptions` set, the dry runs are of the project compiled with those options, so the bytes are those of the tables prod runs read, not of your dev tables.
 An action that needs a column another changed action adds can't be planned against prod until that one has run there, and is listed as not estimated.
 
-Without it, `C` asks for it first, as `I` does (see [above](#check-what-your-branch-does-to-columns)), and until it is set the report says the dry runs read the project's default targets, which may be dev tables: in the TUI, in `xf cost`'s text and Markdown, and as `"unsetSetting": "prodCompilerOptions"` in its JSON.
+Without it, `C` asks for it first, as `I` does (see [above](#check-what-your-branch-does-to-columns)), and until it is set the report says the dry runs read the project's default targets, which may be dev tables: in `xf web`, in `xf cost`'s text and Markdown, and as `"unsetSetting": "prodCompilerOptions"` in its JSON.
 A dbt project says the same of its target when nothing chooses one (no `dbtProdTarget`, `dbtTarget`, `--dbt-target` or `$DBT_TARGET`), with `"unsetSetting": "dbtProdTarget"`; it isn't asked for.
 
 The check runs in the background engine, as `I` does: close the overlay and it carries on; open it again and the report is there, flagged when you've changed the branch since, until `c` checks again.
@@ -567,7 +567,7 @@ exit "$code"
 ```
 
 `xf impact` and `xf cost` run the same way, each on its own.
-If your default branch isn't `main`, add `--default-branch <name>`, or commit `defaultBranch` in `.xf/config.json` so the TUI and CI agree.
+If your default branch isn't `main`, add `--default-branch <name>`, or commit `defaultBranch` in `.xf/config.json` so `xf web` and CI agree.
 When a run fails, the engine's log is `xf-<hash>-<tool>-<variant>-v<n>.log` in `$TMPDIR` (or `/tmp`; `%TEMP%` on Windows).
 
 ## Query cost in CI/CD

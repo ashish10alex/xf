@@ -377,8 +377,6 @@ func defaultSetting(key string, l config.Loaded, root string) (value, from strin
 		return "(none)", "default: the profile the browser last used"
 	case config.KeyDefaultBranch:
 		return config.DefaultBranch, "default"
-	case config.KeyTheme:
-		return config.ThemeAuto, "default: follows the terminal"
 	case config.KeyWebTheme:
 		return config.ThemeAuto, "default: follows the browser"
 	case config.KeyWebThemeLight:

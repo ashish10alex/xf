@@ -34,7 +34,7 @@ func TestProjectInfo(t *testing.T) {
 		}
 	}
 	bin := testutil.FakeCLI(t, "dbt")
-	fs, _, sf, _ := tuiFlagSet()
+	fs, sf := testSettingFlagSet()
 	if help, err := parseArgs(fs, []string{"--dbt-bin", bin, "--dbt-target", "dev"}); help || err != nil {
 		t.Fatal(help, err)
 	}
@@ -77,7 +77,7 @@ func TestProjectInfo(t *testing.T) {
 			t.Errorf("%s = %q from %q, but xf config has %q from %q", s.Key, s.Value, s.From, want.value, want.from)
 		}
 	}
-	if got := strings.Join(keys, " "); got != "dbtProdTarget lineageProjects queryHistoryProjects queryHistoryDays queryHistoryMaxGB deferToProd dbtCompileWithHooks databricksWarehouse databricksProfile snowflakeWarehouse snowflakeConnection defaultBranch usdPerTiB editor theme webTheme webThemeLight webThemeDark scratchWarnGB scratchConfirmGB sourceAutosaveMs diffStyle pythonLanguageServer autoHidePane2 pane2Tab panelPosition wrapLines showHiddenFiles webAutoExitSeconds webOpenProjectIn webBrowser webBrowserProfile forgePollSeconds vimMode" {
+	if got := strings.Join(keys, " "); got != "dbtProdTarget lineageProjects queryHistoryProjects queryHistoryDays queryHistoryMaxGB deferToProd dbtCompileWithHooks databricksWarehouse databricksProfile snowflakeWarehouse snowflakeConnection defaultBranch usdPerTiB editor webTheme webThemeLight webThemeDark scratchWarnGB scratchConfirmGB sourceAutosaveMs diffStyle pythonLanguageServer autoHidePane2 pane2Tab panelPosition wrapLines showHiddenFiles webAutoExitSeconds webOpenProjectIn webBrowser webBrowserProfile forgePollSeconds vimMode" {
 		t.Errorf("settings = %s", got)
 	}
 
@@ -112,7 +112,7 @@ func TestDataformVersion(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "workflow_settings.yaml"), []byte("defaultProject: shop\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	fs, _, sf, _ := tuiFlagSet()
+	fs, sf := testSettingFlagSet()
 	if help, err := parseArgs(fs, []string{"--dataform-bin", testutil.FakeCLI(t, "dataform")}); help || err != nil {
 		t.Fatal(help, err)
 	}
