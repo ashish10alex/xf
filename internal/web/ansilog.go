@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/charmbracelet/x/ansi"
+	"github.com/ashish10alex/xf/internal/ansi"
 )
 
 // logSpan is a run of a log line's text in one style: Class names it for

@@ -116,7 +116,7 @@ func onMain(f func()) {
 
 func run(o Options) error {
 	for _, fw := range []string{"AppKit", "WebKit"} {
-		if _, err := purego.Dlopen("/System/Library/Frameworks/"+fw+".framework/"+fw, purego.RTLD_GLOBAL|purego.RTLD_NOW); err != nil {
+		if _, err := purego.Dlopen("/System/Library/Frameworks/"+fw+".framework/"+fw, purego.RTLD_GLOBAL|purego.RTLD_LAZY); err != nil {
 			return fmt.Errorf("could not load %s: %w", fw, err)
 		}
 	}

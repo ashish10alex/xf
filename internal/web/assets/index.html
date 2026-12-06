@@ -22,6 +22,24 @@
 </style>
 <link rel="stylesheet" href="themes.css">
 <link rel="stylesheet" href="style.css">
+<link rel="modulepreload" href="main.js">
+<link rel="modulepreload" href="view.js">
+<link rel="modulepreload" href="state.js">
+<link rel="modulepreload" href="vendor/codemirror.mjs">
+<script>
+// Kick off /api/boot while the JS module graph loads and parses, so start()
+// does not wait for the waterfall to finish before asking the server.
+(() => {
+  const k = new URLSearchParams(location.search).get('project') || '';
+  const path = '/api/boot' + (k ? '?project=' + encodeURIComponent(k) : '');
+  window.__xfBoot = {
+    path,
+    promise: fetch(path, { credentials: 'same-origin' })
+      .then((r) => (r.ok ? r.json() : null))
+      .catch(() => null),
+  };
+})();
+</script>
 </head>
 <body>
 <div id="root"></div>

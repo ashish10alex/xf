@@ -24,6 +24,8 @@ func runApp(args []string) error {
 			return appInstall(args[1:], false)
 		case "uninstall":
 			return appInstall(args[1:], true)
+		case "refresh":
+			return appRefresh(args[1:])
 		}
 	}
 	fs := flag.NewFlagSet("xf app", flag.ContinueOnError)
@@ -128,6 +130,48 @@ func appInstall(args []string, remove bool) error {
 	fmt.Printf("installed %s, which runs %s\n", app, exe)
 	fmt.Println("Open it from Spotlight or Launchpad (\"xf\"); while it runs, right-click its Dock icon,")
 	fmt.Println("Options, Keep in Dock to start it from there.")
+	return nil
+}
+
+// appRefresh is xf app refresh: copies an upgraded xf into an already
+// installed xf.app ahead of its next launch, so launch doesn't have to
+// copy, sign and re-exec it first. A missing xf.app is a no-op.
+func appRefresh(args []string) error {
+	fs := flag.NewFlagSet("xf app refresh", flag.ContinueOnError)
+	dir := fs.String("dir", "", "the `folder` holding xf.app (default: ~/Applications)")
+	commandUsage(fs, "xf app refresh [--dir dir]", "Copy an upgraded xf into an installed xf.app ahead of its next launch.")
+	if help, err := parseArgs(fs, args); help || err != nil {
+		return err
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("unexpected arguments: %v (the folder is --dir; see xf app refresh --help)", fs.Args())
+	}
+	if runtime.GOOS != "darwin" {
+		return macapp.ErrNotMac
+	}
+	d := *dir
+	if d == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return err
+		}
+		d = filepath.Join(home, "Applications")
+	}
+	app := filepath.Join(d, macapp.BundleName)
+	inApp := filepath.Join(app, "Contents", "MacOS", "xf")
+	if _, err := os.Stat(inApp); err != nil {
+		return nil
+	}
+	changed, err := macapp.Refresh(inApp)
+	if err != nil {
+		return err
+	}
+	if err := macapp.SyncInfo(inApp, appVersion()); err != nil {
+		return err
+	}
+	if changed {
+		fmt.Println("refreshed", app)
+	}
 	return nil
 }
 

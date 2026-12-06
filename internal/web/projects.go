@@ -107,10 +107,120 @@ func (s *Server) keyOf(root string, remembered []session.Project, open []string)
 
 func shortPath(root string) string {
 	home, _ := os.UserHomeDir()
+	return shortPathWithHome(home, root)
+}
+
+func shortPathWithHome(home, root string) string {
 	if home != "" && (root == home || strings.HasPrefix(root, home+string(filepath.Separator))) {
 		return "~" + root[len(home):]
 	}
 	return root
+}
+
+// pickerPaths caches worktree and symlink lookups across the projects listed
+// by a single /api/boot response, and indexes roots by base name so unique
+// project names need no symlink resolution at all.
+type pickerPaths struct {
+	home    string
+	wt      map[string]wtLookup
+	real    map[string]string
+	byName  map[string][]string
+	rootSet map[string]bool
+	roots   []string
+}
+
+type wtLookup struct {
+	info worktree.Info
+	ok   bool
+}
+
+func newPickerPaths(home string, remembered []session.Project, open []string) *pickerPaths {
+	p := &pickerPaths{
+		home:    home,
+		wt:      make(map[string]wtLookup, len(remembered)),
+		real:    make(map[string]string),
+		byName:  make(map[string][]string, len(remembered)+len(open)),
+		rootSet: make(map[string]bool, len(remembered)),
+		roots:   make([]string, len(remembered)),
+	}
+	for i, pr := range remembered {
+		p.roots[i] = pr.Root
+		p.rootSet[pr.Root] = true
+		n := lastElem(pr.Root)
+		p.byName[n] = append(p.byName[n], pr.Root)
+	}
+	for _, r := range open {
+		n := lastElem(r)
+		p.byName[n] = append(p.byName[n], r)
+	}
+	return p
+}
+
+func (p *pickerPaths) worktreeOf(root string) (worktree.Info, bool) {
+	if e, ok := p.wt[root]; ok {
+		return e.info, e.ok
+	}
+	info, ok := worktree.Of(root)
+	p.wt[root] = wtLookup{info: info, ok: ok}
+	return info, ok
+}
+
+func (p *pickerPaths) realPath(root string) string {
+	if r, ok := p.real[root]; ok {
+		return r
+	}
+	r := project.RealPath(root)
+	p.real[root] = r
+	return r
+}
+
+func (p *pickerPaths) projectName(root string) string {
+	if i, ok := p.worktreeOf(root); ok {
+		return lastElem(i.MainRoot()) + "@" + i.Name
+	}
+	return lastElem(root)
+}
+
+func (p *pickerPaths) worktreeView(root string) worktreeOf {
+	i, ok := p.worktreeOf(root)
+	if !ok {
+		return worktreeOf{}
+	}
+	return worktreeOf{Main: i.MainRoot(), Worktree: i.Name, Own: i.Own()}
+}
+
+func (p *pickerPaths) mainAs(main string) string {
+	if main == "" || p.rootSet[main] {
+		return main
+	}
+	real := p.realPath(main)
+	for _, r := range p.roots {
+		if p.realPath(r) == real {
+			return r
+		}
+	}
+	return main
+}
+
+func (p *pickerPaths) keyOf(root string) string {
+	if i, ok := p.worktreeOf(root); ok {
+		return p.keyOf(i.MainRoot()) + "@" + i.Name
+	}
+	name := lastElem(root)
+	others := p.byName[name]
+	if len(others) == 0 || (len(others) == 1 && others[0] == root) {
+		return name
+	}
+	real := p.realPath(root)
+	for _, other := range others {
+		if other == root || p.realPath(other) == real {
+			continue
+		}
+		if _, inWorktree := p.worktreeOf(other); !inWorktree {
+			return shortPathWithHome(p.home, root)
+		}
+	}
+	return name
 }
 
 // openRootsLocked are the roots of the open projects; s.mu is held.

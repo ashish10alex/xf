@@ -6,8 +6,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/charmbracelet/x/ansi"
-
 	"github.com/ashish10alex/xf/internal/gcpauth"
 )
 
@@ -34,16 +32,14 @@ type InfoRead struct {
 	Following     bool
 }
 
-// InfoEntry is a section's title or a row of the , overlay, before it is
-// laid out: a label padded to LabelW cells, a value padded to ValueW and a
-// dim note. Section and Row name it, which the values that arrive late
-// don't change; row 0 is the section's title.
+// InfoEntry is a section's title or a row of the , overlay. Section and Row
+// name it, which the values that arrive late don't change; row 0 is the
+// section's title.
 type InfoEntry struct {
 	Section            string
 	Row                int
 	Title              string
 	Label, Value, Note string
-	LabelW, ValueW     int
 	Warn               bool // the value is a warning
 }
 
@@ -70,15 +66,11 @@ func InfoEntries(deps Deps, o InfoRead) []InfoEntry {
 		e.Section, e.Row = at.Section, at.Row
 		entries = append(entries, e)
 	}
-	// warnRows adds a section's rows, their labels padded to the widest,
-	// those warn says are problems in amber; rows adds them all plain.
+	// warnRows adds a section's rows, those warn says are problems in amber;
+	// rows adds them all plain.
 	warnRows := func(warn func([3]string) bool, rs ...[3]string) {
-		labelW := 0
 		for _, r := range rs {
-			labelW = max(labelW, ansi.StringWidth(r[0]))
-		}
-		for _, r := range rs {
-			add(InfoEntry{Label: r[0], LabelW: labelW, Value: r[1], Note: r[2], Warn: warn != nil && warn(r)})
+			add(InfoEntry{Label: r[0], Value: r[1], Note: r[2], Warn: warn != nil && warn(r)})
 		}
 	}
 	rows := func(rs ...[3]string) { warnRows(nil, rs...) }
@@ -125,25 +117,17 @@ func InfoEntries(deps Deps, o InfoRead) []InfoEntry {
 	warnRows(toolWarn, binaries...)
 
 	section("config files, lowest precedence first")
-	pathW := 0
-	for _, f := range info.Files {
-		pathW = max(pathW, ansi.StringWidth(f.Path))
-	}
 	for _, f := range info.Files {
 		state := "not found"
 		if f.Found {
 			state = "read"
 		}
-		add(InfoEntry{Value: f.Path, ValueW: pathW, Note: state})
+		add(InfoEntry{Value: f.Path, Note: state})
 	}
 
 	section("settings")
-	keyW, valueW := 0, 0
 	for _, r := range info.Settings {
-		keyW, valueW = max(keyW, ansi.StringWidth(r.Key)), max(valueW, ansi.StringWidth(r.Value))
-	}
-	for _, r := range info.Settings {
-		add(InfoEntry{Label: r.Key, LabelW: keyW, Value: r.Value, ValueW: valueW, Note: r.From})
+		add(InfoEntry{Label: r.Key, Value: r.Value, Note: r.From})
 	}
 
 	if info.ADC != nil || info.Gcloud != nil {

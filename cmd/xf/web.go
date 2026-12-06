@@ -167,11 +167,14 @@ func startWeb(pf projectFlags, sf *settingFlags, o webStart) error {
 	cfg.AutoExit = webAutoExit(sf)
 	cfg.Log = func(line string) { fmt.Fprintln(os.Stderr, cmdName+":", line) }
 	cfg.Forge = webForge(sf)
-	browser, profile := webBrowser(sf, o.app)
-	open, link, note := pageOpener(browser, profile)
+	var open, link func(string) error
+	var note string
 	if o.native {
 		// The app's windows send a link elsewhere to the system's browser.
-		open, link, note = nil, browserOpener(), ""
+		link = browserOpener()
+	} else {
+		browser, profile := webBrowser(sf, o.app)
+		open, link, note = pageOpener(browser, profile)
 	}
 	cfg.OpenURL = link
 	cfg.ClipboardRead = clipboard.ReadAll

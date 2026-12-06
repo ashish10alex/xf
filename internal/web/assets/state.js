@@ -596,7 +596,10 @@ export async function start() {
   const handoff = params.get('handoff') || '';
   const said = carried();
   try {
-    const b = await get(bootPath(want));
+    const path = bootPath(want);
+    const early = typeof window !== 'undefined' ? window.__xfBoot : null;
+    if (early) delete window.__xfBoot;
+    const b = (early && early.path === path && await early.promise) || await get(path);
     applyTheme(b.theme, b.themes, b.themeOwn);
     S.openIn = b.openIn || 'same-tab';
     S.canFind = !!b.find;

@@ -26,6 +26,9 @@ install:
         cp "$bin" "$HOME/.local/bin/xf"
         "$HOME/.local/bin/xf" cost --help >/dev/null 2>&1 || { echo "install: the new ~/.local/bin/xf doesn't run" >&2; exit 1; }
     fi
+    if [ "$(uname)" = Darwin ] && [ -x "$HOME/Applications/xf.app/Contents/MacOS/xf" ]; then
+        "$bin" app refresh
+    fi
     if [ "$(uname)" = Darwin ] && launchctl print "gui/$(id -u)/dev.xf.web" >/dev/null 2>&1; then
         launchctl kickstart -k "gui/$(id -u)/dev.xf.web"
         echo "restarted xf web (dev.xf.web) on the new xf"

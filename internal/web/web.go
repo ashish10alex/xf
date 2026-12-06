@@ -433,15 +433,15 @@ func (s *Server) Handler() http.Handler {
 	// wants served as its own type to offer "Install page as app".
 	_ = mime.AddExtensionType(".webmanifest", "application/manifest+json")
 	static, _ := fs.Sub(assets, "assets")
-	tags := assetTags()
+	tagFS := static
 	if dir := os.Getenv(devAssetsEnv); dir != "" {
 		static = os.DirFS(dir) // edit the page without rebuilding xf
-		tags = nil
+		tagFS = nil
 	}
 	files := http.FileServer(http.FS(static))
 	mux.Handle("GET /", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-cache")
-		assetTag(w, r, tags)
+		assetTag(w, r, tagFS)
 		files.ServeHTTP(w, r)
 	}))
 	mux.HandleFunc("GET /api/events", s.events)
@@ -698,22 +698,20 @@ func (s *Server) boot(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, bootView{Picker: out, Paths: frontend.PathRows(home, q, projects), Total: len(projects), Missing: missing, Theme: theme, Themes: webtheme.All(), OpenIn: openIn, Open: s.summaries(), Find: s.cfg.Add != nil, ScratchWarehouses: sw, LocalClipboard: localClip})
 		return
 	}
+	pp := newPickerPaths(home, projects, open)
 	isOpen := map[string]bool{}
 	for _, root := range open {
-		isOpen[project.RealPath(root)] = true
-	}
-	roots := make([]string, len(projects))
-	for i, pr := range projects {
-		roots[i] = pr.Root
+		isOpen[pp.realPath(root)] = true
 	}
 	for _, pr := range projects {
 		if !frontend.ProjectMatches(q, pr) {
 			continue
 		}
-		wv := worktreeView(pr.Root)
-		wv.Main = mainAs(wv.Main, roots)
-		out = append(out, pickerProject{Root: pr.Root, Path: frontend.ShortPath(home, pr.Root), Name: projectName(pr.Root), Backend: cmp.Or(pr.Backend, "dataform"),
-			When: frontend.RelTime(now, pr.LastVisited), Key: s.keyOf(pr.Root, projects, open), Open: isOpen[project.RealPath(pr.Root)],
+		wv := pp.worktreeView(pr.Root)
+		wv.Main = pp.mainAs(wv.Main)
+		opened := len(isOpen) > 0 && isOpen[pp.realPath(pr.Root)]
+		out = append(out, pickerProject{Root: pr.Root, Path: frontend.ShortPath(home, pr.Root), Name: pp.projectName(pr.Root), Backend: cmp.Or(pr.Backend, "dataform"),
+			When: frontend.RelTime(now, pr.LastVisited), Key: pp.keyOf(pr.Root), Open: opened,
 			Unsaved: s.unsavedOf(pr.Root, ""), worktreeOf: wv})
 	}
 	writeJSON(w, bootView{Picker: out, Total: len(projects), Missing: missing, Theme: theme, Themes: webtheme.All(), OpenIn: openIn, Open: s.summaries(), Find: s.cfg.Add != nil, ScratchWarehouses: sw, StartScratchPicker: startPick && q == "", LocalClipboard: localClip})

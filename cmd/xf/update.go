@@ -111,7 +111,31 @@ skills xf installed (xf skills update).
 	// The skills xf installed match the old xf's flags: the new one
 	// updates them.
 	refreshSkills(os.Stdout, ran)
+	if runtime.GOOS == "darwin" {
+		refreshMacApp(os.Stdout, ran)
+	}
 	return nil
+}
+
+// refreshMacApp copies the new xf into ~/Applications/xf.app when it is
+// installed, so the next launch from the Dock or Spotlight doesn't have
+// to copy, sign and re-exec it first.
+func refreshMacApp(w io.Writer, exe string) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return
+	}
+	if _, err := os.Stat(filepath.Join(home, "Applications", "xf.app", "Contents", "MacOS", "xf")); err != nil {
+		return
+	}
+	if _, err := os.Stat(exe); err != nil {
+		if exe, err = exec.LookPath("xf"); err != nil {
+			return
+		}
+	}
+	c := exec.Command(exe, "app", "refresh")
+	c.Stdout, c.Stderr = w, os.Stderr
+	_ = c.Run()
 }
 
 // update updates the xf at exe, installed by method, writing what it does

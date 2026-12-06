@@ -46,7 +46,7 @@ func runBundle() error {
 		}
 	}
 	_ = os.Unsetenv(refreshedEnv)
-	envErr := loadLoginEnv()
+	envErr, refreshCache := loadLoginEnv()
 	// After the login shell's environment, which may move the state folder
 	// (XDG_STATE_HOME), so app.log sits beside the page log.
 	if dir := sessionDir(); dir != "" {
@@ -66,6 +66,13 @@ func runBundle() error {
 	if envErr != nil {
 		fmt.Fprintln(os.Stderr, "xf app: the login shell's environment:", envErr)
 	}
+	if refreshCache != nil {
+		// Refresh a stale cache after the app is up, so it never competes
+		// with WebKit during launch and never mutates the running process's
+		// environment once AppKit threads exist.
+		t := time.AfterFunc(3*time.Second, refreshCache)
+		defer t.Stop()
+	}
 	if exe, err := os.Executable(); err == nil {
 		if err := macapp.SyncInfo(exe, appVersion()); err != nil {
 			fmt.Fprintln(os.Stderr, "xf app:", err)
@@ -79,12 +86,55 @@ func runBundle() error {
 }
 
 // loadLoginEnv sets xf's environment to the one the user's login shell
-// makes, as a terminal's xf would have it.
-func loadLoginEnv() error {
+// makes, as a terminal's xf would have it. A cached copy keyed by the
+// shell's startup files skips spawning an interactive login shell on every
+// launch; when that copy is older than loginEnvRefreshAge, refresh is
+// returned to rewrite it on disk after the app is up.
+func loadLoginEnv() (err error, refresh func()) {
 	shell := os.Getenv("SHELL")
 	if shell == "" {
 		shell = "/bin/zsh"
 	}
+	home, _ := os.UserHomeDir()
+	user := os.Getenv("USER")
+	zdot := os.Getenv("ZDOTDIR")
+	baseEnv := os.Environ()
+	cachePath := loginEnvCachePath()
+	stamps := stampEnvFiles(shellRCFiles(shell, home, zdot))
+	if c, ok := readLoginEnvCache(cachePath, shell, home, user, stamps); ok {
+		for k, v := range c.Env {
+			_ = os.Setenv(k, v)
+		}
+		if time.Since(c.Saved) > loginEnvRefreshAge {
+			refresh = func() {
+				if fresh, err := captureLoginEnv(shell, baseEnv); err == nil {
+					_ = writeLoginEnvCache(cachePath, loginEnvCache{
+						Shell: shell, Home: home, User: user,
+						Files: stampEnvFiles(shellRCFiles(shell, home, zdot)),
+						Saved: time.Now().UTC(), Env: fresh,
+					})
+				}
+			}
+		}
+		return nil, refresh
+	}
+	env, err := captureLoginEnv(shell, baseEnv)
+	if err != nil {
+		return err, nil
+	}
+	for k, v := range env {
+		_ = os.Setenv(k, v)
+	}
+	_ = writeLoginEnvCache(cachePath, loginEnvCache{
+		Shell: shell, Home: home, User: user,
+		Files: stamps, Saved: time.Now().UTC(), Env: env,
+	})
+	return nil, nil
+}
+
+// captureLoginEnv runs shell as an interactive login shell starting from
+// baseEnv and returns the environment it builds.
+func captureLoginEnv(shell string, baseEnv []string) (map[string]string, error) {
 	const mark = "__xf_env__"
 	script := "printf '%s' " + mark + "; /usr/bin/env -0"
 	// -i as well as -l: zsh users set PATH in .zshrc as often as in
@@ -97,6 +147,7 @@ func loadLoginEnv() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, shell, args...)
+	cmd.Env = baseEnv
 	// A shell's startup may leave a helper running that holds the output
 	// open (gitstatusd, an agent): on a timeout its whole group goes, and
 	// the wait gives up a second later regardless.
@@ -105,14 +156,11 @@ func loadLoginEnv() error {
 	cmd.WaitDelay = time.Second
 	out, err := cmd.Output()
 	if err != nil && len(out) == 0 {
-		return err
+		return nil, err
 	}
 	env, ok := parseEnv(out, mark)
 	if !ok {
-		return errors.Join(errors.New("no environment in the shell's output"), err)
+		return nil, errors.Join(errors.New("no environment in the shell's output"), err)
 	}
-	for k, v := range env {
-		_ = os.Setenv(k, v)
-	}
-	return nil
+	return env, nil
 }
