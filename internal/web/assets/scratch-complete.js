@@ -730,12 +730,12 @@ export function cardDOM(card) {
   const ref = refText(card);
   const url = consoleURL(card);
   const nameBtn = el('button', 'sc-card-link sc-card-copyname', '⧉\u00a0name');
-  // First, so it is where the eye lands: the card's table in a new Scratch.
+  // The one filled button, after the kind: the card's table in a new Scratch.
   if (S.caps.scratch) {
     const queryBtn = el('button', 'sc-card-link sc-card-query', '▷\u00a0query');
     queryBtn.title = 'New Scratch query: SELECT * FROM ' + ref + ' LIMIT 100, not run (s, on a card K showed or you clicked in)';
     queryBtn.addEventListener('click', () => queryTable(card));
-    actions.append(queryBtn, el('span', 'sc-card-sep', ' · '));
+    bar.append(queryBtn);
   }
   nameBtn.title = 'Copy ' + ref + ' (y, on a card K showed or you clicked in)';
   if (url) {
@@ -786,44 +786,46 @@ export function cardDOM(card) {
     root.append(descEl);
   }
 
-  const meta = [];
-  if (d && d.location) meta.push(d.location);
-  if (d && d.numRows >= 0) meta.push(d.numRows.toLocaleString() + ' rows');
-  if (d && d.numBytes >= 0) meta.push(fmtBytes(d.numBytes));
-  if (d && d.modified && stamp(d.modified)) meta.push('modified ' + stamp(d.modified));
-  if (meta.length) root.append(el('div', 'sc-card-meta', meta.join(' · ')));
-  // On its own line, cut from the left when long: the file's name is the
-  // end of it.
-  if (mdl && mdl.file) {
-    const file = el('div', 'sc-card-file');
-    file.title = mdl.file;
-    file.append(el('bdi', '', mdl.file));
-    root.append(file);
-  }
-
-  // Partitioning and clustering, each labelled as its columns are tagged in
-  // the schema below. Both name top-level columns only.
+  // The facts as labelled rows: size, modified, partitioning and
+  // clustering (each labelled as its columns are tagged in the schema
+  // below; both name top-level columns only), and the file.
+  const layout = el('div', 'sc-card-layout');
+  let facts = 0;
+  const fact = (key, val, cls) => {
+    layout.append(el('span', 'sc-card-layout-key' + (cls ? ' ' + cls : ''), key), typeof val === 'string' ? el('span', 'sc-card-layout-val', val) : val);
+    facts++;
+  };
+  const size = [];
+  if (d && d.numRows >= 0) size.push(d.numRows.toLocaleString() + ' rows');
+  if (d && d.numBytes >= 0) size.push(fmtBytes(d.numBytes));
+  if (d && d.location) size.push(d.location);
+  if (size.length) fact(size.length > 1 || !d.location ? 'size' : 'location', size.join(' · '));
+  if (d && d.modified && stamp(d.modified)) fact('modified', stamp(d.modified));
   const keyOf = {};
   const clusters = (d && d.clusterFields) || [];
   if (d && (d.partitionType || clusters.length)) {
-    const layout = el('div', 'sc-card-layout');
     if (d.partitionType) {
       const field = d.partitionField || '_PARTITIONTIME (ingestion time)';
-      layout.append(el('span', 'sc-card-layout-key sc-card-part', 'partitioned by'),
-        el('span', 'sc-card-layout-val', `${field} · ${d.partitionType.toLowerCase()}`));
+      fact('partitioned by', `${field} · ${d.partitionType.toLowerCase()}`, 'sc-card-part');
       if (d.partitionField) keyOf[d.partitionField.toLowerCase()] = ['partition', 'sc-card-part'];
     }
     if (clusters.length) {
-      layout.append(el('span', 'sc-card-layout-key sc-card-clus', 'clustered by'),
-        el('span', 'sc-card-layout-val', clusters.join(', ')));
+      fact('clustered by', clusters.join(', '), 'sc-card-clus');
       clusters.forEach((f, i) => {
         const k = f.toLowerCase();
         const tag = clusters.length > 1 ? `cluster ${i + 1}` : 'cluster';
         keyOf[k] = keyOf[k] ? [keyOf[k][0] + ' · ' + tag, keyOf[k][1]] : [tag, 'sc-card-clus'];
       });
     }
-    root.append(layout);
   }
+  // Cut from the left when long: the file's name is the end of it.
+  if (mdl && mdl.file) {
+    const file = el('span', 'sc-card-layout-val sc-card-file');
+    file.title = mdl.file;
+    file.append(el('bdi', '', mdl.file));
+    fact('file', file);
+  }
+  if (facts) root.append(layout);
 
   if (cols.length) {
     const find = el('input', 'sc-card-find');

@@ -1376,11 +1376,12 @@ body.sc-dragging { user-select: none; cursor: grabbing !important; }
 .sc-card-desc { color: var(--fg); font: 12px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; margin: 2px 0; white-space: normal; }
 .sc-card-meta { color: var(--dim); font-size: 11px; line-height: 1.4; margin: 1px 0; white-space: normal; overflow-wrap: anywhere; }
 /* rtl cuts a long path from the left, so the file's name shows; the bdi keeps the text's own order. */
-.sc-card-file { color: var(--dim); font-size: 11px; line-height: 1.4; margin: 1px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; direction: rtl; text-align: left; }
-.sc-card-query { color: var(--green); }
+.sc-card-layout .sc-card-file { color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; direction: rtl; text-align: left; }
+.sc-card-query { border: 0; border-radius: 3px; padding: 0 6px; cursor: pointer; font: 600 11px/16px var(--mono); color: var(--bg); background: var(--green); }
+.sc-card-query:hover { filter: brightness(1.1); }
 .sc-card-colhead { color: var(--dim); font: 600 9px/16px var(--chrome); letter-spacing: 0.06em; text-transform: uppercase; opacity: 0.8; }
 .sc-card-layout { display: grid; grid-template-columns: max-content minmax(0, 1fr); column-gap: 8px; margin: 3px 0 1px; font-size: 11px; line-height: 1.4; }
-.sc-card-layout-key { font: 600 10px/1.5 var(--chrome); letter-spacing: 0.02em; }
+.sc-card-layout-key { color: var(--dim); font: 600 10px/1.5 var(--chrome); letter-spacing: 0.02em; }
 .sc-card-layout-val { color: var(--fg); overflow-wrap: anywhere; }
 .sc-card-part { color: var(--amber); }
 .sc-card-clus { color: var(--green); }
