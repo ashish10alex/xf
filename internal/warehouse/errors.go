@@ -23,6 +23,7 @@ var ErrNoWarehouse = errors.New("no SQL warehouse chosen")
 // ErrAuth stands for.
 type APIError struct {
 	Status  int
+	Code    string
 	Message string
 }
 

@@ -58,43 +58,47 @@ A dbt project on the dbt-databricks adapter builds in Databricks ([ADR 0042](adr
 xf knows it from the compiled manifest's adapter, and before the first compile from the `type:` of the dbt target it compiles with.
 Browsing, lineage, compiles and runs work as they do on BigQuery; what asks the warehouse is xf web's, and works differently, since a Databricks SQL warehouse bills while it runs.
 
-- **A model is checked only when you ask**: `K` in xf web, or the palette's *Databricks: check the model*.
+- **A model is checked only when you ask**: `K` in xf web, the palette's *Databricks: check the model*, or the `xf.checkModel` code action (*Check model on Databricks*) in `xf lsp`.
   The check runs `DESCRIBE QUERY` on the model's compiled query (its hooks left out) for the columns it returns, and `EXPLAIN` for its error.
   A stopped warehouse is started by the check: the model's `check` line says `warehouse starting` while it waits, and `warehouse started` beside the result.
-  Nothing checks on a save, a compile or in the language server.
-- **A built table's columns show without asking**, from Unity Catalog, which wakes no warehouse; the columns tab says they are the built table's.
+  Nothing wakes a warehouse automatically on open, save, or compile.
+- **A built table's columns show without asking**, from Unity Catalog (including nested `STRUCT` / `ARRAY<STRUCT>` fields, partition columns, and Delta Liquid Clustering columns), which wakes no warehouse; the columns tab says they are the built table's.
   After a check, it shows the columns of the SQL as compiled instead.
 - **Scratch queries and the dependency inspector run on the SQL warehouse** when you run them, starting it when it is stopped: the run line says `SQL warehouse starting` while it waits.
   There is no dry run, so nothing reaches the warehouse as you type; a statement that changes data is still asked about first, from its first words.
+  Multi-statement scripts separated by `;` run sequentially and expose each statement's result tab (while keeping SQL Scripting `BEGIN ... END` blocks intact).
   A scratch's first line names the catalog its unqualified names are in.
   Results are read a chunk at a time, so a large one pages as on BigQuery; Databricks keeps a result for a short while, and has no table of it to search every row of, so a search covers the loaded rows.
   Completion lists Unity Catalog's schemas, tables and columns, and Databricks SQL's functions, in scratches and in a model's SQL: snippets, the values an argument takes (`DATE_TRUNC`'s `'YEAR'`, `TIMESTAMPADD`'s `HOUR`), signature help and `K` cards that link to the Databricks SQL reference.
-  They come from Apache Spark's function reference (`just spark-functions`), with the forms Databricks adds (`TIMESTAMPADD`, `DATEDIFF(unit, …)`); Spark's reference gives no argument types, so a signature names its arguments alone.
+  They come from Apache Spark's function reference (`just spark-functions`), with the forms Databricks adds (`TIMESTAMPADD`, `DATEDIFF(unit, …)`, `TRY_CAST`, `IDENTIFIER`, `READ_FILES`, `TABLE_CHANGES`, `AI_*` functions, `SECRET`, `H3_LATLNGASH3`); Spark's reference gives no argument types, so a signature names its arguments alone.
   PIVOT's columns are named as Databricks names them: `Q1`, or `Q1_total` when there are several aggregates.
-- **Hover cards** on a table, in xf web's editors and the language server, read Unity Catalog and link to Catalog Explorer.
+- **Hover cards** on a table, in xf web's editors and the language server, read Unity Catalog (including nested struct fields and Liquid Clustering keys) and link to Catalog Explorer.
 - `u` opens a table in Catalog Explorer.
+- **Defer to prod** uses dbt's own `--defer --defer-state` with `dbtProdTarget` (no dry runs or proxy views needed), labeling upstream tables read from prod and linking them to Catalog Explorer.
 - **Column impact** (`xf impact`, `xf check`, and `I` in xf web) runs when you ask for it, and may start the SQL warehouse.
-  It plans the changed models alone with `DESCRIBE QUERY`, each by its query without its hooks, and compares them with their tables in Unity Catalog.
-  Unity Catalog's lineage says who reads a column the branch drops or retypes; a reader whose column lineage it doesn't track is listed as one that may read it.
-  Readers aren't dry run, as they are on BigQuery.
+  It plans the changed models with `DESCRIBE QUERY` (each by its query without its hooks, swapping upstream models changed in the same branch so multi-model PRs plan accurately) and compares them with their tables in Unity Catalog.
+  Unity Catalog's lineage says who reads a column the branch drops or retypes, filters stale external tables that no longer exist in Unity Catalog, enriches Lakeview dashboards, DBSQL queries, jobs and pipelines with their display names and workspace links, and inspects Lakeview/DBSQL SQL for referenced columns; a reader whose column lineage it doesn't track is listed as one that may read it.
   The report names the SQL warehouse, and says when the check started it.
   In xf web, an impact report the branch has moved on from is marked stale rather than checked again on its own: `c` checks again.
 - **`xf check`'s preflight** probes the workspace and the SQL warehouse, which asking doesn't start, in place of Google and BigQuery.
   Without credentials it stops both checks; with no SQL warehouse chosen it warns, and query cost still runs.
+  `xf check init github` and `xf check init gitlab` generate Databricks-aware CI workflows supporting OAuth M2M service principals or PATs.
 - **Query cost** (`C`, `xf cost`, and `xf check`'s cost) is each changed model's last run, not an estimate: Databricks bills warehouse time, not bytes scanned, so there is nothing to estimate before a run.
-  xf reads Query History, which wakes no warehouse, back 30 days, and keeps each model's latest build whose dbt query comment names it and the prod target (`dbtProdTarget`, else the target xf compiles with, which the report warns may be dev).
-  It shows when the run started, how long it took, the bytes and rows it read (Query History counts no rows a table build writes), and the SQL warehouse it ran on, with no dollar figure; a model with no run says so.
+  xf reads Query History, which wakes no warehouse, back 30 days (or `system.query.history` when `databricksSystemTables` / `--databricks-system-tables` is enabled for workspace-wide visibility across all users and BI warehouses), and keeps each model's latest build whose dbt query comment names it and the prod target (`dbtProdTarget`, else the target xf compiles with, which the report warns may be dev).
+  It shows when the run started (linked to Databricks Query History), how long it took, the bytes and rows it read (Query History counts no rows a table build writes), and the SQL warehouse it ran on, with no dollar figure; a model with no run says so.
   The run is of the model as it was then, not as the branch has it; `--fail-over`, `--fail-over-delta` and `--fail-on-unestimated` don't apply. `--fail-on-unfiltered` does, on a changed model whose SQL reads a partitioned or clustered table without naming its key columns.
   dbt's query comment is on by default: a project that turns `query-comment` off gets no runs, and the report says why.
-- Defer to prod is hidden.
 
 Where xf connects:
 
 - **The workspace** is the dbt target's `host`, else the `~/.databrickscfg` profile's, else `$DATABRICKS_HOST`.
-- **The SQL warehouse** is the `databricksWarehouse` setting (an ID or an HTTP path), else the dbt target's `http_path`.
-  When neither names one, or names it in Jinja xf doesn't read, the first check lists the workspace's warehouses to pick from and saves the pick to `.xf/config.json`.
-- **The token** is `$DATABRICKS_TOKEN`, else the dbt target's `token`, else the profile's `token`, else `databricks auth token --profile <profile>`, which refreshes an OAuth login (`databricks auth login --host <workspace>` first).
-  The profile is the `databricksProfile` setting, else the `~/.databrickscfg` profile whose host is the dbt target's (or `$DATABRICKS_HOST`'s, when xf can't read the target's), else `DEFAULT`.
+- **The SQL warehouse** is the `databricksWarehouse` setting (an ID or an HTTP path), else the dbt target's `http_path` (when it points to a SQL warehouse), else `$DATABRICKS_WAREHOUSE_ID` / `$DATABRICKS_HTTP_PATH`, else the profile's `warehouse_id` / `http_path`.
+  When none names one, or names it in Jinja xf doesn't read, the first check lists the workspace's warehouses to pick from and saves the pick to `.xf/config.json`.
+- **Authentication** supports:
+  - **OAuth M2M (service principals)** via `$DATABRICKS_CLIENT_ID` + `$DATABRICKS_CLIENT_SECRET`, `profiles.yml` `client_id` + `client_secret`, or `~/.databrickscfg` `client_id` + `client_secret` (exchanged directly with `<host>/oidc/v1/token` and cached until expiry; no Databricks CLI required).
+  - **Personal Access Token** via `$DATABRICKS_TOKEN`, the dbt target's `token`, or the profile's `token`.
+  - **OAuth U2M (Databricks CLI)** via `databricks auth token --profile <profile>` (`databricks auth login --host <workspace>` first).
+  The profile is the `databricksProfile` setting, else `$DATABRICKS_CONFIG_PROFILE`, else the `~/.databrickscfg` profile whose host matches the target's, else `DEFAULT` (when its host matches).
 
 `examples/dbt-databricks` is a small project that reads the `samples` catalog every workspace has.
 
@@ -104,19 +108,19 @@ A dbt project on the dbt-snowflake adapter builds in Snowflake ([ADR 0044](adr/0
 xf knows it from the compiled manifest's adapter, and before the first compile from the `type:` of the dbt target it compiles with.
 Browsing, lineage, compiles and runs work as they do on BigQuery; what asks the warehouse works on demand, since a Snowflake virtual warehouse bills while it runs.
 
-- **A model is checked only when you ask**: `K` in xf web, or the palette's *Snowflake: check the model*.
+- **A model is checked only when you ask**: `K` in xf web, the palette's *Snowflake: check the model*, or the `xf.checkModel` code action (*Check model on Snowflake*) in `xf lsp`.
   The check runs `SELECT * FROM (<query>) LIMIT 0` on the virtual warehouse for the columns it returns and any compilation error.
   A suspended warehouse resumes for the check, and the model's `check` line notes `warehouse starting` while it waits.
-  Nothing checks on a save, a compile or in the language server.
+  Nothing wakes a warehouse automatically on open, save, or compile.
 - **A built table's columns show without asking**, from `DESCRIBE TABLE` in Snowflake's Cloud Services layer, which resumes no virtual warehouse.
 - **Scratch queries and the dependency inspector run on the virtual warehouse** when you run them (`xf scratch --warehouse snowflake` also opens a standalone Snowflake scratch outside any project, using `~/.snowflake/connections.toml`).
   Completion lists databases, schemas, tables and columns, uses double-quoted Snowflake identifiers, and formats with `sqlfluff --dialect snowflake`.
 - **Hover cards and `u`** read `DESCRIBE TABLE` / `SHOW OBJECTS` without resuming compute and link to Snowsight for `orgname-accountname` accounts.
+- **Defer to prod** uses dbt's own `--defer --defer-state` with `dbtProdTarget`, labeling upstream tables read from prod and linking them to Snowsight.
 - **Column impact** (`xf impact`, `xf check`, and `I` in xf web) checks the changed models on the virtual warehouse, compares them with their built tables, and reads downstream column and table lineage from `SNOWFLAKE.ACCOUNT_USAGE.ACCESS_HISTORY` (Enterprise Edition) and `SNOWFLAKE.ACCOUNT_USAGE.OBJECT_DEPENDENCIES` (all editions).
 - **`xf check`'s preflight** probes the Snowflake account and virtual warehouse via `SHOW WAREHOUSES` in Cloud Services (waking nothing).
 - **Query cost** (`C`, `xf cost`, and `xf check`'s cost) is each changed model's latest run with the prod target from `SNOWFLAKE.ACCOUNT_USAGE.QUERY_HISTORY` (30 days, falling back to `INFORMATION_SCHEMA.QUERY_HISTORY` for 7 days if `ACCOUNT_USAGE` is not granted), matched by dbt's JSON query comment.
   As on Databricks, `--fail-over`, `--fail-over-delta` and `--fail-on-unestimated` don't apply; `--fail-on-unfiltered` does, on a changed model whose SQL reads a clustered table without naming its clustering keys.
-- Defer to prod is hidden.
 
 Where xf connects:
 

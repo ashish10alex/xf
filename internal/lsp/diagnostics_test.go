@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -372,4 +373,121 @@ func TestServeSkippedGraphWarning(t *testing.T) {
 	mu.Unlock()
 	changes <- struct{}{}
 	c.waitDiagnostics(file, func(ds []Diagnostic) bool { return len(ds) == 0 })
+}
+
+// Databricks models never wake a SQL warehouse on open or save, offer an
+// explicit "Check model on Databricks" code action, place Spark line/pos
+// errors back onto the model's source file when executed, and clear stale
+// check diagnostics on recompile.
+func TestDatabricksOnDemandCheckCommand(t *testing.T) {
+	root := t.TempDir()
+	model := filepath.Join(root, "models", "orders.sql")
+	if err := os.MkdirAll(filepath.Dir(model), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	src := "select\n  order_id,\n  missing_col\nfrom {{ ref('stg_orders') }}\n"
+	if err := os.WriteFile(model, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	compiled := "select\n  order_id,\n  missing_col\nfrom `main`.`shop`.`stg_orders`\n"
+	orders := &project.Action{
+		ID:       "main.shop.orders",
+		Target:   project.Target{Database: "main", Schema: "shop", Name: "orders"},
+		Kind:     project.KindTable,
+		FileName: "models/orders.sql",
+		Query:    compiled,
+		SQL:      project.SQLCompiled,
+	}
+	g := project.NewGraph([]*project.Action{orders})
+	g.Warehouse = project.Databricks
+
+	changes := make(chan struct{})
+	var mu sync.Mutex
+	checkCalls := 0
+	returnErr := true
+
+	c := startServer(t, Config{
+		Compile: func(context.Context, string) (*project.Graph, error) { return g, nil },
+		Watch:   func(context.Context, string) (<-chan struct{}, error) { return changes, nil },
+		Dbt:     func(r string) bool { return r == root },
+		TablesFor: func(string, *project.Graph) *TableSource {
+			return &TableSource{
+				Name:      "Unity Catalog",
+				Warehouse: "Databricks",
+				Check: func(context.Context, string, string, string) (*warehouse.Check, error) {
+					mu.Lock()
+					checkCalls++
+					fail := returnErr
+					mu.Unlock()
+					if fail {
+						return nil, &warehouse.APIError{Status: 400, Message: "[UNRESOLVED_COLUMN.WITH_SUGGESTION] A column cannot be resolved: `missing_col` line 3 pos 2"}
+					}
+					return &warehouse.Check{Schema: []warehouse.Column{{Name: "order_id", Type: "bigint"}, {Name: "total", Type: "double"}}}, nil
+				},
+			}
+		},
+	})
+	caps := c.initialize(root, encodingUTF8)
+	if caps.ExecuteCommandProvider == nil || !slices.Contains(caps.ExecuteCommandProvider.Commands, cmdCheckModel) {
+		t.Fatalf("ExecuteCommandProvider = %+v, want %q", caps.ExecuteCommandProvider, cmdCheckModel)
+	}
+
+	c.open(model, src)
+	// Wait for the initial compile to finish (definition awaitsFirstCompile).
+	_ = c.definition(model, Position{})
+	var actions []CodeAction
+	resp := c.request("textDocument/codeAction", CodeActionParams{TextDocument: TextDocumentIdentifier{URI: pathURI(model)}})
+	if err := json.Unmarshal(resp.Result, &actions); err != nil {
+		t.Fatalf("unmarshal codeAction: %v (%s)", err, resp.Result)
+	}
+	mu.Lock()
+	gotCalls := checkCalls
+	mu.Unlock()
+	if gotCalls != 0 {
+		t.Fatalf("Check ran %d times automatically on open; must never wake Databricks unasked", gotCalls)
+	}
+	var checkAction *CodeAction
+	for i := range actions {
+		if actions[i].Command != nil && actions[i].Command.Command == cmdCheckModel {
+			checkAction = &actions[i]
+			break
+		}
+	}
+	if checkAction == nil || checkAction.Title != "Check model on Databricks" {
+		t.Fatalf("codeActions = %+v, want Check model on Databricks action", actions)
+	}
+
+	// Execute xf.checkModel: Spark line 3 pos 2 maps to line 2 (0-based), col 2..13 ("missing_col").
+	if r := c.request("workspace/executeCommand", map[string]any{
+		"command":   cmdCheckModel,
+		"arguments": []any{pathURI(model)},
+	}); r.Error != nil {
+		t.Fatalf("executeCommand error = %+v", r.Error)
+	}
+	ds := c.waitDiagnostics(model, func(ds []Diagnostic) bool { return len(ds) > 0 })
+	if len(ds) != 1 || ds[0].Severity != severityError || ds[0].Range != (Range{Start: Position{2, 2}, End: Position{2, 13}}) {
+		t.Fatalf("error diagnostics = %+v, want error on missing_col (line 2, 2..13)", ds)
+	}
+
+	// Recompiling clears stale on-demand check diagnostics without waking the warehouse.
+	changes <- struct{}{}
+	c.waitDiagnostics(model, func(ds []Diagnostic) bool { return len(ds) == 0 })
+	mu.Lock()
+	if checkCalls != 1 {
+		t.Fatalf("recompile woke warehouse: checkCalls=%d, want 1", checkCalls)
+	}
+	returnErr = false
+	mu.Unlock()
+
+	// Running xf.checkModel again when clean reports "Check: OK (2 columns)".
+	if r := c.request("workspace/executeCommand", map[string]any{
+		"command":   cmdCheckModel,
+		"arguments": []any{pathURI(model)},
+	}); r.Error != nil {
+		t.Fatalf("executeCommand clean error = %+v", r.Error)
+	}
+	ds = c.waitDiagnostics(model, func(ds []Diagnostic) bool { return len(ds) > 0 })
+	if len(ds) != 1 || ds[0].Severity != severityHint || ds[0].Message != "Check: OK (2 columns)" {
+		t.Fatalf("clean diagnostics = %+v, want Hint 'Check: OK (2 columns)'", ds)
+	}
 }

@@ -1,6 +1,7 @@
 package databricks
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -148,18 +149,52 @@ func (s *statement) done() bool {
 }
 
 // execute runs sql on the chosen warehouse and waits for its rows, which a
-// small result (a DESCRIBE, an EXPLAIN) has inline. A warehouse that is
-// stopped starts. Cancelling ctx cancels the statement.
-func (c *Client) execute(ctx context.Context, sql string) (*statement, error) {
+// small result (a DESCRIBE, an EXPLAIN) has inline. catalog, when non-empty,
+// sets the statement's default catalog; if the workspace rejects the default
+// catalog (e.g. a dev/CI catalog that doesn't exist or lacks USE CATALOG),
+// execute retries once without it because compiled SQL uses qualified names.
+// A warehouse that is stopped starts. Cancelling ctx cancels the statement.
+func (c *Client) execute(ctx context.Context, catalog, sql string) (*statement, error) {
+	st, err := c.executeOnce(ctx, catalog, sql)
+	if catalog != "" && isCatalogContextError(err, catalog) {
+		if retrySt, retryErr := c.executeOnce(ctx, "", sql); retryErr == nil {
+			return retrySt, nil
+		}
+	}
+	return st, err
+}
+
+func isCatalogContextError(err error, catalog string) bool {
+	if err == nil || catalog == "" {
+		return false
+	}
+	msg := strings.ToUpper(err.Error())
+	if !strings.Contains(msg, strings.ToUpper(catalog)) {
+		return false
+	}
+	if strings.Contains(msg, "NO_SUCH_CATALOG_EXCEPTION") || strings.Contains(msg, "CATALOG_NOT_FOUND") {
+		return true
+	}
+	if strings.Contains(msg, "USE CATALOG") || strings.Contains(msg, "USE_CATALOG") {
+		return true
+	}
+	return false
+}
+
+func (c *Client) executeOnce(ctx context.Context, catalog, sql string) (*statement, error) {
 	id := c.Warehouse()
 	if id == "" {
 		return nil, ErrNoWarehouse
 	}
-	body, err := c.do(ctx, http.MethodPost, "/api/2.0/sql/statements", map[string]any{
+	req := map[string]any{
 		"warehouse_id": id, "statement": sql,
 		"wait_timeout": "30s", "on_wait_timeout": "CONTINUE",
 		"disposition": "INLINE", "format": "JSON_ARRAY",
-	})
+	}
+	if catalog != "" {
+		req["catalog"] = catalog
+	}
+	body, err := c.do(ctx, http.MethodPost, "/api/2.0/sql/statements", req)
 	if err != nil {
 		return nil, err
 	}
@@ -199,6 +234,121 @@ func (c *Client) execute(ctx context.Context, sql string) (*statement, error) {
 	return nil, fmt.Errorf("the statement was %s", strings.ToLower(st.Status.State))
 }
 
+// executeAll runs sql on the chosen warehouse using EXTERNAL_LINKS and reads
+// every chunk of its result set (avoiding INLINE's 25 MiB cap and multi-chunk
+// silent truncation). Returns all rows, whether the warehouse truncated the
+// result set (manifest.truncated), and any error.
+func (c *Client) executeAll(ctx context.Context, sql string) ([][]any, bool, error) {
+	id := c.Warehouse()
+	if id == "" {
+		return nil, false, ErrNoWarehouse
+	}
+	body, err := c.do(ctx, http.MethodPost, "/api/2.0/sql/statements", map[string]any{
+		"warehouse_id": id, "statement": sql,
+		"wait_timeout": "30s", "on_wait_timeout": "CONTINUE",
+		"disposition": "EXTERNAL_LINKS", "format": "JSON_ARRAY",
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	var st statement
+	if err := json.Unmarshal(body, &st); err != nil {
+		return nil, false, fmt.Errorf("decode statement: %w", err)
+	}
+	for !st.done() {
+		select {
+		case <-ctx.Done():
+			c.cancel(st.ID)
+			return nil, false, ctx.Err()
+		case <-time.After(c.poll):
+		}
+		body, err := c.do(ctx, http.MethodGet, "/api/2.0/sql/statements/"+url.PathEscape(st.ID), nil)
+		if err != nil {
+			if ctx.Err() != nil {
+				c.cancel(st.ID)
+			}
+			return nil, false, err
+		}
+		st = statement{}
+		if err := json.Unmarshal(body, &st); err != nil {
+			return nil, false, fmt.Errorf("decode statement: %w", err)
+		}
+	}
+	switch st.Status.State {
+	case "SUCCEEDED":
+	case "FAILED":
+		e := &StatementError{Message: "the statement failed"}
+		if st.Status.Error != nil {
+			e.Code, e.Message = st.Status.Error.Code, st.Status.Error.Message
+		}
+		return nil, false, e
+	default:
+		return nil, false, fmt.Errorf("the statement was %s", strings.ToLower(st.Status.State))
+	}
+	truncated := st.Manifest != nil && st.Manifest.Truncated
+	totalChunks := 0
+	if st.Manifest != nil {
+		totalChunks = st.Manifest.TotalChunks
+	}
+	// If the server returned inline rows directly in Result with no manifest
+	// chunk count (e.g. simple mocks or small results), decode them directly.
+	if totalChunks == 0 {
+		if len(st.Result.Rows) > 0 {
+			return cells(st.Result.Rows), truncated, nil
+		}
+		if len(st.Result.Links) > 0 {
+			var out [][]any
+			for _, l := range st.Result.Links {
+				more, ferr := c.fetchLink(ctx, l)
+				if ferr != nil {
+					if errors.Is(ferr, ErrResultGone) {
+						out, ferr = c.chunkRows(ctx, st.ID, 0)
+						if ferr != nil {
+							return nil, truncated, ferr
+						}
+						return out, truncated, nil
+					}
+					return nil, truncated, ferr
+				}
+				out = append(out, more...)
+			}
+			return out, truncated, nil
+		}
+		return nil, truncated, nil
+	}
+	var all [][]any
+	for idx := 0; idx < totalChunks; idx++ {
+		var rows [][]any
+		var ferr error
+		if idx == 0 && (len(st.Result.Rows) > 0 || len(st.Result.Links) > 0) {
+			rows = cells(st.Result.Rows)
+			for _, l := range st.Result.Links {
+				var more [][]any
+				more, ferr = c.fetchLink(ctx, l)
+				if ferr != nil {
+					// If chunk 0's link already expired, fall back to chunkRows to refresh it.
+					if errors.Is(ferr, ErrResultGone) {
+						rows, ferr = c.chunkRows(ctx, st.ID, 0)
+						break
+					}
+					return nil, truncated, ferr
+				}
+				rows = append(rows, more...)
+			}
+			if ferr != nil {
+				return nil, truncated, ferr
+			}
+		} else {
+			rows, ferr = c.chunkRows(ctx, st.ID, idx)
+			if ferr != nil {
+				return nil, truncated, ferr
+			}
+		}
+		all = append(all, rows...)
+	}
+	return all, truncated, nil
+}
+
 // cancel asks the warehouse to stop a statement whose caller has gone.
 func (c *Client) cancel(id string) {
 	if id == "" {
@@ -212,15 +362,16 @@ func (c *Client) cancel(id string) {
 // Check asks the SQL warehouse what query returns: DESCRIBE QUERY gives its
 // columns, and when it fails EXPLAIN says why, in the planner's words. It
 // starts a stopped warehouse, which bills while it runs (ADR 0042). The
-// tables the query reads stay empty; project and location are BigQuery's
-// and go unused.
-func (c *Client) Check(ctx context.Context, _, _, query string) (*warehouse.Check, error) {
+// tables the query reads stay empty; project is the catalog to default to
+// (falling back to the client's catalog), and location goes unused.
+func (c *Client) Check(ctx context.Context, project, _, query string) (*warehouse.Check, error) {
 	query = strings.TrimRight(strings.TrimSpace(query), "; \t\r\n")
-	st, err := c.execute(ctx, "DESCRIBE QUERY "+query)
+	catalog := cmp.Or(strings.TrimSpace(project), c.catalog)
+	st, err := c.execute(ctx, catalog, "DESCRIBE QUERY "+query)
 	var se *StatementError
 	if errors.As(err, &se) {
 		msg := atQuery(se.Message, "DESCRIBE QUERY ")
-		if why := c.explainError(ctx, query); why != "" {
+		if why := c.explainError(ctx, catalog, query); why != "" {
 			msg = why
 		}
 		return nil, &warehouse.APIError{Status: http.StatusBadRequest, Message: msg}
@@ -240,7 +391,7 @@ func (c *Client) Check(ctx context.Context, _, _, query string) (*warehouse.Chec
 		if len(row) > 2 && row[2] != nil {
 			col.Description = *row[2]
 		}
-		res.Schema = append(res.Schema, col)
+		res.Schema = append(res.Schema, enrichColumn(col, ""))
 	}
 	return res, nil
 }
@@ -250,9 +401,9 @@ const planningError = "Error occurred during query planning:"
 
 // explainError is why the planner rejects query, from EXPLAIN; "" when it
 // doesn't say.
-func (c *Client) explainError(ctx context.Context, query string) string {
+func (c *Client) explainError(ctx context.Context, catalog, query string) string {
 	const prefix = "EXPLAIN "
-	st, err := c.execute(ctx, prefix+query)
+	st, err := c.execute(ctx, catalog, prefix+query)
 	if se, ok := errors.AsType[*StatementError](err); ok {
 		return atQuery(se.Message, prefix)
 	}
@@ -280,16 +431,17 @@ func (c *Client) explainError(ctx context.Context, query string) string {
 	return ""
 }
 
-var linePos = regexp.MustCompile(`\bline 1 pos (\d+)`)
+var linePos = regexp.MustCompile(`\b(line 1(?:,\s*|\s+)pos )(\d+)`)
 
-// atQuery places a message's "line 1 pos N" in the query as the user wrote
-// it, before prefix was put in front of it.
+// atQuery places a message's "line 1 pos N" or "line 1, pos N" in the query
+// as the user wrote it, before prefix was put in front of it.
 func atQuery(msg, prefix string) string {
 	return linePos.ReplaceAllStringFunc(msg, func(m string) string {
-		n, err := strconv.Atoi(linePos.FindStringSubmatch(m)[1])
+		sub := linePos.FindStringSubmatch(m)
+		n, err := strconv.Atoi(sub[2])
 		if err != nil || n < len(prefix) {
 			return m
 		}
-		return "line 1 pos " + strconv.Itoa(n-len(prefix))
+		return sub[1] + strconv.Itoa(n-len(prefix))
 	})
 }

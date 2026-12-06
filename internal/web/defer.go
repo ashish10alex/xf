@@ -185,7 +185,7 @@ func (p *projectState) deferViewLocked(g *project.Graph, a *project.Action) *def
 		return &deferView{Error: cmpOr(p.def.err, "not worked out")}
 	}
 	v := &deferView{}
-	order, hints := frontend.DeferHints(g, a, k.d, p.deps.Now())
+	order, hints := frontend.DeferHintsWithURL(g, a, k.d, p.deps.Now(), p.tableURL)
 	for _, id := range order {
 		h := hints[id]
 		v.Rows = append(v.Rows, h)
@@ -341,7 +341,7 @@ func (p *projectState) refLabels(w http.ResponseWriter, r *http.Request) {
 	}
 	hints := map[project.ActionID]frontend.DeferHint{}
 	for _, k := range ks {
-		_, hs := frontend.DeferHints(g, k.a, k.d, now)
+		_, hs := frontend.DeferHintsWithURL(g, k.a, k.d, now, p.tableURL)
 		for id, h := range hs {
 			hints[id] = h
 		}

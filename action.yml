@@ -83,7 +83,7 @@ runs:
       run: |
         if [ -n "$HEAD_REPO" ] && [ "$HEAD_REPO" != "$REPO" ]; then
           echo "skip=true" >> "$GITHUB_OUTPUT"
-          echo "**xf check:** not checked. Pull requests from forks get no credentials, so the check can't sign in to Google Cloud." >> "$GITHUB_STEP_SUMMARY"
+          echo "**xf check:** not checked. Pull requests from forks get no credentials, so the check can't sign in to the warehouse." >> "$GITHUB_STEP_SUMMARY"
           echo "::notice title=xf check::Not checked: pull requests from forks get no credentials."
         fi
 

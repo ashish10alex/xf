@@ -34,7 +34,7 @@ type DryRunQuery struct {
 // models and unit tests have nothing to dry-run, nor does an action that
 // can't run (NoRun: on-run hooks, disabled nodes).
 func (a *Action) DryRunQueries() []DryRunQuery {
-	if a.NoRun {
+	if a.NoRun || strings.EqualFold(a.Language, "python") {
 		return nil
 	}
 	var out []DryRunQuery

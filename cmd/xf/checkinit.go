@@ -20,6 +20,7 @@ import (
 	"github.com/ashish10alex/xf/internal/check"
 	"github.com/ashish10alex/xf/internal/config"
 	"github.com/ashish10alex/xf/internal/forge"
+	"github.com/ashish10alex/xf/internal/project"
 )
 
 // ciSetup is what xf check init writes a CI job from (ADR 0041).
@@ -30,8 +31,8 @@ type ciSetup struct {
 	host, path string
 	// dir is the project's folder in the repository, "" at its root.
 	dir string
-	// auth is "key", "wif" or "template"; include (GitLab) "remote" or
-	// "copy".
+	// auth is "key", "wif" or "template" (BigQuery), or "oauth", "token" or
+	// "template" (Databricks); include (GitLab) "remote" or "copy".
 	auth, include string
 	// version is the xf release the job runs, "" for the latest.
 	version          string
@@ -39,6 +40,9 @@ type ciSetup struct {
 	// args are more flags for xf check: a prod setting only this machine has.
 	args string
 	dbt  bool
+	// warehouse is the dbt adapter's warehouse ("bigquery", "databricks",
+	// "snowflake"); empty defaults to BigQuery.
+	warehouse string
 	// defaultProject and prodProject are where the checks dry run, "" when
 	// only the compile knows.
 	defaultProject, prodProject string
@@ -49,7 +53,7 @@ func runCheckInit(args []string) int {
 	fs := flag.NewFlagSet("xf check init", flag.ContinueOnError)
 	pf := addProjectFlags(fs)
 	sf := addSettingFlags(fs, config.KeyDataformBin, config.KeyDbtBin, config.KeyDefaultBranch, config.KeyProdCompilerOptions, config.KeyDbtProdTarget)
-	auth := fs.String("auth", "", "how the job signs in to Google: key, wif (workload identity federation) or template (your organisation's own)")
+	auth := fs.String("auth", "", "how the job signs in: key, wif or template (BigQuery); oauth, token or template (Databricks)")
 	include := fs.String("include", "", "GitLab: remote (include the template from GitHub) or copy (a copy at ci/xf-check.yml)")
 	failOn := fs.String("fail-on", "", "fail the job at this column change `severity`: critical, warning or unknown")
 	failOver := fs.String("fail-over", "", "fail the job when the changed actions scan more than this `size`, e.g. 100GB")
@@ -128,6 +132,9 @@ func checkInit(args []string, pf projectFlags, sf *settingFlags, auth, include, 
 		if !settings.IsSet(config.KeyProdCompilerOptions) || settings.ProdCompilerOptions == "" {
 			s.prodProject = s.defaultProject
 		}
+	} else {
+		pw := newProjectWarehouse(root, settings.DbtTarget, func() (config.Loaded, error) { return settings, nil })
+		s.warehouse = pw.kind()
 	}
 
 	ask := asker{in: bufio.NewReader(os.Stdin), out: os.Stdout, on: !yes && interactive()}
@@ -135,10 +142,18 @@ func checkInit(args []string, pf projectFlags, sf *settingFlags, auth, include, 
 		return errors.New("run it in a terminal to answer its questions, or pass --yes with the flags")
 	}
 	selfManaged := s.forge == "gitlab" && s.host != "" && s.host != "gitlab.com"
-	s.auth = cmp.Or(auth, ask.choose("How does the job sign in to Google?", []string{"wif", "key", "template"}, "wif",
-		"wif: workload identity federation, no key stored · key: a service account key · template: your organisation's own CI template"))
-	if !slices.Contains([]string{"wif", "key", "template"}, s.auth) {
-		return fmt.Errorf("--auth must be key, wif or template, not %q", s.auth)
+	if s.warehouse == project.Databricks {
+		s.auth = cmp.Or(auth, ask.choose("How does the job sign in to Databricks?", []string{"oauth", "token", "template"}, "oauth",
+			"oauth: service principal OAuth M2M (DATABRICKS_CLIENT_ID/SECRET, recommended) · token: a personal access token (DATABRICKS_TOKEN) · template: your organisation's own CI template"))
+		if !slices.Contains([]string{"oauth", "token", "template"}, s.auth) {
+			return fmt.Errorf("--auth must be oauth, token or template for Databricks, not %q", s.auth)
+		}
+	} else {
+		s.auth = cmp.Or(auth, ask.choose("How does the job sign in to Google?", []string{"wif", "key", "template"}, "wif",
+			"wif: workload identity federation, no key stored · key: a service account key · template: your organisation's own CI template"))
+		if !slices.Contains([]string{"wif", "key", "template"}, s.auth) {
+			return fmt.Errorf("--auth must be key, wif or template, not %q", s.auth)
+		}
 	}
 	if s.forge == "gitlab" {
 		def := "remote"
@@ -158,7 +173,7 @@ func checkInit(args []string, pf projectFlags, sf *settingFlags, auth, include, 
 			return err
 		}
 	}
-	if failOver == "" {
+	if failOver == "" && s.warehouse != project.Databricks {
 		s.failOver = ask.text("Fail the job when the changed actions scan more than (such as 100GB, or empty for never)?", "")
 	}
 	key, flagName := config.KeyProdCompilerOptions, "--prod-compiler-options"
@@ -313,13 +328,23 @@ func gitlabJob(s ciSetup) string {
 	b.WriteString("# note on it (written by `xf check init gitlab`; see xf's docs/checks.md).\n")
 	b.WriteString("# Needs the CI/CD variable XF_FORGE_TOKEN: a project access token with the api\n")
 	b.WriteString("# scope and the Reporter role, masked and not protected.\n")
-	switch s.auth {
-	case "key":
-		b.WriteString("# Google: a File variable GOOGLE_APPLICATION_CREDENTIALS holding a service account key.\n")
-	case "wif":
-		b.WriteString("# Google: a File variable GOOGLE_APPLICATION_CREDENTIALS holding the workload\n# identity federation config (`gcloud iam workload-identity-pools create-cred-config`).\n")
+	if s.warehouse == project.Databricks {
+		switch s.auth {
+		case "oauth":
+			b.WriteString("# Databricks: CI/CD variables DATABRICKS_HOST, DATABRICKS_CLIENT_ID and\n# DATABRICKS_CLIENT_SECRET (service principal OAuth M2M, masked, not protected).\n")
+		case "token":
+			b.WriteString("# Databricks: CI/CD variables DATABRICKS_HOST and DATABRICKS_TOKEN (masked, not protected).\n")
+		}
+		b.WriteString("xf-check:\n  image: python:3.12  # has bash, curl, git, tar and pip; or use your dbt image\n  variables:\n")
+	} else {
+		switch s.auth {
+		case "key":
+			b.WriteString("# Google: a File variable GOOGLE_APPLICATION_CREDENTIALS holding a service account key.\n")
+		case "wif":
+			b.WriteString("# Google: a File variable GOOGLE_APPLICATION_CREDENTIALS holding the workload\n# identity federation config (`gcloud iam workload-identity-pools create-cred-config`).\n")
+		}
+		b.WriteString("xf-check:\n  variables:\n")
 	}
-	b.WriteString("xf-check:\n  variables:\n")
 	if s.version != "" {
 		fmt.Fprintf(&b, "    XF_VERSION: %s\n", s.version)
 	} else {
@@ -337,15 +362,30 @@ func gitlabJob(s ciSetup) string {
 	if s.args != "" {
 		fmt.Fprintf(&b, "    XF_ARGS: %q\n", s.args)
 	}
-	switch s.auth {
-	case "wif":
-		aud := "https://" + cmp.Or(s.host, "gitlab.com")
-		fmt.Fprintf(&b, "  id_tokens:\n    GITLAB_OIDC_TOKEN:\n      aud: %s  # one of the provider's allowed audiences\n", aud)
-		b.WriteString("  before_script:\n    - printf '%s' \"$GITLAB_OIDC_TOKEN\" > /tmp/gitlab-oidc-token  # where the config reads the token\n")
-	case "template":
-		b.WriteString("  # Sign in to Google with your organisation's template here: xf only needs\n")
-		b.WriteString("  # GOOGLE_APPLICATION_CREDENTIALS exported by the end of before_script.\n")
-		b.WriteString("  # before_script:\n  #   - !reference [.your_auth_template, script]\n")
+	if s.warehouse == project.Databricks {
+		b.WriteString("  before_script:\n")
+		if s.auth == "template" {
+			b.WriteString("    # Sign in to Databricks with your organisation's template here: xf needs\n")
+			b.WriteString("    # DATABRICKS_HOST and DATABRICKS_CLIENT_ID/DATABRICKS_CLIENT_SECRET (or DATABRICKS_TOKEN).\n")
+			b.WriteString("    # - !reference [.your_auth_template, script]\n")
+		}
+		b.WriteString("    - pip install --quiet dbt-databricks  # or use an image that already has dbt-databricks\n")
+		if s.dir != "" {
+			fmt.Fprintf(&b, "    - (cd %q && if [ -f packages.yml ] || [ -f dependencies.yml ]; then dbt deps; fi)\n", s.dir)
+		} else {
+			b.WriteString("    - if [ -f packages.yml ] || [ -f dependencies.yml ]; then dbt deps; fi\n")
+		}
+	} else {
+		switch s.auth {
+		case "wif":
+			aud := "https://" + cmp.Or(s.host, "gitlab.com")
+			fmt.Fprintf(&b, "  id_tokens:\n    GITLAB_OIDC_TOKEN:\n      aud: %s  # one of the provider's allowed audiences\n", aud)
+			b.WriteString("  before_script:\n    - printf '%s' \"$GITLAB_OIDC_TOKEN\" > /tmp/gitlab-oidc-token  # where the config reads the token\n")
+		case "template":
+			b.WriteString("  # Sign in to Google with your organisation's template here: xf only needs\n")
+			b.WriteString("  # GOOGLE_APPLICATION_CREDENTIALS exported by the end of before_script.\n")
+			b.WriteString("  # before_script:\n  #   - !reference [.your_auth_template, script]\n")
+		}
 	}
 	return b.String()
 }
@@ -465,23 +505,42 @@ func githubWorkflow(s ciSetup) string {
 	b.WriteString("# xf check: the column impact and query cost of each pull request, as one\n")
 	b.WriteString("# comment on it and notes on the changed lines (written by `xf check init github`).\n")
 	b.WriteString("name: xf check\n\non:\n  pull_request:\n\njobs:\n  check:\n    runs-on: ubuntu-latest\n    permissions:\n      contents: read\n")
-	if s.auth == "wif" {
+	if s.warehouse != project.Databricks && s.auth == "wif" {
 		b.WriteString("      id-token: write        # for workload identity federation\n")
 	}
 	b.WriteString("      pull-requests: write   # to post the comment\n    steps:\n")
 	b.WriteString("      - uses: actions/checkout@v4\n        with:\n          fetch-depth: 0     # xf needs history to find the merge-base\n\n")
-	switch s.auth {
-	case "wif":
-		project := cmp.Or(s.prodProject, s.defaultProject, "my-project")
-		b.WriteString("      - uses: google-github-actions/auth@v2\n        with:\n")
-		b.WriteString("          workload_identity_provider: projects/PROJECT_NUMBER/locations/global/workloadIdentityPools/github/providers/github\n")
-		fmt.Fprintf(&b, "          service_account: xf-check@%s.iam.gserviceaccount.com\n\n", project)
-	case "key":
-		b.WriteString("      - uses: google-github-actions/auth@v2\n        with:\n          credentials_json: ${{ secrets.GCP_SA_KEY }}   # a service account key\n\n")
-	case "template":
-		b.WriteString("      # Sign in to Google here: xf only needs GOOGLE_APPLICATION_CREDENTIALS\n      # (Application Default Credentials) set for the next step.\n\n")
+	if s.warehouse == project.Databricks {
+		b.WriteString("      - uses: actions/setup-python@v5\n        with:\n          python-version: \"3.12\"\n      - name: Install dbt-databricks\n")
+		if s.dir != "" {
+			fmt.Fprintf(&b, "        working-directory: %s\n", s.dir)
+		}
+		b.WriteString("        run: |\n          pip install --quiet dbt-databricks\n          if [ -f packages.yml ] || [ -f dependencies.yml ]; then dbt deps; fi\n\n")
+		if s.auth == "template" {
+			b.WriteString("      # Sign in to Databricks here: xf needs DATABRICKS_HOST and either\n      # DATABRICKS_CLIENT_ID + DATABRICKS_CLIENT_SECRET (OAuth M2M) or DATABRICKS_TOKEN.\n\n")
+		}
+	} else {
+		switch s.auth {
+		case "wif":
+			gcpProject := cmp.Or(s.prodProject, s.defaultProject, "my-project")
+			b.WriteString("      - uses: google-github-actions/auth@v2\n        with:\n")
+			b.WriteString("          workload_identity_provider: projects/PROJECT_NUMBER/locations/global/workloadIdentityPools/github/providers/github\n")
+			fmt.Fprintf(&b, "          service_account: xf-check@%s.iam.gserviceaccount.com\n\n", gcpProject)
+		case "key":
+			b.WriteString("      - uses: google-github-actions/auth@v2\n        with:\n          credentials_json: ${{ secrets.GCP_SA_KEY }}   # a service account key\n\n")
+		case "template":
+			b.WriteString("      # Sign in to Google here: xf only needs GOOGLE_APPLICATION_CREDENTIALS\n      # (Application Default Credentials) set for the next step.\n\n")
+		}
 	}
 	fmt.Fprintf(&b, "      - uses: ashish10alex/xf@%s\n", templateRef(s))
+	if s.warehouse == project.Databricks {
+		switch s.auth {
+		case "oauth":
+			b.WriteString("        env:\n          DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}\n          DATABRICKS_CLIENT_ID: ${{ secrets.DATABRICKS_CLIENT_ID }}\n          DATABRICKS_CLIENT_SECRET: ${{ secrets.DATABRICKS_CLIENT_SECRET }}\n")
+		case "token":
+			b.WriteString("        env:\n          DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}\n          DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}\n")
+		}
+	}
 	var with []string
 	if s.dir != "" {
 		with = append(with, "working-directory: "+s.dir)
@@ -508,8 +567,8 @@ func githubWorkflow(s ciSetup) string {
 // (with the WIF commands filled in), and the roles CI's identity needs.
 func setupNotes(s ciSetup) string {
 	var b strings.Builder
-	project := cmp.Or(s.prodProject, s.defaultProject, "PROJECT_ID")
-	sa := "xf-check@" + project + ".iam.gserviceaccount.com"
+	gcpProject := cmp.Or(s.prodProject, s.defaultProject, "PROJECT_ID")
+	sa := "xf-check@" + gcpProject + ".iam.gserviceaccount.com"
 	b.WriteString("Still to do, outside the repository:\n\n")
 	if s.forge == "gitlab" {
 		b.WriteString("- XF_FORGE_TOKEN: Settings → Access tokens: a project access token, Reporter role, api scope.\n")
@@ -517,6 +576,24 @@ func setupNotes(s ciSetup) string {
 		b.WriteString("  pipelines run on unprotected branches), environment scope * or the job's environment.\n")
 	} else {
 		b.WriteString("- The comment is posted with GITHUB_TOKEN; nothing to set.\n")
+	}
+	if s.warehouse == project.Databricks {
+		varKind := "repository secrets"
+		if s.forge == "gitlab" {
+			varKind = "CI/CD variables (masked, NOT protected)"
+		}
+		switch s.auth {
+		case "oauth":
+			fmt.Fprintf(&b, "- Databricks OAuth M2M (%s):\n  DATABRICKS_HOST (workspace URL), DATABRICKS_CLIENT_ID and DATABRICKS_CLIENT_SECRET\n  (a Databricks service principal OAuth secret).\n", varKind)
+		case "token":
+			fmt.Fprintf(&b, "- Databricks PAT (%s):\n  DATABRICKS_HOST (workspace URL) and DATABRICKS_TOKEN.\n", varKind)
+		case "template":
+			b.WriteString("- Sign in with your organisation's template where the job's comments say; it must export\n  DATABRICKS_HOST and DATABRICKS_CLIENT_ID/DATABRICKS_CLIENT_SECRET (or DATABRICKS_TOKEN).\n")
+		}
+		b.WriteString("- Ensure your dbt profiles.yml (in the repo or $DBT_PROFILES_DIR) reads its Databricks host and\n  credentials from the same environment variables.\n")
+		b.WriteString("\nThe Databricks permissions CI's identity needs:\n\n")
+		b.WriteString(rolesText(s))
+		return b.String()
 	}
 	switch s.auth {
 	case "key":
@@ -529,7 +606,7 @@ func setupNotes(s ciSetup) string {
 		b.WriteString("- Sign in with your organisation's template where the job's comments say; it must export\n  GOOGLE_APPLICATION_CREDENTIALS before xf check runs.\n")
 	case "wif":
 		b.WriteString("- Workload identity federation. Run these yourself (xf ran nothing in Google Cloud):\n\n")
-		b.WriteString(indentLines(wifCommands(s, project, sa), "    "))
+		b.WriteString(indentLines(wifCommands(s, gcpProject, sa), "    "))
 		if s.forge == "gitlab" {
 			b.WriteString("\n  Then paste xf-check-wif.json into a File variable GOOGLE_APPLICATION_CREDENTIALS, not protected.\n")
 		}
@@ -584,6 +661,14 @@ func wifCommands(s ciSetup, project, sa string) string {
 
 // rolesText is the roles CI's identity needs in each project.
 func rolesText(s ciSetup) string {
+	if s.warehouse == project.Databricks {
+		return "  - Unity Catalog: USE CATALOG, USE SCHEMA, and SELECT on the catalogs/schemas the models\n" +
+			"    read and build (for live schemas, DESCRIBE QUERY planning, and Unity Catalog lineage).\n" +
+			"  - SQL warehouse: CAN USE on the SQL warehouse column impact plans changed models on\n" +
+			"    (set databricksWarehouse in .xf/config.json, DATABRICKS_WAREHOUSE_ID, or http_path).\n" +
+			"  - Query History: CAN MONITOR on prod SQL warehouses (or workspace admin / CAN VIEW)\n" +
+			"    so xf cost and external SELECT reader discovery can read prod dbt runs.\n"
+	}
 	if s.dbt {
 		return "  - roles/bigquery.jobUser and roles/bigquery.dataViewer in the projects the dbt profile's\n    targets build in, and roles/datalineage.viewer in the prod target's project.\n"
 	}

@@ -695,3 +695,72 @@ func TestSiblings(t *testing.T) {
 		}
 	}
 }
+
+func TestDatabricksManifestShapes(t *testing.T) {
+	raw := `{
+		"metadata": {"dbt_version": "1.9.0", "project_name": "shop", "adapter_type": "databricks"},
+		"nodes": {
+			"model.shop.part_str": {
+				"unique_id": "model.shop.part_str", "resource_type": "model", "name": "part_str",
+				"package_name": "shop", "database": "main", "schema": "analytics",
+				"original_file_path": "models/part_str.sql", "compiled_code": "select 1",
+				"config": {"materialized": "table", "partition_by": "event_date", "liquid_clustered_by": ["user_id", "event_date"]}
+			},
+			"model.shop.part_list": {
+				"unique_id": "model.shop.part_list", "resource_type": "model", "name": "part_list",
+				"package_name": "shop", "database": "main", "schema": "analytics",
+				"original_file_path": "models/part_list.sql", "compiled_code": "select 1",
+				"config": {"materialized": "incremental", "partition_by": ["event_date", "region"], "cluster_by": "tenant_id"}
+			},
+			"model.shop.stream_events": {
+				"unique_id": "model.shop.stream_events", "resource_type": "model", "name": "stream_events",
+				"package_name": "shop", "database": "main", "schema": "analytics",
+				"original_file_path": "models/stream_events.sql", "compiled_code": "select 1",
+				"config": {"materialized": "streaming_table"}
+			},
+			"model.shop.py_features": {
+				"unique_id": "model.shop.py_features", "resource_type": "model", "name": "py_features",
+				"package_name": "shop", "database": "main", "schema": "analytics",
+				"original_file_path": "models/py_features.py", "language": "python",
+				"compiled_code": "def model(dbt, session):\n    return session.table('main.raw.events')",
+				"config": {"materialized": "table"}
+			}
+		},
+		"macros": {
+			"macro.dbt_databricks.databricks__create_table": {"name": "databricks__create_table", "package_name": "dbt_databricks", "original_file_path": "macros/t.sql"},
+			"macro.dbt_spark.spark__create_table": {"name": "spark__create_table", "package_name": "dbt_spark", "original_file_path": "macros/s.sql"},
+			"macro.dbt_snowflake.snowflake__create_table": {"name": "snowflake__create_table", "package_name": "dbt_snowflake", "original_file_path": "macros/sf.sql"},
+			"macro.shop.my_helper": {"name": "my_helper", "package_name": "shop", "original_file_path": "macros/my_helper.sql"}
+		}
+	}`
+	g, err := ParseManifest([]byte(raw))
+	if err != nil {
+		t.Fatalf("ParseManifest: %v", err)
+	}
+	// Round-trip through trimmed Graph.JSON.
+	g2, err := ParseManifest(g.JSON)
+	if err != nil {
+		t.Fatalf("round-trip ParseManifest: %v", err)
+	}
+	for _, graph := range []*project.Graph{g, g2} {
+		ps := graph.Actions["main.analytics.part_str"]
+		if ps == nil || ps.PartitionBy != "event_date" || !slices.Equal(ps.ClusterBy, []string{"user_id", "event_date"}) {
+			t.Fatalf("part_str = %+v", ps)
+		}
+		pl := graph.Actions["main.analytics.part_list"]
+		if pl == nil || pl.PartitionBy != "event_date, region" || !slices.Equal(pl.ClusterBy, []string{"tenant_id"}) {
+			t.Fatalf("part_list = %+v", pl)
+		}
+		st := graph.Actions["main.analytics.stream_events"]
+		if st == nil || st.Kind != project.KindMaterializedView {
+			t.Fatalf("stream_events = %+v", st)
+		}
+		py := graph.Actions["main.analytics.py_features"]
+		if py == nil || py.Language != "python" || len(py.DryRunQueries()) != 0 {
+			t.Fatalf("py_features = %+v, dryRun=%v", py, py.DryRunQueries())
+		}
+		if len(graph.Macros) != 1 || graph.Macros[0].Name != "my_helper" {
+			t.Fatalf("macros = %+v; want only my_helper (adapter builtins filtered)", graph.Macros)
+		}
+	}
+}

@@ -129,3 +129,35 @@ func TestTemplateCopy(t *testing.T) {
 		t.Error("overwrote a file xf didn't write")
 	}
 }
+
+func TestDatabricksCheckInitTemplates(t *testing.T) {
+	gh := ciSetup{forge: "github", path: "o/r", auth: "oauth", version: "v0.0.9", dbt: true, warehouse: "databricks", failOn: "critical"}
+	wf := githubWorkflow(gh)
+	for _, want := range []string{"pip install --quiet dbt-databricks", "DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}",
+		"DATABRICKS_CLIENT_ID: ${{ secrets.DATABRICKS_CLIENT_ID }}", "DATABRICKS_CLIENT_SECRET: ${{ secrets.DATABRICKS_CLIENT_SECRET }}",
+		"fail-on: critical"} {
+		if !strings.Contains(wf, want) {
+			t.Errorf("Databricks GitHub workflow lacks %q:\n%s", want, wf)
+		}
+	}
+	if strings.Contains(wf, "google-github-actions") || strings.Contains(wf, "id-token: write") {
+		t.Errorf("Databricks GitHub workflow should not reference Google auth:\n%s", wf)
+	}
+	notes := setupNotes(gh)
+	for _, want := range []string{"DATABRICKS_CLIENT_ID", "USE CATALOG", "CAN USE", "Query History"} {
+		if !strings.Contains(notes, want) {
+			t.Errorf("Databricks notes lack %q:\n%s", want, notes)
+		}
+	}
+
+	gl := ciSetup{forge: "gitlab", host: "gitlab.com", path: "g/repo", auth: "token", include: "remote", version: "v0.0.9", dbt: true, warehouse: "databricks"}
+	job := gitlabJob(gl)
+	for _, want := range []string{"image: python:3.12 ", "DATABRICKS_TOKEN", "pip install --quiet dbt-databricks", "dbt deps"} {
+		if !strings.Contains(job, want) {
+			t.Errorf("Databricks GitLab job lacks %q:\n%s", want, job)
+		}
+	}
+	if strings.Contains(job, "python:3.12-slim") || strings.Contains(job, "GOOGLE_APPLICATION_CREDENTIALS") {
+		t.Errorf("Databricks GitLab job should use full python image and no Google credentials:\n%s", job)
+	}
+}

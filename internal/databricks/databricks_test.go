@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -22,6 +23,8 @@ import (
 type fakeWorkspace struct {
 	mu         sync.Mutex
 	statements []string
+	catalogs   []string
+	schemas    []string
 	// answer is a statement's answer by its SQL's first word; pending
 	// statements answer PENDING this many polls first.
 	answer  func(sql string) string
@@ -36,6 +39,8 @@ func (f *fakeWorkspace) handler(t *testing.T) http.Handler {
 		var req struct {
 			Statement string `json:"statement"`
 			Warehouse string `json:"warehouse_id"`
+			Catalog   string `json:"catalog"`
+			Schema    string `json:"schema"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&req)
 		if req.Warehouse != "wh1" {
@@ -43,6 +48,8 @@ func (f *fakeWorkspace) handler(t *testing.T) http.Handler {
 		}
 		f.mu.Lock()
 		f.statements = append(f.statements, req.Statement)
+		f.catalogs = append(f.catalogs, req.Catalog)
+		f.schemas = append(f.schemas, req.Schema)
 		pending := f.pending > 0
 		f.mu.Unlock()
 		if pending {
@@ -109,7 +116,7 @@ func newTestClient(t *testing.T, f *fakeWorkspace) *Client {
 	t.Helper()
 	srv := httptest.NewServer(f.handler(t))
 	t.Cleanup(srv.Close)
-	c := New(Config{Host: srv.URL, Warehouse: "wh1", Catalog: "workspace", Token: static("dapi-test"), HTTP: srv.Client()})
+	c := New(Config{Host: srv.URL, Warehouse: "wh1", Catalog: "workspace", Schema: "shop", Token: static("dapi-test"), HTTP: srv.Client()})
 	c.poll = time.Millisecond
 	return c
 }
@@ -121,12 +128,15 @@ const describeAnswer = `{"statement_id":"s1","status":{"state":"SUCCEEDED"},
 func TestCheckDescribesTheQuery(t *testing.T) {
 	f := &fakeWorkspace{answer: func(string) string { return describeAnswer }, pending: 2}
 	c := newTestClient(t, f)
-	res, err := c.Check(context.Background(), "ignored", "ignored", "select 1 as order_id;\n")
+	res, err := c.Check(context.Background(), "prod", "ignored", "select 1 as order_id;\n")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(f.statements) != 1 || f.statements[0] != "DESCRIBE QUERY select 1 as order_id" {
 		t.Errorf("statements = %q", f.statements)
+	}
+	if len(f.catalogs) != 1 || f.catalogs[0] != "prod" || len(f.schemas) != 1 || f.schemas[0] != "" {
+		t.Errorf("catalogs=%q schemas=%q, want prod and empty schema", f.catalogs, f.schemas)
 	}
 	if f.polls < 2 {
 		t.Errorf("polled %d times, want the statement waited on", f.polls)
@@ -199,6 +209,33 @@ func TestCheckNeedsAWarehouse(t *testing.T) {
 	c.SetWarehouse("")
 	if _, err := c.Check(context.Background(), "", "", "select 1"); !errors.Is(err, ErrNoWarehouse) {
 		t.Errorf("err = %v, want ErrNoWarehouse", err)
+	}
+}
+
+func TestCheckRetriesWithoutMissingCatalog(t *testing.T) {
+	var seen []string
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/2.0/sql/statements", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Catalog string `json:"catalog"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		seen = append(seen, req.Catalog)
+		if req.Catalog != "" {
+			_, _ = io.WriteString(w, `{"statement_id":"s1","status":{"state":"FAILED","error":{"error_code":"BAD_REQUEST","message":"[NO_SUCH_CATALOG_EXCEPTION] Catalog 'dev_cat' was not found."}}}`)
+			return
+		}
+		_, _ = io.WriteString(w, describeAnswer)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	c := New(Config{Host: srv.URL, Warehouse: "wh1", Catalog: "dev_cat", Token: static("dapi-test"), HTTP: srv.Client()})
+	res, err := c.Check(context.Background(), "", "", "select 1 as order_id")
+	if err != nil {
+		t.Fatalf("Check failed after catalog retry: %v", err)
+	}
+	if len(seen) != 2 || seen[0] != "dev_cat" || seen[1] != "" || len(res.Schema) != 2 {
+		t.Fatalf("seen=%q schema=%+v", seen, res.Schema)
 	}
 }
 
@@ -368,5 +405,228 @@ func TestListProjectsCatalogs(t *testing.T) {
 	cats, err := c.ListProjects(context.Background())
 	if err != nil || len(cats) != 2 || cats[0] != "main" || cats[1] != "samples" {
 		t.Fatalf("ListProjects = %v, %v", cats, err)
+	}
+}
+
+func TestResolveOAuthM2MAndEnvVars(t *testing.T) {
+	var tokenCalls int
+	var gotUser, gotPass, gotGrant, gotScope string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/oidc/v1/token" || r.Method != http.MethodPost {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		tokenCalls++
+		gotUser, gotPass, _ = r.BasicAuth()
+		_ = r.ParseForm()
+		gotGrant = r.FormValue("grant_type")
+		gotScope = r.FormValue("scope")
+		if gotPass == "bad" {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = io.WriteString(w, `{"error":"invalid_client","error_description":"bad secret"}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"access_token":"m2m-tok-1","expires_in":3600}`)
+	}))
+	t.Cleanup(srv.Close)
+
+	// Env OAuth M2M + standard env vars DATABRICKS_WAREHOUSE_ID / DATABRICKS_HTTP_PATH.
+	env := map[string]string{
+		"DATABRICKS_HOST":          srv.URL,
+		"DATABRICKS_CLIENT_ID":     "sp-client",
+		"DATABRICKS_CLIENT_SECRET": "sp-secret",
+		"DATABRICKS_WAREHOUSE_ID":  "wh-env",
+	}
+	c := Resolve(Setup{Getenv: func(k string) string { return env[k] }, ConfigFile: "-", HTTP: srv.Client()})
+	if c.Warehouse != "wh-env" || c.TokenFrom != "$DATABRICKS_CLIENT_ID (OAuth M2M)" {
+		t.Fatalf("conn = %+v", c)
+	}
+	for range 2 {
+		tok, err := c.Token(context.Background())
+		if err != nil || tok != "m2m-tok-1" {
+			t.Fatalf("token = %q, %v", tok, err)
+		}
+	}
+	if tokenCalls != 1 || gotUser != "sp-client" || gotPass != "sp-secret" || gotGrant != "client_credentials" || gotScope != "all-apis" {
+		t.Fatalf("calls=%d user=%q pass=%q grant=%q scope=%q", tokenCalls, gotUser, gotPass, gotGrant, gotScope)
+	}
+
+	// DATABRICKS_AUTH_TYPE=oauth-m2m overrides DATABRICKS_TOKEN.
+	env["DATABRICKS_TOKEN"] = "dapi-ignored"
+	env["DATABRICKS_AUTH_TYPE"] = "oauth-m2m"
+	c2 := Resolve(Setup{Getenv: func(k string) string { return env[k] }, ConfigFile: "-", HTTP: srv.Client()})
+	if tok, err := c2.Token(context.Background()); err != nil || tok != "m2m-tok-1" {
+		t.Fatalf("oauth-m2m override: %q, %v", tok, err)
+	}
+
+	// Failed OAuth M2M wraps in warehouse.ErrAuth.
+	env["DATABRICKS_CLIENT_SECRET"] = "bad"
+	cBad := Resolve(Setup{Getenv: func(k string) string { return env[k] }, ConfigFile: "-", HTTP: srv.Client()})
+	if _, err := cBad.Token(context.Background()); !errors.Is(err, warehouse.ErrAuth) || !strings.Contains(err.Error(), "bad secret") {
+		t.Fatalf("bad secret err = %v", err)
+	}
+
+	// ~/.databrickscfg selected via DATABRICKS_CONFIG_PROFILE with client_id/client_secret and http_path.
+	dir := t.TempDir()
+	cfg := filepath.Join(dir, "databrickscfg")
+	cfgText := "[ci]\nhost = " + srv.URL + "\nclient_id = cfg-sp\nclient_secret = cfg-sec\nhttp_path = /sql/1.0/warehouses/wh-cfg\n"
+	if err := os.WriteFile(cfg, []byte(cfgText), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	env2 := map[string]string{"DATABRICKS_CONFIG_PROFILE": "ci"}
+	cCfg := Resolve(Setup{Getenv: func(k string) string { return env2[k] }, ConfigFile: cfg, HTTP: srv.Client()})
+	if cCfg.Profile != "ci" || cCfg.Warehouse != "wh-cfg" || cCfg.TokenFrom != "~/.databrickscfg (OAuth M2M)" {
+		t.Fatalf("cfg conn = %+v", cCfg)
+	}
+	if tok, err := cCfg.Token(context.Background()); err != nil || tok != "m2m-tok-1" {
+		t.Fatalf("cfg M2M token = %q, %v", tok, err)
+	}
+
+	// profiles.yml OAuth M2M credentials.
+	cProf := Resolve(Setup{Host: srv.URL, ClientID: "prof-sp", ClientSecret: "prof-sec", Getenv: func(string) string { return "" }, ConfigFile: "-", HTTP: srv.Client()})
+	if cProf.TokenFrom != "profiles.yml (OAuth M2M)" {
+		t.Fatalf("prof TokenFrom = %q", cProf.TokenFrom)
+	}
+	if tok, err := cProf.Token(context.Background()); err != nil || tok != "m2m-tok-1" {
+		t.Fatalf("prof M2M token = %q, %v", tok, err)
+	}
+
+	// Cluster http_path in profiles.yml must NOT hide $DATABRICKS_WAREHOUSE_ID.
+	cCluster := Resolve(Setup{
+		Host:       srv.URL,
+		HTTPPath:   "/sql/protocolv1/o/1/0123-cluster",
+		Getenv:     func(k string) string { return map[string]string{"DATABRICKS_WAREHOUSE_ID": "wh-fallback"}[k] },
+		ConfigFile: "-",
+	})
+	if cCluster.Warehouse != "wh-fallback" {
+		t.Fatalf("cluster http_path hid env warehouse: got %q, want wh-fallback", cCluster.Warehouse)
+	}
+
+	// Cross-host guard: env OAuth M2M secret must NOT be sent to a different target host.
+	cMismatch := Resolve(Setup{
+		Host: "https://attacker.example.com",
+		Getenv: func(k string) string {
+			return map[string]string{
+				"DATABRICKS_HOST":          "https://corp.cloud.databricks.com",
+				"DATABRICKS_CLIENT_ID":     "sp-corp",
+				"DATABRICKS_CLIENT_SECRET": "sec-corp",
+			}[k]
+		},
+		ConfigFile: "-",
+	})
+	if _, err := cMismatch.Token(context.Background()); !errors.Is(err, warehouse.ErrAuth) || !strings.Contains(err.Error(), "refusing to send") {
+		t.Fatalf("expected cross-host refusal, got %v", err)
+	}
+
+	// Non-HTTPS host refused for OAuth M2M token exchange.
+	cHTTP := Resolve(Setup{
+		Host:         "http://dbc.example.com",
+		ClientID:     "sp-1",
+		ClientSecret: "sec-1",
+		Getenv:       func(string) string { return "" },
+		ConfigFile:   "-",
+	})
+	if _, err := cHTTP.Token(context.Background()); !errors.Is(err, warehouse.ErrAuth) || !strings.Contains(err.Error(), "non-HTTPS") {
+		t.Fatalf("expected non-HTTPS refusal, got %v", err)
+	}
+
+	// Implicit DEFAULT profile for a different host must NOT leak token or warehouse_id.
+	cfgOther := filepath.Join(dir, "othercfg")
+	if err := os.WriteFile(cfgOther, []byte("[DEFAULT]\nhost = https://other.cloud.databricks.com\ntoken = dapi-other\nwarehouse_id = wh-other\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cOther := Resolve(Setup{Host: "https://target.cloud.databricks.com", Getenv: func(string) string { return "" }, ConfigFile: cfgOther})
+	if cOther.Warehouse != "" || cOther.TokenFrom == "~/.databrickscfg" {
+		t.Fatalf("mismatched DEFAULT leaked credentials/warehouse: %+v", cOther)
+	}
+
+	// auth_type=oauth-m2m without client credentials returns a clear ErrAuth.
+	cNoCreds := Resolve(Setup{
+		Host:       "https://target.cloud.databricks.com",
+		AuthType:   "oauth-m2m",
+		Getenv:     func(string) string { return "" },
+		ConfigFile: "-",
+	})
+	if _, err := cNoCreds.Token(context.Background()); !errors.Is(err, warehouse.ErrAuth) || !strings.Contains(err.Error(), "client_id and client_secret") {
+		t.Fatalf("expected explicit oauth-m2m error, got %v", err)
+	}
+}
+
+func TestNestedStructSchemaAndLiquidClustering(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/2.1/unity-catalog/tables/main.shop.events", func(w http.ResponseWriter, r *http.Request) {
+		typeJSON := `{"name":"payload","type":{"type":"array","elementType":{"type":"struct","fields":[{"name":"sku","type":"string","nullable":false,"metadata":{"comment":"item sku"}},{"name":"meta","type":{"type":"struct","fields":[{"name":"qty","type":"integer","nullable":true,"metadata":{}}]},"nullable":true,"metadata":{}}]}},"nullable":true,"metadata":{}}`
+		rawTypeJSON, _ := json.Marshal(typeJSON)
+		_, _ = io.WriteString(w, `{
+			"name":"events","table_type":"MANAGED","comment":"Event stream",
+			"properties":{"clusteringColumns":"[[\"event_date\"],[\"user\",\"id\"]]"},
+			"columns":[
+				{"name":"region","type_text":"string","nullable":false,"partition_index":1},
+				{"name":"event_date","type_text":"date","nullable":false,"partition_index":0},
+				{"name":"payload","type_text":"array<struct<sku:string,meta:struct<qty:int>>>","type_json":`+string(rawTypeJSON)+`,"nullable":true},
+				{"name":"fallback_s","type_text":"struct<id:bigint NOT NULL COMMENT 'user id',tag:string>","nullable":true}
+			]
+		}`)
+	})
+	mux.HandleFunc("POST /api/2.0/sql/statements", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{"statement_id":"s1","status":{"state":"SUCCEEDED"},"result":{"data_array":[
+			["payload","array<struct<sku:string,qty:int>>","line items"]
+		]}}`)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	c := New(Config{Host: srv.URL, Warehouse: "wh1", Token: static("dapi-test"), HTTP: srv.Client()})
+
+	detail, err := c.Describe(context.Background(), "main", "shop", "events")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if detail.PartitionField != "event_date" {
+		t.Errorf("PartitionField = %q, want event_date", detail.PartitionField)
+	}
+	if want := []string{"event_date", "user.id"}; !slices.Equal(detail.ClusterFields, want) {
+		t.Errorf("ClusterFields = %v, want %v", detail.ClusterFields, want)
+	}
+	// payload parsed from type_json: preserves nested Required, Description, and nested struct.
+	payload := detail.Schema[2]
+	if payload.Type != "array<struct<sku:string,meta:struct<qty:int>>>" || len(payload.Fields) != 2 {
+		t.Fatalf("payload = %+v", payload)
+	}
+	if payload.Fields[0].Name != "sku" || !payload.Fields[0].Required || payload.Fields[0].Description != "item sku" {
+		t.Errorf("payload.sku = %+v", payload.Fields[0])
+	}
+	if payload.Fields[1].Name != "meta" || len(payload.Fields[1].Fields) != 1 || payload.Fields[1].Fields[0].Name != "qty" || payload.Fields[1].Fields[0].Type != "int" {
+		t.Errorf("payload.meta = %+v", payload.Fields[1])
+	}
+	// fallback_s parsed from type_text: preserves NOT NULL and COMMENT.
+	fb := detail.Schema[3]
+	if len(fb.Fields) != 2 || fb.Fields[0].Name != "id" || !fb.Fields[0].Required || fb.Fields[0].Description != "user id" {
+		t.Errorf("fallback_s = %+v", fb)
+	}
+	// PartitionAndClusterColumns includes all partitions in order + liquid clustering top-level columns.
+	cols, err := c.PartitionAndClusterColumns(context.Background(), "main", "shop", "events")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"event_date", "region", "user"}; !slices.Equal(cols, want) {
+		t.Errorf("PartitionAndClusterColumns = %v, want %v", cols, want)
+	}
+	// Check also enriches STRUCT/ARRAY<STRUCT> Fields from DESCRIBE QUERY type_text.
+	chk, err := c.Check(context.Background(), "main", "", "select 1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(chk.Schema) != 1 || len(chk.Schema[0].Fields) != 2 || chk.Schema[0].Fields[1].Name != "qty" {
+		t.Errorf("Check schema = %+v", chk.Schema)
+	}
+	// array<array<struct<...>>> must NOT promote Fields from type_json (matches text path).
+	nestedArrJSON := `{"name":"matrix","type":{"type":"array","elementType":{"type":"array","elementType":{"type":"struct","fields":[{"name":"sku","type":"string","nullable":true,"metadata":{}}]}}},"nullable":true,"metadata":{}}`
+	col := enrichColumn(warehouse.Column{Name: "matrix", Type: "array<array<struct<sku:string>>>"}, nestedArrJSON)
+	if len(col.Fields) != 0 {
+		t.Errorf("array<array<struct>> should not promote Fields, got %+v", col.Fields)
+	}
+	// atQuery shifts both "line 1 pos N" and Spark parse error "(line 1, pos N)".
+	if got := atQuery("[PARSE_SYNTAX_ERROR] Syntax error at or near 'FROM' (line 1, pos 22)", "DESCRIBE QUERY "); got != "[PARSE_SYNTAX_ERROR] Syntax error at or near 'FROM' (line 1, pos 7)" {
+		t.Errorf("atQuery parse error = %q", got)
 	}
 }

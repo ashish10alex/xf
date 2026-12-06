@@ -2,6 +2,7 @@ package dbt
 
 import (
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -67,9 +68,42 @@ func ParseManifest(data []byte) (*project.Graph, error) {
 	return m.graph()
 }
 
-// relationOf is how BigQuery SQL that dbt compiled names a table.
-func relationOf(t project.Target) string {
-	return "`" + t.Database + "`.`" + t.Schema + "`.`" + t.Name + "`"
+// sqlMentionsTarget reports whether strippedSQL (SQL with comments and single-
+// quoted string literals blanked) references t as a qualified table name:
+// BigQuery's `db`.`sch`.`tbl` or `db.sch.tbl`, Databricks' `cat`.`sch`.`tbl`
+// or cat.sch.tbl, or Snowflake's "DB"."SCH"."TBL" or db.sch.tbl. Identifier
+// boundaries prevent matching a prefix like prod.shop.orders inside
+// prod.shop.orders_v2.
+func sqlMentionsTarget(strippedSQL string, t project.Target, warehouse string) bool {
+	if t.Name == "" || t.Schema == "" {
+		return false
+	}
+	var segs []string
+	if t.Database != "" {
+		segs = []string{t.Database, t.Schema, t.Name}
+	} else {
+		segs = []string{t.Schema, t.Name}
+	}
+	partPattern := func(s string) string {
+		q := regexp.QuoteMeta(s)
+		// Match `s`, "s", or bare s (with optional spaces around dots already handled by caller).
+		return "(?:`" + q + "`|\"" + q + "\"|" + q + ")"
+	}
+	parts := make([]string, len(segs))
+	for i, s := range segs {
+		parts[i] = partPattern(s)
+	}
+	dotted := strings.Join(parts, `\s*\.\s*`)
+	wholeBacktick := "`" + regexp.QuoteMeta(strings.Join(segs, ".")) + "`"
+	pattern := `(?:^|[^A-Za-z0-9_.])(?:` + dotted + `|` + wholeBacktick + `)(?:$|[^A-Za-z0-9_.])`
+	if warehouse == project.Databricks || warehouse == project.Snowflake {
+		pattern = `(?i)` + pattern
+	}
+	re, err := regexp.Compile(pattern)
+	if err != nil {
+		return false
+	}
+	return re.MatchString(strippedSQL)
 }
 
 // DeferRead is an upstream table of what a compile with --defer shows,
@@ -111,7 +145,7 @@ func Deferred(dev, prod *project.Graph, shown []project.ActionID) []DeferRead {
 		for _, q := range a.DryRunQueries() {
 			parts = append(parts, q.SQL)
 		}
-		sql := strings.Join(append(parts, a.Query), "\n")
+		sql := project.StripSQL(strings.Join(append(parts, a.Query), "\n"), project.StripOptions{BlankSingleStrings: true})
 		visited := map[project.ActionID]bool{}
 		queue := slices.Clone(a.DependencyTargets)
 		for len(queue) > 0 {
@@ -131,10 +165,10 @@ func Deferred(dev, prod *project.Graph, shown []project.ActionID) []DeferRead {
 				continue
 			}
 			switch {
-			case strings.Contains(sql, relationOf(p)):
+			case sqlMentionsTarget(sql, p, dev.Warehouse):
 				listed[up.ID] = true
 				out = append(out, DeferRead{Dev: up.Target, Prod: &p})
-			case strings.Contains(sql, relationOf(up.Target)):
+			case sqlMentionsTarget(sql, up.Target, dev.Warehouse):
 				listed[up.ID] = true
 				out = append(out, DeferRead{Dev: up.Target})
 			}

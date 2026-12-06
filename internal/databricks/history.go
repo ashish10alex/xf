@@ -81,6 +81,12 @@ type History struct {
 	Truncated bool
 	Sampled   bool
 
+	// UsedWarehouse is set when History was queried from system.query.history
+	// on a SQL warehouse rather than the REST Query History API.
+	UsedWarehouse string
+	// FallbackWarning notes why system.query.history fell back to REST Query History.
+	FallbackWarning string
+
 	stmts map[string][]Run
 }
 
@@ -88,8 +94,19 @@ type History struct {
 var dbtComment = regexp.MustCompile(`/\*\s*(\{[^*]*?"app"\s*:\s*"dbt"[^*]*?\})\s*\*/`)
 
 // buildTypes are the statement types that build a table or view; dbt's
-// describes, shows and grants also carry the node's comment.
+// describes, shows and grants also carry the node's comment. REFRESH is
+// handled separately so REFRESH MATERIALIZED VIEW / STREAMING TABLE count as
+// builds while metadata-only REFRESH TABLE does not.
 var buildTypes = map[string]bool{"CREATE": true, "REPLACE": true, "MERGE": true, "INSERT": true, "COPY": true, "UPDATE": true, "DELETE": true}
+
+var refreshBuildRE = regexp.MustCompile(`(?i)\bREFRESH\s+(?:MATERIALIZED\s+VIEW|STREAMING\s+TABLE)\b`)
+
+func isBuildStatement(kind, sql string) bool {
+	if buildTypes[kind] {
+		return true
+	}
+	return kind == "REFRESH" && refreshBuildRE.MatchString(sql)
+}
 
 type historyQuery struct {
 	ID            string `json:"query_id"`
@@ -119,6 +136,146 @@ type historyQuery struct {
 // ("" for any).
 func (c *Client) DbtRuns(ctx context.Context, since time.Time, target string) (*History, error) {
 	return c.DbtRunsFor(ctx, since, target, nil)
+}
+
+// systemHistoryLimit bounds rows returned by a single system.query.history query.
+const systemHistoryLimit = 5000
+
+// DbtRunsFromSystemTables queries system.query.history on the SQL warehouse
+// for complete server-side filtered dbt history (avoiding the REST API's page
+// cap on busy workspaces). If no SQL warehouse is configured or the query
+// fails (e.g. system.query.history is not granted), it falls back to REST
+// DbtRunsFor and sets History.FallbackWarning.
+func (c *Client) DbtRunsFromSystemTables(ctx context.Context, since time.Time, target string, nodeIDs []string) (*History, error) {
+	if c.Warehouse() == "" {
+		h, err := c.DbtRunsFor(ctx, since, target, nodeIDs)
+		if h != nil {
+			h.FallbackWarning = "databricksSystemTables requires a SQL warehouse; fell back to REST Query History"
+		}
+		return h, err
+	}
+	// Fetch warehouses first (wakes nothing) so we have warehouse names/sizes
+	// AND observe X-Databricks-Org-Id to scope system.query.history to this workspace.
+	warehouses := c.warehouseInfo(ctx)
+	usedName := c.Warehouse()
+	if info, ok := warehouses[c.Warehouse()]; ok && info.Name != "" {
+		usedName = info.Name
+	}
+	var nodeClauses []string
+	for _, id := range nodeIDs {
+		id = strings.TrimSpace(id)
+		if id != "" {
+			nodeClauses = append(nodeClauses, "statement_text LIKE '%"+escapeSQLLike(id)+"%' ESCAPE '\\\\'")
+		}
+	}
+	// Limit OR clause fan-out to avoid giant SQL statements.
+	nodeFilter := ""
+	if len(nodeClauses) > 0 && len(nodeClauses) <= 50 {
+		nodeFilter = "\n  AND (" + strings.Join(nodeClauses, " OR ") + ")"
+	}
+	targetFilter := ""
+	if t := strings.TrimSpace(target); t != "" {
+		targetFilter = "\n  AND statement_text LIKE '%" + escapeSQLLike(t) + "%' ESCAPE '\\\\'"
+	}
+	wsFilter := ""
+	if wsID := c.WorkspaceID(); wsID != "" {
+		wsFilter = "\n  AND CAST(workspace_id AS STRING) = '" + wsID + "'"
+	}
+	sql := fmt.Sprintf(`SELECT
+  statement_id,
+  COALESCE(statement_type, ''),
+  LEFT(statement_text, 65536),
+  COALESCE(executed_by, ''),
+  COALESCE(compute.warehouse_id, ''),
+  CAST(unix_millis(start_time) AS BIGINT),
+  COALESCE(total_duration_ms, 0),
+  COALESCE(read_bytes, 0),
+  COALESCE(read_rows, 0),
+  COALESCE(produced_rows, 0)
+FROM system.query.history
+WHERE start_time >= timestamp_millis(%d)
+  AND execution_status = 'FINISHED'
+  AND statement_text LIKE '%%"app"%%'
+  AND statement_text LIKE '%%"dbt"%%'%s%s%s
+ORDER BY start_time DESC
+LIMIT %d`, since.UTC().UnixMilli(), wsFilter, targetFilter, nodeFilter, systemHistoryLimit)
+
+	rows, truncated, err := c.executeAll(ctx, sql)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		h, rerr := c.DbtRunsFor(ctx, since, target, nodeIDs)
+		if h != nil {
+			h.UsedWarehouse = usedName
+			h.FallbackWarning = fmt.Sprintf("system.query.history unavailable (%v); fell back to REST Query History", err)
+		}
+		return h, rerr
+	}
+
+	h := &History{
+		Runs:          map[string]Run{},
+		Targets:       map[string]int{},
+		Since:         since,
+		UsedWarehouse: usedName,
+		Truncated:     truncated || len(rows) >= systemHistoryLimit,
+		stmts:         map[string][]Run{},
+	}
+	h.Queries = len(rows)
+	for _, row := range rows {
+		if len(row) < 10 {
+			continue
+		}
+		q := historyQuery{
+			ID:            anyStr(row[0]),
+			Status:        "FINISHED",
+			StatementType: anyStr(row[1]),
+			Text:          anyStr(row[2]),
+			ExecutedAs:    anyStr(row[3]),
+			Warehouse:     anyStr(row[4]),
+			Start:         anyInt64(row[5]),
+			Duration:      anyInt64(row[6]),
+			RowsProduced:  anyInt64(row[9]),
+			Metrics: &struct {
+				ReadBytes    int64 `json:"read_bytes"`
+				RowsRead     int64 `json:"rows_read_count"`
+				RowsProduced int64 `json:"rows_produced_count"`
+				TotalTime    int64 `json:"total_time_ms"`
+			}{
+				ReadBytes:    anyInt64(row[7]),
+				RowsRead:     anyInt64(row[8]),
+				RowsProduced: anyInt64(row[9]),
+				TotalTime:    anyInt64(row[6]),
+			},
+		}
+		h.add(q, target, warehouses)
+	}
+	h.finalize()
+	return h, nil
+}
+
+func escapeSQLLike(s string) string {
+	s = strings.ReplaceAll(s, `\`, `\\`)
+	s = strings.ReplaceAll(s, `'`, `''`)
+	s = strings.ReplaceAll(s, `%`, `\%`)
+	s = strings.ReplaceAll(s, `_`, `\_`)
+	return s
+}
+
+func anyStr(v any) string {
+	if s, ok := v.(string); ok {
+		return s
+	}
+	return ""
+}
+
+func anyInt64(v any) int64 {
+	s, ok := v.(string)
+	if !ok || s == "" {
+		return 0
+	}
+	n, _ := strconv.ParseInt(strings.TrimSpace(s), 10, 64)
+	return n
 }
 
 // DbtRunsFor is DbtRuns that stops paginating early once every requested node
@@ -188,10 +345,11 @@ func (h *History) add(q historyQuery, target string, warehouses map[string]SQLWa
 	h.Dbt++
 	h.Targets[comment.Target]++
 	kind := strings.ToUpper(q.StatementType)
+	sqlNoComment := strings.Replace(q.Text, m[0], "", 1)
 	if kind == "" || kind == "OTHER" {
-		kind, _, _ = strings.Cut(warehouse.StatementType(strings.Replace(q.Text, m[0], "", 1)), "_")
+		kind, _, _ = strings.Cut(warehouse.StatementType(sqlNoComment), "_")
 	}
-	if (q.Status != "" && q.Status != "FINISHED") || !buildTypes[kind] || (target != "" && comment.Target != target) {
+	if (q.Status != "" && q.Status != "FINISHED") || !isBuildStatement(kind, sqlNoComment) || (target != "" && comment.Target != target) {
 		return
 	}
 	r := Run{NodeID: comment.Node, Target: comment.Target, QueryID: q.ID, Warehouse: q.Warehouse, StatementType: kind,
@@ -307,21 +465,18 @@ func groupDatabricksBursts(stmts []Run) []Run {
 }
 
 // historyPage reads a page of finished queries since since; token is the
-// last page's next one, "" for the first. The filter goes as query
-// parameters and, as Databricks' examples send it, as a JSON body.
+// last page's next one, "" for the first. All filters go as URL query
+// parameters (no request body on GET, which some HTTP proxies reject).
 func (c *Client) historyPage(ctx context.Context, since time.Time, token string) ([]historyQuery, string, error) {
 	q := url.Values{"max_results": {strconv.Itoa(historyPage)}, "include_metrics": {"true"}}
-	body := map[string]any{"max_results": historyPage, "include_metrics": true}
 	if token != "" {
 		q.Set("page_token", token)
-		body["page_token"] = token
 	} else {
 		start := strconv.FormatInt(since.UnixMilli(), 10)
 		q.Set("filter_by.query_start_time_range.start_time_ms", start)
 		q.Set("filter_by.statuses", "FINISHED")
-		body["filter_by"] = map[string]any{"query_start_time_range": map[string]any{"start_time_ms": since.UnixMilli()}, "statuses": []string{"FINISHED"}}
 	}
-	data, err := c.do(ctx, http.MethodGet, "/api/2.0/sql/history/queries?"+q.Encode(), body)
+	data, err := c.do(ctx, http.MethodGet, "/api/2.0/sql/history/queries?"+q.Encode(), nil)
 	if err != nil {
 		return nil, "", err
 	}

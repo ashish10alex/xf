@@ -25,9 +25,11 @@ type DryRunFunc func(ctx context.Context, a *project.Action, query string) (*war
 const maxParallelDryRuns = 4
 
 var (
-	errorAt      = regexp.MustCompile(`\s*at \[(\d+):(\d+)\]\s*$`)
-	didYouMean   = regexp.MustCompile(`Did you mean (\w+)\?`)
-	notFoundName = regexp.MustCompile(`Not found: (?:Table|View|Dataset|Routine|Function) ([\w.:-]+)`)
+	errorAt          = regexp.MustCompile(`\s*at \[(\d+):(\d+)\]\s*$`)
+	sparkErrorAt     = regexp.MustCompile(`(?i)\bline (\d+)[,\s]+pos (\d+)`)
+	snowflakeErrorAt = regexp.MustCompile(`(?i)\bline (\d+) at position (\d+)`)
+	didYouMean       = regexp.MustCompile(`Did you mean (\w+)\?`)
+	notFoundName     = regexp.MustCompile(`Not found: (?:Table|View|Dataset|Routine|Function) ([\w.:-]+)`)
 	// inlinedCTE starts the CTE dbt makes of an ephemeral model.
 	inlinedCTE = regexp.MustCompile(`__dbt__cte__(\w+)\s+as\s*\(`)
 )
@@ -128,6 +130,7 @@ func DryRunFile(ctx context.Context, p navigate.Project, file string, src []byte
 			out = append(out, d)
 		}
 	}
+	onDemand := p.Graph.Warehouse == project.Databricks || p.Graph.Warehouse == project.Snowflake
 	costs := map[int][]string{} // by anchor
 	var anchors []int
 	for i, s := range scripts {
@@ -138,7 +141,11 @@ func DryRunFile(ctx context.Context, p navigate.Project, file string, src []byte
 				if _, seen := costs[s.anchor]; !seen {
 					anchors = append(anchors, s.anchor)
 				}
-				costs[s.anchor] = append(costs[s.anchor], costText(s.label, r.dryRun))
+				if onDemand {
+					costs[s.anchor] = append(costs[s.anchor], checkOKText(s.label, r.dryRun))
+				} else {
+					costs[s.anchor] = append(costs[s.anchor], costText(s.label, r.dryRun))
+				}
 			}
 		case isQueryError(r.err):
 			d := queryErrorDiagnostic(file, src, s, r.err)
@@ -150,11 +157,19 @@ func DryRunFile(ctx context.Context, p navigate.Project, file string, src []byte
 			}
 			add(d)
 		default:
-			add(hintAt(file, src, 0, "Dry run didn't run: "+reason(r.err)))
+			prefix := "Dry run didn't run: "
+			if onDemand {
+				prefix = "Check didn't run: "
+			}
+			add(hintAt(file, src, 0, prefix+reason(r.err)))
 		}
 	}
+	hintPrefix := "Dry run: "
+	if onDemand {
+		hintPrefix = "Check: "
+	}
 	for _, a := range anchors {
-		add(hintAt(file, src, a, "Dry run: "+strings.Join(costs[a], " · ")))
+		add(hintAt(file, src, a, hintPrefix+strings.Join(costs[a], " · ")))
 	}
 	return out
 }
@@ -315,6 +330,14 @@ func queryErrorDiagnostic(file string, src []byte, s *script, err error) Diagnos
 		col, _ := strconv.Atoi(msg[m[4]:m[5]])
 		msg = msg[:m[0]]
 		off, placed = s.sourceOffset(scriptOffset(s.text, line, col))
+	} else if m := sparkErrorAt.FindStringSubmatch(msg); m != nil {
+		line, _ := strconv.Atoi(m[1])
+		pos, _ := strconv.Atoi(m[2])
+		off, placed = s.sourceOffset(scriptOffset(s.text, line, pos+1))
+	} else if m := snowflakeErrorAt.FindStringSubmatch(msg); m != nil {
+		line, _ := strconv.Atoi(m[1])
+		pos, _ := strconv.Atoi(m[2])
+		off, placed = s.sourceOffset(scriptOffset(s.text, line, pos+1))
 	} else if m := notFoundName.FindStringSubmatch(msg); m != nil {
 		// No position: find the table's name in the script instead, as
 		// Dataform writes it (`p.d.t`) or dbt does (`p`.`d`.`t`).
@@ -398,9 +421,31 @@ func reason(err error) string {
 	case errors.Is(err, context.DeadlineExceeded):
 		return "timed out"
 	case errors.Is(err, warehouse.ErrAuth):
-		return err.Error() + "; " + warehouse.AuthHint
+		msg := err.Error()
+		if strings.Contains(msg, "Databricks") || strings.Contains(msg, "Snowflake") {
+			return msg
+		}
+		return msg + "; " + warehouse.AuthHint
 	}
 	return err.Error()
+}
+
+func checkOKText(label string, d *warehouse.Check) string {
+	text := "OK"
+	if d != nil && len(d.Schema) > 0 {
+		unit := "columns"
+		if len(d.Schema) == 1 {
+			unit = "column"
+		}
+		text = fmt.Sprintf("OK (%d %s)", len(d.Schema), unit)
+	}
+	switch label {
+	case "full":
+		return "full refresh " + text
+	case "incremental":
+		return "incremental " + text
+	}
+	return text
 }
 
 // costText describes a dry run's bytes and on-demand cost.

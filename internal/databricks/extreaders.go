@@ -18,6 +18,9 @@ const (
 	maxExtHistoryPages = 10
 	// maxExtQueriesPerConsumer caps distinct SQL shapes kept per consumer.
 	maxExtQueriesPerConsumer = 50
+	// systemExtHistoryLimit caps rows fetched from system.query.history for
+	// external SELECT reader discovery.
+	systemExtHistoryLimit = 2000
 )
 
 type extQuerySample struct {
@@ -295,117 +298,142 @@ func (r *Readers) scanExternalHistory(ctx context.Context, tables []string) (map
 	orderByTable := map[string][]string{}
 	var oldestStart int64
 
-	token := ""
-	for page := 0; ; page++ {
-		if page == maxExtHistoryPages {
-			coverage := fmt.Sprintf("last %dd", r.extDays)
-			if oldestStart > 0 {
-				coverage = "back to " + time.UnixMilli(oldestStart).UTC().Format("2006-01-02")
-			}
-			r.addWarning(fmt.Sprintf("Databricks Query History hit the %d-page scan cap (covers %s); older external SELECT readers may not be shown", maxExtHistoryPages, coverage))
-			break
+	processQuery := func(q historyQuery) {
+		if q.Start > 0 && (oldestStart == 0 || q.Start < oldestStart) {
+			oldestStart = q.Start
 		}
-		queries, next, err := r.c.historyPage(ctx, since, token)
-		if err != nil {
+		if q.Status != "" && q.Status != "FINISHED" {
+			return
+		}
+		kind := strings.ToUpper(q.StatementType)
+		if kind == "" || kind == "OTHER" {
+			kind, _, _ = strings.Cut(warehouse.StatementType(q.Text), "_")
+		}
+		if kind != "SELECT" {
+			return
+		}
+		if lineage.IsOwnXFQuery(q.ID, q.Text, nil) || lineage.IsTransformToolQuery(q.Text, "", nil) {
+			return
+		}
+		stripped := lineage.StripQueryForMatch(q.Text, false)
+		var matched []string
+		for _, tm := range targets {
+			hitFull, _ := tm.full.Match(stripped)
+			hitShort := false
+			if !hitFull {
+				hitShort, _ = tm.short.Match(stripped)
+			}
+			if hitFull || hitShort {
+				matched = append(matched, tm.lower)
+			}
+		}
+		if len(matched) == 0 {
+			return
+		}
+
+		clientApp := ""
+		if q.ChannelUsed != nil {
+			clientApp = q.ChannelUsed.Name
+		}
+		cons := lineage.ParseConsumer(lineage.QuerySignal{
+			User:      cmp.Or(q.UserName, q.ExecutedAs),
+			Query:     q.Text,
+			ClientApp: clientApp,
+		})
+		cons.Queries = 1
+		cons.Days = r.extDays
+		if q.Start > 0 {
+			cons.LastSeen = time.UnixMilli(q.Start).UTC().Format(time.RFC3339)
+		}
+		cons.SampleJobID = strings.TrimSpace(q.ID)
+		cons.SampleJobURL = lineage.DatabricksJobURL(r.c.Host(), cons.SampleJobID)
+		id := cons.ID()
+		normKey := stripped.ShapeKey()
+
+		for _, tbl := range matched {
+			if byTable[tbl] == nil {
+				byTable[tbl] = map[string]*extConsumerBucket{}
+			}
+			b := byTable[tbl][id]
+			if b == nil {
+				b = &extConsumerBucket{consumer: cons, seenIdx: map[string]int{}}
+				byTable[tbl][id] = b
+				orderByTable[tbl] = append(orderByTable[tbl], id)
+			} else {
+				b.consumer.Queries++
+				if cons.LastSeen > b.consumer.LastSeen || (cons.LastSeen == b.consumer.LastSeen && b.consumer.SampleJobURL == "" && cons.SampleJobURL != "") {
+					b.consumer.LastSeen = cons.LastSeen
+					b.consumer.SampleJobID = cons.SampleJobID
+					b.consumer.SampleJobURL = cons.SampleJobURL
+				}
+				if b.consumer.User == "" {
+					b.consumer.User = cons.User
+				}
+			}
+			if idx, ok := b.seenIdx[normKey]; ok {
+				b.queries[idx].count++
+				if cons.LastSeen > b.queries[idx].lastSeen || (cons.LastSeen == b.queries[idx].lastSeen && b.queries[idx].jobURL == "" && cons.SampleJobURL != "") {
+					b.queries[idx].lastSeen = cons.LastSeen
+					b.queries[idx].jobID = cons.SampleJobID
+					b.queries[idx].jobURL = cons.SampleJobURL
+				}
+			} else if len(b.queries) < maxExtQueriesPerConsumer {
+				b.seenIdx[normKey] = len(b.queries)
+				b.queries = append(b.queries, extQuerySample{
+					stripped: stripped,
+					count:    1,
+					lastSeen: cons.LastSeen,
+					jobID:    cons.SampleJobID,
+					jobURL:   cons.SampleJobURL,
+				})
+			}
+		}
+	}
+
+	usedSystem := false
+	if r.systemTables && r.c.Warehouse() != "" {
+		sysQueries, truncated, err := r.scanSystemExternalHistory(ctx, since, targets)
+		if err == nil {
+			usedSystem = true
+			for _, q := range sysQueries {
+				processQuery(q)
+			}
+			if truncated {
+				r.addWarning(fmt.Sprintf("Databricks system.query.history hit the %d-row cap for external SELECT readers; older readers may not be shown", systemExtHistoryLimit))
+			}
+		} else {
 			if ctx.Err() != nil {
 				return nil, true
 			}
-			r.addWarning(fmt.Sprintf("Databricks Query History unavailable for external SELECT readers: %v", err))
-			break
+			r.addWarning(fmt.Sprintf("Databricks system.query.history unavailable for external SELECT readers (%v); fell back to REST Query History", err))
 		}
-		for _, q := range queries {
-			if q.Start > 0 && (oldestStart == 0 || q.Start < oldestStart) {
-				oldestStart = q.Start
-			}
-			if q.Status != "" && q.Status != "FINISHED" {
-				continue
-			}
-			kind := strings.ToUpper(q.StatementType)
-			if kind == "" || kind == "OTHER" {
-				kind, _, _ = strings.Cut(warehouse.StatementType(q.Text), "_")
-			}
-			if kind != "SELECT" {
-				continue
-			}
-			if lineage.IsOwnXFQuery(q.ID, q.Text, nil) || lineage.IsTransformToolQuery(q.Text, "", nil) {
-				continue
-			}
-			stripped := lineage.StripQueryForMatch(q.Text, false)
-			var matched []string
-			for _, tm := range targets {
-				hitFull, _ := tm.full.Match(stripped)
-				hitShort := false
-				if !hitFull {
-					hitShort, _ = tm.short.Match(stripped)
-				}
-				if hitFull || hitShort {
-					matched = append(matched, tm.lower)
-				}
-			}
-			if len(matched) == 0 {
-				continue
-			}
+	}
 
-			clientApp := ""
-			if q.ChannelUsed != nil {
-				clientApp = q.ChannelUsed.Name
-			}
-			cons := lineage.ParseConsumer(lineage.QuerySignal{
-				User:      cmp.Or(q.UserName, q.ExecutedAs),
-				Query:     q.Text,
-				ClientApp: clientApp,
-			})
-			cons.Queries = 1
-			cons.Days = r.extDays
-			if q.Start > 0 {
-				cons.LastSeen = time.UnixMilli(q.Start).UTC().Format(time.RFC3339)
-			}
-			cons.SampleJobID = strings.TrimSpace(q.ID)
-			cons.SampleJobURL = lineage.DatabricksJobURL(r.c.Host(), cons.SampleJobID)
-			id := cons.ID()
-			normKey := stripped.ShapeKey()
-
-			for _, tbl := range matched {
-				if byTable[tbl] == nil {
-					byTable[tbl] = map[string]*extConsumerBucket{}
+	if !usedSystem {
+		token := ""
+		for page := 0; ; page++ {
+			if page == maxExtHistoryPages {
+				coverage := fmt.Sprintf("last %dd", r.extDays)
+				if oldestStart > 0 {
+					coverage = "back to " + time.UnixMilli(oldestStart).UTC().Format("2006-01-02")
 				}
-				b := byTable[tbl][id]
-				if b == nil {
-					b = &extConsumerBucket{consumer: cons, seenIdx: map[string]int{}}
-					byTable[tbl][id] = b
-					orderByTable[tbl] = append(orderByTable[tbl], id)
-				} else {
-					b.consumer.Queries++
-					if cons.LastSeen > b.consumer.LastSeen || (cons.LastSeen == b.consumer.LastSeen && b.consumer.SampleJobURL == "" && cons.SampleJobURL != "") {
-						b.consumer.LastSeen = cons.LastSeen
-						b.consumer.SampleJobID = cons.SampleJobID
-						b.consumer.SampleJobURL = cons.SampleJobURL
-					}
-					if b.consumer.User == "" {
-						b.consumer.User = cons.User
-					}
-				}
-				if idx, ok := b.seenIdx[normKey]; ok {
-					b.queries[idx].count++
-					if cons.LastSeen > b.queries[idx].lastSeen || (cons.LastSeen == b.queries[idx].lastSeen && b.queries[idx].jobURL == "" && cons.SampleJobURL != "") {
-						b.queries[idx].lastSeen = cons.LastSeen
-						b.queries[idx].jobID = cons.SampleJobID
-						b.queries[idx].jobURL = cons.SampleJobURL
-					}
-				} else if len(b.queries) < maxExtQueriesPerConsumer {
-					b.seenIdx[normKey] = len(b.queries)
-					b.queries = append(b.queries, extQuerySample{
-						stripped: stripped,
-						count:    1,
-						lastSeen: cons.LastSeen,
-						jobID:    cons.SampleJobID,
-						jobURL:   cons.SampleJobURL,
-					})
-				}
+				r.addWarning(fmt.Sprintf("Databricks Query History hit the %d-page scan cap (covers %s); older external SELECT readers may not be shown", maxExtHistoryPages, coverage))
+				break
 			}
-		}
-		if token = next; token == "" {
-			break
+			queries, next, err := r.c.historyPage(ctx, since, token)
+			if err != nil {
+				if ctx.Err() != nil {
+					return nil, true
+				}
+				r.addWarning(fmt.Sprintf("Databricks Query History unavailable for external SELECT readers: %v", err))
+				break
+			}
+			for _, q := range queries {
+				processQuery(q)
+			}
+			if token = next; token == "" {
+				break
+			}
 		}
 	}
 
@@ -418,4 +446,74 @@ func (r *Readers) scanExternalHistory(ctx context.Context, tables []string) (map
 		out[tbl] = buckets
 	}
 	return out, false
+}
+
+func (r *Readers) scanSystemExternalHistory(ctx context.Context, since time.Time, targets []tableTargetMatcher) ([]historyQuery, bool, error) {
+	var likes []string
+	seen := map[string]bool{}
+	for _, tm := range targets {
+		_, sch, tbl := splitFull(tm.lower)
+		needle := tm.lower
+		if sch != "" && tbl != "" {
+			needle = tbl
+		}
+		if needle == "" || seen[needle] {
+			continue
+		}
+		seen[needle] = true
+		likes = append(likes, "LOWER(statement_text) LIKE '%"+escapeSQLLike(needle)+"%' ESCAPE '\\\\'")
+	}
+	if len(likes) == 0 {
+		return nil, false, nil
+	}
+	tableFilter := ""
+	if len(likes) <= 50 {
+		tableFilter = "\n  AND (" + strings.Join(likes, " OR ") + ")"
+	}
+	wsFilter := ""
+	if wsID := r.c.WorkspaceID(); wsID != "" {
+		wsFilter = "\n  AND CAST(workspace_id AS STRING) = '" + wsID + "'"
+	}
+	sql := fmt.Sprintf(`SELECT
+  statement_id,
+  COALESCE(statement_type, 'SELECT'),
+  LEFT(statement_text, 65536),
+  COALESCE(executed_by, ''),
+  COALESCE(client_application, ''),
+  CAST(unix_millis(start_time) AS BIGINT)
+FROM system.query.history
+WHERE start_time >= timestamp_millis(%d)
+  AND execution_status = 'FINISHED'
+  AND statement_type = 'SELECT'%s%s
+ORDER BY start_time DESC
+LIMIT %d`, since.UTC().UnixMilli(), wsFilter, tableFilter, systemExtHistoryLimit)
+
+	r.mu.Lock()
+	r.usedWH = true
+	r.mu.Unlock()
+	rows, truncated, err := r.c.executeAll(ctx, sql)
+	if err != nil {
+		return nil, false, err
+	}
+	out := make([]historyQuery, 0, len(rows))
+	for _, row := range rows {
+		if len(row) < 6 {
+			continue
+		}
+		hq := historyQuery{
+			ID:            anyStr(row[0]),
+			Status:        "FINISHED",
+			StatementType: anyStr(row[1]),
+			Text:          anyStr(row[2]),
+			ExecutedAs:    anyStr(row[3]),
+			Start:         anyInt64(row[5]),
+		}
+		if app := anyStr(row[4]); app != "" {
+			hq.ChannelUsed = &struct {
+				Name string `json:"name"`
+			}{Name: app}
+		}
+		out = append(out, hq)
+	}
+	return out, truncated || len(rows) >= systemExtHistoryLimit, nil
 }

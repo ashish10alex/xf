@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ashish10alex/xf/internal/cost"
+	"github.com/ashish10alex/xf/internal/deferral"
 	"github.com/ashish10alex/xf/internal/engine"
 	"github.com/ashish10alex/xf/internal/frontend"
 	"github.com/ashish10alex/xf/internal/impact"
@@ -49,14 +50,28 @@ func (f *fakeDatabricks) StartQuery(_ context.Context, o warehouse.QueryOptions)
 	return warehouse.JobRef{Project: "workspace", ID: "st-1"}, nil
 }
 
-func (f *fakeDatabricks) QueryJob(context.Context, warehouse.JobRef) (*warehouse.QueryStatus, error) {
+func (f *fakeDatabricks) QueryJob(_ context.Context, ref warehouse.JobRef) (*warehouse.QueryStatus, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if strings.HasPrefix(ref.ID, "script:") {
+		f.running = true
+		return &warehouse.QueryStatus{State: "DONE", StatementType: "SCRIPT", DMLRows: -1, NumChild: 2}, nil
+	}
 	if f.polls++; f.polls < 2 {
 		return &warehouse.QueryStatus{State: "PENDING", DMLRows: -1}, nil
 	}
 	f.running = true
 	return &warehouse.QueryStatus{State: "DONE", StatementType: "SELECT", DMLRows: -1}, nil
+}
+
+func (f *fakeDatabricks) ChildJobs(_ context.Context, ref warehouse.JobRef) ([]warehouse.ChildJob, error) {
+	if !strings.HasPrefix(ref.ID, "script:") {
+		return nil, nil
+	}
+	return []warehouse.ChildJob{
+		{ID: "st-1", StatementType: "SELECT", State: "DONE", HasRows: true, Query: "select 1"},
+		{ID: "st-2", StatementType: "SELECT", State: "DONE", HasRows: true, Query: "select 2"},
+	}, nil
 }
 
 func (f *fakeDatabricks) Rows(context.Context, warehouse.JobRef, string, int) (*warehouse.Page, error) {
@@ -280,6 +295,16 @@ func TestDatabricksScratch(t *testing.T) {
 	if !d.Writes || d.StatementType != "DELETE" {
 		t.Errorf("a DELETE's dry run = %+v", d)
 	}
+	// Multi-statement script: a later DDL/DML statement MUST flag Writes=true.
+	dt.post("/api/scratch/dryrun", map[string]any{"id": f.ID, "sql": "select 1; drop table workspace.shop.orders"}, &d)
+	if !d.Writes || d.StatementType != "SCRIPT" {
+		t.Errorf("multi-statement script with DROP = %+v, want StatementType=SCRIPT Writes=true", d)
+	}
+	// Read-only multi-statement script stays Writes=false.
+	dt.post("/api/scratch/dryrun", map[string]any{"id": f.ID, "sql": "select 1; select 2"}, &d)
+	if d.Writes || d.StatementType != "SCRIPT" {
+		t.Errorf("read-only multi-statement script = %+v, want StatementType=SCRIPT Writes=false", d)
+	}
 	if n := dt.dryRunCount(); n != 0 || len(dt.dbx.checked) != 0 || len(dt.dbx.queries) != 0 {
 		t.Fatalf("typing reached the warehouse: %d dry runs, %d checks, %d queries", n, len(dt.dbx.checked), len(dt.dbx.queries))
 	}
@@ -310,6 +335,13 @@ func TestDatabricksScratch(t *testing.T) {
 	dt.getJSON("/api/scratch/meta/table?project=workspace&dataset=shop&table=orders", &card)
 	if card.Detail == nil || card.URL != "https://dbc-1.cloud.databricks.com/explore/data/workspace/shop/orders" {
 		t.Errorf("card = %+v", card)
+	}
+
+	// Polling a finished Databricks SCRIPT populates Children even without warehouse.JobLister.
+	var scriptJob jobView
+	dt.getJSON("/api/scratch/job?project=workspace&id=script:st-1", &scriptJob)
+	if scriptJob.State != "DONE" || scriptJob.StatementType != "SCRIPT" || len(scriptJob.Children) != 2 {
+		t.Errorf("script job = %+v, want 2 Children", scriptJob)
 	}
 }
 
@@ -351,5 +383,49 @@ func TestDialect(t *testing.T) {
 	}
 	if got := bq.ident("a`b"); got != "`a\\`b`" {
 		t.Errorf("BigQuery ident = %s", got)
+	}
+}
+
+// A dbt project on Databricks supports defer to prod (dbt --defer) and links
+// deferred upstream tables to Databricks Catalog Explorer rather than BigQuery.
+func TestDatabricksDeferEnabledForDbt(t *testing.T) {
+	devCust := project.Target{Database: "dev", Schema: "dbt_me", Name: "customers"}
+	prodCust := project.Target{Database: "prod", Schema: "shop", Name: "customers"}
+	orders := project.Target{Database: "dev", Schema: "dbt_me", Name: "orders"}
+	g := project.NewGraph([]*project.Action{
+		{ID: devCust.ID(), Target: devCust, Kind: project.KindTable, FileName: "models/customers.sql", Query: "select 1 as id"},
+		{ID: orders.ID(), Target: orders, Kind: project.KindTable, FileName: "models/orders.sql", Query: "select * from prod.shop.customers",
+			DependencyTargets: []project.Target{devCust}},
+	})
+	g.Warehouse = project.Databricks
+	eng := deferEngine(g, true)
+	deps := frontend.Deps{
+		Backend:  "dbt",
+		Engine:   eng,
+		Now:      time.Now,
+		Root:     t.TempDir(),
+		SetDefer: func(bool) {},
+		Deferral: func(context.Context, engine.DeferralRequest) (*engine.DeferralResult, error) {
+			return &engine.DeferralResult{Deferral: &deferral.Deferral{
+				Entries: []deferral.Entry{{Dev: devCust, Prod: &prodCust, Status: deferral.Deferred}},
+			}}, nil
+		},
+	}
+	p := &Project{Deps: deps, Databricks: &Databricks{
+		TargetType: project.Databricks,
+		Host:       func() string { return "https://dbc-1.cloud.databricks.com" },
+		Chosen:     func() bool { return true },
+	}}
+	srv, ts, c := newTestProject(t, p)
+	if caps := srv.only().boot().Caps; !caps.Defer {
+		t.Fatalf("caps.Defer = false for Databricks dbt project, want true")
+	}
+	v := waitView(t, func() actionView {
+		var out actionView
+		getJSON(t, c, ts.URL+"/api/action?id="+string(orders.ID()), &out)
+		return out
+	}, func(v actionView) bool { return v.Defer != nil && !v.Defer.Loading })
+	if len(v.Defer.Rows) != 1 || v.Defer.Rows[0].URL != "https://dbc-1.cloud.databricks.com/explore/data/prod/shop/customers" {
+		t.Errorf("defer rows = %+v, want Databricks Catalog Explorer URL", v.Defer.Rows)
 	}
 }

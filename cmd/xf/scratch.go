@@ -284,7 +284,9 @@ func (sd *standaloneDatabricks) rebuildLocked() {
 	if wh == "" && sd.flagProfile == "" && sd.state.Profile == "" {
 		wh = sd.cfgWarehouse
 	}
-	conn.Warehouse = databricks.WarehouseID(wh)
+	if wh != "" {
+		conn.Warehouse = databricks.WarehouseID(wh)
+	}
 	sd.profile = conn.Profile
 	sd.client = databricks.New(conn.Config)
 }

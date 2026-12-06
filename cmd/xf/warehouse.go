@@ -208,6 +208,15 @@ func (w *projectWarehouse) databricks() *databricks.Client {
 	return w.dbx
 }
 
+func (w *projectWarehouse) systemTables() bool {
+	if w.load != nil {
+		if l, err := w.load(); err == nil {
+			return l.Settings.DatabricksSystemTables == "true"
+		}
+	}
+	return false
+}
+
 // connection is where the project's settings and dbt target say Databricks
 // is.
 func (w *projectWarehouse) connection() databricks.Connection {
@@ -218,8 +227,18 @@ func (w *projectWarehouse) connection() databricks.Connection {
 		}
 	}
 	t := w.dbtTarget()
-	return databricks.Resolve(databricks.Setup{Warehouse: s.DatabricksWarehouse, Profile: s.DatabricksProfile,
-		Host: t.Host, HTTPPath: t.HTTPPath, Token: t.Token, Catalog: t.Database})
+	return databricks.Resolve(databricks.Setup{
+		Warehouse:    s.DatabricksWarehouse,
+		Profile:      s.DatabricksProfile,
+		Host:         t.Host,
+		HTTPPath:     t.HTTPPath,
+		Token:        t.Token,
+		AuthType:     t.AuthType,
+		ClientID:     t.ClientID,
+		ClientSecret: t.ClientSecret,
+		Catalog:      t.Database,
+		Schema:       t.Schema,
+	})
 }
 
 // dbtTargetName is the target a dbt backend compiles with, "" for the
@@ -496,10 +515,21 @@ func (w *projectWarehouse) databricksCost(ctx context.Context, res *changes.Resu
 	}
 	if len(models) > 0 {
 		dbx := w.databricks()
-		progress(cost.Progress{Phase: "Reading Databricks Query History"})
-		h, err := dbx.DbtRunsFor(ctx, time.Now().AddDate(0, 0, -databricks.HistoryDays), target, nodeIDs)
+		var h *databricks.History
+		var err error
+		if w.systemTables() {
+			progress(cost.Progress{Phase: "Reading Databricks system.query.history"})
+			h, err = dbx.DbtRunsFromSystemTables(ctx, time.Now().AddDate(0, 0, -databricks.HistoryDays), target, nodeIDs)
+		} else {
+			progress(cost.Progress{Phase: "Reading Databricks Query History"})
+			h, err = dbx.DbtRunsFor(ctx, time.Now().AddDate(0, 0, -databricks.HistoryDays), target, nodeIDs)
+		}
 		if err != nil {
 			return nil, err
+		}
+		if h.UsedWarehouse != "" {
+			report.PastRuns.Source = "Databricks system.query.history"
+			report.PastRuns.WarehouseUsed = h.UsedWarehouse
 		}
 		report.PastRuns.Truncated = h.Truncated
 		byNode := map[string]databricks.Run{}
@@ -530,6 +560,7 @@ func (w *projectWarehouse) databricksCost(ctx context.Context, res *changes.Resu
 			if r, ok := byNode[key]; ok {
 				pr.Ran, pr.Started, pr.Duration, pr.ReadBytes, pr.ReadRows, pr.Warehouse, pr.QueryID =
 					true, r.Started, r.Duration, r.ReadBytes, r.ReadRows, r.Warehouse, r.QueryID
+				pr.QueryURL = lineage.DatabricksJobURL(dbx.Host(), r.QueryID)
 				pr.WarehouseSize, pr.Serverless, pr.StatementCount = r.WarehouseSize, r.Serverless, r.StatementCount
 				pr.RunCount, pr.RunsCapped, pr.MedianDuration, pr.MedianReadBytes = r.RunCount, h.Sampled || h.Truncated, r.MedianDuration, r.MedianReadBytes
 			}
@@ -538,6 +569,13 @@ func (w *projectWarehouse) databricksCost(ctx context.Context, res *changes.Resu
 		cost.SortPastRuns(report.PastRuns.Runs)
 		if len(h.Runs) == 0 {
 			report.PastRuns.Why = historyWhy(h, target)
+		}
+		if h.FallbackWarning != "" {
+			if report.PastRuns.Why == "" {
+				report.PastRuns.Why = h.FallbackWarning
+			} else {
+				report.PastRuns.Why = h.FallbackWarning + " " + report.PastRuns.Why
+			}
 		}
 	}
 	report.CheckedAt = time.Now()
@@ -739,7 +777,7 @@ func (w *projectWarehouse) databricksImpact(ctx context.Context, g *project.Grap
 	}
 	var checked atomic.Int64
 	tables := lineage.NewTables(c.Table)
-	readers := databricks.NewReaders(c, g, toProd)
+	readers := databricks.NewReaders(c, g, toProd).WithTables(tables).WithSystemTables(w.systemTables())
 	if extDays > 0 {
 		readers.WithExternalReaders(extDays)
 	}
@@ -754,7 +792,7 @@ func (w *projectWarehouse) databricksImpact(ctx context.Context, g *project.Grap
 		Warehouse: project.Databricks,
 	}
 	used = func() *impact.WarehouseUse {
-		if checked.Load() == 0 {
+		if checked.Load() == 0 && !readers.Used() {
 			return nil
 		}
 		return &impact.WarehouseUse{Name: "Databricks SQL warehouse `" + cmp.Or(sw.Name, sw.ID) + "`", Started: sw.State != "RUNNING", Lineage: "Unity Catalog"}
@@ -784,11 +822,11 @@ func catalogTables(open func(root string) *projectWarehouse) func(root string, g
 		switch g.WarehouseOr(w.dbtTarget().Type) {
 		case project.Databricks:
 			c := w.databricks()
-			return &lsp.TableSource{Name: "Unity Catalog", Tables: c.Table, AuthHint: databricks.AuthHint,
+			return &lsp.TableSource{Name: "Unity Catalog", Warehouse: "Databricks", Tables: c.Table, Check: c.Check, AuthHint: databricks.AuthHint,
 				URL: func(t project.Target) string { return databricks.CatalogURL(c.Host(), t.Database, t.Schema, t.Name) }}
 		case project.Snowflake:
 			c := w.snowflake()
-			return &lsp.TableSource{Name: "Snowflake", Tables: c.Table, AuthHint: snowflake.AuthHint,
+			return &lsp.TableSource{Name: "Snowflake", Warehouse: "Snowflake", Tables: c.Table, Check: c.Check, AuthHint: snowflake.AuthHint,
 				URL: func(t project.Target) string {
 					return snowflake.SnowsightURL(cmp.Or(c.Account(), c.Host()), t.Database, t.Schema, t.Name)
 				}}

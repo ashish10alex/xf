@@ -28,13 +28,22 @@ type DeferHint struct {
 // then those built in dev and declarations, which read the same table in
 // dev and prod; each in dependency order. now ages the dev tables.
 func DeferHints(g *project.Graph, a *project.Action, d *deferral.Deferral, now time.Time) ([]project.ActionID, map[project.ActionID]DeferHint) {
+	return DeferHintsWithURL(g, a, d, now, nil)
+}
+
+// DeferHintsWithURL is DeferHints with tableURL supplying each table's console
+// or catalog link (nil defaults to BigQuery's project.Target.ConsoleURL).
+func DeferHintsWithURL(g *project.Graph, a *project.Action, d *deferral.Deferral, now time.Time, tableURL func(project.Target) string) ([]project.ActionID, map[project.ActionID]DeferHint) {
+	if tableURL == nil {
+		tableURL = project.Target.ConsoleURL
+	}
 	hints := map[project.ActionID]DeferHint{}
 	if d != nil {
 		for _, e := range d.Entries {
-			hints[e.Dev.ID()] = entryHint(e)
+			hints[e.Dev.ID()] = entryHint(e, tableURL)
 		}
 		for _, b := range d.BuiltInDev {
-			hints[b.Dev.ID()] = builtInDevHint(b, now)
+			hints[b.Dev.ID()] = builtInDevHint(b, now, tableURL)
 		}
 	}
 	var prod, dev []project.ActionID
@@ -42,7 +51,7 @@ func DeferHints(g *project.Graph, a *project.Action, d *deferral.Deferral, now t
 		id := t.ID()
 		if _, ok := hints[id]; !ok {
 			if dep := g.Actions[id]; dep != nil && dep.Kind.External() {
-				hints[id] = DeferHint{Dev: string(id), Label: "✓ declaration", Tone: "dev", URL: t.ConsoleURL(),
+				hints[id] = DeferHint{Dev: string(id), Label: "✓ declaration", Tone: "dev", URL: tableURL(t),
 					Hover: "Defer to prod: a declaration, which the project doesn't build, so dev and prod read the same table.\n" + string(id)}
 			} else {
 				continue
@@ -57,7 +66,7 @@ func DeferHints(g *project.Graph, a *project.Action, d *deferral.Deferral, now t
 	return append(prod, dev...), hints
 }
 
-func entryHint(e deferral.Entry) DeferHint {
+func entryHint(e deferral.Entry, tableURL func(project.Target) string) DeferHint {
 	h := DeferHint{Dev: string(e.Dev.ID())}
 	route := string(e.Dev.ID())
 	if e.Prod != nil {
@@ -79,13 +88,13 @@ func entryHint(e deferral.Entry) DeferHint {
 		h.Hover = "Defer to prod: not built in dev or prod.\n" + route
 	}
 	if e.Prod != nil && e.Status == deferral.Deferred {
-		h.URL = e.Prod.ConsoleURL()
+		h.URL = tableURL(*e.Prod)
 	}
 	return h
 }
 
-func builtInDevHint(b deferral.BuiltInDev, now time.Time) DeferHint {
-	h := DeferHint{Dev: string(b.Dev.ID()), Label: "✓ dev · built in dev", Tone: "dev", URL: b.Dev.ConsoleURL(),
+func builtInDevHint(b deferral.BuiltInDev, now time.Time, tableURL func(project.Target) string) DeferHint {
+	h := DeferHint{Dev: string(b.Dev.ID()), Label: "✓ dev · built in dev", Tone: "dev", URL: tableURL(b.Dev),
 		Hover: "Defer to prod: built in dev, so read from dev.\n" + string(b.Dev.ID())}
 	if b.LastModified > 0 {
 		t := time.UnixMilli(b.LastModified)

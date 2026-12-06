@@ -574,6 +574,7 @@ type CostPastRow struct {
 	Action    string `json:"action"`
 	Type      string `json:"type"`
 	When      string `json:"when,omitempty"`
+	QueryURL  string `json:"queryUrl,omitempty"`
 	Took      string `json:"took,omitempty"`
 	Read      string `json:"read,omitempty"`
 	ReadRows  string `json:"readRows,omitempty"`
@@ -592,7 +593,7 @@ func pastView(r *cost.Report) *CostPast {
 			warns = append(warns, "⚠ no partition/cluster filter: "+u.Column+" of "+impact.ShortTable(u.Table))
 		}
 		if run.Ran {
-			row.When, row.Took, row.Read = run.When(), run.Took(), warehouse.FormatBytes(run.ReadBytes)
+			row.When, row.QueryURL, row.Took, row.Read = run.When(), run.QueryURL, run.Took(), warehouse.FormatBytes(run.ReadBytes)
 			var meta []string
 			if wh := run.WarehouseLabel(); wh != "" {
 				meta = append(meta, wh)

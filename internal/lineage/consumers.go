@@ -173,6 +173,45 @@ func DatabricksJobURL(host, queryID string) string {
 	return SafeJobURL(fmt.Sprintf("https://%s/sql/history?queryId=%s", u.Host, url.QueryEscape(queryID)))
 }
 
+// DatabricksEntityURL returns a deep link to a Databricks workspace entity
+// (lakeview dashboard, legacy dashboard, job, pipeline, SQL query, or notebook),
+// or "" when host is not an https:// URL or id is empty.
+func DatabricksEntityURL(host, kind, id string) string {
+	host = strings.TrimSpace(host)
+	id = strings.TrimSpace(id)
+	if host == "" || id == "" {
+		return ""
+	}
+	u, err := url.Parse(host)
+	if err != nil || !strings.EqualFold(u.Scheme, "https") || u.Host == "" {
+		return ""
+	}
+	esc := url.PathEscape(id)
+	var path string
+	switch kind {
+	case "lakeview":
+		path = "/dashboardsv3/" + esc
+	case "dashboard":
+		path = "/sql/dashboards/" + esc
+	case "job":
+		path = "/jobs/" + esc
+	case "pipeline":
+		path = "/pipelines/" + esc
+	case "query":
+		path = "/sql/queries/" + esc
+	case "notebook":
+		path = "/#notebook/" + esc
+	default:
+		return ""
+	}
+	return SafeJobURL("https://" + u.Host + path)
+}
+
+// SanitizeMeta strips control characters, ANSI escapes, and Markdown/HTML
+// delimiters from warehouse-controlled metadata (dashboard/job/pipeline names)
+// and truncates to maxLen runes.
+func SanitizeMeta(s string, maxLen int) string { return sanitizeMeta(s, maxLen) }
+
 // SafeJobURL validates that raw is an https:// URL with a non-empty host and no
 // control, whitespace, or Markdown/HTML delimiter characters, returning "" when
 // unsafe.

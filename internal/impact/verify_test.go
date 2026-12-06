@@ -1197,3 +1197,118 @@ func TestE4ViewsCoverageUpdatesLimitsAndNotChecked(t *testing.T) {
 		t.Errorf("expected failed views in notChecked: %v", repFail.Coverage.NotChecked)
 	}
 }
+
+func TestDatabricksMultiModelBranchSwapAndErrorMatchers(t *testing.T) {
+	stgTarget := project.Target{Database: "main", Schema: "stg", Name: "orders"}
+	fctTarget := project.Target{Database: "main", Schema: "marts", Name: "fct_orders"}
+	g := project.NewGraph([]*project.Action{
+		{
+			ID: "main.stg.orders", Kind: project.KindTable, FileName: "models/stg_orders.sql",
+			Target: stgTarget, Query: "SELECT order_id, new_col FROM main.raw.orders",
+		},
+		{
+			ID: "main.marts.fct_orders", Kind: project.KindTable, FileName: "models/fct_orders.sql",
+			Target: fctTarget, DependencyTargets: []project.Target{stgTarget},
+			// Unquoted Databricks table reference
+			Query: "SELECT order_id, new_col FROM main.stg.orders",
+		},
+	})
+	g.Warehouse = project.Databricks
+	res := &changes.Result{
+		BaseRef: "origin/main", MergeBase: "abc1234", HeadRef: "feat", Head: changes.HeadWorktree,
+		Diff: changes.Diff{Changed: []changes.Changed{
+			{ID: "main.stg.orders", Type: "table", FileName: "models/stg_orders.sql"},
+			{ID: "main.marts.fct_orders", Type: "table", FileName: "models/fct_orders.sql"},
+		}},
+	}
+	var swappedSeen bool
+	rep, err := Run(context.Background(), res, g, Deps{
+		OnDemand:  true,
+		Warehouse: project.Databricks,
+		Schema: func(_ context.Context, table string) ([]warehouse.Column, error) {
+			return []warehouse.Column{f("order_id", "BIGINT")}, nil
+		},
+		DryRun: func(_ context.Context, _, _, sql string) (*warehouse.Check, error) {
+			if strings.Contains(sql, "FROM main.stg.orders") {
+				return nil, &warehouse.APIError{Status: 400, Message: "[UNRESOLVED_COLUMN.WITH_SUGGESTION] A column, variable, or function parameter with name `new_col` cannot be resolved."}
+			}
+			if strings.Contains(sql, "FROM main.raw.orders") && strings.Contains(sql, "AS `orders`") {
+				swappedSeen = true
+			}
+			return &warehouse.Check{Schema: []warehouse.Column{f("order_id", "BIGINT"), f("new_col", "STRING")}}, nil
+		},
+		Readers: &fakeSource{},
+	}, func(Progress) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !swappedSeen || len(rep.Unchecked) != 0 || len(rep.Safe) != 2 {
+		t.Fatalf("swappedSeen=%v unchecked=%+v safe=%+v", swappedSeen, rep.Unchecked, rep.Safe)
+	}
+
+	// Spark/Databricks error matchers.
+	if !missingColumn("[UNRESOLVED_COLUMN.WITH_SUGGESTION] A column with name `discount` cannot be resolved.", "discount") {
+		t.Error("missingColumn should match Databricks UNRESOLVED_COLUMN")
+	}
+	if !missingColumn("[FIELD_NOT_FOUND] No such struct field `zip` in `a`, `b`.", "user.zip") {
+		t.Error("missingColumn should match Databricks FIELD_NOT_FOUND")
+	}
+	if !isTypeBreakError(&warehouse.APIError{Status: 400, Message: "[DATATYPE_MISMATCH.UNEXPECTED_INPUT_TYPE] Cannot resolve..."}) {
+		t.Error("isTypeBreakError should match Databricks DATATYPE_MISMATCH")
+	}
+	if isTypeBreakError(&warehouse.APIError{Status: 400, Message: "[TABLE_OR_VIEW_NOT_FOUND] Table not found"}) {
+		t.Error("isTypeBreakError must ignore TABLE_OR_VIEW_NOT_FOUND")
+	}
+
+	// Deleted-table entity reader stays SeverityCritical and renders DisplayName + EntityURL.
+	delReport := &Report{
+		Against: []string{"main"},
+		AtRisk: []Table{{
+			Table: "main.marts.fct_orders", Type: "table", Deleted: true,
+			Readers: []Reader{{
+				Table:          "dashboard:lv-2",
+				DependencyType: lineage.TableOnly,
+				DisplayName:    "Databricks Dashboard (Executive Revenue)",
+				EntityURL:      "https://dbc-1.cloud.databricks.com/dashboardsv3/lv-2",
+			}},
+		}},
+	}
+	if sev := TableSeverity(delReport.AtRisk[0]); sev != SeverityCritical {
+		t.Errorf("deleted table entity reader severity = %v, want Critical", sev)
+	}
+	md := Markdown(delReport)
+	if !strings.Contains(md, "[Databricks Dashboard (Executive Revenue)](https://dbc-1.cloud.databricks.com/dashboardsv3/lv-2)") {
+		t.Errorf("Markdown missing linked entity display name:\n%s", md)
+	}
+
+	// DisplayName with Markdown/HTML injection characters is sanitized.
+	unsafeDel := &Report{
+		Against: []string{"main"},
+		AtRisk: []Table{{
+			Table: "main.marts.fct_orders", Type: "table", Deleted: true,
+			Readers: []Reader{{
+				Table:          "dashboard:lv-3",
+				DependencyType: lineage.TableOnly,
+				DisplayName:    "Exec [Rev](https://evil.test) <img src=x>",
+				EntityURL:      "https://dbc-1.cloud.databricks.com/dashboardsv3/lv-3",
+			}},
+		}},
+	}
+	unsafeMD := Markdown(unsafeDel)
+	if strings.Contains(unsafeMD, "<img") || strings.Contains(unsafeMD, "](https://evil.test)") {
+		t.Errorf("unsafe DisplayName not sanitized in Markdown:\n%s", unsafeMD)
+	}
+
+	// Snowflake swap uses double-quoted aliases and handles double-quoted refs + boundaries.
+	sfTarget := project.Target{Database: "DB", Schema: "SCH", Name: "ORDERS"}
+	gotSF, okSF := swapTableFor(project.Snowflake, `SELECT * FROM DB.SCH.ORDERS JOIN "DB"."SCH"."ORDERS" o2 ON 1=1`, sfTarget, "SELECT 1")
+	if !okSF || !strings.Contains(gotSF, `AS "ORDERS"`) || strings.Contains(gotSF, "`ORDERS`") {
+		t.Fatalf("Snowflake swap = %q, %v", gotSF, okSF)
+	}
+	if _, ok := swapTableFor(project.Databricks, "SELECT * FROM main.stg.orders_extra", stgTarget, "SELECT 1"); ok {
+		t.Error("boundary check failed: matched orders_extra")
+	}
+	if _, ok := swapTableFor(project.Databricks, "SELECT * FROM x.main.stg.orders", stgTarget, "SELECT 1"); ok {
+		t.Error("boundary check failed: matched x.main.stg.orders")
+	}
+}

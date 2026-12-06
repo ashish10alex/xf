@@ -188,6 +188,12 @@ type Reader struct {
 	// Consumer is set when this reader is an external SELECT-only consumer
 	// (BI tool, reverse ETL, scheduled query or analyst) from query history.
 	Consumer *lineage.Consumer `json:"consumer,omitempty"`
+	// DisplayName is an optional human-readable label for a non-table entity
+	// reader (e.g. "Databricks Dashboard (Executive Revenue)").
+	DisplayName string `json:"displayName,omitempty"`
+	// EntityURL is an optional validated https:// deep link for a non-table
+	// entity reader.
+	EntityURL string `json:"entityUrl,omitempty"`
 }
 
 // Column is a dropped or retyped column and who reads it.
@@ -546,7 +552,8 @@ func AnnotateReader(link lineage.ColumnLink, name string, ctx ReaderContext, als
 	if ctx.ToProd != nil {
 		table = ctx.ToProd(table)
 	}
-	r := Reader{Table: table, Column: link.Column, DependencyType: link.DependencyType, PassThrough: link.PassThrough}
+	r := Reader{Table: table, Column: link.Column, DependencyType: link.DependencyType, PassThrough: link.PassThrough,
+		DisplayName: lineage.SanitizeMeta(link.DisplayName, 160), EntityURL: lineage.SafeJobURL(link.EntityURL)}
 	if len(link.Via) > 0 {
 		via := make([]string, len(link.Via))
 		for i, v := range link.Via {
@@ -1025,6 +1032,9 @@ func ReaderName(reader, table string) string {
 func ReaderDisplay(r Reader) string {
 	if r.Consumer != nil {
 		return r.Consumer.Label()
+	}
+	if r.DisplayName != "" {
+		return lineage.SanitizeMeta(r.DisplayName, 160)
 	}
 	return ShortTable(r.Table)
 }

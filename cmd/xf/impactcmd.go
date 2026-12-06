@@ -40,7 +40,7 @@ func runImpact(args []string) int {
 	fs := flag.NewFlagSet("xf impact", flag.ContinueOnError)
 	pf := addProjectFlags(fs)
 	sf := addSettingFlags(fs, config.KeyDataformBin, config.KeyDbtBin, config.KeyDbtTarget, config.KeyDbtProdTarget, config.KeyDbtCompileWithHooks,
-		config.KeyDatabricksWarehouse, config.KeyDatabricksProfile, config.KeySnowflakeWarehouse, config.KeySnowflakeConnection,
+		config.KeyDatabricksWarehouse, config.KeyDatabricksProfile, config.KeyDatabricksSystemTables, config.KeySnowflakeWarehouse, config.KeySnowflakeConnection,
 		config.KeyDefaultBranch, config.KeyDevCompilerOptions, config.KeyProdCompilerOptions, config.KeyLineageProjects,
 		config.KeyQueryHistoryProjects, config.KeyQueryHistoryDays, config.KeyQueryHistoryMaxGB)
 	pushed := fs.Bool("pushed", false, "compare the branch pushed to origin (what an API run compiles) instead of the working tree; Dataform only")

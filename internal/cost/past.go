@@ -69,6 +69,7 @@ type PastRun struct {
 	MedianDuration  time.Duration `json:"medianDurationNs,omitempty"`
 	MedianReadBytes int64         `json:"medianReadBytes,omitempty"`
 	QueryID         string        `json:"queryId,omitempty"`
+	QueryURL        string        `json:"queryUrl,omitempty"`
 	// Unfiltered are upstream partitioned or clustered tables whose key column
 	// this model's compiled SQL never names.
 	Unfiltered []Unfiltered `json:"unfiltered,omitempty"`
@@ -204,7 +205,11 @@ func PastLine(r *Report, code func(string) string) string {
 	p := r.PastRuns
 	s := "Last runs from " + p.Source
 	if p.WarehouseUsed != "" {
-		s += " (read on virtual warehouse " + code(p.WarehouseUsed) + ")"
+		whKind := "virtual warehouse"
+		if strings.Contains(strings.ToLower(p.Source), "databricks") {
+			whKind = "SQL warehouse"
+		}
+		s += " (read on " + whKind + " " + code(p.WarehouseUsed) + ")"
 	}
 	if p.Target != "" {
 		s += ", target " + code(p.Target)
@@ -343,6 +348,13 @@ func pastMarkdown(r *Report, o Options) string {
 		}
 		return strings.Join(parts, " · ")
 	}
+	whenCell := func(run PastRun) string {
+		when := run.When()
+		if strings.HasPrefix(run.QueryURL, "https://") || strings.HasPrefix(run.QueryURL, "http://") {
+			return fmt.Sprintf("[%s](%s)", when, run.QueryURL)
+		}
+		return when
+	}
 	if p.NoReadRows {
 		lines = append(lines, "**"+PastTotalLine(r)+"**", "",
 			"| Model | Type | Last run | Took | Read | Warehouse |", "| --- | --- | --- | --: | --: | --- |")
@@ -351,7 +363,7 @@ func pastMarkdown(r *Report, o Options) string {
 				lines = append(lines, fmt.Sprintf("| `%s` | %s | %s | | | |", run.Name, run.Type, noRunCell(run)))
 				continue
 			}
-			lines = append(lines, fmt.Sprintf("| `%s` | %s | %s | %s | %s | %s |", run.Name, run.Type, run.When(), run.Took(),
+			lines = append(lines, fmt.Sprintf("| `%s` | %s | %s | %s | %s | %s |", run.Name, run.Type, whenCell(run), run.Took(),
 				warehouse.FormatBytes(run.ReadBytes), whCell(run)))
 		}
 	} else {
@@ -362,7 +374,7 @@ func pastMarkdown(r *Report, o Options) string {
 				lines = append(lines, fmt.Sprintf("| `%s` | %s | %s | | | | |", run.Name, run.Type, noRunCell(run)))
 				continue
 			}
-			lines = append(lines, fmt.Sprintf("| `%s` | %s | %s | %s | %s | %s | %s |", run.Name, run.Type, run.When(), run.Took(),
+			lines = append(lines, fmt.Sprintf("| `%s` | %s | %s | %s | %s | %s | %s |", run.Name, run.Type, whenCell(run), run.Took(),
 				warehouse.FormatBytes(run.ReadBytes), RowsText(run.ReadRows), whCell(run)))
 		}
 	}

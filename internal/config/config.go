@@ -40,8 +40,9 @@ const (
 	// KeyDatabricksWarehouse is the SQL warehouse a Databricks project's
 	// checks run on, by ID or HTTP path, and KeyDatabricksProfile the
 	// ~/.databrickscfg profile its token comes from (ADR 0042).
-	KeyDatabricksWarehouse = "databricksWarehouse"
-	KeyDatabricksProfile   = "databricksProfile"
+	KeyDatabricksWarehouse    = "databricksWarehouse"
+	KeyDatabricksProfile      = "databricksProfile"
+	KeyDatabricksSystemTables = "databricksSystemTables"
 	// KeySnowflakeWarehouse is the virtual warehouse a Snowflake project's
 	// checks run on, and KeySnowflakeConnection the ~/.snowflake/connections.toml
 	// connection its account and credentials come from (ADR 0044).
@@ -256,69 +257,70 @@ const NoDefault = "none"
 // for sourceAutosaveMs: xf web's settings page shows it, the key beside
 // it.
 var Titles = map[string]string{
-	KeyDataformBin:          "Dataform binary",
-	KeyDbtBin:               "dbt binary",
-	KeyDbtTarget:            "dbt target",
-	KeyDbtProdTarget:        "dbt prod target",
-	KeyDbtCompileWithHooks:  "Compile dbt v2 projects with hooks",
-	KeyDatabricksWarehouse:  "Databricks SQL warehouse",
-	KeyDatabricksProfile:    "Databricks CLI profile",
-	KeySnowflakeWarehouse:   "Snowflake virtual warehouse",
-	KeySnowflakeConnection:  "Snowflake connection",
-	KeyRunMode:              "Run mode",
-	KeyDataformLocation:     "Dataform region",
-	KeyDataformRepo:         "Dataform repository",
-	KeyDefaultBranch:        "Default branch",
-	KeyDevCompilerOptions:   "Dev compiler options",
-	KeyProdCompilerOptions:  "Prod compiler options",
-	KeyLineageProjects:      "Extra Dataplex lineage projects",
-	KeyQueryHistoryProjects: "BigQuery query history projects",
-	KeyQueryHistoryDays:     "Query history lookback (days)",
-	KeyQueryHistoryMaxGB:    "BigQuery query history scan cap (GiB)",
-	KeyTablePrefix:          "Table prefix",
-	KeySchemaSuffix:         "Schema suffix",
-	KeyDatabaseSuffix:       "Database suffix",
-	KeyEditor:               "Editor command",
-	KeyWebTheme:             "Web theme",
-	KeyWebThemeLight:        "Web theme when light",
-	KeyWebThemeDark:         "Web theme when dark",
-	KeyScratchWarnGB:        "Scratch warning size",
-	KeyScratchConfirmGB:     "Scratch confirm size",
-	KeyUSDPerTiB:            "BigQuery price per TiB (USD)",
-	KeySourceAutosaveMs:     "Autosave delay",
-	KeyDiffStyle:            "Diff style",
-	KeyPythonLanguageServer: "Python language server",
-	KeySqlfluffBin:          "sqlfluff binary",
-	KeySqlfluffConfig:       "sqlfluff config",
-	KeyAutoHidePane2:        "Auto-hide pane 2",
-	KeyDeferToProd:          "Defer to prod",
-	KeyPane2Tab:             "Pane 2 starts on",
-	KeyPanelPosition:        "Panel position",
-	KeyWrapLines:            "Wrap long lines",
-	KeyShowHiddenFiles:      "Show hidden and ignored files",
-	KeyWebAutoExitSeconds:   "Auto-exit delay",
-	KeyWebOpenProjectIn:     "Open projects in",
-	KeyWebBrowser:           "Browser",
-	KeyWebBrowserProfile:    "Browser profile",
-	KeyForgePollSeconds:     "Pipeline check interval",
-	KeyVimMode:              "Vim mode",
-	KeyVimNextHunk:          "Next git change",
-	KeyVimPrevHunk:          "Previous git change",
-	KeyVimUndoHunk:          "Undo git change",
-	KeyVimStageHunk:         "Stage git change",
-	KeyVimNextError:         "Next error",
-	KeyVimPrevError:         "Previous error",
-	KeyVimHover:             "Documentation",
-	KeyVimDefinition:        "Go to definition",
-	KeyVimMenu:              "Context menu",
-	KeyVimLeader:            "Leader",
-	KeyVimBufferPrev:        "Previous buffer",
-	KeyVimBufferNext:        "Next buffer",
-	KeyVimBuffers:           "List buffers",
-	KeyVimBufferDelete:      "Remove buffer",
-	KeyVimFiles:             "Find a file",
-	KeyVimFileTree:          "File tree",
-	KeyVimFormat:            "Format file",
+	KeyDataformBin:            "Dataform binary",
+	KeyDbtBin:                 "dbt binary",
+	KeyDbtTarget:              "dbt target",
+	KeyDbtProdTarget:          "dbt prod target",
+	KeyDbtCompileWithHooks:    "Compile dbt v2 projects with hooks",
+	KeyDatabricksWarehouse:    "Databricks SQL warehouse",
+	KeyDatabricksProfile:      "Databricks CLI profile",
+	KeyDatabricksSystemTables: "Databricks system.query.history",
+	KeySnowflakeWarehouse:     "Snowflake virtual warehouse",
+	KeySnowflakeConnection:    "Snowflake connection",
+	KeyRunMode:                "Run mode",
+	KeyDataformLocation:       "Dataform region",
+	KeyDataformRepo:           "Dataform repository",
+	KeyDefaultBranch:          "Default branch",
+	KeyDevCompilerOptions:     "Dev compiler options",
+	KeyProdCompilerOptions:    "Prod compiler options",
+	KeyLineageProjects:        "Extra Dataplex lineage projects",
+	KeyQueryHistoryProjects:   "BigQuery query history projects",
+	KeyQueryHistoryDays:       "Query history lookback (days)",
+	KeyQueryHistoryMaxGB:      "BigQuery query history scan cap (GiB)",
+	KeyTablePrefix:            "Table prefix",
+	KeySchemaSuffix:           "Schema suffix",
+	KeyDatabaseSuffix:         "Database suffix",
+	KeyEditor:                 "Editor command",
+	KeyWebTheme:               "Web theme",
+	KeyWebThemeLight:          "Web theme when light",
+	KeyWebThemeDark:           "Web theme when dark",
+	KeyScratchWarnGB:          "Scratch warning size",
+	KeyScratchConfirmGB:       "Scratch confirm size",
+	KeyUSDPerTiB:              "BigQuery price per TiB (USD)",
+	KeySourceAutosaveMs:       "Autosave delay",
+	KeyDiffStyle:              "Diff style",
+	KeyPythonLanguageServer:   "Python language server",
+	KeySqlfluffBin:            "sqlfluff binary",
+	KeySqlfluffConfig:         "sqlfluff config",
+	KeyAutoHidePane2:          "Auto-hide pane 2",
+	KeyDeferToProd:            "Defer to prod",
+	KeyPane2Tab:               "Pane 2 starts on",
+	KeyPanelPosition:          "Panel position",
+	KeyWrapLines:              "Wrap long lines",
+	KeyShowHiddenFiles:        "Show hidden and ignored files",
+	KeyWebAutoExitSeconds:     "Auto-exit delay",
+	KeyWebOpenProjectIn:       "Open projects in",
+	KeyWebBrowser:             "Browser",
+	KeyWebBrowserProfile:      "Browser profile",
+	KeyForgePollSeconds:       "Pipeline check interval",
+	KeyVimMode:                "Vim mode",
+	KeyVimNextHunk:            "Next git change",
+	KeyVimPrevHunk:            "Previous git change",
+	KeyVimUndoHunk:            "Undo git change",
+	KeyVimStageHunk:           "Stage git change",
+	KeyVimNextError:           "Next error",
+	KeyVimPrevError:           "Previous error",
+	KeyVimHover:               "Documentation",
+	KeyVimDefinition:          "Go to definition",
+	KeyVimMenu:                "Context menu",
+	KeyVimLeader:              "Leader",
+	KeyVimBufferPrev:          "Previous buffer",
+	KeyVimBufferNext:          "Next buffer",
+	KeyVimBuffers:             "List buffers",
+	KeyVimBufferDelete:        "Remove buffer",
+	KeyVimFiles:               "Find a file",
+	KeyVimFileTree:            "File tree",
+	KeyVimFormat:              "Format file",
 }
 
 // Defaults are what each key is when nothing sets it, as a person reads
@@ -327,52 +329,53 @@ var Titles = map[string]string{
 // The constants above are the values xf uses.
 var Defaults = func() map[string]string {
 	d := map[string]string{
-		KeyDataformBin:          "dataform on PATH ($DATAFORM_BIN first)",
-		KeyDbtBin:               "dbt on PATH ($DBT_BIN first)",
-		KeyDbtTarget:            "the profile's target ($DBT_TARGET first)",
-		KeyDbtProdTarget:        NoDefault + " (dbtTarget's)",
-		KeyDbtCompileWithHooks:  "false",
-		KeyDatabricksWarehouse:  "the dbt target's http_path, else asked",
-		KeyDatabricksProfile:    "the profile with the dbt target's host, else DEFAULT",
-		KeySnowflakeWarehouse:   "the dbt target's warehouse, else asked",
-		KeySnowflakeConnection:  "the connection with the dbt target's account, else default",
-		KeyRunMode:              "cli",
-		KeyDataformLocation:     "defaultLocation of the workflow settings",
-		KeyDataformRepo:         "the origin remote's name",
-		KeyDefaultBranch:        DefaultBranch,
-		KeyDevCompilerOptions:   NoDefault,
-		KeyProdCompilerOptions:  NoDefault + " (the default targets)",
-		KeyLineageProjects:      NoDefault + " (the table's own project)",
-		KeyQueryHistoryProjects: NoDefault + " (off; BigQuery stays free)",
-		KeyQueryHistoryDays:     "14",
-		KeyQueryHistoryMaxGB:    "10 (0 for unlimited)",
-		KeyTablePrefix:          "namePrefix of the workflow settings",
-		KeySchemaSuffix:         "datasetSuffix of the workflow settings",
-		KeyDatabaseSuffix:       "projectSuffix of the workflow settings",
-		KeyEditor:               DefaultEditor + " ($VISUAL/$EDITOR first)",
-		KeyWebTheme:             ThemeAuto,
-		KeyWebThemeLight:        webtheme.DefaultLight,
-		KeyWebThemeDark:         webtheme.DefaultDark,
-		KeyScratchWarnGB:        strconv.Itoa(DefaultScratchWarnGB),
-		KeyScratchConfirmGB:     strconv.Itoa(DefaultScratchConfirmGB),
-		KeyUSDPerTiB:            "6.25",
-		KeySourceAutosaveMs:     "0 (off)",
-		KeyDiffStyle:            DiffInline,
-		KeyPythonLanguageServer: PythonPyrefly,
-		KeySqlfluffBin:          "the project's .venv, then sqlfluff on PATH",
-		KeySqlfluffConfig:       "the project's own sqlfluff config, else xf's",
-		KeyAutoHidePane2:        "true",
-		KeyDeferToProd:          "false",
-		KeyPane2Tab:             Pane2SQL,
-		KeyPanelPosition:        PanelBottom,
-		KeyWrapLines:            "false",
-		KeyShowHiddenFiles:      "true",
-		KeyWebAutoExitSeconds:   strconv.Itoa(DefaultWebAutoExitSeconds) + " (off with --allow-host)",
-		KeyWebOpenProjectIn:     OpenSameTab,
-		KeyWebBrowser:           BrowserDefault,
-		KeyWebBrowserProfile:    NoDefault + " (the profile last used)",
-		KeyForgePollSeconds:     strconv.Itoa(DefaultForgePollSeconds),
-		KeyVimMode:              "false",
+		KeyDataformBin:            "dataform on PATH ($DATAFORM_BIN first)",
+		KeyDbtBin:                 "dbt on PATH ($DBT_BIN first)",
+		KeyDbtTarget:              "the profile's target ($DBT_TARGET first)",
+		KeyDbtProdTarget:          NoDefault + " (dbtTarget's)",
+		KeyDbtCompileWithHooks:    "false",
+		KeyDatabricksWarehouse:    "the dbt target's http_path, else asked",
+		KeyDatabricksProfile:      "the profile with the dbt target's host, else DEFAULT",
+		KeyDatabricksSystemTables: "false (uses free REST Query History)",
+		KeySnowflakeWarehouse:     "the dbt target's warehouse, else asked",
+		KeySnowflakeConnection:    "the connection with the dbt target's account, else default",
+		KeyRunMode:                "cli",
+		KeyDataformLocation:       "defaultLocation of the workflow settings",
+		KeyDataformRepo:           "the origin remote's name",
+		KeyDefaultBranch:          DefaultBranch,
+		KeyDevCompilerOptions:     NoDefault,
+		KeyProdCompilerOptions:    NoDefault + " (the default targets)",
+		KeyLineageProjects:        NoDefault + " (the table's own project)",
+		KeyQueryHistoryProjects:   NoDefault + " (off; BigQuery stays free)",
+		KeyQueryHistoryDays:       "14",
+		KeyQueryHistoryMaxGB:      "10 (0 for unlimited)",
+		KeyTablePrefix:            "namePrefix of the workflow settings",
+		KeySchemaSuffix:           "datasetSuffix of the workflow settings",
+		KeyDatabaseSuffix:         "projectSuffix of the workflow settings",
+		KeyEditor:                 DefaultEditor + " ($VISUAL/$EDITOR first)",
+		KeyWebTheme:               ThemeAuto,
+		KeyWebThemeLight:          webtheme.DefaultLight,
+		KeyWebThemeDark:           webtheme.DefaultDark,
+		KeyScratchWarnGB:          strconv.Itoa(DefaultScratchWarnGB),
+		KeyScratchConfirmGB:       strconv.Itoa(DefaultScratchConfirmGB),
+		KeyUSDPerTiB:              "6.25",
+		KeySourceAutosaveMs:       "0 (off)",
+		KeyDiffStyle:              DiffInline,
+		KeyPythonLanguageServer:   PythonPyrefly,
+		KeySqlfluffBin:            "the project's .venv, then sqlfluff on PATH",
+		KeySqlfluffConfig:         "the project's own sqlfluff config, else xf's",
+		KeyAutoHidePane2:          "true",
+		KeyDeferToProd:            "false",
+		KeyPane2Tab:               Pane2SQL,
+		KeyPanelPosition:          PanelBottom,
+		KeyWrapLines:              "false",
+		KeyShowHiddenFiles:        "true",
+		KeyWebAutoExitSeconds:     strconv.Itoa(DefaultWebAutoExitSeconds) + " (off with --allow-host)",
+		KeyWebOpenProjectIn:       OpenSameTab,
+		KeyWebBrowser:             BrowserDefault,
+		KeyWebBrowserProfile:      NoDefault + " (the profile last used)",
+		KeyForgePollSeconds:       strconv.Itoa(DefaultForgePollSeconds),
+		KeyVimMode:                "false",
 	}
 	for k, v := range VimKeyDefaults {
 		d[k] = v
@@ -382,7 +385,7 @@ var Defaults = func() map[string]string {
 }()
 
 // Keys lists every key in the order they are documented.
-var Keys = []string{KeyDataformBin, KeyDbtBin, KeyDbtTarget, KeyDbtProdTarget, KeyDbtCompileWithHooks, KeyDatabricksWarehouse, KeyDatabricksProfile, KeySnowflakeWarehouse, KeySnowflakeConnection, KeyRunMode, KeyDataformLocation, KeyDataformRepo, KeyDefaultBranch, KeyTablePrefix, KeySchemaSuffix, KeyDatabaseSuffix, KeyDevCompilerOptions, KeyProdCompilerOptions, KeyLineageProjects, KeyQueryHistoryProjects, KeyQueryHistoryDays, KeyQueryHistoryMaxGB, KeyDeferToProd, KeyUSDPerTiB, KeyEditor, KeyWebTheme, KeyWebThemeLight, KeyWebThemeDark, KeyScratchWarnGB, KeyScratchConfirmGB, KeySourceAutosaveMs, KeyDiffStyle, KeyPythonLanguageServer, KeySqlfluffBin, KeySqlfluffConfig, KeyAutoHidePane2, KeyPane2Tab, KeyPanelPosition, KeyWrapLines, KeyShowHiddenFiles, KeyWebAutoExitSeconds, KeyWebOpenProjectIn, KeyWebBrowser, KeyWebBrowserProfile, KeyForgePollSeconds,
+var Keys = []string{KeyDataformBin, KeyDbtBin, KeyDbtTarget, KeyDbtProdTarget, KeyDbtCompileWithHooks, KeyDatabricksWarehouse, KeyDatabricksProfile, KeyDatabricksSystemTables, KeySnowflakeWarehouse, KeySnowflakeConnection, KeyRunMode, KeyDataformLocation, KeyDataformRepo, KeyDefaultBranch, KeyTablePrefix, KeySchemaSuffix, KeyDatabaseSuffix, KeyDevCompilerOptions, KeyProdCompilerOptions, KeyLineageProjects, KeyQueryHistoryProjects, KeyQueryHistoryDays, KeyQueryHistoryMaxGB, KeyDeferToProd, KeyUSDPerTiB, KeyEditor, KeyWebTheme, KeyWebThemeLight, KeyWebThemeDark, KeyScratchWarnGB, KeyScratchConfirmGB, KeySourceAutosaveMs, KeyDiffStyle, KeyPythonLanguageServer, KeySqlfluffBin, KeySqlfluffConfig, KeyAutoHidePane2, KeyPane2Tab, KeyPanelPosition, KeyWrapLines, KeyShowHiddenFiles, KeyWebAutoExitSeconds, KeyWebOpenProjectIn, KeyWebBrowser, KeyWebBrowserProfile, KeyForgePollSeconds,
 	KeyVimMode, KeyVimNextHunk, KeyVimPrevHunk, KeyVimUndoHunk, KeyVimStageHunk, KeyVimNextError, KeyVimPrevError, KeyVimHover, KeyVimDefinition, KeyVimMenu, KeyVimLeader, KeyVimBufferPrev, KeyVimBufferNext, KeyVimBuffers, KeyVimBufferDelete, KeyVimFiles, KeyVimFileTree, KeyVimFormat}
 
 // userKeys are the keys only the user's config file sets.
@@ -392,37 +395,38 @@ var userKeys = []string{KeyPane2Tab, KeyPanelPosition, KeyWrapLines, KeyShowHidd
 // Flags maps each key to the flag that sets it; the vim keys, the
 // themes of xf web's auto and diffStyle have none.
 var Flags = map[string]string{
-	KeyDataformBin:          "dataform-bin",
-	KeyDbtBin:               "dbt-bin",
-	KeyDbtTarget:            "dbt-target",
-	KeyDbtProdTarget:        "dbt-prod-target",
-	KeyDbtCompileWithHooks:  "dbt-compile-with-hooks",
-	KeyDatabricksWarehouse:  "databricks-warehouse",
-	KeyDatabricksProfile:    "databricks-profile",
-	KeySnowflakeWarehouse:   "snowflake-warehouse",
-	KeySnowflakeConnection:  "snowflake-connection",
-	KeyRunMode:              "run-mode",
-	KeyDataformLocation:     "dataform-location",
-	KeyDataformRepo:         "dataform-repo",
-	KeyDefaultBranch:        "default-branch",
-	KeyDevCompilerOptions:   "dev-compiler-options",
-	KeyProdCompilerOptions:  "prod-compiler-options",
-	KeyLineageProjects:      "lineage-projects",
-	KeyQueryHistoryProjects: "query-history-projects",
-	KeyQueryHistoryDays:     "query-history-days",
-	KeyQueryHistoryMaxGB:    "query-history-max-gb",
-	KeyTablePrefix:          "table-prefix",
-	KeySchemaSuffix:         "schema-suffix",
-	KeyDatabaseSuffix:       "database-suffix",
-	KeyEditor:               "editor",
-	KeyWebTheme:             "web-theme",
-	KeyScratchWarnGB:        "scratch-warn-gb",
-	KeyScratchConfirmGB:     "scratch-confirm-gb",
-	KeyUSDPerTiB:            "usd-per-tib",
-	KeySourceAutosaveMs:     "source-autosave-ms",
-	KeyWebAutoExitSeconds:   "web-auto-exit-seconds",
-	KeyWebBrowser:           "web-browser",
-	KeyWebBrowserProfile:    "web-browser-profile",
+	KeyDataformBin:            "dataform-bin",
+	KeyDbtBin:                 "dbt-bin",
+	KeyDbtTarget:              "dbt-target",
+	KeyDbtProdTarget:          "dbt-prod-target",
+	KeyDbtCompileWithHooks:    "dbt-compile-with-hooks",
+	KeyDatabricksWarehouse:    "databricks-warehouse",
+	KeyDatabricksProfile:      "databricks-profile",
+	KeyDatabricksSystemTables: "databricks-system-tables",
+	KeySnowflakeWarehouse:     "snowflake-warehouse",
+	KeySnowflakeConnection:    "snowflake-connection",
+	KeyRunMode:                "run-mode",
+	KeyDataformLocation:       "dataform-location",
+	KeyDataformRepo:           "dataform-repo",
+	KeyDefaultBranch:          "default-branch",
+	KeyDevCompilerOptions:     "dev-compiler-options",
+	KeyProdCompilerOptions:    "prod-compiler-options",
+	KeyLineageProjects:        "lineage-projects",
+	KeyQueryHistoryProjects:   "query-history-projects",
+	KeyQueryHistoryDays:       "query-history-days",
+	KeyQueryHistoryMaxGB:      "query-history-max-gb",
+	KeyTablePrefix:            "table-prefix",
+	KeySchemaSuffix:           "schema-suffix",
+	KeyDatabaseSuffix:         "database-suffix",
+	KeyEditor:                 "editor",
+	KeyWebTheme:               "web-theme",
+	KeyScratchWarnGB:          "scratch-warn-gb",
+	KeyScratchConfirmGB:       "scratch-confirm-gb",
+	KeyUSDPerTiB:              "usd-per-tib",
+	KeySourceAutosaveMs:       "source-autosave-ms",
+	KeyWebAutoExitSeconds:     "web-auto-exit-seconds",
+	KeyWebBrowser:             "web-browser",
+	KeyWebBrowserProfile:      "web-browser-profile",
 }
 
 // OpenSameTab and OpenNewTab are webOpenProjectIn's values.
@@ -478,6 +482,9 @@ type Settings struct {
 	DatabricksWarehouse string
 	// DatabricksProfile is its ~/.databrickscfg profile
 	DatabricksProfile string
+	// DatabricksSystemTables is "true" to query system.query.history on the SQL
+	// warehouse for xf cost and external SELECT readers instead of REST Query History.
+	DatabricksSystemTables string
 	// SnowflakeWarehouse is a Snowflake project's virtual warehouse
 	SnowflakeWarehouse string
 	// SnowflakeConnection is its ~/.snowflake/connections.toml connection
@@ -630,6 +637,8 @@ func (s *Settings) field(key string) *string {
 		return &s.DatabricksWarehouse
 	case KeyDatabricksProfile:
 		return &s.DatabricksProfile
+	case KeyDatabricksSystemTables:
+		return &s.DatabricksSystemTables
 	case KeySnowflakeWarehouse:
 		return &s.SnowflakeWarehouse
 	case KeySnowflakeConnection:
@@ -991,7 +1000,7 @@ func (l *Loaded) parse(data []byte, shown, base, home string) error {
 // base.
 func valueOf(key string, raw json.RawMessage, base, home string) (string, error) {
 	var v string
-	if key == KeyDbtCompileWithHooks || key == KeyAutoHidePane2 || key == KeyWrapLines || key == KeyShowHiddenFiles || key == KeyVimMode || key == KeyDeferToProd {
+	if key == KeyDbtCompileWithHooks || key == KeyDatabricksSystemTables || key == KeyAutoHidePane2 || key == KeyWrapLines || key == KeyShowHiddenFiles || key == KeyVimMode || key == KeyDeferToProd {
 		var b bool
 		if err := json.Unmarshal(raw, &b); err != nil {
 			return "", fmt.Errorf("%s must be true or false, not %s", key, raw)
@@ -1433,7 +1442,7 @@ func CheckFile(data []byte, user bool) (errs, warns []Problem) {
 // that are one, else a string.
 func rawOf(key, value string) json.RawMessage {
 	switch key {
-	case KeyDbtCompileWithHooks, KeyAutoHidePane2, KeyWrapLines, KeyShowHiddenFiles, KeyVimMode, KeyDeferToProd:
+	case KeyDbtCompileWithHooks, KeyDatabricksSystemTables, KeyAutoHidePane2, KeyWrapLines, KeyShowHiddenFiles, KeyVimMode, KeyDeferToProd:
 		if value == "true" || value == "false" {
 			return json.RawMessage(value)
 		}

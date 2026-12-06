@@ -586,9 +586,13 @@ func (p *projectState) capsLocked() capabilities {
 	if wk := p.warehouseKindLocked(); wk == project.Databricks || wk == project.Snowflake {
 		// Scratch queries, the inspector and column impact (I) run on the
 		// SQL/virtual warehouse when asked; nothing dry runs, and cost (C) is
-		// the changed models' past runs (ADR 0042, ADR 0044).
+		// the changed models' past runs (ADR 0042, ADR 0044). dbt projects
+		// keep defer to prod because dbt --defer resolves upstream prod
+		// targets at compile time without dry runs or proxy views.
 		c.Warehouse, c.Check, c.DryRun = wk, true, false
-		c.Defer = false
+		if p.tool != "dbt" {
+			c.Defer = false
+		}
 		c.Scratch = p.hasWarehouseLocked()
 		c.Inspector = c.Scratch && !p.standalone
 	}
@@ -1334,6 +1338,9 @@ func (p *projectState) detailsLocked(g *project.Graph, a *project.Action, increm
 	if a.PartitionBy != "" {
 		details = append(details, detail{Label: "partition", Value: a.PartitionBy})
 	}
+	if len(a.ClusterBy) > 0 {
+		details = append(details, detail{Label: "cluster", Value: strings.Join(a.ClusterBy, ", ")})
+	}
 	return nonNil(details), auth
 }
 
@@ -1393,6 +1400,9 @@ func (p *projectState) columnsLocked(g *project.Graph, a *project.Action, increm
 			v.Note = "the built table's, from " + od.catalogName()
 			return v
 		}
+		if strings.EqualFold(a.Language, "python") {
+			return why("python model: nothing to check, so no columns", false)
+		}
 		return why(a.Kind.String()+": nothing to check, so no columns", false)
 	case onDemand:
 	case p.deps.DryRun == nil:
@@ -1402,6 +1412,9 @@ func (p *projectState) columnsLocked(g *project.Graph, a *project.Action, increm
 	}
 	queries := a.DryRunQueries()
 	if len(queries) == 0 {
+		if strings.EqualFold(a.Language, "python") {
+			return why("python model: nothing to dry run, so no columns", false)
+		}
 		return why(a.Kind.String()+": nothing to dry run, so no columns", false)
 	}
 	q := queries[0]

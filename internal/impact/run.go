@@ -457,9 +457,12 @@ type Deps struct {
 	// Databricks SQL warehouse or Snowflake virtual warehouse (ADR 0042,
 	// ADR 0044): DryRun plans one query, not a script, so each changed
 	// model is checked by its query alone, without its hooks, and the
-	// readers of a dropped column aren't dry run, so only the changed
-	// models wake the warehouse.
+	// readers of a dropped column aren't dry run by default, so only the
+	// changed models wake the warehouse.
 	OnDemand bool
+	// VerifyOnDemand enables bounded in-repo reader dry-run verification even
+	// on an OnDemand warehouse (e.g. after changed models already woke it).
+	VerifyOnDemand bool
 	// Warehouse names the warehouse type system to diff schemas under
 	// (project.BigQuery, project.Databricks, project.Snowflake); empty
 	// falls back to g.Warehouse, then BigQuery.
@@ -803,7 +806,7 @@ func buildCoverage(wh string, against []string, res *Result, deps Deps, prCandid
 			Status:   lineageStatus,
 		},
 	}
-	if !deps.OnDemand {
+	if !deps.OnDemand || deps.VerifyOnDemand {
 		var staticModels []string
 		for _, t := range res.AtRisk {
 			if t.SchemaFrom == SchemaFromSQL {
@@ -864,12 +867,12 @@ func buildCoverage(wh string, against []string, res *Result, deps Deps, prCandid
 	switch wh {
 	case project.Databricks:
 		cov.Limits = append(cov.Limits, "non-Databricks consumers")
-		if deps.OnDemand && len(res.AtRisk) > 0 {
+		if deps.OnDemand && !deps.VerifyOnDemand && len(res.AtRisk) > 0 {
 			cov.NotChecked = append(cov.NotChecked, "in-repo reader dry-run verification (skipped on on-demand warehouse)")
 		}
 	case project.Snowflake:
 		cov.Limits = append(cov.Limits, "non-Snowflake consumers")
-		if deps.OnDemand && len(res.AtRisk) > 0 {
+		if deps.OnDemand && !deps.VerifyOnDemand && len(res.AtRisk) > 0 {
 			cov.NotChecked = append(cov.NotChecked, "in-repo reader dry-run verification (skipped on on-demand warehouse)")
 		}
 	default:
@@ -1073,6 +1076,10 @@ func check(ctx context.Context, c changes.Changed, a *project.Action, g *project
 		cand.UncheckedReason = "operation: a dry run of a script has no schema"
 		return cand
 	}
+	if strings.EqualFold(a.Language, "python") {
+		cand.UncheckedReason = "python model: a dry run of Python code has no SQL schema"
+		return cand
+	}
 	queries := a.DryRunQueries() // an incremental table's first is its full rebuild, whose schema the table gets
 	proj, location := g.DryRunTarget(a)
 	switch {
@@ -1203,11 +1210,13 @@ func baseSchema(ctx context.Context, id project.ActionID, deps Deps) ([]warehous
 func dryRunCheck(ctx context.Context, proj, location string, a *project.Action, queries []project.DryRunQuery, g *project.Graph, branchChanged map[project.ActionID]bool, deps Deps) (*warehouse.Check, error) {
 	baseSQL := checkSQL(a, queries, deps)
 	dr, err := deps.DryRun(ctx, proj, location, baseSQL)
-	if err != nil && !deps.OnDemand {
-		if _, _, denied := project.WriteDenied(errorText(err)); denied {
-			if lean, ok := queries[0].WithoutDML(); ok {
-				if leanDR, leanErr := deps.DryRun(ctx, proj, location, lean.SQL); leanErr == nil {
-					return leanDR, nil
+	if err != nil {
+		if !deps.OnDemand {
+			if _, _, denied := project.WriteDenied(errorText(err)); denied {
+				if lean, ok := queries[0].WithoutDML(); ok {
+					if leanDR, leanErr := deps.DryRun(ctx, proj, location, lean.SQL); leanErr == nil {
+						return leanDR, nil
+					}
 				}
 			}
 		}
@@ -1229,7 +1238,18 @@ func isMissingTableOrColumn(msg string) bool {
 		strings.Contains(low, "unrecognized name:") ||
 		strings.Contains(low, "not found inside") ||
 		strings.Contains(low, "does not exist in") ||
-		strings.Contains(low, "in using clause not found")
+		strings.Contains(low, "in using clause not found") ||
+		// Databricks / Spark SQL
+		strings.Contains(low, "table_or_view_not_found") ||
+		strings.Contains(low, "unresolved_column") ||
+		strings.Contains(low, "field_not_found") ||
+		strings.Contains(low, "no such struct field") ||
+		strings.Contains(low, "cannot be resolved") ||
+		strings.Contains(low, "cannot resolve '") ||
+		(strings.Contains(low, "table or view") && strings.Contains(low, "cannot be found")) ||
+		// Snowflake
+		strings.Contains(low, "invalid identifier") ||
+		strings.Contains(low, "does not exist or not authorized")
 }
 
 // isAccessDenied reports whether err is a BigQuery permission refusal (HTTP

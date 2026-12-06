@@ -33,12 +33,14 @@ type Target struct {
 	// Type is the adapter, as dbt names it: bigquery, databricks, snowflake.
 	Type string `json:"type,omitempty"`
 	// Host and HTTPPath are a Databricks output's workspace and SQL
-	// warehouse (/sql/1.0/warehouses/<id>), and Token its personal access
-	// token (or Snowflake programmatic access / OAuth token), never sent to
-	// a page.
-	Host     string `json:"host,omitempty"`
-	HTTPPath string `json:"httpPath,omitempty"`
-	Token    string `json:"-"`
+	// warehouse (/sql/1.0/warehouses/<id>), and Token / ClientID / ClientSecret
+	// its credentials (secrets are never sent to a page).
+	Host         string `json:"host,omitempty"`
+	HTTPPath     string `json:"httpPath,omitempty"`
+	Token        string `json:"-"`
+	AuthType     string `json:"authType,omitempty"`
+	ClientID     string `json:"clientId,omitempty"`
+	ClientSecret string `json:"-"`
 	// Snowflake fields: account, user, role, virtual warehouse,
 	// authenticator and credentials (never sent to a page).
 	Account              string `json:"account,omitempty"`
@@ -189,6 +191,12 @@ func parseProfile(text string, p *Profile, getenv func(string) string) bool {
 							t.HTTPPath = v
 						case "token":
 							t.Token = v
+						case "auth_type":
+							t.AuthType = v
+						case "client_id":
+							t.ClientID = v
+						case "client_secret":
+							t.ClientSecret = v
 						case "account":
 							t.Account = v
 						case "user":

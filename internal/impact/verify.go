@@ -72,7 +72,7 @@ type verifyOutcome struct {
 // At most maxVerifyReaders dry runs execute per check. Returns (candidates,
 // verified, cappedTables) for coverage.projectReaders and coverage.notChecked.
 func verifyReaders(ctx context.Context, tables []Table, g *project.Graph, branchChanged map[project.ActionID]bool, rctx ReaderContext, wh string, deps Deps, progress func(done, total int)) (int, int, []string) {
-	if deps.OnDemand {
+	if deps.OnDemand && !deps.VerifyOnDemand {
 		return 0, 0, nil // only the changed models wake a warehouse that bills
 	}
 	var p1, p2, p3 []*verifyTask
@@ -332,7 +332,7 @@ func prepareReaderSQL(reader string, changed *project.Action, g *project.Graph, 
 	if !ok {
 		return nil, "", "", "", false
 	}
-	sql, swapped := swapTable(reads, changed.Target, changed.Query)
+	sql, swapped := swapTableFor(g.Warehouse, reads, changed.Target, changed.Query)
 	if !swapped {
 		return nil, "", "", "", false
 	}
@@ -361,7 +361,7 @@ func prepareControlSQL(reader string, changed *project.Action, g *project.Graph,
 	if deps.ProdTarget != nil {
 		if prodChanged := deps.ProdTarget(string(changed.ID)); prodChanged != "" && prodChanged != string(changed.ID) {
 			var swapped bool
-			sql, swapped = replaceTableRef(sql, changed.Target, prodChanged)
+			sql, swapped = replaceTableRefFor(g.Warehouse, sql, changed.Target, prodChanged)
 			if !swapped {
 				return "", false
 			}
@@ -450,7 +450,7 @@ func prepareDroppedStubSQL(reader string, changed *project.Action, column, prodT
 		return "", false
 	}
 	stub := "SELECT * EXCEPT(`" + strings.ReplaceAll(column, "`", "") + "`) FROM `" + prodTable + "`"
-	sql, swapped := swapTable(reads, changed.Target, stub)
+	sql, swapped := swapTableFor(g.Warehouse, reads, changed.Target, stub)
 	if !swapped {
 		return "", false
 	}
@@ -591,9 +591,11 @@ func canCoerceIntoExisting(wh, newKey, existingKey string) bool {
 	return false
 }
 
-// replaceTableRef replaces every backticked reference to target in sql with
-// `replacement`, keeping implicit and explicit aliases intact.
-func replaceTableRef(sql string, target project.Target, replacement string) (string, bool) {
+// tableRefMatches locates every reference to target in code (from codeOnlyFor):
+// backticked (`db.sch.tbl`, `db`.`sch`.`tbl`), and on Databricks/Snowflake
+// also unquoted (db.sch.tbl) and on Snowflake double-quoted ("db"."sch"."tbl")
+// with identifier boundaries so db.sch.tbl_extra never matches.
+func tableRefMatches(wh, code string, target project.Target) [][2]int {
 	parts := []string{target.Database, target.Schema, target.Name}
 	if target.Database == "" {
 		parts = parts[1:]
@@ -604,13 +606,57 @@ func replaceTableRef(sql string, target project.Target, replacement string) (str
 	}
 	whole := "`" + strings.Join(quoted, `\.`) + "`"
 	each := "`" + strings.Join(quoted, "`\\.`") + "`"
-	re := regexp.MustCompile(`(?i)` + whole + `|` + each)
-	code := codeOnly(sql)
-	matches := re.FindAllStringIndex(code, -1)
+	pat := whole + `|` + each
+	if wh == project.Databricks || wh == project.Snowflake {
+		pat += `|` + strings.Join(quoted, `\.`)
+	}
+	if wh == project.Snowflake {
+		dqEach := `"` + strings.Join(quoted, `"\."`) + `"`
+		pat += `|` + dqEach
+	}
+	re := regexp.MustCompile(`(?i)` + pat)
+	raw := re.FindAllStringIndex(code, -1)
+	isIdent := func(b byte) bool {
+		return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '`' || b == '"' || b == '.'
+	}
+	var out [][2]int
+	for _, m := range raw {
+		if code[m[0]] != '`' && code[m[0]] != '"' {
+			if m[0] > 0 && isIdent(code[m[0]-1]) {
+				continue
+			}
+			if m[1] < len(code) && isIdent(code[m[1]]) {
+				continue
+			}
+		}
+		out = append(out, [2]int{m[0], m[1]})
+	}
+	return out
+}
+
+func quoteIdentFor(wh, name string) string {
+	if wh == project.Snowflake {
+		return `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
+	}
+	return "`" + strings.ReplaceAll(name, "`", "") + "`"
+}
+
+// replaceTableRef replaces every backticked reference to target in sql with
+// `replacement`, keeping implicit and explicit aliases intact.
+func replaceTableRef(sql string, target project.Target, replacement string) (string, bool) {
+	return replaceTableRefFor(project.BigQuery, sql, target, replacement)
+}
+
+func replaceTableRefFor(wh, sql string, target project.Target, replacement string) (string, bool) {
+	code := codeOnlyFor(wh, sql)
+	matches := tableRefMatches(wh, code, target)
 	if len(matches) == 0 {
 		return "", false
 	}
 	rep := "`" + replacement + "`"
+	if wh == project.Snowflake {
+		rep = replacement
+	}
 	var swapped, left strings.Builder
 	from := 0
 	for _, m := range matches {
@@ -674,7 +720,7 @@ func swapBranchTables(sql string, self project.ActionID, g *project.Graph, branc
 			if up == nil || up.Kind == project.KindOperation || strings.TrimSpace(up.Query) == "" {
 				continue
 			}
-			next, ok := swapTable(cur, up.Target, up.Query)
+			next, ok := swapTableFor(g.Warehouse, cur, up.Target, up.Query)
 			if !ok {
 				continue
 			}
@@ -694,6 +740,12 @@ func swapBranchTables(sql string, self project.ActionID, g *project.Graph, branc
 // comments, and quoted strings, triple-quoted ones included. Backticked
 // names are kept.
 func codeOnly(sql string) string {
+	return codeOnlyFor(project.BigQuery, sql)
+}
+
+// codeOnlyFor is codeOnly that preserves double-quoted identifiers on Snowflake
+// (where "..." is an identifier, not a string literal).
+func codeOnlyFor(wh, sql string) string {
 	out := []byte(sql)
 	blank := func(from, to int) {
 		for i := from; i < to; i++ {
@@ -718,6 +770,20 @@ func codeOnly(sql string) string {
 			}
 			blank(i, to)
 			i = to
+		case sql[i] == '"' && wh == project.Snowflake:
+			j := i + 1
+			for j < len(sql) {
+				if sql[j] == '"' {
+					if j+1 < len(sql) && sql[j+1] == '"' {
+						j += 2
+						continue
+					}
+					j++
+					break
+				}
+				j++
+			}
+			i = j
 		case sql[i] == '\'' || sql[i] == '"':
 			quote := sql[i : i+1]
 			if strings.HasPrefix(sql[i:], strings.Repeat(quote, 3)) {
@@ -755,29 +821,19 @@ var notAliases = map[string]bool{
 	"with": true, "when": true, "then": true, "select": true, "natural": true, "lateral": true,
 }
 
-var aliasAfter = regexp.MustCompile("(?i)^\\s+(as\\s+)?([A-Za-z_][A-Za-z0-9_]*|`[^`]+`)")
+var aliasAfter = regexp.MustCompile("(?i)^\\s+(as\\s+)?([A-Za-z_][A-Za-z0-9_]*|`[^`]+`|\"[^\"]+\")")
 
-// swapTable replaces every reference to target in sql, as Dataform
-// compiles them (`project.dataset.table`, or each part quoted on its own),
-// with query as a subquery; false when there is no telling. A reference in
-// a comment or a string isn't one, and a reference written another way
-// (unquoted, or without its project) would still read the table, so none
-// may be left. A subquery has no implicit alias, so one without an alias is
-// given the table's name.
+// swapTable replaces every reference to target in sql (`project.dataset.table`,
+// or each part backticked), with query as a subquery; false when there is no
+// telling. swapTableFor also swaps unquoted `catalog.schema.table` references
+// on Databricks and Snowflake.
 func swapTable(sql string, target project.Target, query string) (string, bool) {
-	parts := []string{target.Database, target.Schema, target.Name}
-	if target.Database == "" {
-		parts = parts[1:]
-	}
-	quoted := make([]string, len(parts))
-	for i, p := range parts {
-		quoted[i] = regexp.QuoteMeta(p)
-	}
-	whole := "`" + strings.Join(quoted, `\.`) + "`"
-	each := "`" + strings.Join(quoted, "`\\.`") + "`"
-	re := regexp.MustCompile(`(?i)` + whole + `|` + each)
-	code := codeOnly(sql)
-	matches := re.FindAllStringIndex(code, -1)
+	return swapTableFor(project.BigQuery, sql, target, query)
+}
+
+func swapTableFor(wh, sql string, target project.Target, query string) (string, bool) {
+	code := codeOnlyFor(wh, sql)
+	matches := tableRefMatches(wh, code, target)
 	if len(matches) == 0 {
 		return "", false
 	}
@@ -788,7 +844,7 @@ func swapTable(sql string, target project.Target, query string) (string, bool) {
 		swapped.WriteString(sql[from:m[0]])
 		swapped.WriteString(sub)
 		if a := aliasAfter.FindStringSubmatch(code[m[1]:]); a == nil || a[1] == "" && notAliases[strings.ToLower(a[2])] {
-			swapped.WriteString(" AS `" + target.Name + "`")
+			swapped.WriteString(" AS " + quoteIdentFor(wh, target.Name))
 		}
 		left.WriteString(code[from:m[0]])
 		left.WriteString(strings.Repeat(" ", m[1]-m[0]))
@@ -845,6 +901,8 @@ func isTypeBreakError(err error) bool {
 		"not found: table",
 		"not found: dataset",
 		"access denied",
+		"table_or_view_not_found",
+		"insufficient_permissions",
 	} {
 		if strings.Contains(msg, ignore) {
 			return false
@@ -876,6 +934,11 @@ func isTypeBreakError(err error) bool {
 		"cannot compare",
 		"no common supertype",
 		"cannot access field",
+		"datatype_mismatch",
+		"data type mismatch",
+		"incompatible data type",
+		"cannot up cast",
+		"cast_invalid_input",
 	} {
 		if strings.Contains(msg, pat) {
 			return true
@@ -884,17 +947,18 @@ func isTypeBreakError(err error) bool {
 	return false
 }
 
-// missingColumn says whether a BigQuery error is about column not being
-// there: "Unrecognized name: X", "Name X not found inside Y",
-// "Field name X does not exist in STRUCT<...>", or
-// "Column X in USING clause not found". For a dotted nested field
-// ("user.address.zip"), the leaf name ("zip") is matched as well.
+// missingColumn says whether a BigQuery or Databricks/Spark SQL error is about
+// column not being there: BigQuery ("Unrecognized name: X", "Name X not found
+// inside Y", "Field name X does not exist in STRUCT<...>", "Column X in USING
+// clause not found") or Databricks/Spark ("A column ... with name `X` cannot be
+// resolved", "No such struct field `X`", "cannot resolve '`X`'"). For a dotted
+// nested field ("user.address.zip"), the leaf name ("zip") is matched as well.
 func missingColumn(message, column string) bool {
 	leaf := column
 	if dot := strings.LastIndexByte(column, '.'); dot >= 0 {
 		leaf = column[dot+1:]
 	}
 	c := regexp.QuoteMeta(leaf)
-	re := regexp.MustCompile("(?i)(unrecognized name: `?" + c + "`?|name `?" + c + "`? not found inside|field name `?" + c + "`? does not exist in|column `?" + c + "`? in using clause not found)([^A-Za-z0-9_$]|$)")
+	re := regexp.MustCompile("(?i)(unrecognized name: `?" + c + "`?|name `?" + c + "`? not found inside|field name `?" + c + "`? does not exist in|column `?" + c + "`? in using clause not found|with name `?(?:[a-z0-9_]+\\.)*" + c + "`? cannot be resolved|no such struct field `?" + c + "`?|cannot resolve '`?(?:[a-z0-9_]+\\.)*" + c + "`?')([^A-Za-z0-9_$]|$)")
 	return re.MatchString(message)
 }

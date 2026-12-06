@@ -203,6 +203,8 @@ func (p *projectState) checkAction(w http.ResponseWriter, r *http.Request) {
 		why = "not compiled: " + g.Notice
 	case p.st.Outdated != "" || p.sqlNoteLocked(a) != "":
 		why = "waiting for the compile…"
+	case strings.EqualFold(a.Language, "python"):
+		why = "python model: nothing to check"
 	case len(a.DryRunQueries()) == 0:
 		why = a.Kind.String() + ": nothing to check"
 	}

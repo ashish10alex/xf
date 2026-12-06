@@ -109,20 +109,24 @@ func TestReadProfileDatabricks(t *testing.T) {
       host: "{{ env_var('DATABRICKS_HOST', 'dbc-1.cloud.databricks.com') }}"
       http_path: /sql/1.0/warehouses/abc123
       token: "{{ env_var('DATABRICKS_TOKEN') }}"
+      auth_type: oauth
+      client_id: "{{ env_var('DATABRICKS_CLIENT_ID', 'sp-1') }}"
+      client_secret: "{{ env_var('DATABRICKS_CLIENT_SECRET') }}"
       catalog: workspace
       schema: shop
 `
 	if err := os.WriteFile(filepath.Join(root, "profiles.yml"), []byte(text), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	env := map[string]string{"DATABRICKS_TOKEN": "dapi-x"}
+	env := map[string]string{"DATABRICKS_TOKEN": "dapi-x", "DATABRICKS_CLIENT_SECRET": "sec-1"}
 	p, err := ReadProfile(root, func(k string) string { return env[k] })
 	if err != nil {
 		t.Fatal(err)
 	}
 	got, ok := p.Find("")
 	want := Target{Name: "dev", Database: "workspace", Schema: "shop", Type: "databricks",
-		Host: "dbc-1.cloud.databricks.com", HTTPPath: "/sql/1.0/warehouses/abc123", Token: "dapi-x"}
+		Host: "dbc-1.cloud.databricks.com", HTTPPath: "/sql/1.0/warehouses/abc123", Token: "dapi-x",
+		AuthType: "oauth", ClientID: "sp-1", ClientSecret: "sec-1"}
 	if !ok || got != want {
 		t.Errorf("Find(\"\") = %+v, %v; want %+v", got, ok, want)
 	}

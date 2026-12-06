@@ -169,10 +169,14 @@ type Action struct {
 	GraphBody   string
 	GraphTables []GraphTable
 
-	// Description, Columns and PartitionBy come from the action's config.
+	// Description, Columns, PartitionBy and ClusterBy come from the action's config.
 	Description string
 	Columns     []ColumnDescription
 	PartitionBy string
+	ClusterBy   []string
+	// Language is the model's source language when not SQL (e.g. "python" for
+	// dbt Python models). Empty means SQL.
+	Language string
 	// UniqueKey is an incremental table's uniqueKey (Dataform) or unique_key
 	// (dbt): the columns its incremental run merges on.
 	UniqueKey []string

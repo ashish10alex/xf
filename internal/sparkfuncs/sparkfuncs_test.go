@@ -102,4 +102,12 @@ func TestExtraTakesThePlaceOfTheCatalogs(t *testing.T) {
 	if v := m["DATE_PART"].Signatures[0].Params[0].Values; !slices.Contains(v, "'YEAR'") {
 		t.Errorf("DATE_PART's field is a quoted part: %q", v)
 	}
+	if got := m["TRY_CAST"].Snippet; got != "TRY_CAST(${1:expr} AS ${2:type})" {
+		t.Errorf("TRY_CAST snippet = %q", got)
+	}
+	for _, name := range []string{"AI_QUERY", "AI_CLASSIFY", "AI_EXTRACT", "READ_FILES", "TABLE_CHANGES", "IDENTIFIER", "SECRET", "H3_LATLNGASH3"} {
+		if _, ok := m[name]; !ok {
+			t.Errorf("missing Databricks SQL function %s", name)
+		}
+	}
 }

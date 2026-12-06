@@ -220,6 +220,15 @@ func trailingSparkComment(s string) int {
 func columnType(wh string, c warehouse.Column) (key, display string) {
 	switch wh {
 	case project.Databricks:
+		if len(c.Fields) > 0 {
+			lower := strings.ToLower(strings.TrimSpace(c.Type))
+			switch {
+			case c.Repeated || strings.HasPrefix(lower, "array<") || lower == "array":
+				return "ARRAY<STRUCT>", "ARRAY<STRUCT>"
+			case strings.HasPrefix(lower, "struct<") || lower == "struct":
+				return "STRUCT", "STRUCT"
+			}
+		}
 		t := normaliseDatabricksType(c.Type)
 		return t, t
 	case project.Snowflake:

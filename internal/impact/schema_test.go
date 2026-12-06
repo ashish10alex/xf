@@ -444,3 +444,45 @@ func TestDbtIncrementalOnSchemaChangeAndUniqueKey(t *testing.T) {
 		t.Errorf("dbt Markdown mentioned Dataform:\n%s", md)
 	}
 }
+
+func TestDatabricksPreExpandedStructFieldsDiff(t *testing.T) {
+	// Unity Catalog and DESCRIBE QUERY now populate Column.Fields while keeping
+	// Type as the full Spark type_text. DiffSchemasFor must recurse into Fields
+	// and report leaf drops/retypes rather than a top-level TypeChanged.
+	prod := []warehouse.Column{
+		{
+			Name: "items",
+			Type: "array<struct<sku:string,qty:int,price:double>>",
+			Fields: []warehouse.Column{
+				{Name: "sku", Type: "string"},
+				{Name: "qty", Type: "int"},
+				{Name: "price", Type: "double"},
+			},
+		},
+	}
+	dev := []warehouse.Column{
+		{
+			Name: "items",
+			Type: "array<struct<sku:string,price:string>>",
+			Fields: []warehouse.Column{
+				{Name: "sku", Type: "string"},
+				{Name: "price", Type: "string"},
+			},
+		},
+	}
+	got := DiffSchemasFor(project.Databricks, dev, prod)
+	if len(got) != 2 {
+		t.Fatalf("got %+v, want 2 leaf impacts (items.qty dropped, items.price retyped)", got)
+	}
+	if got[0].Column != "items.qty" || got[0].Change.Kind != Dropped {
+		t.Errorf("got[0] = %+v, want items.qty Dropped", got[0])
+	}
+	if got[1].Column != "items.price" || got[1].Change.Kind != TypeChanged || got[1].Change.From != "DOUBLE" || got[1].Change.To != "STRING" {
+		t.Errorf("got[1] = %+v, want items.price DOUBLE -> STRING", got[1])
+	}
+	// Unchanged array<array<struct<...>>> (neither side promotes Fields) produces no diff.
+	matrix := []warehouse.Column{{Name: "matrix", Type: "array<array<struct<sku:string>>>"}}
+	if got := DiffSchemasFor(project.Databricks, matrix, matrix); len(got) != 0 {
+		t.Errorf("unchanged array<array<struct>> = %+v, want none", got)
+	}
+}

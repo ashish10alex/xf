@@ -97,6 +97,272 @@
       ],
       "example": { "sql": "date_part('YEAR', TIMESTAMP '2019-08-12 01:00:00.123456')", "result": "2019" },
       "url": "https://docs.databricks.com/aws/en/sql/language-manual/functions/date_part"
+    },
+    {
+      "name": "TRY_CAST",
+      "doc": "Casts `expr` to `type`, returning NULL instead of raising an error if the cast fails.",
+      "signatures": [
+        {
+          "params": [
+            { "name": "expr", "type": "", "doc": "expression to cast" },
+            { "name": "type", "type": "", "doc": "target data type", "before": "AS" }
+          ],
+          "returns": ""
+        }
+      ],
+      "example": { "sql": "try_cast('not_a_number' AS INT)", "result": "NULL" },
+      "url": "https://docs.databricks.com/aws/en/sql/language-manual/functions/try_cast"
+    },
+    {
+      "name": "IDENTIFIER",
+      "doc": "Casts a constant string expression into a SQL identifier (table, column, schema, catalog, or function name).",
+      "signatures": [
+        {
+          "params": [
+            { "name": "expr", "type": "", "doc": "constant STRING expression evaluating to an identifier" }
+          ],
+          "returns": ""
+        }
+      ],
+      "example": { "sql": "SELECT * FROM IDENTIFIER('main.shop.orders')", "result": "" },
+      "url": "https://docs.databricks.com/aws/en/sql/language-manual/sql-ref-names-identifier-clause"
+    },
+    {
+      "name": "READ_FILES",
+      "doc": "Table-valued function that reads files from cloud object storage or Unity Catalog volumes.",
+      "signatures": [
+        {
+          "params": [
+            { "name": "path", "type": "", "doc": "path or glob pattern to files" },
+            { "name": "format", "type": "", "optional": true, "doc": "named options such as format => 'parquet'" }
+          ],
+          "returns": "TABLE"
+        }
+      ],
+      "example": { "sql": "SELECT * FROM read_files('/Volumes/main/raw/events/', format => 'json')", "result": "" },
+      "url": "https://docs.databricks.com/aws/en/sql/language-manual/functions/read_files"
+    },
+    {
+      "name": "TABLE_CHANGES",
+      "doc": "Table-valued function that reads Delta Change Data Feed rows between two table versions or timestamps.",
+      "signatures": [
+        {
+          "params": [
+            { "name": "table_str", "type": "", "doc": "table name as a string" },
+            { "name": "start", "type": "", "doc": "starting version number or timestamp string" },
+            { "name": "end", "type": "", "optional": true, "doc": "ending version number or timestamp string" }
+          ],
+          "returns": "TABLE"
+        }
+      ],
+      "example": { "sql": "SELECT * FROM table_changes('main.shop.orders', 0, 10)", "result": "" },
+      "url": "https://docs.databricks.com/aws/en/sql/language-manual/functions/table_changes"
+    },
+    {
+      "name": "AI_QUERY",
+      "doc": "Invokes a Databricks Model Serving endpoint (foundation model, external model, or custom ML model) from SQL.",
+      "signatures": [
+        {
+          "params": [
+            { "name": "endpoint", "type": "", "doc": "name of the Model Serving endpoint" },
+            { "name": "request", "type": "", "doc": "prompt string or structured request" }
+          ],
+          "returns": ""
+        }
+      ],
+      "example": { "sql": "ai_query('databricks-meta-llama-3-3-70b-instruct', 'Summarize: ' || body)", "result": "" },
+      "url": "https://docs.databricks.com/aws/en/sql/language-manual/functions/ai_query"
+    },
+    {
+      "name": "AI_CLASSIFY",
+      "doc": "Classifies input `content` into one of the provided `labels` using a Databricks foundation model.",
+      "signatures": [
+        {
+          "params": [
+            { "name": "content", "type": "", "doc": "STRING text to classify" },
+            { "name": "labels", "type": "", "doc": "ARRAY<STRING> of candidate labels" }
+          ],
+          "returns": "STRING"
+        }
+      ],
+      "example": { "sql": "ai_classify('My order arrived damaged', ARRAY('shipping', 'billing', 'product'))", "result": "shipping" },
+      "url": "https://docs.databricks.com/aws/en/sql/language-manual/functions/ai_classify"
+    },
+    {
+      "name": "AI_EXTRACT",
+      "doc": "Extracts named entities specified by `labels` from `content` as a STRUCT.",
+      "signatures": [
+        {
+          "params": [
+            { "name": "content", "type": "", "doc": "STRING text to extract from" },
+            { "name": "labels", "type": "", "doc": "ARRAY<STRING> of entity names to extract" }
+          ],
+          "returns": "STRUCT"
+        }
+      ],
+      "example": { "sql": "ai_extract('Alice lives in Sydney', ARRAY('person', 'city'))", "result": "" },
+      "url": "https://docs.databricks.com/aws/en/sql/language-manual/functions/ai_extract"
+    },
+    {
+      "name": "AI_SUMMARIZE",
+      "doc": "Generates a summary of `content`, optionally capped at `max_words`.",
+      "signatures": [
+        {
+          "params": [
+            { "name": "content", "type": "", "doc": "STRING text to summarize" },
+            { "name": "max_words", "type": "", "optional": true, "doc": "maximum summary length in words" }
+          ],
+          "returns": "STRING"
+        }
+      ],
+      "example": { "sql": "ai_summarize(description, 20)", "result": "" },
+      "url": "https://docs.databricks.com/aws/en/sql/language-manual/functions/ai_summarize"
+    },
+    {
+      "name": "AI_TRANSLATE",
+      "doc": "Translates `content` into target language `to_lang`.",
+      "signatures": [
+        {
+          "params": [
+            { "name": "content", "type": "", "doc": "STRING text to translate" },
+            { "name": "to_lang", "type": "", "doc": "target language code or name, e.g. 'es'" }
+          ],
+          "returns": "STRING"
+        }
+      ],
+      "example": { "sql": "ai_translate('Hello world', 'es')", "result": "Hola mundo" },
+      "url": "https://docs.databricks.com/aws/en/sql/language-manual/functions/ai_translate"
+    },
+    {
+      "name": "AI_GEN",
+      "doc": "Answers a natural language `prompt` using a Databricks-hosted foundation model.",
+      "signatures": [
+        {
+          "params": [
+            { "name": "prompt", "type": "", "doc": "STRING prompt" }
+          ],
+          "returns": "STRING"
+        }
+      ],
+      "example": { "sql": "ai_gen('Draft a one-sentence release note for ' || title)", "result": "" },
+      "url": "https://docs.databricks.com/aws/en/sql/language-manual/functions/ai_gen"
+    },
+    {
+      "name": "AI_ANALYZE_SENTIMENT",
+      "doc": "Detects sentiment of `content`: positive, negative, neutral, or mixed.",
+      "signatures": [
+        {
+          "params": [
+            { "name": "content", "type": "", "doc": "STRING text to analyze" }
+          ],
+          "returns": "STRING"
+        }
+      ],
+      "example": { "sql": "ai_analyze_sentiment('Fast shipping and great quality!')", "result": "positive" },
+      "url": "https://docs.databricks.com/aws/en/sql/language-manual/functions/ai_analyze_sentiment"
+    },
+    {
+      "name": "AI_FIX_GRAMMAR",
+      "doc": "Corrects grammatical errors in `content`.",
+      "signatures": [
+        {
+          "params": [
+            { "name": "content", "type": "", "doc": "STRING text to correct" }
+          ],
+          "returns": "STRING"
+        }
+      ],
+      "example": { "sql": "ai_fix_grammar('This sentence have a error.')", "result": "This sentence has an error." },
+      "url": "https://docs.databricks.com/aws/en/sql/language-manual/functions/ai_fix_grammar"
+    },
+    {
+      "name": "AI_MASK",
+      "doc": "Masks entities matching `labels` (such as PII) in `content`.",
+      "signatures": [
+        {
+          "params": [
+            { "name": "content", "type": "", "doc": "STRING text to redact" },
+            { "name": "labels", "type": "", "doc": "ARRAY<STRING> of entity types to mask" }
+          ],
+          "returns": "STRING"
+        }
+      ],
+      "example": { "sql": "ai_mask('Email alice@example.com', ARRAY('email'))", "result": "Email [MASKED]" },
+      "url": "https://docs.databricks.com/aws/en/sql/language-manual/functions/ai_mask"
+    },
+    {
+      "name": "AI_SIMILARITY",
+      "doc": "Computes semantic similarity between two strings in the range 0 to 1.",
+      "signatures": [
+        {
+          "params": [
+            { "name": "expr1", "type": "", "doc": "first STRING expression" },
+            { "name": "expr2", "type": "", "doc": "second STRING expression" }
+          ],
+          "returns": "FLOAT"
+        }
+      ],
+      "example": { "sql": "ai_similarity('Databricks SQL', 'Spark SQL')", "result": "" },
+      "url": "https://docs.databricks.com/aws/en/sql/language-manual/functions/ai_similarity"
+    },
+    {
+      "name": "IS_ACCOUNT_GROUP_MEMBER",
+      "doc": "Returns true if the current user is a direct or indirect member of the specified Unity Catalog account-level group.",
+      "signatures": [
+        {
+          "params": [
+            { "name": "group", "type": "", "doc": "account-level group name" }
+          ],
+          "returns": "BOOLEAN"
+        }
+      ],
+      "example": { "sql": "is_account_group_member('finance_analysts')", "result": "true" },
+      "url": "https://docs.databricks.com/aws/en/sql/language-manual/functions/is_account_group_member"
+    },
+    {
+      "name": "IS_MEMBER",
+      "doc": "Returns true if the current user is a member of the specified workspace-local group.",
+      "signatures": [
+        {
+          "params": [
+            { "name": "group", "type": "", "doc": "workspace group name" }
+          ],
+          "returns": "BOOLEAN"
+        }
+      ],
+      "example": { "sql": "is_member('admins')", "result": "false" },
+      "url": "https://docs.databricks.com/aws/en/sql/language-manual/functions/is_member"
+    },
+    {
+      "name": "SECRET",
+      "doc": "Extracts a secret value with the given `scope` and `key` from the Databricks secret service.",
+      "signatures": [
+        {
+          "params": [
+            { "name": "scope", "type": "", "doc": "secret scope name" },
+            { "name": "key", "type": "", "doc": "secret key name" }
+          ],
+          "returns": "STRING"
+        }
+      ],
+      "example": { "sql": "secret('analytics', 'api_key')", "result": "" },
+      "url": "https://docs.databricks.com/aws/en/sql/language-manual/functions/secret"
+    },
+    {
+      "name": "H3_LATLNGASH3",
+      "doc": "Returns the BIGINT H3 cell ID corresponding to the provided latitude, longitude, and resolution (0 to 15).",
+      "signatures": [
+        {
+          "params": [
+            { "name": "latitudeExpr", "type": "", "doc": "latitude in degrees" },
+            { "name": "longitudeExpr", "type": "", "doc": "longitude in degrees" },
+            { "name": "resolutionExpr", "type": "", "doc": "H3 resolution between 0 and 15" }
+          ],
+          "returns": "BIGINT"
+        }
+      ],
+      "example": { "sql": "h3_latlngash3(37.7749, -122.4194, 9)", "result": "617700169958293503" },
+      "url": "https://docs.databricks.com/aws/en/sql/language-manual/functions/h3_latlngash3"
     }
   ]
 }

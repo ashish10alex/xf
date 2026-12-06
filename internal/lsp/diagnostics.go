@@ -1,7 +1,9 @@
 package lsp
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -23,8 +25,14 @@ import (
 const (
 	// dryRunTimeout bounds one file's dry runs.
 	dryRunTimeout = 20 * time.Second
+	// checkModelTimeout bounds an explicit on-demand warehouse check
+	// (Databricks/Snowflake may start a stopped warehouse).
+	checkModelTimeout = 2 * time.Minute
 	// maxParallelFiles bounds the files being dry-run at once.
 	maxParallelFiles = 2
+	// cmdCheckModel is the workspace/executeCommand name that checks a
+	// Databricks or Snowflake model on demand.
+	cmdCheckModel = "xf.checkModel"
 )
 
 // fileDiagnostics are what the server last reported for a file.
@@ -85,8 +93,16 @@ func (s *server) afterCompile(ctx context.Context, st engine.State) {
 	}
 	s.diag.round, s.diag.cancelRound = context.WithCancel(ctx)
 	round := s.diag.round
+	onDemand := st.Graph != nil && isOnDemandWarehouse(st.Graph.Warehouse)
 	var toDryRun []string
 	for file := range s.diag.open {
+		if onDemand {
+			if fd := s.diag.files[file]; fd != nil && len(fd.dryRun) > 0 {
+				fd.dryRun = nil // stale after recompile; user can re-run xf.checkModel
+				changed = append(changed, file)
+			}
+			continue
+		}
 		if !s.diag.compileErrors[file] {
 			toDryRun = append(toDryRun, file)
 		} else if fd := s.diag.files[file]; fd != nil && len(fd.dryRun) > 0 {
@@ -143,9 +159,10 @@ func (s *server) closed(path string) {
 // round has been superseded.
 func (s *server) dryRun(round context.Context, file string) {
 	g := s.currentGraph()
-	// A Databricks project's checks bill a SQL warehouse, so they run only
-	// when asked, in xf web (ADR 0042), never on a save.
-	if s.cfg.DryRun == nil || g == nil || g.Warehouse == project.Databricks || !isProjectFile(s.root, file, s.dbt) {
+	// Databricks and Snowflake checks bill a SQL/virtual warehouse, so they
+	// run only when asked (xf.checkModel or xf web), never automatically on
+	// open or save (ADR 0042, ADR 0044).
+	if s.cfg.DryRun == nil || g == nil || isOnDemandWarehouse(g.Warehouse) || !isProjectFile(s.root, file, s.dbt) {
 		return
 	}
 	src, err := os.ReadFile(file)
@@ -237,7 +254,124 @@ func (s *server) publish(file string) {
 }
 
 // codeActions offers BigQuery's "Did you mean X?" as a quick fix for each
-// diagnostic that carries one.
+// diagnostic that carries one, plus an explicit on-demand "Check model on
+// Databricks/Snowflake" source action for compiled SQL models on on-demand
+// warehouses.
+func (s *server) codeActions(p CodeActionParams) []CodeAction {
+	out := codeActions(p)
+	if s.cfg.TablesFor == nil {
+		return out
+	}
+	path := uriPath(p.TextDocument.URI)
+	g := s.currentGraph()
+	if path == "" || g == nil || !isOnDemandWarehouse(g.Warehouse) || !isProjectFile(s.root, path, s.dbt) {
+		return out
+	}
+	rel, err := filepath.Rel(s.root, path)
+	if err != nil {
+		return out
+	}
+	hasCheckable := false
+	for _, a := range g.ActionsInFile(filepath.ToSlash(rel)) {
+		if a.SQL == project.SQLCompiled && len(a.DryRunQueries()) > 0 {
+			hasCheckable = true
+			break
+		}
+	}
+	if !hasCheckable {
+		return out
+	}
+	ts := s.cfg.TablesFor(s.root, g)
+	if ts == nil || ts.Check == nil {
+		return out
+	}
+	title := "Check model on " + cmp.Or(ts.Warehouse, ts.Name)
+	out = append(out, CodeAction{
+		Title: title,
+		Kind:  "source",
+		Command: &Command{
+			Title:     title,
+			Command:   cmdCheckModel,
+			Arguments: []any{p.TextDocument.URI},
+		},
+	})
+	return out
+}
+
+// checkModel runs an explicit on-demand warehouse check (DESCRIBE QUERY /
+// EXPLAIN on Databricks, LIMIT 0 on Snowflake) for the compiled model(s) in
+// uri and publishes diagnostics mapped back to source lines.
+func (s *server) checkModel(ctx context.Context, uri string) error {
+	path := uriPath(uri)
+	if path == "" {
+		return errors.New("invalid file URI")
+	}
+	s.awaitFirstCompile(ctx)
+	g := s.currentGraph()
+	if g == nil {
+		return errors.New("the project has not compiled yet")
+	}
+	if !isOnDemandWarehouse(g.Warehouse) {
+		return errors.New("on-demand check is only needed for Databricks and Snowflake projects")
+	}
+	if s.cfg.TablesFor == nil {
+		return errors.New("no warehouse check is configured")
+	}
+	ts := s.cfg.TablesFor(s.root, g)
+	if ts == nil || ts.Check == nil {
+		return errors.New("no warehouse check is configured")
+	}
+	if !isProjectFile(s.root, path, s.dbt) {
+		return errors.New("not a SQL model in this project")
+	}
+	s.diagMu.Lock()
+	hasCompileErr := s.diag.compileErrors[path]
+	round := s.diag.round
+	wasOpen := s.diag.open[path]
+	s.diagMu.Unlock()
+	if hasCompileErr {
+		return errors.New("fix compile errors before checking on the warehouse")
+	}
+	src, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	parentCtx := ctx
+	if round != nil {
+		parentCtx = round
+	}
+	checkCtx, cancel := context.WithTimeout(parentCtx, checkModelTimeout)
+	defer cancel()
+	run := func(ctx context.Context, a *project.Action, query string) (*warehouse.Check, error) {
+		proj, loc := g.DryRunTarget(a)
+		return ts.Check(ctx, proj, loc, query)
+	}
+	ds := diagnose.DryRunFile(checkCtx, navigate.Project{Root: s.root, Graph: g, Dbt: s.dbt}, path, src, run)
+	if errors.Is(checkCtx.Err(), context.Canceled) {
+		return errors.New("check superseded by a recompile")
+	}
+	if len(ds) == 0 {
+		return errors.New("nothing to check in this file")
+	}
+	s.diagMu.Lock()
+	if round != s.diag.round {
+		s.diagMu.Unlock()
+		return errors.New("check superseded by a recompile")
+	}
+	if wasOpen && !s.diag.open[path] {
+		s.diagMu.Unlock()
+		return nil
+	}
+	s.fileDiag(path).dryRun = ds
+	s.diagMu.Unlock()
+	s.publish(path)
+	return nil
+}
+
+func isOnDemandWarehouse(wh string) bool {
+	return wh == project.Databricks || wh == project.Snowflake
+}
+
 func codeActions(p CodeActionParams) []CodeAction {
 	out := []CodeAction{}
 	for _, d := range p.Context.Diagnostics {

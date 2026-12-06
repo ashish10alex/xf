@@ -48,3 +48,58 @@ func TestDeferred(t *testing.T) {
 		t.Errorf("a deferred run: %v", args)
 	}
 }
+
+func TestDeferredDatabricksAndSnowflake(t *testing.T) {
+	tg := func(db, schema, name string) project.Target {
+		return project.Target{Database: db, Schema: schema, Name: name}
+	}
+	model := func(t project.Target, name string, query string, deps ...project.Target) *project.Action {
+		return &project.Action{ID: t.ID(), Target: t, Kind: project.KindTable, RunName: "shop." + name, Query: query, DependencyTargets: deps}
+	}
+
+	// Databricks: unquoted, backticked, mixed-quoted, case-insensitive, plus boundary safety
+	// (prod.shop.customers_v2 must NOT match prod.shop.customers, and comments/strings ignored).
+	devCust := tg("dev_cat", "dbt_me", "customers")
+	devPay := tg("dev_cat", "dbt_me", "payments")
+	devSkip := tg("dev_cat", "dbt_me", "ignored")
+	devOrders := tg("dev_cat", "dbt_me", "orders")
+	dev := project.NewGraph([]*project.Action{
+		model(devCust, "customers", "select 1"),
+		model(devPay, "payments", "select 1"),
+		model(devSkip, "ignored", "select 1"),
+		model(devOrders, "orders", `
+			-- prod_cat.shop.ignored
+			select 'prod_cat.shop.ignored' as note
+			from PROD_CAT.shop.customers c
+			join dev_cat.`+"`dbt_me`"+`.payments p on c.id = p.id
+			join prod_cat.shop.ignored_v2 v on c.id = v.id
+		`, devCust, devPay, devSkip),
+	})
+	dev.Warehouse = project.Databricks
+	prod := project.NewGraph([]*project.Action{
+		model(tg("prod_cat", "shop", "customers"), "customers", ""),
+		model(tg("prod_cat", "shop", "payments"), "payments", ""),
+		model(tg("prod_cat", "shop", "ignored"), "ignored", ""),
+	})
+	got := Deferred(dev, prod, []project.ActionID{devOrders.ID()})
+	if len(got) != 2 {
+		t.Fatalf("Databricks Deferred = %+v, want 2 entries (customers from prod, payments from dev; ignored excluded)", got)
+	}
+	if got[0].Dev != devCust || got[0].Prod == nil || *got[0].Prod != tg("prod_cat", "shop", "customers") {
+		t.Errorf("customers = %+v, want prod", got[0])
+	}
+	if got[1].Dev != devPay || got[1].Prod != nil {
+		t.Errorf("payments = %+v, want dev", got[1])
+	}
+
+	// Snowflake: double-quoted and unquoted case-insensitive identifiers.
+	sfDev := project.NewGraph([]*project.Action{
+		model(devCust, "customers", "select 1"),
+		model(devOrders, "orders", `select * from "PROD_CAT"."SHOP"."CUSTOMERS"`, devCust),
+	})
+	sfDev.Warehouse = project.Snowflake
+	sfGot := Deferred(sfDev, prod, []project.ActionID{devOrders.ID()})
+	if len(sfGot) != 1 || sfGot[0].Prod == nil || *sfGot[0].Prod != tg("prod_cat", "shop", "customers") {
+		t.Errorf("Snowflake Deferred = %+v, want customers from prod", sfGot)
+	}
+}

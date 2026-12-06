@@ -372,6 +372,14 @@ func (n namer) affected(groups []*readerGroup, many, renamed bool) ([]string, []
 		if isConsumer {
 			target = cell(g.reader.Consumer.Label())
 			name = target
+		} else if g.reader.DisplayName != "" {
+			target = cell(lineage.SanitizeMeta(g.reader.DisplayName, 160))
+			if u := lineage.SafeJobURL(g.reader.EntityURL); u != "" {
+				label := strings.ReplaceAll(strings.ReplaceAll(target, "[", `\x5b`), "]", `\x5d`)
+				name = "[" + label + "](" + u + ")"
+			} else {
+				name = target
+			}
 		} else {
 			target = n.name(g.reader.Table)
 			name = n.code(g.reader.Table)

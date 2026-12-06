@@ -150,3 +150,46 @@ func TestPastRunsEnrichedMetadataAndUnfiltered(t *testing.T) {
 		}
 	}
 }
+
+func TestPastRunsQueryURLMarkdown(t *testing.T) {
+	started := time.Date(2026, 11, 17, 6, 0, 0, 0, time.Local)
+	r := &Report{
+		Actions: []Action{},
+		PastRuns: &PastRuns{
+			Source: "Databricks Query History",
+			Target: "prod",
+			Days:   30,
+			Runs: []PastRun{
+				{
+					Name:      "main.shop.orders",
+					Type:      "table",
+					Ran:       true,
+					Started:   started,
+					Duration:  12 * time.Second,
+					ReadBytes: 1 << 20,
+					ReadRows:  100,
+					Warehouse: "Prod",
+					QueryID:   "q-123",
+					QueryURL:  "https://dbc-1.cloud.databricks.com/sql/history?queryId=q-123",
+				},
+				{
+					Name:      "main.shop.badurl",
+					Type:      "table",
+					Ran:       true,
+					Started:   started,
+					Duration:  5 * time.Second,
+					ReadBytes: 512,
+					Warehouse: "Prod",
+					QueryURL:  "javascript:alert(1)",
+				},
+			},
+		},
+	}
+	md := Markdown(r, Options{})
+	if !strings.Contains(md, "[Nov 17 06:00](https://dbc-1.cloud.databricks.com/sql/history?queryId=q-123)") {
+		t.Errorf("markdown missing clickable Query History link:\n%s", md)
+	}
+	if strings.Contains(md, "javascript:") {
+		t.Errorf("markdown rendered unsafe scheme:\n%s", md)
+	}
+}

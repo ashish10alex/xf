@@ -49,6 +49,12 @@ type ColumnLink struct {
 	// Consumer is set when this reader is an external SELECT-only consumer
 	// (BI tool, reverse ETL, scheduled query or analyst) from query history.
 	Consumer *Consumer `json:"consumer,omitempty"`
+	// DisplayName is an optional human-readable label for a non-table entity
+	// reader (such as a Databricks Dashboard, Job, or Pipeline).
+	DisplayName string `json:"displayName,omitempty"`
+	// EntityURL is an optional validated https:// console URL for a non-table
+	// entity reader.
+	EntityURL string `json:"entityUrl,omitempty"`
 }
 
 // EntityReference is one end of a Data Lineage API link.

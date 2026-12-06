@@ -583,6 +583,16 @@ func TestLedgerSummaryForUncheckedFailuresAndPermanentReasons(t *testing.T) {
 			wantVerdict: "ok",
 		},
 		{
+			name: "python model unchecked is not falsely ok",
+			report: &Report{
+				Against:   []string{"prod"},
+				Unchecked: []Unchecked{{Table: "prod.marts.py_model", Reason: "python model: a dry run of Python code has no SQL schema"}},
+			},
+			wantSummary: "Couldn't check 1 changed model.",
+			wantContext: "1 model not checked",
+			wantVerdict: "unknown",
+		},
+		{
 			name: "non-BigQuery warehouse suppresses BigQuery access-denied note",
 			report: &Report{
 				Against:   []string{"prod"},

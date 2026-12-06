@@ -1,11 +1,13 @@
 package databricks
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -27,6 +29,7 @@ type ucTable struct {
 	Columns    []struct {
 		Name      string `json:"name"`
 		TypeText  string `json:"type_text"`
+		TypeJSON  string `json:"type_json"`
 		Comment   string `json:"comment"`
 		Nullable  *bool  `json:"nullable"`
 		Partition *int   `json:"partition_index"`
@@ -36,21 +39,77 @@ type ucTable struct {
 func (t *ucTable) schema() []warehouse.Column {
 	cols := make([]warehouse.Column, 0, len(t.Columns))
 	for _, c := range t.Columns {
-		cols = append(cols, warehouse.Column{Name: c.Name, Type: c.TypeText, Description: c.Comment,
-			Required: c.Nullable != nil && !*c.Nullable})
+		col := warehouse.Column{Name: c.Name, Type: c.TypeText, Description: c.Comment,
+			Required: c.Nullable != nil && !*c.Nullable}
+		cols = append(cols, enrichColumn(col, c.TypeJSON))
 	}
 	return cols
 }
 
-// partition is the first column the table is partitioned by, "" for none.
-func (t *ucTable) partition() string {
-	first, at := "", -1
+// partitions are the table's partition columns ordered by partition_index.
+func (t *ucTable) partitions() []string {
+	type part struct {
+		name string
+		idx  int
+	}
+	var parts []part
 	for _, c := range t.Columns {
-		if c.Partition != nil && (at < 0 || *c.Partition < at) {
-			first, at = c.Name, *c.Partition
+		if c.Partition != nil && c.Name != "" {
+			parts = append(parts, part{name: c.Name, idx: *c.Partition})
 		}
 	}
-	return first
+	slices.SortStableFunc(parts, func(a, b part) int { return cmp.Compare(a.idx, b.idx) })
+	out := make([]string, len(parts))
+	for i, p := range parts {
+		out[i] = p.name
+	}
+	return out
+}
+
+// partition is the first column the table is partitioned by, "" for none.
+func (t *ucTable) partition() string {
+	if ps := t.partitions(); len(ps) > 0 {
+		return ps[0]
+	}
+	return ""
+}
+
+// clusterFields returns Delta liquid clustering columns from Unity Catalog
+// properties["clusteringColumns"], e.g. [["day"],["user","id"]] -> ["day", "user.id"].
+func (t *ucTable) clusterFields() []string {
+	raw := strings.TrimSpace(t.Properties["clusteringColumns"])
+	if raw == "" {
+		return nil
+	}
+	var out []string
+	seen := map[string]bool{}
+	add := func(col string) {
+		col = strings.TrimSpace(col)
+		if col == "" {
+			return
+		}
+		k := strings.ToLower(col)
+		if !seen[k] {
+			seen[k] = true
+			out = append(out, col)
+		}
+	}
+	var nested [][]string
+	if json.Unmarshal([]byte(raw), &nested) == nil {
+		for _, path := range nested {
+			if len(path) > 0 {
+				add(strings.Join(path, "."))
+			}
+		}
+		return out
+	}
+	var flat []string
+	if json.Unmarshal([]byte(raw), &flat) == nil {
+		for _, col := range flat {
+			add(col)
+		}
+	}
+	return out
 }
 
 func millis(ms int64) time.Time {
@@ -120,25 +179,14 @@ func (c *Client) PartitionAndClusterColumns(ctx context.Context, catalog, schema
 			out = append(out, col)
 		}
 	}
-	if p := t.partition(); p != "" {
+	for _, p := range t.partitions() {
 		add(p)
 	}
-	if raw := strings.TrimSpace(t.Properties["clusteringColumns"]); raw != "" {
-		var nested [][]string
-		if json.Unmarshal([]byte(raw), &nested) == nil {
-			for _, path := range nested {
-				if len(path) > 0 {
-					add(path[0])
-				}
-			}
-		} else {
-			var flat []string
-			if json.Unmarshal([]byte(raw), &flat) == nil {
-				for _, col := range flat {
-					add(col)
-				}
-			}
-		}
+	for _, col := range t.clusterFields() {
+		// For nested clustering paths like "user.id", check the top-level
+		// column name as well when scanning SQL filters.
+		top, _, _ := strings.Cut(col, ".")
+		add(top)
 	}
 	return out, nil
 }
@@ -151,7 +199,7 @@ func (c *Client) Describe(ctx context.Context, catalog, schema, table string) (*
 		return nil, err
 	}
 	return &warehouse.TableDetail{Type: t.Type, Description: t.Comment, Schema: t.schema(), PartitionField: t.partition(),
-		NumRows: -1, NumBytes: -1, Created: millis(t.Created), Modified: millis(t.Updated)}, nil
+		ClusterFields: t.clusterFields(), NumRows: -1, NumBytes: -1, Created: millis(t.Created), Modified: millis(t.Updated)}, nil
 }
 
 // ListProjects lists the catalogs in Unity Catalog without waking a SQL

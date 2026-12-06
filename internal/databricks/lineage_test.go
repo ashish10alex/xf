@@ -219,3 +219,112 @@ func TestHasColumnLineageDeduplicatesAndRetriesTransientErrors(t *testing.T) {
 		t.Errorf("tableCalls = %d, want 1 (single-flight deduplicated)", tableCalls)
 	}
 }
+
+func TestGoneExternalTablesAndRichEntityReaders(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/2.0/lineage-tracking/table-lineage", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{"downstreams":[
+			{"tableInfo":{"name":"gone_tbl","catalog_name":"ext","schema_name":"legacy"}},
+			{"tableInfo":{"name":"unbound_tbl","catalog_name":"other_ws_cat","schema_name":"bi"}},
+			{"tableInfo":{"name":"denied_tbl","catalog_name":"ext","schema_name":"secret"}},
+			{"tableInfo":{"name":"live_tbl","catalog_name":"ext","schema_name":"bi"}},
+			{"lakeviewDashboardInfos":[{"dashboard_id":"lv-42"}]},
+			{"queryInfos":[{"query_id":"q-9"}]},
+			{"jobInfos":[{"job_id":77}]},
+			{"pipelineInfos":[{"pipeline_id":"pipe-5"}]}
+		]}`)
+	})
+	mux.HandleFunc("GET /api/2.0/lineage-tracking/column-lineage", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("table_name") == "main.shop.orders" && r.URL.Query().Get("column_name") == "discount" {
+			_, _ = io.WriteString(w, `{"downstream_cols":[
+				{"name":"discount","catalog_name":"ext","schema_name":"legacy","table_name":"gone_tbl"},
+				{"name":"discount","catalog_name":"other_ws_cat","schema_name":"bi","table_name":"unbound_tbl"},
+				{"name":"discount","catalog_name":"ext","schema_name":"secret","table_name":"denied_tbl"},
+				{"name":"discount","catalog_name":"ext","schema_name":"bi","table_name":"live_tbl"}
+			]}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{}`)
+	})
+	mux.HandleFunc("GET /api/2.1/unity-catalog/tables/{name}", func(w http.ResponseWriter, r *http.Request) {
+		switch r.PathValue("name") {
+		case "ext.legacy.gone_tbl":
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = io.WriteString(w, `{"error_code":"TABLE_DOES_NOT_EXIST","message":"Table 'ext.legacy.gone_tbl' does not exist"}`)
+		case "other_ws_cat.bi.unbound_tbl":
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = io.WriteString(w, `{"error_code":"CATALOG_DOES_NOT_EXIST","message":"Catalog 'other_ws_cat' does not exist"}`)
+		case "ext.secret.denied_tbl":
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = io.WriteString(w, `{"message":"Permission denied"}`)
+		default:
+			_, _ = io.WriteString(w, `{"name":"live_tbl","table_type":"MANAGED","columns":[{"name":"discount","type_text":"double"}]}`)
+		}
+	})
+	mux.HandleFunc("GET /api/2.0/lakeview/dashboards/lv-42", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{"display_name":"Executive Revenue","serialized_dashboard":"{\"datasets\":[{\"query\":\"SELECT order_id, discount FROM main.shop.orders\"}]}"}`)
+	})
+	mux.HandleFunc("GET /api/2.0/sql/queries/q-9", func(w http.ResponseWriter, r *http.Request) {
+		// Current DBSQL Queries API uses display_name, query_text, catalog, schema (unqualified FROM orders).
+		_, _ = io.WriteString(w, `{"display_name":"Daily Discount Audit","query_text":"SELECT * FROM orders","catalog":"main","schema":"shop"}`)
+	})
+	mux.HandleFunc("GET /api/2.1/jobs/get", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{"settings":{"name":"Nightly Export"}}`)
+	})
+	mux.HandleFunc("GET /api/2.0/pipelines/pipe-5", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{"name":"Orders DLT"}`)
+	})
+
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	c := New(Config{Host: srv.URL, Token: static("dapi-test"), HTTP: srv.Client()})
+	r := NewReaders(c, nil, nil)
+	ctx := context.Background()
+
+	// ColumnLinks: marks TABLE_DOES_NOT_EXIST gone_tbl as Gone, keeps CATALOG_DOES_NOT_EXIST unbound_tbl,
+	// 403 denied_tbl and live_tbl NOT gone, and discovers Lakeview dashboard + DBSQL query reading discount!
+	colLinks, err := r.ColumnLinks(ctx, "main.shop.orders", "discount")
+	if err != nil {
+		t.Fatal(err)
+	}
+	byTable := map[string]lineage.ColumnLink{}
+	var consumerTools []string
+	for _, l := range colLinks {
+		if l.Consumer != nil {
+			consumerTools = append(consumerTools, l.Consumer.Label())
+		} else {
+			byTable[l.Table] = l
+		}
+	}
+	if !byTable["ext.legacy.gone_tbl"].Gone {
+		t.Errorf("TABLE_DOES_NOT_EXIST table should be marked Gone: %+v", byTable["ext.legacy.gone_tbl"])
+	}
+	if byTable["other_ws_cat.bi.unbound_tbl"].Gone {
+		t.Errorf("CATALOG_DOES_NOT_EXIST 404 must NEVER be marked Gone: %+v", byTable["other_ws_cat.bi.unbound_tbl"])
+	}
+	if byTable["ext.secret.denied_tbl"].Gone || byTable["ext.bi.live_tbl"].Gone {
+		t.Errorf("403 and live tables must never be marked Gone: %+v", byTable)
+	}
+	if !slices.Contains(consumerTools, "Databricks Dashboard (Executive Revenue)") || !slices.Contains(consumerTools, "Databricks SQL Query (Daily Discount Audit)") {
+		t.Errorf("expected Lakeview dashboard and DBSQL query consumer links, got %v", consumerTools)
+	}
+
+	// TableReaders: resolves display names for deleted-table entities while keeping Consumer == nil and Table IDs intact.
+	tblLinks, err := r.TableReaders(ctx, "main.shop.orders")
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := map[string]string{}
+	for _, l := range tblLinks {
+		names[l.Table] = l.DisplayName
+		if l.Consumer != nil {
+			t.Errorf("deleted-table Unity Catalog entity %q should keep Consumer==nil", l.Table)
+		}
+	}
+	if names["dashboard:lv-42"] != "Databricks Dashboard (Executive Revenue)" ||
+		names["job:77"] != "Databricks Job (Nightly Export)" ||
+		names["pipeline:pipe-5"] != "Databricks Pipeline (Orders DLT)" ||
+		names["query:q-9"] != "Databricks SQL Query (Daily Discount Audit)" {
+		t.Errorf("resolved entity names = %+v", names)
+	}
+}

@@ -55,6 +55,7 @@ type node struct {
 	Tags             []string `json:"tags,omitempty"`
 	RawCode          string   `json:"raw_code,omitempty"`
 	CompiledCode     string   `json:"compiled_code,omitempty"`
+	Language         string   `json:"language,omitempty"`
 	URL              string   `json:"url,omitempty"`
 	// SQLState is xf's own, set in a staged graph (see Backend.Stage):
 	// sqlRaw while CompiledCode is yet to come, sqlOutdated when it is an
@@ -70,11 +71,11 @@ type node struct {
 		OnSchemaChange      string       `json:"on_schema_change,omitempty"`
 		IncrementalStrategy string       `json:"incremental_strategy,omitempty"`
 		UniqueKey           stringOrList `json:"unique_key,omitempty"`
-		PartitionBy         *struct {
-			Field string `json:"field"`
-		} `json:"partition_by,omitempty"`
-		PreHook  []hook `json:"pre-hook,omitempty"`
-		PostHook []hook `json:"post-hook,omitempty"`
+		PartitionBy         partitionBy  `json:"partition_by,omitzero"`
+		LiquidClusteredBy   stringOrList `json:"liquid_clustered_by,omitempty"`
+		ClusterBy           stringOrList `json:"cluster_by,omitempty"`
+		PreHook             []hook       `json:"pre-hook,omitempty"`
+		PostHook            []hook       `json:"post-hook,omitempty"`
 	} `json:"config"`
 }
 
@@ -99,7 +100,72 @@ type macro struct {
 // builtinPackages hold dbt's own macros, which xf leaves out: hundreds
 // nobody edits, whose files are inside dbt-core's Python package or, for
 // dbt v2, nowhere.
-var builtinPackages = []string{"dbt", "dbt_bigquery"}
+var builtinPackages = []string{"dbt", "dbt_bigquery", "dbt_databricks", "dbt_spark", "dbt_snowflake"}
+
+// partitionBy decodes dbt's config.partition_by across adapters: BigQuery
+// uses an object ({"field": "order_date"}), while Databricks/Spark use a
+// string ("order_date") or a list of strings (["order_date", "region"]).
+type partitionBy struct {
+	raw    json.RawMessage
+	fields []string
+}
+
+func (p *partitionBy) UnmarshalJSON(data []byte) error {
+	*p = partitionBy{}
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return nil
+	}
+	p.raw = append([]byte(nil), trimmed...)
+	var obj struct {
+		Field string `json:"field"`
+	}
+	if json.Unmarshal(trimmed, &obj) == nil {
+		if obj.Field != "" {
+			p.fields = []string{obj.Field}
+		}
+		return nil
+	}
+	var one string
+	if json.Unmarshal(trimmed, &one) == nil {
+		if one != "" {
+			p.fields = []string{one}
+		}
+		return nil
+	}
+	var many []string
+	if json.Unmarshal(trimmed, &many) == nil {
+		for _, f := range many {
+			if f = strings.TrimSpace(f); f != "" {
+				p.fields = append(p.fields, f)
+			}
+		}
+		return nil
+	}
+	// Unknown adapter shape: ignore rather than failing manifest decoding.
+	return nil
+}
+
+func (p partitionBy) MarshalJSON() ([]byte, error) {
+	if len(p.raw) > 0 {
+		return p.raw, nil
+	}
+	if len(p.fields) == 0 {
+		return []byte("null"), nil
+	}
+	if len(p.fields) == 1 {
+		return json.Marshal(p.fields[0])
+	}
+	return json.Marshal(p.fields)
+}
+
+func (p partitionBy) IsZero() bool {
+	return len(p.raw) == 0 && len(p.fields) == 0
+}
+
+func (p partitionBy) value() string {
+	return strings.Join(p.fields, ", ")
+}
 
 // stringOrList decodes a dbt config field that may be a single string
 // ("id"), a list of strings (["id", "tenant_id"]), or null.
@@ -305,8 +371,21 @@ func (m *manifest) action(n node, disabled bool, targets map[string]project.Targ
 	for _, h := range n.Config.PostHook {
 		a.PostOps = append(a.PostOps, h.SQL)
 	}
-	if n.Config.PartitionBy != nil {
-		a.PartitionBy = n.Config.PartitionBy.Field
+	if v := n.Config.PartitionBy.value(); v != "" {
+		a.PartitionBy = v
+	}
+	if len(n.Config.LiquidClusteredBy) > 0 {
+		a.ClusterBy = append(a.ClusterBy, n.Config.LiquidClusteredBy...)
+	}
+	if len(n.Config.ClusterBy) > 0 {
+		for _, c := range n.Config.ClusterBy {
+			if !slices.Contains(a.ClusterBy, c) {
+				a.ClusterBy = append(a.ClusterBy, c)
+			}
+		}
+	}
+	if n.Language != "" && !strings.EqualFold(n.Language, "sql") {
+		a.Language = strings.ToLower(n.Language)
 	}
 	a.UniqueKey = []string(n.Config.UniqueKey)
 	a.OnSchemaChange = n.Config.OnSchemaChange
@@ -359,7 +438,7 @@ func nodeKind(n node) (project.ActionKind, bool) {
 			return project.KindIncremental, true
 		case "ephemeral":
 			return project.KindEphemeral, true
-		case "materialized_view":
+		case "materialized_view", "streaming_table":
 			return project.KindMaterializedView, true
 		}
 		return project.KindTable, true

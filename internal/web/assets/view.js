@@ -1963,7 +1963,7 @@ function PastRuns({ o, r }) {
           <th class="num" title="What the run read">Read</th>${!p.noReadRows && html`<th class="num" title="The rows the run read">Rows read</th>`}<th>Warehouse</th></tr></thead>
         <tbody>${p.rows.map((x) => x.note
           ? html`<tr><td class="mono">${x.action}</td><td class="dim">${x.type}</td><td class=${x.warn ? 'warn' : 'dim'} colspan=${p.noReadRows ? 4 : 5}>${x.note}</td></tr>`
-          : html`<tr><td class="mono">${x.action}</td><td class="dim">${x.type}</td><td>${x.when}</td><td class="num">${x.took}</td>
+          : html`<tr><td class="mono">${x.action}</td><td class="dim">${x.type}</td><td>${/^https?:\/\//.test(x.queryUrl || '') ? html`<a href=${x.queryUrl} target="_blank" rel="noopener" title="Open query in workspace history">${x.when}</a>` : x.when}</td><td class="num">${x.took}</td>
             <td class="num">${x.read}</td>${!p.noReadRows && html`<td class="num">${x.readRows}</td>`}<td class=${x.warn ? 'warn' : 'dim'}>${x.warehouse}</td></tr>`)}</tbody>
       </table>`)}
       <p class="dim small">${r.footnote}</p>

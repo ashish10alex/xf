@@ -100,6 +100,9 @@ func cardFrom(src tableSource, ref navigate.TableRef, tbl *warehouse.Table, bqEr
 	if a.PartitionBy != "" {
 		facts = append(facts, "**Partition:** `"+a.PartitionBy+"`")
 	}
+	if len(a.ClusterBy) > 0 {
+		facts = append(facts, "**Cluster:** `"+strings.Join(a.ClusterBy, "`, `")+"`")
+	}
 	if tbl != nil && !tbl.LastModified.IsZero() {
 		facts = append(facts, "**Last Modified Time:** "+tbl.LastModified.UTC().Format("Jan 2, 2006, 03:04:05 PM")+" UTC")
 	}

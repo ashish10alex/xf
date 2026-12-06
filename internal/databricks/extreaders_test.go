@@ -2,6 +2,7 @@ package databricks
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -168,5 +169,58 @@ func TestDatabricksExternalReadersErrorIsReportWarningOnly(t *testing.T) {
 	}
 	if w := r.Warnings(); len(w) != 1 || !strings.Contains(w[0], "Databricks Query History unavailable") {
 		t.Errorf("expected Query History warning, got %v", w)
+	}
+}
+
+func TestDatabricksExternalReadersSystemTablesAndFallback(t *testing.T) {
+	failSys := false
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/2.0/lineage-tracking/column-lineage", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{}`)
+	})
+	mux.HandleFunc("GET /api/2.0/lineage-tracking/table-lineage", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{}`)
+	})
+	mux.HandleFunc("POST /api/2.0/sql/statements", func(w http.ResponseWriter, r *http.Request) {
+		if failSys {
+			_, _ = io.WriteString(w, `{"statement_id":"s1","status":{"state":"FAILED","error":{"message":"permission denied on system.query.history"}}}`)
+			return
+		}
+		out, _ := json.Marshal(map[string]any{
+			"statement_id": "s1",
+			"status":       map[string]any{"state": "SUCCEEDED"},
+			"result": map[string]any{
+				"data_array": [][]any{{
+					"sys-q-1", "SELECT", "SELECT order_id, discount FROM main.shop.orders", "bi@acme.com", "Power BI", "1794895200000",
+				}},
+			},
+		})
+		_, _ = w.Write(out)
+	})
+	mux.HandleFunc("GET /api/2.0/sql/history/queries", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{"res":[{"query_id":"rest-q-1","status":"FINISHED","statement_type":"SELECT","user_name":"alice@acme.com","query_start_time_ms":1794895200000,"query_text":"SELECT discount FROM main.shop.orders"}],"has_next_page":false}`)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	c := New(Config{Host: srv.URL, Warehouse: "wh1", Token: static("dapi-test"), HTTP: srv.Client()})
+
+	r := NewReaders(c, nil, nil).WithExternalReaders(14).WithSystemTables(true)
+	links, err := r.ColumnLinks(context.Background(), "main.shop.orders", "discount")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !r.Used() || len(links) != 1 || links[0].Consumer == nil || links[0].Consumer.Tool != "Power BI" {
+		t.Fatalf("system.query.history ext links = %+v, used=%v", links, r.Used())
+	}
+
+	// Fallback to REST with warning when system.query.history fails.
+	failSys = true
+	r2 := NewReaders(c, nil, nil).WithExternalReaders(14).WithSystemTables(true)
+	links2, err := r2.ColumnLinks(context.Background(), "main.shop.orders", "discount")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(links2) != 1 || links2[0].Consumer == nil || links2[0].Consumer.User != "alice@acme.com" || len(r2.Warnings()) == 0 {
+		t.Fatalf("fallback ext links = %+v, warnings=%v", links2, r2.Warnings())
 	}
 }

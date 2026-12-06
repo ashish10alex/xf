@@ -80,8 +80,14 @@ type Config struct {
 type TableSource struct {
 	// Name is the source as a card words it: "Unity Catalog".
 	Name string
+	// Warehouse is the warehouse name for on-demand check actions, e.g.
+	// "Databricks" or "Snowflake".
+	Warehouse string
 	// Tables fetches a table's metadata; it must wake no billed warehouse.
 	Tables func(ctx context.Context, catalog, schema, table string) (*warehouse.Table, error)
+	// Check plans a query on the on-demand warehouse when the user
+	// explicitly triggers xf.checkModel (never called automatically on save).
+	Check func(ctx context.Context, catalog, location, query string) (*warehouse.Check, error)
 	// URL is a table's page, linked from its card; nil or "" for none.
 	URL func(project.Target) string
 	// AuthHint says how to sign in, for a lookup without credentials.
@@ -254,7 +260,28 @@ func (s *server) handle(ctx context.Context, m *message) error {
 		if err := json.Unmarshal(m.Params, &p); err != nil {
 			return s.conn.reply(m.ID, nil, &rpcError{Code: codeInvalidParams, Message: err.Error()})
 		}
-		return s.conn.reply(m.ID, codeActions(p), nil)
+		return s.conn.reply(m.ID, s.codeActions(p), nil)
+	case "workspace/executeCommand":
+		var p ExecuteCommandParams
+		if err := json.Unmarshal(m.Params, &p); err != nil {
+			return s.conn.reply(m.ID, nil, &rpcError{Code: codeInvalidParams, Message: err.Error()})
+		}
+		if p.Command != cmdCheckModel {
+			return s.conn.reply(m.ID, nil, &rpcError{Code: codeInvalidParams, Message: "unknown command: " + p.Command})
+		}
+		var uri string
+		if len(p.Arguments) == 0 || json.Unmarshal(p.Arguments[0], &uri) != nil || uriPath(uri) == "" {
+			return s.conn.reply(m.ID, nil, &rpcError{Code: codeInvalidParams, Message: "xf.checkModel requires a file URI argument"})
+		}
+		go func() {
+			var rerr *rpcError
+			if err := s.checkModel(ctx, uri); err != nil {
+				rerr = &rpcError{Code: codeRequestFailed, Message: err.Error()}
+			}
+			if err := s.conn.reply(m.ID, nil, rerr); err != nil {
+				s.log.Printf("executeCommand reply: %v", err)
+			}
+		}()
 	case "textDocument/formatting":
 		var p DocumentFormattingParams
 		if err := json.Unmarshal(m.Params, &p); err != nil {
@@ -317,6 +344,9 @@ func (s *server) initialize(p InitializeParams) InitializeResult {
 	res.Capabilities.HoverProvider = true
 	res.Capabilities.DocumentFormattingProvider = s.cfg.Format != nil && !s.dbt
 	res.Capabilities.CodeActionProvider = true
+	if s.cfg.TablesFor != nil {
+		res.Capabilities.ExecuteCommandProvider = &ExecuteCommandOptions{Commands: []string{cmdCheckModel}}
+	}
 	if s.dbt {
 		// { for {{, . for package.macro, quotes for ref('…').
 		res.Capabilities.CompletionProvider = &CompletionOptions{TriggerCharacters: []string{"{", ".", `"`, "'"}}

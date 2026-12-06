@@ -33,6 +33,8 @@ type Client struct {
 	token func(ctx context.Context) (string, error)
 	// catalog is the catalog queries name no catalog of, the dbt target's.
 	catalog string
+	// schema is the default schema queries name no schema of, the dbt target's.
+	schema string
 
 	mu sync.Mutex
 	// warehouse is the SQL warehouse statements run on, "" until one is
@@ -46,6 +48,9 @@ type Client struct {
 	// chunks are the chunks of results read last, so paging through one
 	// fetches its file once.
 	chunks []cachedChunk
+	// workspaceID is the numeric Databricks workspace ID observed from
+	// X-Databricks-Org-Id response headers (used to scope system.query.history).
+	workspaceID string
 }
 
 // Config is where a Client connects, and as whom.
@@ -58,6 +63,8 @@ type Config struct {
 	Warehouse string
 	// Catalog is the catalog the project builds in, DefaultProject's.
 	Catalog string
+	// Schema is the default schema the project builds in, when set.
+	Schema string
 	// Token gives the bearer token of a call: a personal access token or an
 	// OAuth access token. An error from it is wrapped in ErrAuth.
 	Token func(ctx context.Context) (string, error)
@@ -71,7 +78,7 @@ func New(c Config) *Client {
 	if h == nil {
 		h = warehouse.NewHTTPClient()
 	}
-	return &Client{http: h, host: NormalizeHost(c.Host), token: c.Token, catalog: c.Catalog, warehouse: c.Warehouse, poll: time.Second}
+	return &Client{http: h, host: NormalizeHost(c.Host), token: c.Token, catalog: c.Catalog, schema: c.Schema, warehouse: c.Warehouse, poll: time.Second}
 }
 
 // The Client is a warehouse whose SQL warehouse is started by what it runs.
@@ -112,6 +119,31 @@ func (c *Client) SetWarehouse(id string) {
 // DefaultProject is the catalog the project builds in.
 func (c *Client) DefaultProject() string { return c.catalog }
 
+// WorkspaceID returns the numeric Databricks workspace ID observed from
+// workspace API responses (X-Databricks-Org-Id), "" if unknown.
+func (c *Client) WorkspaceID() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.workspaceID
+}
+
+func (c *Client) recordWorkspaceID(raw string) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return
+	}
+	for i := 0; i < len(raw); i++ {
+		if raw[i] < '0' || raw[i] > '9' {
+			return
+		}
+	}
+	c.mu.Lock()
+	if c.workspaceID == "" {
+		c.workspaceID = raw
+	}
+	c.mu.Unlock()
+}
+
 // ErrNoWarehouse is what Check and the queries fail with before a SQL
 // warehouse is chosen: neither the databricksWarehouse setting nor the dbt
 // target's http_path names one.
@@ -122,7 +154,7 @@ var ErrNoWarehouse = warehouse.ErrNoWarehouse
 var ErrAuth error = authError{"no valid Databricks credentials"}
 
 // AuthHint tells the user how to fix ErrAuth.
-const AuthHint = "set DATABRICKS_TOKEN, or run `databricks auth login --host <workspace>`"
+const AuthHint = "set DATABRICKS_TOKEN, set DATABRICKS_CLIENT_ID and DATABRICKS_CLIENT_SECRET (OAuth M2M), or run `databricks auth login --host <workspace>`"
 
 type authError struct{ msg string }
 
@@ -181,6 +213,9 @@ func (c *Client) do(ctx context.Context, method, path string, body any) ([]byte,
 		return nil, err
 	}
 	defer resp.Body.Close()
+	if orgID := resp.Header.Get("X-Databricks-Org-Id"); orgID != "" {
+		c.recordWorkspaceID(orgID)
+	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
 	if err != nil {
 		return nil, err
@@ -203,5 +238,5 @@ func (c *Client) do(ctx context.Context, method, path string, body any) ([]byte,
 	if resp.StatusCode == http.StatusUnauthorized {
 		return nil, authErr(errors.New(msg))
 	}
-	return nil, &warehouse.APIError{Status: resp.StatusCode, Message: msg}
+	return nil, &warehouse.APIError{Status: resp.StatusCode, Code: e.Code, Message: msg}
 }

@@ -415,6 +415,10 @@ func (p *projectState) scratchCreate(w http.ResponseWriter, r *http.Request) {
 		}
 		queries := a.DryRunQueries()
 		if len(queries) == 0 {
+			if strings.EqualFold(a.Language, "python") {
+				writeError(w, errors.New("python model has no SQL to run"))
+				return
+			}
 			writeError(w, fmt.Errorf("%s has no SQL to run", a.Kind))
 			return
 		}
@@ -604,12 +608,24 @@ type scratchDryView struct {
 }
 
 // noDryRun is v for sql on a warehouse with no dry run: whether it writes,
-// from its first words, so the page still asks before a statement that
-// changes data. Nothing wakes the SQL warehouse.
+// from its statements' leading words, so the page still asks before a
+// statement (or any statement in a multi-statement script) that changes data.
+// Nothing wakes the SQL warehouse.
 func noDryRun(v scratchDryView, sql string) scratchDryView {
 	v.OK, v.NoDryRun, v.Accuracy = true, true, warehouse.AccuracyUnknown
-	v.StatementType = warehouse.StatementType(sql)
-	v.Writes = !readOnlyStatements[v.StatementType]
+	stmts := warehouse.SplitSQLStatements(sql)
+	if len(stmts) > 1 {
+		v.StatementType = "SCRIPT"
+		for _, s := range stmts {
+			if !readOnlyStatements[warehouse.StatementType(s)] {
+				v.Writes = true
+				break
+			}
+		}
+	} else {
+		v.StatementType = warehouse.StatementType(sql)
+		v.Writes = !readOnlyStatements[v.StatementType]
+	}
 	v.Text = "no dry run"
 	return v
 }
@@ -867,7 +883,10 @@ func (p *projectState) scratchJob(w http.ResponseWriter, r *http.Request) {
 	if st.State == "DONE" && clearsMeta(st.StatementType) {
 		p.meta.clear() // a table or column may have come or gone
 	}
-	if jobs, ok := c.(warehouse.JobLister); ok && st.State == "DONE" && st.Error == "" && st.StatementType == "SCRIPT" {
+	type childJobLister interface {
+		ChildJobs(ctx context.Context, ref warehouse.JobRef) ([]warehouse.ChildJob, error)
+	}
+	if jobs, ok := c.(childJobLister); ok && st.State == "DONE" && st.Error == "" && st.StatementType == "SCRIPT" {
 		if v.Children, err = jobs.ChildJobs(ctx, ref); err != nil {
 			writeError(w, queryError(err))
 			return

@@ -1,6 +1,7 @@
 package lsp
 
 import (
+	"encoding/json"
 	"net/url"
 	"runtime"
 	"strings"
@@ -91,6 +92,10 @@ type ServerCapabilities struct {
 	// CompletionProvider is a pointer so it is left out when nil.
 	CompletionProvider *CompletionOptions `json:"completionProvider,omitempty"`
 	CodeActionProvider bool               `json:"codeActionProvider"`
+	// ExecuteCommandProvider advertises on-demand server commands (such as
+	// checking a Databricks or Snowflake model without waking a warehouse
+	// automatically on save).
+	ExecuteCommandProvider *ExecuteCommandOptions `json:"executeCommandProvider,omitempty"`
 	// DocumentFormattingProvider is set for a Dataform project when the
 	// server can format (Config.Format).
 	DocumentFormattingProvider bool `json:"documentFormattingProvider,omitempty"`
@@ -105,6 +110,21 @@ type Experimental struct {
 	// XfDbt is set when the server serves dbt projects, not only passes
 	// their active file on.
 	XfDbt bool `json:"xfDbt"`
+}
+
+type ExecuteCommandOptions struct {
+	Commands []string `json:"commands"`
+}
+
+type ExecuteCommandParams struct {
+	Command   string            `json:"command"`
+	Arguments []json.RawMessage `json:"arguments,omitempty"`
+}
+
+type Command struct {
+	Title     string `json:"title"`
+	Command   string `json:"command"`
+	Arguments []any  `json:"arguments,omitempty"`
 }
 
 type CompletionOptions struct {
@@ -179,6 +199,7 @@ type CodeAction struct {
 	Diagnostics []Diagnostic   `json:"diagnostics,omitempty"`
 	IsPreferred bool           `json:"isPreferred,omitempty"`
 	Edit        *WorkspaceEdit `json:"edit,omitempty"`
+	Command     *Command       `json:"command,omitempty"`
 }
 
 type WorkspaceEdit struct {
@@ -242,7 +263,10 @@ type ShowMessageParams struct {
 }
 
 // Message types for window/showMessage.
-const messageWarning = 2
+const (
+	messageWarning = 2
+	messageInfo    = 3
+)
 
 // goos is the OS whose paths uriPath and pathURI make; tests change it.
 var goos = runtime.GOOS
