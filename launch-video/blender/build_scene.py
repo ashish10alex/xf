@@ -221,10 +221,10 @@ def make_materials():
     trans = nt.nodes.new("ShaderNodeBsdfTransparent")
     trans.inputs["Color"].default_value = (0.72, 0.76, 0.74, 1.0)
     glossy = nt.nodes.new("ShaderNodeBsdfGlossy")
-    glossy.inputs["Color"].default_value = (0.95, 0.98, 1.0, 1.0)
-    glossy.inputs["Roughness"].default_value = 0.03
+    glossy.inputs["Color"].default_value = (0.92, 0.96, 0.98, 1.0)
+    glossy.inputs["Roughness"].default_value = 0.095
     fresnel = nt.nodes.new("ShaderNodeLayerWeight")
-    fresnel.inputs["Blend"].default_value = 0.14
+    fresnel.inputs["Blend"].default_value = 0.075
     nt.links.new(fresnel.outputs["Facing"], mix.inputs["Fac"])
     nt.links.new(trans.outputs["BSDF"], mix.inputs[1])
     nt.links.new(glossy.outputs["BSDF"], mix.inputs[2])

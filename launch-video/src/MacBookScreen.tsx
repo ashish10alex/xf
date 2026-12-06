@@ -63,137 +63,157 @@ const MenuBar: React.FC<{ app: string; right?: string }> = ({ app, right = 'feat
 );
 
 /**
- * 0:00 - 0:10.04 (frames 0..240 @ 24fps):
- * v4 Opening: face-on readable Pull Request creation on the laptop (0:00-0:04):
- * user types the PR title, page shows "No cost or lineage gate yet", and cursor
- * glides down toward "Merge pull request" right as Vane pops up at 0:04 to inspect & block it!
+ * 0:00 - 0:10.00 (frames 0..239 @ 24fps):
+ * v5 Opening: single-focus, instantly scannable Pull Request merge card (0:00-0:04).
+ * Zero SQL squinting — big high-contrast risk pills (drops discount_code + 1.42 TiB full scan),
+ * "No cost or lineage gate yet", and cursor clicking Merge right as xf (Vane) drops in at 0:04!
  */
 const BackgroundRefactorScreen: React.FC<{ f: number }> = ({ f }) => {
-  const prTitleFull = 'Refactor fct_orders & fct_order_items';
-  const typedLen = Math.min(prTitleFull.length, Math.max(0, Math.floor((f - 4) * 1.05)));
+  const prTitleFull = 'Refactor orders mart';
+  const typedLen = Math.min(prTitleFull.length, Math.max(0, Math.floor((f - 2) * 0.9)));
   const titleDone = typedLen >= prTitleFull.length;
-  const caretOn = !titleDone && Math.floor(f / 5) % 2 === 0;
+  const caretOn = !titleDone && Math.floor(f / 4) % 2 === 0;
 
-  // Cursor moves smoothly from the PR title input (right pane top) down onto "Merge pull request" (f 44..88)
-  const moveT = interpolate(f, [44, 86], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
+  // Cursor glides from title box onto the huge Merge button (f 30..74), hovers & presses (f 78..95)
+  const moveT = interpolate(f, [30, 74], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
   const easeT = moveT * moveT * (3 - 2 * moveT);
-  const cursorX = interpolate(easeT, [0, 1], [1220, 1185]);
-  const cursorY = interpolate(easeT, [0, 1], [295, 760]);
-  const cursorOp = interpolate(f, [40, 46], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
-  const hoveringMerge = f >= 80;
-  const pulse = Math.sin(f * 0.28) > 0 ? 1 : 0.65;
+  const cursorX = interpolate(easeT, [0, 1], [860, 810]);
+  const cursorY = interpolate(easeT, [0, 1], [235, 672]);
+  const cursorOp = interpolate(f, [26, 32], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
+  const hoveringMerge = f >= 68;
+  const pressingMerge = f >= 82 && f < 96;
+  const intercepted = f >= 96;
 
   return (
-    <div style={{ position: 'relative', flex: 1, padding: '32px 42px', display: 'grid', gridTemplateColumns: '1.08fr 0.92fr', gap: 24, fontFamily: '"Fragment Mono", monospace' }}>
-      {/* Left: SQLX Diff Preview */}
-      <div style={{ backgroundColor: '#0f1311', border: `1px solid ${C.rule}`, borderRadius: 14, padding: '26px 30px', display: 'flex', flexDirection: 'column', gap: 16, fontSize: 25, lineHeight: 1.5 }}>
-        <div style={{ color: C.amber, fontSize: 20 }}>● definitions/marts/fct_orders.sqlx</div>
-        <div style={{ color: C.red, backgroundColor: 'rgba(255,123,114,0.16)', padding: '8px 14px', borderRadius: 8 }}>
-          -  o.discount_code,
-        </div>
-        <div style={{ color: C.red, backgroundColor: 'rgba(255,123,114,0.14)', padding: '8px 14px', borderRadius: 8 }}>
-          -  CAST(o.order_total AS FLOAT64)
-        </div>
-        <div style={{ color: C.green, backgroundColor: 'rgba(143,214,148,0.12)', padding: '8px 14px', borderRadius: 8 }}>
-          +  CAST(o.order_total AS NUMERIC)
-        </div>
-        <div style={{ marginTop: 14, color: C.amber, backgroundColor: 'rgba(227,179,65,0.14)', padding: '12px 16px', borderRadius: 8, fontSize: 22 }}>
-          FROM ${'{'}ref(&quot;order_lines&quot;){'}'} -- 1.39 TiB full scan
-        </div>
-      </div>
-
-      {/* Right: Open Pull Request Form -> Ready to Merge */}
-      <div style={{ backgroundColor: '#0f1311', border: `1px solid ${C.rule}`, borderRadius: 14, padding: '26px 30px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', fontSize: 24 }}>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <span style={{ color: C.purple, fontSize: 20 }}>● Open Pull Request #418</span>
-            <span style={{ fontSize: 17, color: C.dim }}>feat/orders-v2 → main</span>
+    <div style={{ position: 'relative', flex: 1, padding: '38px 110px', display: 'flex', flexDirection: 'column', justifyContent: 'center', fontFamily: '"Fragment Mono", monospace' }}>
+      <div
+        style={{
+          backgroundColor: '#0f1411',
+          border: `2px solid ${intercepted ? C.amber : C.rule}`,
+          borderRadius: 20,
+          padding: '34px 44px',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 24,
+          boxShadow: intercepted ? '0 0 65px rgba(227, 179, 65, 0.22)' : '0 24px 70px rgba(0,0,0,0.45)',
+        }}
+      >
+        {/* PR Header */}
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+            <span style={{ padding: '6px 14px', borderRadius: 99, backgroundColor: 'rgba(210,168,255,0.16)', border: '1px solid rgba(210,168,255,0.45)', color: C.purple, fontSize: 19, fontWeight: 700 }}>
+              Open PR #418
+            </span>
+            <span style={{ fontSize: 21, color: C.dim }}>feat/orders-v2 → main</span>
           </div>
+          <span style={{ fontSize: 19, color: C.dim }}>4 BigQuery models changed</span>
+        </div>
 
-          {/* Interactive PR Title Input Box */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <div style={{ fontSize: 16, color: C.dim }}>Title</div>
-            <div
-              style={{
-                padding: '14px 18px',
-                borderRadius: 10,
-                backgroundColor: '#0a0d0b',
-                border: `2px solid ${!titleDone ? C.cyan : C.rule}`,
-                color: C.fg,
-                fontSize: 23,
-                fontWeight: 700,
-                minHeight: 62,
-                display: 'flex',
-                alignItems: 'center',
-                boxShadow: !titleDone ? '0 0 24px rgba(121, 192, 255, 0.14)' : 'none',
-              }}
-            >
-              <span>{prTitleFull.slice(0, typedLen)}</span>
-              {caretOn && <span style={{ display: 'inline-block', width: 3, height: 26, backgroundColor: C.cyan, marginLeft: 3 }} />}
-            </div>
-          </div>
+        {/* Interactive PR Title Input */}
+        <div
+          style={{
+            padding: '18px 24px',
+            borderRadius: 12,
+            backgroundColor: '#090c0a',
+            border: `2px solid ${!titleDone ? C.cyan : C.rule}`,
+            color: C.fg,
+            fontSize: 34,
+            fontWeight: 700,
+            minHeight: 76,
+            display: 'flex',
+            alignItems: 'center',
+            boxShadow: !titleDone ? '0 0 28px rgba(121, 192, 255, 0.16)' : 'none',
+          }}
+        >
+          <span>{prTitleFull.slice(0, typedLen)}</span>
+          {caretOn && <span style={{ display: 'inline-block', width: 4, height: 36, backgroundColor: C.cyan, marginLeft: 4 }} />}
+        </div>
 
-          <div style={{ color: C.dim, fontSize: 19, marginTop: 4 }}>
-            4 models changed · agents ready to merge
-          </div>
-
-          {/* Warning status box highlighting missing gate */}
+        {/* Two Huge, Instantly Scannable Unchecked Risk Pills */}
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 18 }}>
           <div
             style={{
-              marginTop: 6,
-              padding: '14px 18px',
-              borderRadius: 10,
-              backgroundColor: 'rgba(255, 123, 114, 0.10)',
-              border: '1px solid rgba(255, 123, 114, 0.35)',
-              color: C.red,
-              fontSize: 21,
-              fontWeight: 600,
+              padding: '20px 24px',
+              borderRadius: 14,
+              backgroundColor: 'rgba(255, 123, 114, 0.12)',
+              border: '1px solid rgba(255, 123, 114, 0.45)',
               display: 'flex',
-              alignItems: 'center',
-              gap: 10,
+              flexDirection: 'column',
+              gap: 6,
             }}
           >
-            <span>⚠</span>
-            <span>No cost or lineage gate yet</span>
+            <div style={{ color: C.red, fontSize: 25, fontWeight: 700 }}>− drops discount_code</div>
+            <div style={{ color: C.dim, fontSize: 19 }}>fct_orders · breaks downstream dashboards</div>
+          </div>
+
+          <div
+            style={{
+              padding: '20px 24px',
+              borderRadius: 14,
+              backgroundColor: 'rgba(227, 179, 65, 0.12)',
+              border: '1px solid rgba(227, 179, 65, 0.45)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 6,
+            }}
+          >
+            <div style={{ color: C.amber, fontSize: 25, fontWeight: 700 }}>⚠ 1.42 TiB full scan ($8.87)</div>
+            <div style={{ color: C.dim, fontSize: 19 }}>fct_order_items · missing partition filter</div>
           </div>
         </div>
 
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          <div
-            style={{
-              padding: '18px 24px',
-              borderRadius: 10,
-              backgroundColor: hoveringMerge ? '#2ea043' : '#238636',
-              color: '#fff',
-              fontSize: 27,
-              fontWeight: 700,
-              textAlign: 'center',
-              opacity: hoveringMerge ? 1 : 0.85 + 0.15 * pulse,
-              boxShadow: hoveringMerge ? '0 0 34px rgba(46, 160, 67, 0.55), inset 0 0 0 2px rgba(255,255,255,0.35)' : 'none',
-              transform: hoveringMerge ? 'scale(1.015)' : 'scale(1)',
-            }}
-          >
-            Merge pull request
-          </div>
-          <div style={{ color: C.dim, fontSize: 19, textAlign: 'center' }}>
-            Deploys straight to analytics-prod
-          </div>
+        {/* Unmissable Missing Gate Status */}
+        <div
+          style={{
+            padding: '14px 22px',
+            borderRadius: 12,
+            backgroundColor: intercepted ? 'rgba(227, 179, 65, 0.16)' : 'rgba(255, 123, 114, 0.10)',
+            border: `1px solid ${intercepted ? 'rgba(227, 179, 65, 0.55)' : 'rgba(255, 123, 114, 0.35)'}`,
+            color: intercepted ? C.amber : C.red,
+            fontSize: 23,
+            fontWeight: 700,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+          }}
+        >
+          <span>{intercepted ? '⚡ xf checking PR #418 — holding merge…' : '⚠ No cost or lineage gate yet'}</span>
+          <span style={{ fontSize: 18, color: C.dim }}>{intercepted ? 'xf check' : 'agents ready to merge'}</span>
+        </div>
+
+        {/* Big Merge Pull Request CTA */}
+        <div
+          style={{
+            padding: '22px 28px',
+            borderRadius: 14,
+            backgroundColor: intercepted ? '#3b2e14' : hoveringMerge ? '#2ea043' : '#238636',
+            border: intercepted ? `2px solid ${C.amber}` : '2px solid transparent',
+            color: intercepted ? C.amber : '#ffffff',
+            fontSize: 31,
+            fontWeight: 700,
+            textAlign: 'center',
+            boxShadow: !intercepted && hoveringMerge ? '0 0 42px rgba(46, 160, 67, 0.55), inset 0 0 0 2px rgba(255,255,255,0.35)' : 'none',
+            transform: pressingMerge ? 'scale(0.975)' : hoveringMerge && !intercepted ? 'scale(1.015)' : 'scale(1)',
+          }}
+        >
+          {intercepted ? '⛔ Merge paused by xf' : 'Merge pull request'}
         </div>
       </div>
 
-      {/* Crisp macOS Pointer Cursor gliding toward Merge pull request */}
-      {cursorOp > 0 && (
+      {/* Crisp macOS Pointer Cursor gliding onto Merge pull request */}
+      {cursorOp > 0 && !intercepted && (
         <svg
-          width="42"
-          height="42"
+          width="48"
+          height="48"
           viewBox="0 0 28 28"
           style={{
             position: 'absolute',
             left: cursorX,
             top: cursorY,
             opacity: cursorOp,
-            filter: 'drop-shadow(0 4px 10px rgba(0,0,0,0.65))',
+            filter: 'drop-shadow(0 5px 12px rgba(0,0,0,0.7))',
             pointerEvents: 'none',
+            transform: pressingMerge ? 'scale(0.88)' : 'scale(1)',
           }}
         >
           <path
@@ -418,13 +438,15 @@ const AgentGrillScene: React.FC<{ f: number }> = ({ f }) => {
 
   return (
     <div style={{ flex: 1, padding: '48px 64px', fontFamily: '"Fragment Mono", monospace', display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 26 }}>
-      {/* Top status bar */}
+      {/* Top status bar with concise CLI proof ($ xf impact --json) */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
           <span style={{ padding: '8px 16px', borderRadius: 10, backgroundColor: 'rgba(255,123,114,0.18)', border: '1px solid rgba(255,123,114,0.55)', color: C.red, fontSize: 20, fontWeight: 700 }}>
             CRITICAL IMPACT
           </span>
-          <span style={{ fontSize: 22, color: C.dim }}>Agent paused before editing</span>
+          <span style={{ fontSize: 20, padding: '8px 16px', borderRadius: 10, backgroundColor: '#0c100e', border: `1px solid ${C.rule}`, color: C.fg }}>
+            <span style={{ color: C.green }}>$</span> xf impact --json <span style={{ color: C.red }}>→ critical</span>
+          </span>
         </div>
         <span style={{ fontSize: 20, padding: '8px 16px', borderRadius: 10, backgroundColor: C.surface, border: `1px solid ${C.rule}`, color: C.green }}>
           xf-checks Skill
@@ -498,16 +520,16 @@ const AgentGrillScene: React.FC<{ f: number }> = ({ f }) => {
 };
 
 /**
- * 0:22.06 - 0:26.08 (frames 530..625 @ 24fps, 96 frames = 4.0s):
- * xf web (xf Dark) live edit + dry-run cost drop (1.39 TiB -> 18.42 GiB, $8.87 -> $0.11)!
+ * 0:22.00 - 0:26.00 (frames 528..623 @ 24fps, 96 frames = 4.0s):
+ * xf web (xf Dark) live edit + dry-run cost drop (1.42 TiB -> 18.42 GiB, $8.87 -> $0.11)!
  */
 const XfWebScene: React.FC<{ f: number }> = ({ f }) => {
   const filterLine = 'WHERE order_date >= DATE_SUB(CURRENT_DATE(), INTERVAL 30 DAY)';
   const typed = Math.min(filterLine.length, Math.max(0, Math.floor((f - 6) * 1.7)));
   const fixed = f >= 48;
   const gib = fixed
-    ? interpolate(f, [48, 66], [1423, 18.42], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' })
-    : 1423;
+    ? interpolate(f, [48, 66], [1454.08, 18.42], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' })
+    : 1454.08;
   const usd = fixed
     ? interpolate(f, [48, 66], [8.87, 0.11], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' })
     : 8.87;
@@ -608,87 +630,88 @@ const XfWebScene: React.FC<{ f: number }> = ({ f }) => {
 };
 
 /**
- * 0:26.08 - 0:28.08 (frames 626..673 @ 24fps, 48 frames = 2.0s):
- * Gate Flips Green (exit 0) behind smiling Vane!
+ * 0:26.00 - 0:28.00 (frames 624..671 @ 24fps, 48 frames = 2.0s):
+ * Gate Flips Green (exit 0) shifted cleanly right so Vane's upright barrier arm NEVER overlaps the text!
  */
 const GatePassScene: React.FC<{ f: number }> = ({ f }) => {
   const pop = spring({ frame: f, fps: 24, config: { damping: 14, stiffness: 190 } });
   return (
-    <div style={{ flex: 1, padding: '64px 76px', fontFamily: '"Fragment Mono", monospace', display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 26 }}>
-      <div style={{ fontSize: 32, color: C.fg }}>
+    <div style={{ flex: 1, padding: '64px 44px 64px 460px', fontFamily: '"Fragment Mono", monospace', display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 24 }}>
+      <div style={{ fontSize: 24, color: C.fg }}>
         <span style={{ color: C.green }}>$</span> xf check --fail-on critical --fail-over 1TiB
       </div>
 
       <div
         style={{
           transform: `scale(${0.92 + 0.08 * pop})`,
-          padding: '36px 40px',
+          padding: '32px 34px',
           borderRadius: 18,
           backgroundColor: 'rgba(143, 214, 148, 0.14)',
           border: `2px solid ${C.green}`,
           display: 'flex',
           flexDirection: 'column',
-          gap: 18,
+          gap: 16,
           boxShadow: '0 0 85px rgba(143, 214, 148, 0.22)',
         }}
       >
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <span style={{ fontSize: 42, fontWeight: 700, color: C.green }}>✓ All pre-merge gates passed</span>
-          <span style={{ fontSize: 24, padding: '8px 18px', borderRadius: 10, backgroundColor: C.badge, color: '#fff', fontWeight: 700 }}>exit 0</span>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 14 }}>
+          <span style={{ fontSize: 33, fontWeight: 700, color: C.green }}>✓ All pre-merge gates passed</span>
+          <span style={{ fontSize: 21, padding: '7px 15px', borderRadius: 10, backgroundColor: C.badge, color: '#fff', fontWeight: 700, whiteSpace: 'nowrap' }}>exit 0</span>
         </div>
-        <div style={{ fontSize: 24, color: C.fg }}>✓ xf cost · 275.67 GiB · $1.68 (−64.95 GiB vs main)</div>
-        <div style={{ fontSize: 24, color: C.fg }}>✓ xf impact · 0 critical · all readers verified</div>
+        <div style={{ fontSize: 21, color: C.fg }}>✓ xf cost · 275.67 GiB · $1.68 (−64.95 GiB vs main)</div>
+        <div style={{ fontSize: 21, color: C.fg }}>✓ xf impact · 0 critical · all readers verified</div>
       </div>
     </div>
   );
 };
 
 /**
- * 0:28.08 - 0:30.08 (frames 674..721 @ 24fps, 48 frames = 2.0s):
- * Animated Benchmark Receipt
+ * 0:28.00 - 0:30.00 (frames 672..719 @ 24fps, 48 frames = 2.0s):
+ * Animated Benchmark Receipt — all FOUR frontier models from site/index.html + CLI gate!
  */
 const BenchmarkScene: React.FC<{ f: number }> = ({ f }) => {
-  const prog = interpolate(f, [2, 26], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
+  const prog = interpolate(f, [2, 24], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
   const rows = [
     { name: 'xf impact CLI (CI gate)', badge: '1.000 F1 · $0', fromW: 10, toW: 4, label: '5.7 s', highlight: true },
-    { name: 'Gemini 4 Hydrogen + xf', badge: '3.38× faster · −79% BQ', fromW: 72, toW: 21, label: '190s → 56s' },
-    { name: 'Claude Opus 5.5 + xf', badge: '2.89× faster · −69% BQ', fromW: 48, toW: 17, label: '127s → 44s' },
-    { name: 'Gemini 4 Neon + xf', badge: '3.10× faster · −85% BQ', fromW: 96, toW: 31, label: '297s → 96s' },
+    { name: 'Gemini 4 Hydrogen + xf', badge: '3.38× faster · −79% BQ', fromW: 66, toW: 19, label: '190s → 56s' },
+    { name: 'Claude Opus 5.5 + xf', badge: '2.89× faster · −69% BQ', fromW: 44, toW: 15, label: '127s → 44s' },
+    { name: 'Gemini 4 Neon + xf', badge: '3.10× faster · −85% BQ', fromW: 96, toW: 32, label: '297s → 96s' },
+    { name: 'Claude Sonnet 5.5 + xf', badge: '1.85× faster · −61% BQ', fromW: 62, toW: 33, label: '183s → 99s' },
   ];
 
   return (
-    <div style={{ flex: 1, padding: '44px 56px', fontFamily: '"Fragment Mono", monospace', display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 22 }}>
+    <div style={{ flex: 1, padding: '32px 54px', fontFamily: '"Fragment Mono", monospace', display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 16 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
-        <div style={{ fontFamily: '"Martian Mono", monospace', fontSize: 32, fontWeight: 600, color: C.fg }}>
+        <div style={{ fontFamily: '"Martian Mono", monospace', fontSize: 31, fontWeight: 600, color: C.fg }}>
           Measured on <span style={{ color: C.green }}>four</span> frontier models
         </div>
         <div style={{ fontSize: 18, color: C.dim }}>15 scenarios · ~200 models</div>
       </div>
 
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 13 }}>
         {rows.map((r) => {
           const w = r.fromW + (r.toW - r.fromW) * prog;
           return (
             <div
               key={r.name}
               style={{
-                padding: '18px 24px',
-                borderRadius: 14,
+                padding: '14px 22px',
+                borderRadius: 13,
                 backgroundColor: r.highlight ? 'rgba(143, 214, 148, 0.14)' : C.panel,
                 border: `1px solid ${r.highlight ? C.green : C.rule}`,
                 display: 'flex',
                 flexDirection: 'column',
-                gap: 10,
+                gap: 8,
               }}
             >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 22 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 21 }}>
                 <span style={{ color: C.fg, fontWeight: 700 }}>{r.name}</span>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
                   <span style={{ color: C.green, fontWeight: 700 }}>{r.badge}</span>
-                  <span style={{ color: C.dim, minWidth: 160, textAlign: 'right' }}>{r.label}</span>
+                  <span style={{ color: C.dim, minWidth: 155, textAlign: 'right' }}>{r.label}</span>
                 </div>
               </div>
-              <div style={{ height: 14, borderRadius: 99, backgroundColor: '#1d2420', overflow: 'hidden' }}>
+              <div style={{ height: 12, borderRadius: 99, backgroundColor: '#1d2420', overflow: 'hidden' }}>
                 <div
                   style={{
                     height: '100%',
@@ -707,12 +730,14 @@ const BenchmarkScene: React.FC<{ f: number }> = ({ f }) => {
 };
 
 /**
- * 0:30.08 - 0:34.09 (frames 722..817 @ 24fps, 96 frames = 4.0s):
- * Screen Clears & Blooms xf Logo for Hero Push-In
+ * 0:30.00 - 0:33.50 (frames 720..803 @ 24fps, 84 frames = 3.5s):
+ * Screen Clears & Blooms xf Logo, then smoothly settles to dark #0b0d0c before the 2.5s End Card!
  */
 const LogoBloomScene: React.FC<{ f: number }> = ({ f }) => {
   const s = spring({ frame: f, fps: 24, config: { damping: 14, stiffness: 130 } });
-  const glow = interpolate(f, [0, 72], [0.28, 0.78], { extrapolateRight: 'clamp' });
+  const glowUp = interpolate(f, [0, 56], [0.28, 0.62], { extrapolateRight: 'clamp' });
+  const tailFade = interpolate(f, [66, 83], [1, 0], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
+  const glow = glowUp * tailFade;
   return (
     <div
       style={{
@@ -740,13 +765,14 @@ const LogoBloomScene: React.FC<{ f: number }> = ({ f }) => {
           fontWeight: 700,
           color: '#ffffff',
           letterSpacing: '-0.05em',
+          opacity: tailFade,
           transform: `scale(${0.75 + 0.25 * s})`,
-          boxShadow: '0 0 120px rgba(143, 214, 148, 0.5), inset 0 2px 0 rgba(255,255,255,0.28)',
+          boxShadow: `0 0 110px rgba(143, 214, 148, ${0.42 * tailFade}), inset 0 2px 0 rgba(255,255,255,0.28)`,
         }}
       >
         xf
       </div>
-      <div style={{ fontFamily: '"Fragment Mono", monospace', fontSize: 30, color: C.green }}>
+      <div style={{ fontFamily: '"Fragment Mono", monospace', fontSize: 30, color: C.green, opacity: tailFade }}>
         xf.dataformtools.com
       </div>
     </div>
@@ -759,36 +785,36 @@ export const MacBookScreen: React.FC = () => {
   let content: React.ReactNode;
   let appTitle = 'feat/orders-v2';
 
-  if (frame < 241) {
+  if (frame < 240) {
     content = <BackgroundRefactorScreen f={frame} />;
     appTitle = 'feat/orders-v2 · Pull Request #418';
-  } else if (frame < 337) {
-    content = <CostScene f={frame - 241} />;
+  } else if (frame < 336) {
+    content = <CostScene f={frame - 240} />;
     appTitle = 'xf cost — analytics-prod';
-  } else if (frame < 434) {
-    content = <ImpactPRScene f={frame - 337} />;
+  } else if (frame < 432) {
+    content = <ImpactPRScene f={frame - 336} />;
     appTitle = 'GitHub · PR #418 · xf check';
-  } else if (frame < 530) {
-    content = <AgentGrillScene f={frame - 434} />;
+  } else if (frame < 528) {
+    content = <AgentGrillScene f={frame - 432} />;
     appTitle = 'Agent Session · xf-checks';
-  } else if (frame < 626) {
-    content = <XfWebScene f={frame - 530} />;
+  } else if (frame < 624) {
+    content = <XfWebScene f={frame - 528} />;
     appTitle = 'xf web — 127.0.0.1';
-  } else if (frame < 674) {
-    content = <GatePassScene f={frame - 626} />;
+  } else if (frame < 672) {
+    content = <GatePassScene f={frame - 624} />;
     appTitle = 'xf check — passed';
-  } else if (frame < 722) {
-    content = <BenchmarkScene f={frame - 674} />;
+  } else if (frame < 720) {
+    content = <BenchmarkScene f={frame - 672} />;
     appTitle = 'xf.dataformtools.com · Benchmarks';
   } else {
-    content = <LogoBloomScene f={frame - 722} />;
+    content = <LogoBloomScene f={frame - 720} />;
     appTitle = 'xf';
   }
 
   return (
     <AbsoluteFill style={{ backgroundColor: C.bg, color: C.fg, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
       <style>{fontCss}</style>
-      {frame < 722 && <MenuBar app={appTitle} />}
+      {frame < 720 && <MenuBar app={appTitle} />}
       {content}
     </AbsoluteFill>
   );

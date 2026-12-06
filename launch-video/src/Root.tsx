@@ -6,20 +6,20 @@ import { EndCard } from './EndCard';
 export const RemotionRoot: React.FC = () => {
   return (
     <>
-      {/* 818 frames @ 24fps = 34.083s (exact final synth cutoff at 34.09s) */}
+      {/* 804 frames @ 24fps = 33.500s (clean settle into 2.50s EndCard) */}
       <Composition
         id="MacBookScreen"
         component={MacBookScreen}
-        durationInFrames={818}
+        durationInFrames={804}
         fps={24}
         width={1600}
         height={1000}
       />
-      {/* 46 frames @ 24fps = 1.917s (total = 864 frames = 36.000s exact) */}
+      {/* 60 frames @ 24fps = 2.500s (total = 864 frames = 36.000s exact) */}
       <Composition
         id="EndCard"
         component={EndCard}
-        durationInFrames={46}
+        durationInFrames={60}
         fps={24}
         width={1920}
         height={1080}

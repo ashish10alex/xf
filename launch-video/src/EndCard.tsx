@@ -30,10 +30,12 @@ export const EndCard: React.FC = () => {
   const { fps, width } = useVideoConfig();
   const resScale = width / 1280;
 
-  const badgeScale = spring({ frame, fps, config: { damping: 13, stiffness: 210 } });
-  const copyOpacity = interpolate(frame, [2, 11], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
-  const copyY = interpolate(frame, [2, 12], [14, 0], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
-  const fadeOut = interpolate(frame, [36, 45], [1, 0], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
+  const badgeScale = spring({ frame, fps, config: { damping: 14, stiffness: 190 } });
+  const copyOpacity = interpolate(frame, [3, 12], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
+  const copyY = interpolate(frame, [3, 13], [14, 0], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
+  const fadeIn = interpolate(frame, [0, 6], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
+  const fadeOut = interpolate(frame, [52, 59], [1, 0], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
+  const masterOpacity = fadeIn * fadeOut;
 
   return (
     <AbsoluteFill
@@ -65,7 +67,7 @@ export const EndCard: React.FC = () => {
           alignItems: 'center',
           textAlign: 'center',
           gap: 24,
-          opacity: fadeOut,
+          opacity: masterOpacity,
           transform: `scale(${resScale})`,
         }}
       >
