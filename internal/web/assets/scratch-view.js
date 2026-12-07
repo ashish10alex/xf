@@ -2,7 +2,7 @@
 // what it holds, and the result in a grid.
 
 import { h } from './vendor/preact.mjs';
-import { useEffect, useRef, useState } from './vendor/hooks.mjs';
+import { useCallback, useEffect, useRef, useState } from './vendor/hooks.mjs';
 import htm from './vendor/htm.mjs';
 import { S, redraw, hooks, openProjects, openWarehousePicker, openProfilePicker, commandsKey } from './state.js';
 import { ThemeButton } from './theme-view.js';
@@ -274,14 +274,19 @@ function Grid({ ctx = SC }) {
   const run = sc.viewRun(ctx);
   const box = useRef(null);
   const [h2, setH] = useState(300);
-  useEffect(() => {
-    const el = box.current;
-    if (!el) return undefined;
-    const ro = new ResizeObserver(() => setH(el.clientHeight));
-    ro.observe(el);
+  // The grid's div goes while a rerun has no schema yet and a new one comes
+  // with its rows, so measure whichever div is drawn. Watching the old one
+  // read 0 once it left the page, and a grid 0 high draws only 8 rows.
+  const ro = useRef(null);
+  const setBox = useCallback((el) => {
+    if (ro.current) ro.current.disconnect();
+    ro.current = null;
+    box.current = el;
+    if (!el) return;
+    ro.current = new ResizeObserver(() => { if (el.isConnected) setH(el.clientHeight); });
+    ro.current.observe(el);
     setH(el.clientHeight);
-    return () => ro.disconnect();
-  }, [!!run]);
+  }, []);
   useEffect(() => { if (box.current && Math.abs(box.current.scrollTop - ctx.scrollTop) > 1) box.current.scrollTop = ctx.scrollTop; });
   if (!run || !run.schema) return null;
   const schema = run.schema, rows = run.rows;
@@ -296,12 +301,15 @@ function Grid({ ctx = SC }) {
   const lines = offs ? offs[count] : count;
   const numW = Math.max(4, String(run.total || rows.length).length + 1);
   const cols = `${numW}ch ${run.widths.map((n) => n + 'ch').join(' ')}`;
+  // A height of 0 is a misreading (the grid is on the page): draw a window's
+  // worth rather than 8 rows and blank space below them.
+  const viewH = h2 > 0 ? h2 : (globalThis.innerHeight || 1000);
   const first = Math.max(0, Math.floor(ctx.scrollTop / ROW_H) - 8);
-  const last = Math.min(lines, Math.ceil((ctx.scrollTop + h2) / ROW_H) + 8);
+  const last = Math.min(lines, Math.ceil((ctx.scrollTop + viewH) / ROW_H) + 8);
   const total = lines + (run.next ? 1 : 0);
   const onScroll = (e) => {
     ctx.scrollTop = e.currentTarget.scrollTop;
-    if (run.next && ctx.scrollTop + h2 > (lines - 60) * ROW_H) sc.loadMore(ctx);
+    if (run.next && ctx.scrollTop + viewH > (lines - 60) * ROW_H) sc.loadMore(ctx);
     redraw();
   };
   const width = `calc(${numW}ch + ${run.widths.reduce((a, b) => a + b, 0)}ch)`;
@@ -344,7 +352,7 @@ function Grid({ ctx = SC }) {
       heads.push(html`<span class=${'sc-cell sc-subh' + (sc.isNumeric(lf.f) ? ' num' : '')} style=${`grid-column:${k + 2};grid-row:2`} title=${f.name + '.' + lf.sub + ' · ' + sc.typeLabel(lf.f)}><b>${lf.sub}</b> <span class="dim t">${shortType(lf.f)}</span></span>`);
     }
   }
-  return html`<div class="sc-grid" ref=${box} onScroll=${onScroll} tabindex="-1">
+  return html`<div class="sc-grid" ref=${setBox} onScroll=${onScroll} tabindex="-1">
     <div class="sc-grid-inner" style=${`width:${width}`}>
       <div class="sc-row sc-head" style=${`grid-template-columns:${cols}`}>
         <span class="sc-num" style=${two ? 'grid-column:1;grid-row:1 / span 2' : ''}></span>
