@@ -60,10 +60,23 @@ func Watch(ctx context.Context, root string, spec Spec, debounce time.Duration) 
 		}
 	}
 
+	return watchEvents(ctx, root, spec, debounce, w.Events, w.Errors, func(dir string) error {
+		return spec.addTree(w, dir)
+	}, func() {
+		_ = w.Close()
+	}), nil
+}
+
+// watchEvents runs Watch's event and debounce loop on arbitrary event and
+// error channels so timing behavior can be tested deterministically with
+// virtual time instead of wall-clock sleeps against real OS disk I/O.
+func watchEvents(ctx context.Context, root string, spec Spec, debounce time.Duration, events <-chan fsnotify.Event, errs <-chan error, addTree func(string) error, onClose func()) <-chan struct{} {
 	out := make(chan struct{}, 1)
 	go func() {
 		defer close(out)
-		defer func() { _ = w.Close() }()
+		if onClose != nil {
+			defer onClose()
+		}
 		timer := time.NewTimer(debounce)
 		timer.Stop()
 		for {
@@ -71,12 +84,14 @@ func Watch(ctx context.Context, root string, spec Spec, debounce time.Duration) 
 			case <-ctx.Done():
 				timer.Stop()
 				return
-			case ev, ok := <-w.Events:
+			case ev, ok := <-events:
 				if !ok {
 					return
 				}
 				if ev.Has(fsnotify.Create) && spec.isWatchedDir(root, ev.Name) {
-					_ = spec.addTree(w, ev.Name)
+					if addTree != nil {
+						_ = addTree(ev.Name)
+					}
 					// Files written before it was watched have no events.
 					if spec.holdsWatchedFile(ev.Name) {
 						timer.Reset(debounce)
@@ -85,7 +100,7 @@ func Watch(ctx context.Context, root string, spec Spec, debounce time.Duration) 
 				if spec.relevant(root, ev) {
 					timer.Reset(debounce)
 				}
-			case _, ok := <-w.Errors:
+			case _, ok := <-errs:
 				if !ok {
 					return
 				}
@@ -97,7 +112,7 @@ func Watch(ctx context.Context, root string, spec Spec, debounce time.Duration) 
 			}
 		}
 	}()
-	return out, nil
+	return out
 }
 
 // Walk visits every file under root that spec names, in a fixed order, with

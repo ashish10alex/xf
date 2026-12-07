@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
@@ -81,22 +82,6 @@ func TestWatchNotifies(t *testing.T) {
 		{"workflow settings", func(t *testing.T, root string) {
 			write(t, filepath.Join(root, "workflow_settings.yaml"), "defaultProject: q\n")
 		}, 1},
-		{"burst debounced to one", func(t *testing.T, root string) {
-			for i := 0; i < 5; i++ {
-				write(t, filepath.Join(root, "definitions", "a.sqlx"), "select 1")
-				time.Sleep(5 * time.Millisecond)
-			}
-		}, 1},
-		{"vim style save: probe, backup, rename", func(t *testing.T, root string) {
-			d := filepath.Join(root, "definitions")
-			write(t, filepath.Join(d, "a.sqlx"), "select 1")
-			time.Sleep(3 * testDebounce) // let the initial write settle
-			write(t, filepath.Join(d, "4913"), "")
-			_ = os.Remove(filepath.Join(d, "4913"))
-			_ = os.Rename(filepath.Join(d, "a.sqlx"), filepath.Join(d, "a.sqlx~"))
-			write(t, filepath.Join(d, "a.sqlx"), "select 2")
-			_ = os.Remove(filepath.Join(d, "a.sqlx~"))
-		}, 2}, // the initial write, then the save
 		{"new directory is watched", func(t *testing.T, root string) {
 			d := filepath.Join(root, "definitions", "new")
 			if err := os.Mkdir(d, 0o755); err != nil {
@@ -311,4 +296,142 @@ func TestRelevantIgnoresWriteOnFolder(t *testing.T) {
 			t.Errorf("relevant(%s %s) = %v, want %v", filepath.Base(tt.name), tt.op, got, tt.want)
 		}
 	}
+}
+
+// TestWatchDebounceDeterministic verifies watchEvents' debounce, vim save
+// dance, Windows delayed folder-Write filtering, and cancel behavior under
+// testing/synctest's virtual clock, avoiding Windows CI disk/Defender jitter
+// (which flaked burst_debounced_to_one in runs 44514041498 and 45084156110).
+func TestWatchDebounceDeterministic(t *testing.T) {
+	t.Run("burst debounced to one", func(t *testing.T) {
+		root := newProject(t)
+		file := filepath.Join(root, "definitions", "a.sqlx")
+		write(t, file, "select 1")
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			events := make(chan fsnotify.Event)
+			errs := make(chan error)
+			out := watchEvents(ctx, root, dataformSpec, 50*time.Millisecond, events, errs, nil, nil)
+
+			for range 5 {
+				events <- fsnotify.Event{Name: file, Op: fsnotify.Write}
+				time.Sleep(20 * time.Millisecond)
+				synctest.Wait()
+				select {
+				case <-out:
+					t.Fatal("notification fired before burst settled")
+				default:
+				}
+			}
+			time.Sleep(30 * time.Millisecond)
+			synctest.Wait()
+			select {
+			case <-out:
+			default:
+				t.Fatal("expected one notification after debounce window")
+			}
+			time.Sleep(200 * time.Millisecond)
+			synctest.Wait()
+			select {
+			case <-out:
+				t.Fatal("unexpected second notification after settled burst")
+			default:
+			}
+		})
+	})
+
+	t.Run("vim style save: probe, backup, rename", func(t *testing.T) {
+		root := newProject(t)
+		d := filepath.Join(root, "definitions")
+		file := filepath.Join(d, "a.sqlx")
+		write(t, file, "select 1")
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			events := make(chan fsnotify.Event)
+			errs := make(chan error)
+			out := watchEvents(ctx, root, dataformSpec, 50*time.Millisecond, events, errs, nil, nil)
+
+			// Initial write settles into notification 1.
+			events <- fsnotify.Event{Name: file, Op: fsnotify.Write}
+			time.Sleep(50 * time.Millisecond)
+			synctest.Wait()
+			select {
+			case <-out:
+			default:
+				t.Fatal("expected initial notification")
+			}
+
+			// Vim save dance collapses into notification 2 (probes/backups ignored).
+			for _, ev := range []fsnotify.Event{
+				{Name: filepath.Join(d, "4913"), Op: fsnotify.Create},
+				{Name: filepath.Join(d, "4913"), Op: fsnotify.Remove},
+				{Name: filepath.Join(d, "a.sqlx~"), Op: fsnotify.Rename},
+				{Name: file, Op: fsnotify.Write},
+				{Name: filepath.Join(d, "a.sqlx~"), Op: fsnotify.Remove},
+			} {
+				events <- ev
+				time.Sleep(5 * time.Millisecond)
+			}
+			time.Sleep(50 * time.Millisecond)
+			synctest.Wait()
+			select {
+			case <-out:
+			default:
+				t.Fatal("expected second notification for vim save")
+			}
+			time.Sleep(200 * time.Millisecond)
+			synctest.Wait()
+			select {
+			case <-out:
+				t.Fatal("unexpected third notification")
+			default:
+			}
+		})
+	})
+
+	t.Run("delayed folder write ignored", func(t *testing.T) {
+		root := t.TempDir()
+		sub := filepath.Join(root, "sub")
+		if err := os.Mkdir(sub, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			events := make(chan fsnotify.Event)
+			errs := make(chan error)
+			out := watchEvents(ctx, root, Spec{AnyFile: true}, 50*time.Millisecond, events, errs, nil, nil)
+
+			events <- fsnotify.Event{Name: sub, Op: fsnotify.Write}
+			time.Sleep(200 * time.Millisecond)
+			synctest.Wait()
+			select {
+			case <-out:
+				t.Fatal("folder Write event should not notify")
+			default:
+			}
+		})
+	})
+
+	t.Run("cancel suppresses pending notification", func(t *testing.T) {
+		root := newProject(t)
+		file := filepath.Join(root, "definitions", "a.sqlx")
+		write(t, file, "select 1")
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			events := make(chan fsnotify.Event)
+			errs := make(chan error)
+			out := watchEvents(ctx, root, dataformSpec, 50*time.Millisecond, events, errs, nil, nil)
+
+			events <- fsnotify.Event{Name: file, Op: fsnotify.Write}
+			time.Sleep(20 * time.Millisecond)
+			cancel()
+			synctest.Wait()
+			if _, ok := <-out; ok {
+				t.Fatal("got notification after cancel instead of closed channel")
+			}
+		})
+	})
 }
