@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ashish10alex/xf/internal/gcpauth"
 	"github.com/ashish10alex/xf/internal/navigate"
 	"github.com/ashish10alex/xf/internal/project"
 	"github.com/ashish10alex/xf/internal/warehouse"
@@ -80,7 +81,7 @@ func TestCardWithoutBigQuery(t *testing.T) {
 		err  error
 		tail string
 	}{
-		{"auth", fmt.Errorf("%w: invalid_rapt", warehouse.ErrAuth), "⚠ **BigQuery metadata unavailable:** no valid Google credentials: invalid_rapt; run `gcloud auth application-default login`"},
+		{"auth", fmt.Errorf("%w: invalid_rapt", warehouse.ErrAuth), "⚠ **BigQuery metadata unavailable:** no valid Google credentials: invalid_rapt; " + gcpauth.AuthHint()},
 		{"timeout", context.DeadlineExceeded, "⚠ **BigQuery metadata unavailable:** timed out after 5s"},
 		{"not found", errors.New("Not found: Table demo-project:analytics.dev_report (HTTP 404)"), "⚠ **BigQuery metadata unavailable:** Not found: Table demo-project:analytics.dev_report (HTTP 404)"},
 	}

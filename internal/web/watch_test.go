@@ -8,6 +8,7 @@ import (
 
 	"github.com/ashish10alex/xf/internal/dataformapi"
 	"github.com/ashish10alex/xf/internal/frontend"
+	"github.com/ashish10alex/xf/internal/gcpauth"
 	"github.com/ashish10alex/xf/internal/project"
 )
 
@@ -88,7 +89,7 @@ func TestWatchWorkflowSaysWhyItCouldNotStart(t *testing.T) {
 	}
 	err = dataformapi.ErrAuth
 	postJSON(t, c, ts.URL+"/api/watch", map[string]string{"input": testWorkflowID}, &ok)
-	if ok.OK || !strings.Contains(ok.Message, dataformapi.AuthHint) {
+	if ok.OK || !strings.Contains(ok.Message, gcpauth.AuthHint()) {
 		t.Errorf("without credentials: %+v, want how to log in", ok)
 	}
 	var v runView

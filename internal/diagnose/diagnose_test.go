@@ -13,6 +13,7 @@ import (
 
 	"github.com/ashish10alex/xf/internal/backend/dataform"
 	"github.com/ashish10alex/xf/internal/backend/dbt"
+	"github.com/ashish10alex/xf/internal/gcpauth"
 	"github.com/ashish10alex/xf/internal/navigate"
 	"github.com/ashish10alex/xf/internal/project"
 	"github.com/ashish10alex/xf/internal/warehouse"
@@ -395,7 +396,7 @@ func TestDryRunFailures(t *testing.T) {
 
 	f := &fakeDryRun{rules: []rule{{when: "SELECT", err: fmt.Errorf("%w: invalid_rapt", warehouse.ErrAuth)}}}
 	got := renderAll(src, DryRunFile(context.Background(), p, file, src, f.run))
-	want := []string{"0 hint \"config { type: \\\"view\\\" }\": Dry run didn't run: no valid Google credentials: invalid_rapt; run `gcloud auth application-default login`"}
+	want := []string{"0 hint \"config { type: \\\"view\\\" }\": Dry run didn't run: no valid Google credentials: invalid_rapt; " + gcpauth.AuthHint()}
 	if !slices.Equal(got, want) {
 		t.Errorf("auth: got %q", got)
 	}
