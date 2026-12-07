@@ -1635,6 +1635,144 @@ function BaseOverlay() {
   <//>`;
 }
 
+// MergeOverlay is the palette's "Git: merge branch": step 1 picks a branch
+// (default base and main/develop first), step 2 previews incoming commits,
+// local vs origin/<branch>, and predicted conflicts before merging.
+function MergeOverlay() {
+  const m = S.merge;
+  const into = m.head || (m.detached ? 'detached ' + m.detached : '');
+  const title = into ? 'merge into ' + into : 'merge branch';
+  if (m.previewBranch) return html`<${MergePreview} m=${m} title=${title} into=${into || 'HEAD'} />`;
+  return html`<${Modal} title=${title} onClose=${() => { st.closeMerge(); redraw(); }}>
+    <div class="query">
+      <span class="prompt">></span>
+      <input value=${m.query} placeholder=${into ? 'find branch to merge into ' + into : 'find branch to merge'} spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off"
+        ref=${(e) => e && document.activeElement !== e && e.focus()}
+        onInput=${(e) => st.setMergeQuery(e.currentTarget.value)}
+        onKeyDown=${(e) => {
+          const k = st.keyName(e);
+          if (k === 'esc') { e.preventDefault(); st.closeMerge(); redraw(); }
+          else if (k === 'enter') { e.preventDefault(); st.selectMergeBranch(); }
+          else if (k === 'ctrl+r') { e.preventDefault(); st.fetchMerge(); }
+          else if (k === 'up' || k === 'ctrl+p') { e.preventDefault(); st.moveMerge(-1); redraw(); }
+          else if (k === 'down' || k === 'ctrl+n') { e.preventDefault(); st.moveMerge(1); redraw(); }
+        }} />
+      <span class="dim count">${m.list.length}/${m.total}</span>
+    </div>
+    ${m.op && html`<div class="warn pad branch-note merge-op-bar">
+      <span>a <b>${m.op}</b> is in progress: finish or abort it first</span>
+      <button class="link" onMouseDown=${(e) => { e.preventDefault(); st.openSCMFromMerge(); }}>Open Source Control</button>
+    </div>`}
+    ${m.note && html`<div class="warn pad branch-note">${m.note}</div>`}
+    ${!m.op && m.dirty > 0 && html`<div class="dim pad branch-note">working tree has ${m.dirty} uncommitted file${m.dirty === 1 ? '' : 's'} · git will refuse if the merge touches them</div>`}
+    <div class="scroll branch-list">
+      ${m.loading && html`<div class="dim pad">${spinner()} listing branches…</div>`}
+      ${m.list.map((r, i) => html`<div class=${'branch-row' + (i === m.cursor ? ' sel' : '')}
+          ref=${(e) => { if (e && i === m.cursor) scrollNearest(e); }}
+          onMouseMove=${() => { if (m.cursor !== i) { m.cursor = i; redraw(); } }}
+          onMouseDown=${(e) => { e.preventDefault(); st.selectMergeBranch(i); }}>
+        <span class="lead">${i === m.cursor ? '▸' : ''}</span>
+        <span class=${'branch-name' + (r.base ? ' ok' : '')}>${r.name}</span>
+        <span class="dim">${r.tags}</span></div>`)}
+      ${!m.loading && !m.list.length && html`<div class="dim pad">${m.total === 0 ? 'no other branches to merge' : 'no matches'}</div>`}
+    </div>
+    <div class="changed-foot">
+      ${m.busy ? html`<div class="warn">${spinner()} ${m.busy}…</div>`
+        : m.err ? html`<pre class="error branch-err">${m.err}</pre>`
+        : html`<div class="dim">enter previews incoming commits and conflicts before merging · ctrl+r fetches origin</div>`}
+      <div class="overlay-keys"><${Keys} list=${[['enter', 'preview & merge'], ['ctrl+r', 'fetch origin'], ['↑/↓', 'move'], ['esc', 'close']]} /></div>
+    </div>
+  <//>`;
+}
+
+function MergePreview({ m, title, into }) {
+  const p = m.preview;
+  const can = st.canConfirmMerge(m);
+  const conflicts = (p && p.conflicts) || [];
+  const hasConflicts = conflicts.length > 0;
+  const refLabel = p ? p.ref : m.previewBranch;
+  const commitWord = (n) => n === 1 ? '1 incoming commit' : n + ' incoming commits';
+  const op = m.op || (p && p.op) || '';
+  const dirty = p ? p.dirty : m.dirty;
+
+  let summary = null;
+  if (p) {
+    if (p.status === 'up-to-date') {
+      summary = html`<div class="merge-summary"><span class="ok">✓ already up to date</span><span class="dim"> · no new commits from ${p.ref} (ctrl+r fetches origin)</span></div>`;
+    } else if (p.status === 'fast-forward') {
+      summary = html`<div class="merge-summary"><span class="ok">✓ fast-forward</span><span class="dim"> · ${commitWord(p.behind)} · no merge commit needed</span></div>`;
+    } else if (p.status === 'unrelated') {
+      summary = html`<div class="merge-summary"><span class="error">✗ unrelated histories</span><span class="dim"> · ${p.ref} and ${into} share no common history</span></div>`;
+    } else if (p.conflictChecked && !hasConflicts) {
+      summary = html`<div class="merge-summary"><span class="ok">✓ clean merge</span><span class="dim"> · ${commitWord(p.behind)} · no conflicts predicted</span></div>`;
+    } else if (hasConflicts) {
+      const shown = conflicts.slice(0, 6);
+      const more = conflicts.length - shown.length;
+      summary = html`<div class="merge-summary">
+        <div><span class="warn">⚠ ${conflicts.length} file${conflicts.length === 1 ? '' : 's'} will conflict</span><span class="dim"> · ${commitWord(p.behind)}</span></div>
+        <div class="merge-conflicts">
+          ${shown.map((f) => html`<div class="merge-conflict-file mono">${f}</div>`)}
+          ${more > 0 && html`<div class="dim">and ${more} more file${more === 1 ? '' : 's'}</div>`}
+        </div>
+        <div class="dim">merging opens Source Control so you can resolve conflicts and Commit or Abort</div>
+      </div>`;
+    } else {
+      summary = html`<div class="merge-summary"><span>3-way merge</span><span class="dim"> · ${commitWord(p.behind)}</span></div>`;
+    }
+  }
+
+  return html`<${Modal} title=${title} onClose=${() => { st.closeMerge(); redraw(); }}>
+    <div class="merge-dir">
+      <span class="merge-pill mono">${refLabel}</span>
+      <span class="dim merge-arrow">→</span>
+      <span class="merge-pill mono ok">${into}</span>
+    </div>
+    ${p && p.altRef && html`<div class="merge-ref-switch">
+      <div class="merge-ref-tabs">
+        ${[p.ref, p.altRef].sort((a, b) => (b.startsWith('origin/') ? 1 : 0) - (a.startsWith('origin/') ? 1 : 0)).map((ref) => html`<button class=${'sym-tab' + (ref === p.ref ? ' on' : '')} disabled=${!!m.busy || m.previewLoading}
+          onMouseDown=${(e) => { e.preventDefault(); st.toggleMergeRef(ref); }}>${ref}</button>`)}
+      </div>
+      ${p.refHint && html`<span class="dim merge-ref-hint">${p.refHint}</span>`}
+    </div>`}
+    ${op && html`<div class="warn pad branch-note merge-op-bar">
+      <span>a <b>${op}</b> is in progress: finish or abort it first</span>
+      <button class="link" onMouseDown=${(e) => { e.preventDefault(); st.openSCMFromMerge(); }}>Open Source Control</button>
+    </div>`}
+    <div class="scroll merge-body">
+      ${m.previewLoading && html`<div class="dim pad">${spinner()} checking merge with ${m.previewBranch}…</div>`}
+      ${!m.previewLoading && summary}
+      ${!m.previewLoading && p && dirty > 0 && p.status !== 'up-to-date' && html`<div class="warn merge-warn">working tree has ${dirty} uncommitted file${dirty === 1 ? '' : 's'} · git will refuse if the merge touches them</div>`}
+      ${!m.previewLoading && p && p.commits && p.commits.length > 0 && html`<div class="merge-commits">
+        <div class="dim merge-commits-head">incoming commits</div>
+        ${p.commits.map((c) => html`<div class="merge-commit-row">
+          <span class="dim mono merge-sha">${c.short}</span>
+          <span class="merge-subj">${c.subject}</span>
+          <span class="dim merge-meta">${[c.author, c.age].filter(Boolean).join(' · ')}</span>
+        </div>`)}
+        ${p.behind > p.commits.length && html`<div class="dim merge-more">and ${p.behind - p.commits.length} more commit${p.behind - p.commits.length === 1 ? '' : 's'}</div>`}
+      </div>`}
+    </div>
+    <div class="changed-foot">
+      ${m.busy ? html`<div class="warn">${spinner()} ${m.busy}…</div>`
+        : m.err ? html`<pre class="error branch-err">${m.err}</pre>` : null}
+      <div class="merge-actions">
+        <button class=${'run-btn' + (hasConflicts ? ' merge-warn-btn' : '')} disabled=${!can}
+          onMouseDown=${(e) => { e.preventDefault(); st.confirmMerge(); }}>${hasConflicts ? 'Merge with conflicts' : 'Merge'}</button>
+        <button class="plain" disabled=${!!m.busy}
+          onMouseDown=${(e) => { e.preventDefault(); st.fetchMerge(); }}>Fetch origin</button>
+        <button class="plain" disabled=${!!m.busy}
+          onMouseDown=${(e) => { e.preventDefault(); st.backToMergeList(); }}>Back</button>
+      </div>
+      <div class="overlay-keys"><${Keys} list=${[
+        ...(can ? [['enter', hasConflicts ? 'merge with conflicts' : 'merge']] : []),
+        ...(p && p.altRef ? [['tab', 'use ' + p.altRef]] : []),
+        ['ctrl+r', 'fetch origin'],
+        ['esc', 'back'],
+      ]} /></div>
+    </div>
+  <//>`;
+}
+
 // BaseTitle is R's "in feat vs origin/develop @ abc1234 (working tree)",
 // its "vs origin/develop" a button that opens b.
 function BaseTitle({ title }) {
@@ -2233,6 +2371,7 @@ function Overlay() {
     case 'tags': return S.tags && html`<${TagsOverlay} />`;
     case 'branches': return S.branches && html`<${BranchesOverlay} />`;
     case 'base': return S.base && html`<${BaseOverlay} />`;
+    case 'merge': return S.merge && html`<${MergeOverlay} />`;
     case 'prod': return S.prod && html`<${ProdPrompt} />`;
     case 'watch': return S.watch && html`<${WatchPrompt} />`;
     case 'editor': return S.editor && html`<${EditorPicker} />`;

@@ -468,3 +468,130 @@ func TestWatch(t *testing.T) {
 		t.Fatal("second push of nested branch did not wake Watch")
 	}
 }
+
+func TestMergePreviewAndMerge(t *testing.T) {
+	clone, origin, r := fixture(t)
+	ctx := context.Background()
+
+	// Create a feature branch from main.
+	gitIn(t, clone, "switch", "-q", "-c", "feat/orders")
+
+	// Up-to-date preview against main.
+	p, err := r.MergePreview(ctx, "main", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Status != "up-to-date" || p.Ref != "main" || p.AltRef != "" || p.Behind != 0 {
+		t.Fatalf("up-to-date preview: %+v", p)
+	}
+
+	// Advance origin/main via a second clone so origin/main is ahead of local main.
+	other := filepath.Join(t.TempDir(), "other")
+	gitIn(t, filepath.Dir(other), "clone", "-q", origin, other)
+	write(t, other, "sub/from-origin.sqlx", "SELECT 1\n")
+	gitIn(t, other, "add", "-A")
+	gitIn(t, other, "commit", "-q", "-m", "origin main change")
+	gitIn(t, other, "push", "-q", "origin", "main")
+	if _, err := r.Fetch(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	// Previewing "main" should smartly default to "origin/main" with altRef "main",
+	// and see a fast-forward since feat/orders has no extra commits yet.
+	p, err = r.MergePreview(ctx, "main", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Ref != "origin/main" || p.AltRef != "main" || p.Status != "fast-forward" || p.Behind != 1 || p.Ahead != 0 {
+		t.Fatalf("origin-ahead ff preview: %+v", p)
+	}
+	if len(p.Commits) != 1 || p.Commits[0].Subject != "origin main change" {
+		t.Fatalf("incoming commits: %+v", p.Commits)
+	}
+	if !strings.Contains(p.RefHint, "ahead of local main") {
+		t.Errorf("refHint = %q", p.RefHint)
+	}
+
+	// Explicit override to local "main" sees up-to-date and altRef "origin/main".
+	pLocal, err := r.MergePreview(ctx, "main", "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pLocal.Ref != "main" || pLocal.AltRef != "origin/main" || pLocal.Status != "up-to-date" {
+		t.Fatalf("explicit local preview: %+v", pLocal)
+	}
+
+	// Add a non-conflicting commit on feat/orders -> clean 3-way merge with origin/main.
+	write(t, clone, "sub/feat.sqlx", "SELECT 2\n")
+	gitIn(t, clone, "add", "-A")
+	gitIn(t, clone, "commit", "-q", "-m", "feat commit")
+	p, err = r.MergePreview(ctx, "main", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Status != "merge" || p.Ahead != 1 || p.Behind != 1 {
+		t.Fatalf("clean 3-way preview: %+v", p)
+	}
+	if p.ConflictChecked && len(p.Conflicts) != 0 {
+		t.Fatalf("expected no conflicts, got %v", p.Conflicts)
+	}
+
+	// Perform the clean merge.
+	if _, err := r.Merge(ctx, p.Ref); err != nil {
+		t.Fatalf("clean merge failed: %v", err)
+	}
+	st, err := r.Status(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Op != "" || len(st.Conflicts) != 0 {
+		t.Fatalf("status after clean merge: %+v", st)
+	}
+	if _, err := os.Stat(filepath.Join(clone, "sub/from-origin.sqlx")); err != nil {
+		t.Fatalf("expected merged file on disk: %v", err)
+	}
+
+	// Create a conflicting change on both feat/orders and a new branch "develop".
+	gitIn(t, clone, "branch", "develop")
+	write(t, clone, "sub/a.sqlx", "feat version\n")
+	gitIn(t, clone, "commit", "-q", "-am", "feat edits a")
+	gitIn(t, clone, "switch", "-q", "develop")
+	write(t, clone, "sub/a.sqlx", "develop version\n")
+	gitIn(t, clone, "commit", "-q", "-am", "develop edits a")
+	gitIn(t, clone, "switch", "-q", "feat/orders")
+
+	// Preview predicts the conflict in sub/a.sqlx.
+	p, err = r.MergePreview(ctx, "develop", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Status != "merge" {
+		t.Fatalf("conflict preview status: %+v", p)
+	}
+	if p.ConflictChecked && !slices.Equal(p.Conflicts, []string{"sub/a.sqlx"}) {
+		t.Fatalf("expected conflict on sub/a.sqlx, got %v", p.Conflicts)
+	}
+
+	// Merging develop stops with conflict and leaves op == "merge".
+	if _, err := r.Merge(ctx, "develop"); err == nil {
+		t.Fatal("expected merge conflict error")
+	}
+	st, err = r.Status(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Op != "merge" || len(st.Conflicts) != 1 || st.Conflicts[0].Path != "sub/a.sqlx" {
+		t.Fatalf("conflict status: %+v", st)
+	}
+	if _, err := r.Abort(ctx, st.Op); err != nil {
+		t.Fatal(err)
+	}
+
+	// Invalid/flag refs are rejected.
+	if _, err := r.Merge(ctx, "--abort"); err == nil {
+		t.Fatal("flag ref should be rejected")
+	}
+	if _, err := r.Merge(ctx, "nonexistent"); err == nil {
+		t.Fatal("nonexistent ref should be rejected")
+	}
+}

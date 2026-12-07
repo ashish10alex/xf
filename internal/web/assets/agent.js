@@ -114,6 +114,7 @@ function keyDanger(k, e) {
     return '';
   }
   if (confirms.includes(S.overlay)) return ['esc', 'n', 'ctrl+c'].includes(k) ? '' : 'answers ' + S.overlay;
+  if (S.overlay === 'merge' && S.merge && S.merge.previewBranch && enter) return 'changes the repository or its remote';
   if ((S.overlay === 'changed' || S.overlay === 'tags') && (enter || k === 'r')) return 'runs in the warehouse';
   if ((e.ctrlKey || e.metaKey) && k === 'enter') return 'runs a query in the warehouse';
   if (SC.open && (SC.confirm || SC.delAsk) && enter) return 'runs or deletes a scratch';

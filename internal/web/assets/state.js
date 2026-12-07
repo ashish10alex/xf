@@ -7,7 +7,7 @@ import * as vim from './vim.js';
 import { diagSetup, drew, drawFailed, note, requestStart } from './diag.js';
 import { T, applyTheme, themeHooks, openThemePicker, themeName } from './theme.js';
 import { part, setWorkspaceRoot, saveWorkspace, workspaceOf, restoreParts, unsavedNow, clearSessionWorkspace } from './workspace.js';
-import { baseKey, branchesKey, closeBase, onBase, onBranch, openBase, openBranches, openNewWorktree, readBranch } from './branches.js';
+import { baseKey, branchesKey, closeBase, closeMerge, mergeKey, onBase, onBranch, openBase, openBranches, openMerge, openNewWorktree, readBranch } from './branches.js';
 import { answerProd, askDefer, changedKey, checkKey, closeChecks, closeChecksPopout, deferAskKey, deferOn, dockChecks, onProgress, openChanged, openCheck, openChecksPopout, openCost, openImpact, openTags, popoutChecks, recheckShowing, removeProxies, requestChanged, runTags, scrollOverlay, toggleChecksTerm, toggleChecksTermZoom, toggleDefer, toggleTag } from './checks.js';
 import { errorsTabKey, errorsTabShown, nextSQLTab, pickSQLTab, readErrors, showErrorsTab, sqlTabOn } from './errors-tab.js';
 import { clearHistory, closeTerm, closeWatch, hasTabs, jobsTableKey, loadTerms, logKey, logTabs, newTerm, nextTab, openKept, openURL, openWatch, setTerms } from './log-tabs.js';
@@ -120,6 +120,8 @@ export const S = {
   branch: null,
   // branches is the B switcher's state while it is open.
   branches: null,
+  // merge is the "Git: merge branch" modal's state while it is open.
+  merge: null,
   // pickerBranches are the picker's projects' branches by root, as read.
   pickerBranches: null,
   // removeWorktree is the worktree confirmRemoveWorktree asks about.
@@ -2292,6 +2294,15 @@ export function checksCommands() {
 // {title, key, run, state}, for agent.js to read and pick from.
 export const paletteCommands = () => commands();
 
+// currentBranchHint is the checked-out branch name from the status line's
+// branch parts, or '' when detached or unknown.
+function currentBranchHint() {
+  const first = S.branch && S.branch[0] && S.branch[0].text;
+  if (!first || !first.startsWith('⎇ ')) return '';
+  const name = first.slice(2).trim();
+  return name.startsWith('(detached') ? '' : name;
+}
+
 // commands are what the palette's ">" lists.
 function commands() {
   const out = [];
@@ -2402,6 +2413,8 @@ function commands() {
   if (S.caps.branches) {
     add('Git: switch branch', 'B', openBranches, 'or make one');
     add('Git: checkout branch', 'B', openBranches, 'or make one');
+    const cur = currentBranchHint();
+    add('Git: merge branch', '', openMerge, cur ? 'into ' + cur : 'into current branch');
   }
   const me = S.open.find((o) => o.key === S.key);
   // B's list in its worktree mode, where enter opens the branch in a
@@ -2934,6 +2947,7 @@ export function handleKey(k) {
     case 'tags': return tagsKey(k);
     case 'branches': return branchesKey(k);
     case 'base': return baseKey(k);
+    case 'merge': return mergeKey(k);
     case 'scratchNew': return hooks.scratchNewKey(k);
     case 'sourceConflict': return hooks.conflictKey(k);
     case 'gitOutput': return hooks.gitOutputKey(k);
@@ -3033,6 +3047,7 @@ export function closeOverlay() {
   if (S.overlay === 'deferAsk') { deferAskKey('esc'); return; }
   if (S.overlay === 'palette') { cancelPalette(); return; }
   if (S.overlay === 'base') { closeBase(); return; }
+  if (S.overlay === 'merge') { closeMerge(); return; }
   if (S.overlay === 'projects') S.scratchPick = null;
   S.overlay = null;
 }
@@ -3225,7 +3240,7 @@ export function clickLineage(i, jump) {
 export { vim, toggleColumns, toggleIncremental, toggleFlag, startRun, toggleLineage, focusLog, nextTab, openKept, compile, openTable, copyTarget, copyPath, openInEditor, showErrorsOrSay, openPalette as palette };
 
 // What other modules take from here, now kept in modules of their own.
-export { cancelWorktreeName, closeBase, fetchBases, fetchBranches, moveBase, moveBranches, nameWorktree, newBranchName, openBase, openBranches, openNewWorktree, openWorktree, pickBase, setBaseQuery, setBranchesQuery, setWorktreeName, switchBranch, worktreeFolder } from './branches.js';
+export { backToMergeList, canConfirmMerge, cancelWorktreeName, closeBase, closeMerge, confirmMerge, fetchBases, fetchBranches, fetchMerge, moveBase, moveBranches, moveMerge, nameWorktree, newBranchName, openBase, openBranches, openMerge, openNewWorktree, openSCMFromMerge, openWorktree, pickBase, selectMergeBranch, setBaseQuery, setBranchesQuery, setMergeQuery, setWorktreeName, switchBranch, toggleMergeRef, worktreeFolder } from './branches.js';
 export { answerDefer, deferGroups, deferOn, toggleDefer } from './checks.js';
 export { answerProd, changedCursorRows, changedListed, changedPreview, checkStale, checksKey, checksTabs, closeChecks, closeChecksPopout, dockChecks, openChanged, openCost, openImpact, openTags, popoutChecks, requestChanged, runTags, scrollOverlay, setTagsQuery, tagsRun, takeChecksTermFocus, toggleChecksTerm, toggleChecksTermZoom, toggleTag } from './checks.js';
 export { actOnErrorRow, errorGroups, errorKinds, errorRows, errorsTabShown, pickSQLTab, runFix, runLogFix, showErrorsTab, sqlTabOn } from './errors-tab.js';

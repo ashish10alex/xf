@@ -123,6 +123,17 @@ func BranchRootNote(root, repoRoot string) string {
 	return "switches the whole checkout at " + ShortPath(home, repoRoot)
 }
 
+// MergeRootNote says that a merge changes the whole checkout at repoRoot,
+// when that holds more than the project at root; "" when the project is
+// the checkout.
+func MergeRootNote(root, repoRoot string) string {
+	if repoRoot == "" || project.RealPath(filepath.Clean(root)) == project.RealPath(filepath.Clean(repoRoot)) {
+		return ""
+	}
+	home, _ := os.UserHomeDir()
+	return "merges into the whole checkout at " + ShortPath(home, repoRoot)
+}
+
 // BaseBranches are the branches R, I and C can compare with: all but the
 // checked-out one, which would compare with itself, the current base
 // first, then the others as listed (newest commit first).
@@ -138,6 +149,77 @@ func BaseBranches(all []gitbranch.Branch, base string) []gitbranch.Branch {
 		}
 	}
 	return append(first, rest...)
+}
+
+// mergeMainlines are the common integration branches shown right after the
+// project's base branch when picking a branch to merge.
+var mergeMainlines = []string{"main", "develop", "master"}
+
+// MergeBranches are the branches that can be merged into the checked-out
+// branch: all but the checked-out one, with the project's base branch first,
+// then common mainlines (main, develop, master), then the rest newest first.
+func MergeBranches(all []gitbranch.Branch, base string) []gitbranch.Branch {
+	var first, rest []gitbranch.Branch
+	mainlines := make([]*gitbranch.Branch, len(mergeMainlines))
+	for i := range all {
+		b := all[i]
+		if b.Current {
+			continue
+		}
+		if b.Name == base {
+			first = append(first, b)
+			continue
+		}
+		matched := false
+		for j, name := range mergeMainlines {
+			if b.Name == name && mainlines[j] == nil {
+				bc := b
+				mainlines[j] = &bc
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			rest = append(rest, b)
+		}
+	}
+	out := make([]gitbranch.Branch, 0, len(all))
+	out = append(out, first...)
+	for _, m := range mainlines {
+		if m != nil {
+			out = append(out, *m)
+		}
+	}
+	out = append(out, rest...)
+	return out
+}
+
+// MergeTags are a merge candidate branch's tags: "base" for the project's
+// default branch, "remote" when only origin has it, "origin newer" when
+// origin's tip is newer than local's, "local only" when origin has no such
+// branch, and the age of the newest tip.
+func MergeTags(b gitbranch.Branch, base string, now time.Time) string {
+	var tags []string
+	if b.Name == base {
+		tags = append(tags, "base")
+	}
+	date := b.Date
+	switch {
+	case b.Remote:
+		tags = append(tags, "remote")
+		if !b.OriginDate.IsZero() {
+			date = b.OriginDate
+		}
+	case b.OriginDate.IsZero():
+		tags = append(tags, "local only")
+	case b.OriginDate.After(b.Date):
+		tags = append(tags, "origin newer")
+		date = b.OriginDate
+	}
+	if age := gitbranch.Age(now, date); age != "" {
+		tags = append(tags, age)
+	}
+	return strings.Join(tags, " · ")
 }
 
 // BaseTags are a base branch's tags: "base" for the one compared with now,

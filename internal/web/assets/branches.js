@@ -383,3 +383,234 @@ export function branchesKey(k) {
   }
   return true;
 }
+
+// ---- Git: merge branch ----
+
+const mergeRunBlocker = 'a run is in progress: a merge would change its files as it runs (ctrl+c cancels it)';
+
+export async function openMerge() {
+  if (!S.caps.branches) { say('merging a branch is not available'); return; }
+  if (localRun()) { say(mergeRunBlocker); return; }
+  if (hooks.sourceHolds && hooks.sourceHolds()) {
+    say('the source pane has unsaved changes: save them (' + savesWith() + ') or discard them (' + discardsWith() + ') before you merge');
+    return;
+  }
+  S.zoomed = false;
+  S.merge = {
+    query: '', list: [], total: 0, head: '', detached: '', base: '', op: '', dirty: 0, note: '',
+    cursor: 0, loading: true, busy: '', err: '',
+    previewBranch: '', preview: null, previewLoading: false,
+  };
+  S.overlay = 'merge';
+  redraw();
+  await listMergeBranches(false);
+}
+
+export function closeMerge() {
+  if (S.merge && S.merge.busy) return;
+  S.merge = null;
+  if (S.overlay === 'merge') S.overlay = null;
+}
+
+let mergeSeq = 0;
+async function listMergeBranches(keep) {
+  const m = S.merge;
+  if (!m) return;
+  const seq = ++mergeSeq;
+  const cur = keep && m.list[m.cursor] ? m.list[m.cursor].name : null;
+  try {
+    const r = await get('/api/scm/merge/branches?q=' + encodeURIComponent(m.query));
+    if (seq !== mergeSeq || S.merge !== m) return;
+    if (r.notGit) {
+      S.overlay = null; S.merge = null;
+      say('not a git repository: there are no branches to merge');
+      redraw();
+      return;
+    }
+    m.loading = false;
+    m.list = r.branches || [];
+    m.total = r.total || 0;
+    m.head = r.head || '';
+    m.detached = r.detached || '';
+    m.base = r.base || '';
+    m.op = r.op || '';
+    m.dirty = r.dirty || 0;
+    m.note = r.note || '';
+    if (r.error) m.err = r.error;
+    m.cursor = cur ? Math.max(m.list.findIndex((x) => x.name === cur), 0) : 0;
+  } catch (e) {
+    if (S.merge === m) { m.loading = false; m.err = e.message; }
+  }
+  redraw();
+}
+
+export function setMergeQuery(q) {
+  if (!S.merge) return;
+  S.merge.query = q;
+  S.merge.cursor = 0;
+  S.merge.err = '';
+  listMergeBranches(false);
+}
+
+export function moveMerge(n) {
+  const m = S.merge;
+  if (!m) return;
+  m.cursor = Math.min(Math.max(m.cursor + n, 0), Math.max(m.list.length - 1, 0));
+}
+
+let mergePreviewSeq = 0;
+async function loadMergePreview(branch, ref = '') {
+  const m = S.merge;
+  if (!m) return;
+  const seq = ++mergePreviewSeq;
+  m.previewLoading = true;
+  m.err = '';
+  redraw();
+  try {
+    const q = new URLSearchParams({ branch });
+    if (ref) q.set('ref', ref);
+    const r = await get('/api/scm/merge/preview?' + q);
+    if (seq !== mergePreviewSeq || S.merge !== m || m.previewBranch !== branch) return;
+    m.previewLoading = false;
+    m.preview = r;
+    if (r.head !== undefined) m.head = r.head || '';
+    if (r.detached !== undefined) m.detached = r.detached || '';
+    m.op = r.op || '';
+    m.dirty = r.dirty || 0;
+  } catch (e) {
+    if (seq === mergePreviewSeq && S.merge === m) {
+      m.previewLoading = false;
+      m.err = e.message;
+    }
+  }
+  redraw();
+}
+
+export async function selectMergeBranch(i) {
+  const m = S.merge;
+  if (!m || m.busy) return;
+  if (i !== undefined) m.cursor = i;
+  const row = m.list[m.cursor];
+  if (!row) return;
+  m.previewBranch = row.name;
+  m.preview = null;
+  m.err = '';
+  await loadMergePreview(row.name, '');
+}
+
+export function backToMergeList() {
+  const m = S.merge;
+  if (!m || m.busy) return;
+  mergePreviewSeq++;
+  m.previewBranch = '';
+  m.preview = null;
+  m.previewLoading = false;
+  m.err = '';
+  redraw();
+}
+
+export async function toggleMergeRef(ref) {
+  const m = S.merge;
+  if (!m || m.busy || m.previewLoading || !m.preview || !m.preview.altRef) return;
+  const next = ref || m.preview.altRef;
+  if (!next || next === m.preview.ref) return;
+  await loadMergePreview(m.preview.branch, next);
+}
+
+export async function fetchMerge() {
+  const m = S.merge;
+  if (!m || m.busy) return;
+  m.busy = 'fetching origin';
+  m.err = '';
+  redraw();
+  try {
+    const r = await post('/api/branch/fetch', {});
+    if (S.merge !== m) return;
+    m.busy = '';
+    if (!r.ok) {
+      m.err = r.message;
+    } else if (m.previewBranch) {
+      await loadMergePreview(m.previewBranch, '');
+      listMergeBranches(true);
+    } else {
+      await listMergeBranches(true);
+    }
+  } catch (e) {
+    if (S.merge === m) { m.busy = ''; m.err = e.message; }
+  }
+  redraw();
+}
+
+export function canConfirmMerge(m = S.merge) {
+  if (!m || !m.preview || m.previewLoading || m.busy) return false;
+  if (m.op || m.preview.op) return false;
+  return m.preview.status !== 'up-to-date' && m.preview.status !== 'unrelated';
+}
+
+export async function confirmMerge() {
+  const m = S.merge;
+  if (!canConfirmMerge(m)) return;
+  if (localRun()) { m.err = mergeRunBlocker; redraw(); return; }
+  if (hooks.sourceHolds && hooks.sourceHolds()) {
+    m.err = 'the source pane has unsaved changes: save them (' + savesWith() + ') or discard them (' + discardsWith() + ') before you merge';
+    redraw();
+    return;
+  }
+  const ref = m.preview.ref;
+  const into = m.head || (m.detached ? 'detached ' + m.detached : 'HEAD');
+  m.busy = 'merging ' + ref + ' into ' + into;
+  m.err = '';
+  redraw();
+  try {
+    const r = await post('/api/scm/merge', { ref });
+    if (S.merge !== m) return;
+    m.busy = '';
+    if (r.ok) {
+      S.overlay = null;
+      S.merge = null;
+      say(r.message);
+      if (hooks.scmRefresh) hooks.scmRefresh();
+    } else if (r.kind === 'conflict') {
+      S.overlay = null;
+      S.merge = null;
+      if (hooks.scmShowConflicts) hooks.scmShowConflicts();
+      say(r.message);
+    } else {
+      m.err = r.message;
+    }
+  } catch (e) {
+    if (S.merge === m) { m.busy = ''; m.err = e.message; }
+  }
+  redraw();
+}
+
+export function openSCMFromMerge() {
+  if (S.merge && S.merge.busy) return;
+  S.merge = null;
+  if (S.overlay === 'merge') S.overlay = null;
+  if (hooks.scmShowConflicts) hooks.scmShowConflicts();
+  else if (hooks.toggleSCM) hooks.toggleSCM();
+  redraw();
+}
+
+export function mergeKey(k) {
+  const m = S.merge;
+  if (!m) { S.overlay = null; return true; }
+  if (m.previewBranch) {
+    switch (k) {
+      case 'esc': case 'q': backToMergeList(); return true;
+      case 'enter': confirmMerge(); return true;
+      case 'tab': toggleMergeRef(); return true;
+      case 'ctrl+r': fetchMerge(); return true;
+    }
+    return true;
+  }
+  switch (k) {
+    case 'esc': case 'q': closeMerge(); return true;
+    case 'enter': selectMergeBranch(); return true;
+    case 'ctrl+r': fetchMerge(); return true;
+    case 'j': case 'down': moveMerge(1); return true;
+    case 'k': case 'up': moveMerge(-1); return true;
+  }
+  return true;
+}

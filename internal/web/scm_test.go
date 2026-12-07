@@ -161,3 +161,90 @@ func TestSCMDiscard(t *testing.T) {
 		t.Error("discarded a file with no change")
 	}
 }
+
+func TestSCMMergeWorkflow(t *testing.T) {
+	_, root, git := scmRepo(t)
+	// Create develop (with a clean change) and feat/orders (current branch).
+	git("switch", "-q", "-c", "develop")
+	writeTree(t, root, map[string]string{"includes/dev.js": "dev\n"})
+	git("add", "-A")
+	git("commit", "-q", "-m", "develop helper")
+
+	git("switch", "-q", "main")
+	git("switch", "-q", "-c", "feat/orders")
+	writeTree(t, root, map[string]string{"definitions/feat.sqlx": "SELECT 42\n"})
+	git("add", "-A")
+	git("commit", "-q", "-m", "feat work")
+
+	// Also add a conflicting commit on main.
+	git("switch", "-q", "main")
+	writeTree(t, root, map[string]string{"definitions/orders.sqlx": "SELECT main\n"})
+	git("commit", "-q", "-am", "main edits orders")
+
+	git("switch", "-q", "feat/orders")
+	writeTree(t, root, map[string]string{"definitions/orders.sqlx": "SELECT feat\n"})
+	git("commit", "-q", "-am", "feat edits orders")
+
+	_, ts, c := newTest(t, frontend.Deps{Root: root, DefaultBranch: "develop", Engine: newFakeEngine(testGraph())})
+
+	// Step 1: branch list puts defaultBranch (develop) first, then main, excluding feat/orders.
+	var list mergeBranchesView
+	getJSON(t, c, ts.URL+"/api/scm/merge/branches", &list)
+	if list.Head != "feat/orders" || list.Total != 2 || len(list.Branches) != 2 {
+		t.Fatalf("merge branches: %+v", list)
+	}
+	if list.Branches[0].Name != "develop" || !list.Branches[0].Base || list.Branches[1].Name != "main" {
+		t.Errorf("branch ordering: %+v", list.Branches)
+	}
+
+	// Step 2a: clean merge preview for develop.
+	var prev mergePreviewView
+	getJSON(t, c, ts.URL+"/api/scm/merge/preview?branch=develop", &prev)
+	if prev.Status != "merge" || prev.Ref != "develop" || prev.Behind != 1 || len(prev.Commits) != 1 {
+		t.Fatalf("develop preview: %+v", prev)
+	}
+	if prev.ConflictChecked && len(prev.Conflicts) != 0 {
+		t.Errorf("unexpected conflicts: %v", prev.Conflicts)
+	}
+
+	// Step 3a: execute clean merge of develop into feat/orders.
+	var ok okView
+	postJSON(t, c, ts.URL+"/api/scm/merge", map[string]any{"ref": "develop"}, &ok)
+	if !ok.OK || !strings.Contains(ok.Message, "merged develop into feat/orders") {
+		t.Fatalf("clean merge: %+v", ok)
+	}
+	if _, err := os.Stat(filepath.Join(root, "includes/dev.js")); err != nil {
+		t.Fatalf("expected merged file dev.js: %v", err)
+	}
+
+	// Step 2b: conflict preview for main maps conflict path relative to project root.
+	prev = mergePreviewView{}
+	getJSON(t, c, ts.URL+"/api/scm/merge/preview?branch=main", &prev)
+	if prev.Status != "merge" || prev.Ref != "main" {
+		t.Fatalf("main preview: %+v", prev)
+	}
+	if prev.ConflictChecked && (len(prev.Conflicts) != 1 || prev.Conflicts[0] != "definitions/orders.sqlx") {
+		t.Errorf("expected project-relative conflict definitions/orders.sqlx, got %v", prev.Conflicts)
+	}
+
+	// Step 3b: merging main returns Kind="conflict" so UI opens Source Control.
+	ok = okView{}
+	postJSON(t, c, ts.URL+"/api/scm/merge", map[string]any{"ref": "main"}, &ok)
+	if ok.OK || ok.Kind != "conflict" || !strings.Contains(ok.Message, "conflict") {
+		t.Fatalf("conflict merge response: %+v", ok)
+	}
+
+	// While merge is in progress, another merge is blocked.
+	ok = okView{}
+	postJSON(t, c, ts.URL+"/api/scm/merge", map[string]any{"ref": "develop"}, &ok)
+	if ok.OK || !strings.Contains(ok.Message, "merge is in progress") {
+		t.Fatalf("op blocker during merge: %+v", ok)
+	}
+
+	// Abort clears the merge.
+	ok = okView{}
+	postJSON(t, c, ts.URL+"/api/scm/abort", map[string]any{}, &ok)
+	if !ok.OK {
+		t.Fatalf("abort: %+v", ok)
+	}
+}

@@ -1222,6 +1222,18 @@ hooks.scmShowMR = () => {
   G.cursor = 's:mr';
   focusSCM();
 };
+// scmShowConflicts shows Source Control at Merge Changes so conflicts can
+// be opened, resolved, staged and committed or aborted.
+hooks.scmShowConflicts = () => {
+  restore();
+  if (!shown() && hooks.toggleSCM) { hooks.toggleSCM(); box.typeNext = false; }
+  G.open.conflicts = true;
+  keep();
+  G.cursor = 's:conflicts';
+  refresh();
+  focusSCM();
+};
+hooks.scmRefresh = refresh;
 hooks.scmPush = push;
 hooks.scmFocus = focusSCM;
 hooks.scmTypeOnShow = () => { box.typeNext = true; };

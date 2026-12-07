@@ -899,6 +899,28 @@ mark.cur { background: var(--amber); color: var(--bg); }
 .worktree-folder { display: flex; flex-direction: column; gap: 2px; padding-top: 6px; padding-bottom: 6px; }
 .worktree-folder .wt-label { display: inline-block; width: 7ch; }
 .branch-err { margin: 0; white-space: pre-wrap; word-break: break-word; font: inherit; max-height: 9em; overflow: auto; }
+/* Git: merge branch modal */
+.merge-op-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.merge-dir { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 0 4px; border-bottom: 1px solid var(--rule); }
+.merge-pill { padding: 1px 8px; border-radius: 4px; background: var(--sel); border: 1px solid var(--rule); font-weight: 600; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.merge-arrow { font-weight: 600; }
+.merge-ref-switch { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 4px 0; border-bottom: 1px solid var(--rule); }
+.merge-ref-tabs { display: flex; align-items: center; gap: 4px; }
+.merge-ref-hint { font-size: 12px; }
+.merge-body { max-height: 44vh; display: flex; flex-direction: column; gap: 8px; padding: 6px 0; }
+.merge-summary { display: flex; flex-direction: column; gap: 4px; padding: 6px 8px; border-radius: 4px; background: var(--sel); }
+.merge-conflicts { display: flex; flex-direction: column; gap: 2px; padding-left: 12px; font-size: 12px; }
+.merge-conflict-file { color: var(--amber); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.merge-warn { font-size: 12px; padding: 0 2px; }
+.merge-commits { display: flex; flex-direction: column; gap: 2px; }
+.merge-commits-head { font-size: 12px; padding: 0 2px 2px; }
+.merge-commit-row { display: flex; align-items: baseline; gap: 8px; padding: 1px 4px; font-size: 12px; }
+.merge-sha { flex: none; }
+.merge-subj { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.merge-meta { flex: none; font-size: 11px; white-space: nowrap; }
+.merge-more { font-size: 12px; padding: 2px 4px 0; }
+.merge-actions { display: flex; align-items: center; gap: 8px; padding: 2px 0; }
+.merge-warn-btn { background: var(--amber); color: var(--bg); }
 .branch-ind { white-space: nowrap; }
 .base-ind { white-space: nowrap; }
 .base-link { color: inherit; white-space: nowrap; }

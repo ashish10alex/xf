@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ashish10alex/xf/internal/frontend"
 	"github.com/ashish10alex/xf/internal/gitbranch"
 	"github.com/ashish10alex/xf/internal/gitscm"
 	"github.com/ashish10alex/xf/internal/trash"
@@ -45,6 +46,9 @@ func scmRoutes(route routeFunc) {
 	route("POST /api/scm/sync", (*projectState).scmSync)
 	route("POST /api/scm/fetch", (*projectState).scmFetch)
 	route("POST /api/scm/branch", (*projectState).scmNewBranch)
+	route("GET /api/scm/merge/branches", (*projectState).scmMergeBranches)
+	route("GET /api/scm/merge/preview", (*projectState).scmMergePreview)
+	route("POST /api/scm/merge", (*projectState).scmMerge)
 	route("POST /api/scm/stash/push", (*projectState).scmStashPush)
 	route("POST /api/scm/stash/apply", (*projectState).scmStashApply)
 	route("POST /api/scm/stash/drop", (*projectState).scmStashDrop)
@@ -438,13 +442,16 @@ func (p *projectState) scmDo(w http.ResponseWriter, what string, timeout time.Du
 	p.sendSCM()
 	p.hub.send("files", struct{}{})
 	go p.sendBranch()
-	if err == nil && (what == "pushing" || what == "pulling" || what == "syncing" || what == "fetching") {
+	if err == nil && (what == "pushing" || what == "pulling" || what == "syncing" || what == "fetching" || what == "merging") {
 		// The host's merge request and pipeline may have moved with it.
 		p.forgeCheck()
 	}
 	if err != nil {
 		v := okView{Message: err.Error()}
-		if failed {
+		var ke kindError
+		if errors.As(err, &ke) {
+			v.Kind = ke.kind
+		} else if failed {
 			v.Kind = "git"
 		}
 		writeJSON(w, v)
@@ -904,5 +911,204 @@ func (p *projectState) scmAbort(w http.ResponseWriter, r *http.Request) {
 			return "", err
 		}
 		return "aborted the " + st.Op, nil
+	})
+}
+
+// kindError carries an okView.Kind (such as "conflict") out of scmDo.
+type kindError struct {
+	kind string
+	msg  string
+}
+
+func (e kindError) Error() string { return e.msg }
+
+type mergeBranchRow struct {
+	Name   string `json:"name"`
+	Base   bool   `json:"base,omitempty"`
+	Remote bool   `json:"remote,omitempty"`
+	Tags   string `json:"tags"`
+}
+
+type mergeBranchesView struct {
+	Branches []mergeBranchRow `json:"branches"`
+	Total    int              `json:"total"`
+	Head     string           `json:"head,omitempty"`
+	Detached string           `json:"detached,omitempty"`
+	Base     string           `json:"base,omitempty"`
+	Op       string           `json:"op,omitempty"`
+	Dirty    int              `json:"dirty,omitempty"`
+	Note     string           `json:"note,omitempty"`
+	NotGit   bool             `json:"notGit,omitempty"`
+	Error    string           `json:"error,omitempty"`
+}
+
+func (p *projectState) scmMergeBranches(w http.ResponseWriter, r *http.Request) {
+	base := p.baseBranch()
+	v := mergeBranchesView{Branches: []mergeBranchRow{}, Base: base}
+	ctx, cancel := context.WithTimeout(r.Context(), gitTimeout)
+	defer cancel()
+	var (
+		l   gitbranch.Listing
+		err error
+	)
+	if p.deps.Branches != nil {
+		l, err = p.deps.Branches.List(ctx)
+	} else {
+		l, err = gitbranch.Repo{Dir: p.deps.Root}.List(ctx)
+	}
+	switch {
+	case errors.Is(err, gitbranch.ErrNotGit):
+		v.NotGit = true
+		writeJSON(w, v)
+		return
+	case err != nil:
+		v.Error = err.Error()
+		writeJSON(w, v)
+		return
+	}
+	v.Detached = l.Detached
+	v.Note = frontend.MergeRootNote(p.deps.Root, l.Root)
+	for _, b := range l.Branches {
+		if b.Current {
+			v.Head = b.Name
+			break
+		}
+	}
+	if g, gerr := gitscm.Open(ctx, p.deps.Root); gerr == nil {
+		if st, serr := g.Status(ctx); serr == nil {
+			v.Op = st.Op
+			v.Dirty = len(st.Staged) + len(st.Changes)
+		}
+	}
+	all := frontend.MergeBranches(l.Branches, base)
+	v.Total = len(all)
+	now := p.deps.Now()
+	for _, b := range frontend.FindBranches(all, r.URL.Query().Get("q")) {
+		v.Branches = append(v.Branches, mergeBranchRow{
+			Name:   b.Name,
+			Base:   b.Name == base,
+			Remote: b.Remote,
+			Tags:   frontend.MergeTags(b, base, now),
+		})
+	}
+	writeJSON(w, v)
+}
+
+type mergePreviewView struct {
+	Branch          string      `json:"branch"`
+	Ref             string      `json:"ref"`
+	AltRef          string      `json:"altRef,omitempty"`
+	RefHint         string      `json:"refHint,omitempty"`
+	Head            string      `json:"head,omitempty"`
+	Detached        string      `json:"detached,omitempty"`
+	Op              string      `json:"op,omitempty"`
+	Dirty           int         `json:"dirty,omitempty"`
+	Status          string      `json:"status"`
+	Ahead           int         `json:"ahead"`
+	Behind          int         `json:"behind"`
+	Commits         []commitRow `json:"commits"`
+	ConflictChecked bool        `json:"conflictChecked"`
+	Conflicts       []string    `json:"conflicts"`
+}
+
+func (p *projectState) scmMergePreview(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), gitTimeout)
+	defer cancel()
+	g, err := gitscm.Open(ctx, p.deps.Root)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	st, err := g.Status(ctx)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	q := r.URL.Query()
+	mp, err := g.MergePreview(ctx, q.Get("branch"), q.Get("ref"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	now := p.deps.Now()
+	commits := make([]commitRow, 0, len(mp.Commits))
+	for _, c := range mp.Commits {
+		commits = append(commits, commitRow{Commit: c, Age: gitbranch.Age(now, c.Date)})
+	}
+	conflicts := make([]string, 0, len(mp.Conflicts))
+	for _, path := range mp.Conflicts {
+		if rel := projectFile(g, path); rel != "" {
+			conflicts = append(conflicts, rel)
+		} else {
+			conflicts = append(conflicts, path)
+		}
+	}
+	v := mergePreviewView{
+		Branch:          mp.Branch,
+		Ref:             mp.Ref,
+		AltRef:          mp.AltRef,
+		RefHint:         mp.RefHint,
+		Head:            st.Branch,
+		Op:              st.Op,
+		Dirty:           len(st.Staged) + len(st.Changes),
+		Status:          mp.Status,
+		Ahead:           mp.Ahead,
+		Behind:          mp.Behind,
+		Commits:         commits,
+		ConflictChecked: mp.ConflictChecked,
+		Conflicts:       conflicts,
+	}
+	if st.Branch == "" {
+		v.Detached = st.Head
+	}
+	writeJSON(w, v)
+}
+
+func (p *projectState) scmMerge(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Ref string `json:"ref"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	ref := strings.TrimSpace(req.Ref)
+	p.scmDo(w, "merging", scmTimeout, true, func(ctx context.Context, g *gitscm.Repo) (string, error) {
+		st, err := g.Status(ctx)
+		if err == nil {
+			err = opBlocker(st)
+		}
+		if err != nil {
+			return "", err
+		}
+		out, err := g.Merge(ctx, ref)
+		p.mu.Lock()
+		watchOff := p.st.WatchErr != nil
+		p.mu.Unlock()
+		if err != nil {
+			if postSt, serr := g.Status(ctx); serr == nil && postSt.Op == "merge" && len(postSt.Conflicts) > 0 {
+				if watchOff {
+					p.deps.Engine.Recompile("merged " + ref)
+				}
+				return "", kindError{
+					kind: "conflict",
+					msg:  "merged " + ref + " with " + plural(len(postSt.Conflicts), "conflict") + ": resolve them in Source Control, then Commit or Abort",
+				}
+			}
+			return "", err
+		}
+		if watchOff {
+			p.deps.Engine.Recompile("merged " + ref)
+		}
+		if strings.Contains(out, "Already up to date") {
+			return "already up to date with " + ref, nil
+		}
+		into := st.Branch
+		if into == "" {
+			into = "HEAD"
+		}
+		if strings.Contains(out, "Fast-forward") {
+			return "merged " + ref + " into " + into + " (fast-forward)", nil
+		}
+		return "merged " + ref + " into " + into, nil
 	})
 }

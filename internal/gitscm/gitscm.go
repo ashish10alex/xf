@@ -894,3 +894,248 @@ func (r *Repo) Abort(ctx context.Context, op string) (string, error) {
 	}
 	return "", errors.New("nothing is in progress")
 }
+
+// ---- merging ----
+
+// MergePreviewMaxCommits is how many incoming commits MergePreview lists.
+const MergePreviewMaxCommits = 6
+
+// MergePreview describes what merging a branch into HEAD would do, read
+// without touching the index or working tree.
+type MergePreview struct {
+	Branch string `json:"branch"`
+	// Ref is the git ref that will be merged (e.g. "main" or "origin/main").
+	Ref string `json:"ref"`
+	// AltRef is the other ref for the same branch when local and origin
+	// point to different commits (e.g. "main" when Ref is "origin/main").
+	AltRef string `json:"altRef,omitempty"`
+	// RefHint explains the relationship between local and origin when both
+	// exist and differ.
+	RefHint string `json:"refHint,omitempty"`
+	// Status is "up-to-date", "fast-forward", "merge", or "unrelated".
+	Status string `json:"status"`
+	// Ahead is commits on HEAD not in Ref; Behind is incoming commits in Ref
+	// not yet in HEAD.
+	Ahead   int      `json:"ahead"`
+	Behind  int      `json:"behind"`
+	Commits []Commit `json:"commits"`
+	// ConflictChecked says whether git merge-tree ran to predict conflicts.
+	ConflictChecked bool     `json:"conflictChecked"`
+	Conflicts       []string `json:"conflicts"`
+}
+
+func checkBranchArg(s string) error {
+	if s == "" || strings.HasPrefix(s, "-") || strings.ContainsAny(s, " \t\r\n\x00") {
+		return errors.New("not a branch name: " + s)
+	}
+	return nil
+}
+
+// MergePreview inspects what merging branch (or explicitRef, when set to
+// branch or origin/branch) into HEAD would do.
+func (r *Repo) MergePreview(ctx context.Context, branch, explicitRef string) (MergePreview, error) {
+	if err := checkBranchArg(branch); err != nil {
+		return MergePreview{}, err
+	}
+	if !r.hasHead(ctx) {
+		return MergePreview{}, errors.New("no commits yet: commit before merging")
+	}
+	localOID, localErr := r.read(ctx, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch+"^{commit}")
+	remoteOID, remoteErr := r.read(ctx, "rev-parse", "--verify", "--quiet", "refs/remotes/"+remote+"/"+branch+"^{commit}")
+	localOID = strings.TrimSpace(localOID)
+	remoteOID = strings.TrimSpace(remoteOID)
+	hasLocal := localErr == nil && localOID != ""
+	hasRemote := remoteErr == nil && remoteOID != ""
+	if !hasLocal && !hasRemote {
+		return MergePreview{}, errors.New("no branch " + branch)
+	}
+
+	p := MergePreview{
+		Branch:    branch,
+		Commits:   []Commit{},
+		Conflicts: []string{},
+	}
+	remoteRef := remote + "/" + branch
+	var targetOID string
+
+	switch {
+	case !hasLocal:
+		p.Ref = remoteRef
+		targetOID = remoteOID
+	case !hasRemote || localOID == remoteOID:
+		p.Ref = branch
+		targetOID = localOID
+	default:
+		// Both local and origin exist and point to different commits.
+		_, originAheadErr := r.read(ctx, "merge-base", "--is-ancestor", localOID, remoteOID)
+		_, localAheadErr := r.read(ctx, "merge-base", "--is-ancestor", remoteOID, localOID)
+		switch {
+		case originAheadErr == nil:
+			n := r.revCount(ctx, localOID+".."+remoteOID)
+			p.Ref = remoteRef
+			p.AltRef = branch
+			targetOID = remoteOID
+			p.RefHint = fmt.Sprintf("%s is %s ahead of local %s", remoteRef, commitCount(n), branch)
+		case localAheadErr == nil:
+			n := r.revCount(ctx, remoteOID+".."+localOID)
+			p.Ref = branch
+			p.AltRef = remoteRef
+			targetOID = localOID
+			p.RefHint = fmt.Sprintf("local %s is %s ahead of %s", branch, commitCount(n), remoteRef)
+		default:
+			p.Ref = branch
+			p.AltRef = remoteRef
+			targetOID = localOID
+			p.RefHint = fmt.Sprintf("local %s and %s have diverged", branch, remoteRef)
+		}
+	}
+
+	if explicitRef != "" && explicitRef != p.Ref {
+		switch {
+		case explicitRef == branch && hasLocal:
+			if p.AltRef == branch {
+				p.AltRef = p.Ref
+			}
+			p.Ref = branch
+			targetOID = localOID
+		case explicitRef == remoteRef && hasRemote:
+			if p.AltRef == remoteRef {
+				p.AltRef = p.Ref
+			}
+			p.Ref = remoteRef
+			targetOID = remoteOID
+		default:
+			return MergePreview{}, errors.New("no ref " + explicitRef)
+		}
+	}
+
+	out, err := r.read(ctx, "rev-list", "--left-right", "--count", "HEAD..."+targetOID)
+	if err != nil {
+		return MergePreview{}, err
+	}
+	fields := strings.Fields(out)
+	if len(fields) == 2 {
+		p.Ahead, _ = strconv.Atoi(fields[0])
+		p.Behind, _ = strconv.Atoi(fields[1])
+	}
+
+	switch {
+	case p.Behind == 0:
+		p.Status = "up-to-date"
+	case p.Ahead == 0:
+		p.Status = "fast-forward"
+	default:
+		p.Status = "merge"
+	}
+
+	if p.Behind > 0 {
+		if commits, err := r.rangeCommits(ctx, "HEAD.."+targetOID, MergePreviewMaxCommits); err == nil {
+			p.Commits = commits
+		}
+	}
+
+	if p.Status == "merge" {
+		conflicts, checked, unrelated := r.mergeTreeConflicts(ctx, targetOID)
+		p.ConflictChecked = checked
+		if unrelated {
+			p.Status = "unrelated"
+		} else if conflicts != nil {
+			p.Conflicts = conflicts
+		}
+	}
+
+	return p, nil
+}
+
+func (r *Repo) revCount(ctx context.Context, spec string) int {
+	out, err := r.read(ctx, "rev-list", "--count", spec)
+	if err != nil {
+		return 0
+	}
+	n, _ := strconv.Atoi(strings.TrimSpace(out))
+	return n
+}
+
+func commitCount(n int) string {
+	if n == 1 {
+		return "1 commit"
+	}
+	return strconv.Itoa(n) + " commits"
+}
+
+func (r *Repo) rangeCommits(ctx context.Context, spec string, limit int) ([]Commit, error) {
+	out, err := r.read(ctx, "log", "-n", strconv.Itoa(limit),
+		"--format=%H%x1f%h%x1f%s%x1f%an%x1f%ct%x1e", spec, "--")
+	if err != nil {
+		return nil, err
+	}
+	list := []Commit{}
+	for rec := range strings.SplitSeq(out, "\x1e") {
+		f := strings.Split(strings.TrimLeft(rec, "\n"), "\x1f")
+		if len(f) != 5 {
+			continue
+		}
+		secs, _ := strconv.ParseInt(strings.TrimSpace(f[4]), 10, 64)
+		list = append(list, Commit{
+			SHA: f[0], Short: f[1], Subject: f[2], Author: f[3], Date: time.Unix(secs, 0),
+		})
+	}
+	return list, nil
+}
+
+// mergeTreeConflicts runs git merge-tree --write-tree (Git 2.38+) to predict
+// conflicted files without touching the index or working tree.
+func (r *Repo) mergeTreeConflicts(ctx context.Context, targetOID string) (conflicts []string, checked bool, unrelated bool) {
+	cmd := cmdrun.Git(ctx, r.Top, "--no-optional-locks", "merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", "HEAD", targetOID)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	if err == nil {
+		return []string{}, true, false
+	}
+	var ee *exec.ExitError
+	if !errors.As(err, &ee) {
+		return nil, false, false
+	}
+	if ee.ExitCode() == 1 {
+		parts := strings.Split(stdout.String(), "\x00")
+		var files []string
+		// parts[0] is the resulting tree OID; subsequent non-empty fields are conflicted paths.
+		for _, p := range parts[1:] {
+			if p == "" {
+				break
+			}
+			files = append(files, p)
+		}
+		return files, true, false
+	}
+	if strings.Contains(stderr.String(), "unrelated histories") {
+		return nil, true, true
+	}
+	return nil, false, false
+}
+
+// Merge merges ref (a local branch or origin/<branch>) into HEAD using
+// git merge --no-edit.
+func (r *Repo) Merge(ctx context.Context, ref string) (string, error) {
+	if err := checkBranchArg(ref); err != nil {
+		return "", err
+	}
+	if !r.hasHead(ctx) {
+		return "", errors.New("no commits yet: commit before merging")
+	}
+	// Verify ref names an actual local branch or remote-tracking branch.
+	ok := false
+	if _, err := r.read(ctx, "rev-parse", "--verify", "--quiet", "refs/heads/"+ref+"^{commit}"); err == nil {
+		ok = true
+	} else if strings.HasPrefix(ref, remote+"/") {
+		if _, err := r.read(ctx, "rev-parse", "--verify", "--quiet", "refs/remotes/"+ref+"^{commit}"); err == nil {
+			ok = true
+		}
+	}
+	if !ok {
+		return "", errors.New("no branch " + ref)
+	}
+	return r.write(ctx, call{}, "merge", "--no-edit", ref)
+}
