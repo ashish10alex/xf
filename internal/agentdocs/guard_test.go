@@ -134,6 +134,123 @@ func checkHardcodedGCPAuthHint(rel string, src []byte, now time.Time) []string {
 	return errs
 }
 
+var (
+	// pathResolvedConfigKeys are the config keys and struct fields whose values
+	// internal/config/config.go resolves with filepath.IsAbs. Passing a Unix-rooted
+	// literal like "/opt/sqlfluff" passes on macOS/Linux and turns relative on Windows.
+	pathResolvedConfigKeys = map[string]bool{
+		"dataformBin":       true,
+		"dbtBin":            true,
+		"sqlfluffBin":       true,
+		"sqlfluffConfig":    true,
+		"KeyDataformBin":    true,
+		"KeyDbtBin":         true,
+		"KeySqlfluffBin":    true,
+		"KeySqlfluffConfig": true,
+		"DataformBin":       true,
+		"DbtBin":            true,
+		"SqlfluffBin":       true,
+		"SqlfluffConfig":    true,
+	}
+	jsonUnixAbsConfigPath = regexp.MustCompile(`"(dataformBin|dbtBin|sqlfluffBin|sqlfluffConfig)"\s*:\s*"(/[^"]+)"`)
+)
+
+// TestNoUnixAbsTestPaths catches Go tests that pass Unix-rooted literals like
+// "/opt/sqlfluff" into path-resolved config keys, format.FindBin, or
+// filepath.IsAbs. On Windows those paths have no drive letter and become
+// relative, which broke Windows CI in 36a9f46 (format_test.go) and 850e25e
+// (scratch_test.go).
+func TestNoUnixAbsTestPaths(t *testing.T) {
+	now := time.Now().UTC()
+	walkGoFiles(t, func(rel string, src []byte) {
+		if !strings.HasSuffix(rel, "_test.go") || rel == "internal/agentdocs/guard_test.go" {
+			return
+		}
+		for _, msg := range checkUnixAbsTestPaths(rel, src, now) {
+			t.Error(msg)
+		}
+	})
+}
+
+func checkUnixAbsTestPaths(rel string, src []byte, now time.Time) []string {
+	fset := token.NewFileSet()
+	f, err := parser.ParseFile(fset, rel, src, 0)
+	if err != nil {
+		return []string{fmt.Sprintf("%s: parse error: %v", rel, err)}
+	}
+	lines := strings.Split(string(src), "\n")
+	var errs []string
+	report := func(pos token.Pos, val string) {
+		lineNo := fset.Position(pos).Line
+		lineText := ""
+		if lineNo >= 1 && lineNo <= len(lines) {
+			lineText = lines[lineNo-1]
+		}
+		if ok, expErr := checkException(lineText, "unix-abs-test-path", now); ok {
+			return
+		} else if expErr != "" {
+			errs = append(errs, fmt.Sprintf("%s:%d: %s", rel, lineNo, expErr))
+			return
+		}
+		errs = append(errs, fmt.Sprintf("%s:%d: hardcoded Unix absolute path %q is relative on Windows (filepath.IsAbs is false); build an OS-native path with filepath.Join(t.TempDir(), ...) instead", rel, lineNo, val))
+	}
+	isUnixAbsLit := func(e ast.Expr) (string, token.Pos, bool) {
+		lit, ok := e.(*ast.BasicLit)
+		if !ok || lit.Kind != token.STRING {
+			return "", token.NoPos, false
+		}
+		val, err := strconv.Unquote(lit.Value)
+		if err != nil || !strings.HasPrefix(val, "/") || len(val) < 2 {
+			return "", token.NoPos, false
+		}
+		return val, lit.Pos(), true
+	}
+	ast.Inspect(f, func(n ast.Node) bool {
+		switch node := n.(type) {
+		case *ast.CallExpr:
+			name := ""
+			switch fn := node.Fun.(type) {
+			case *ast.Ident:
+				name = fn.Name
+			case *ast.SelectorExpr:
+				name = fn.Sel.Name
+			}
+			if (name == "FindBin" || name == "IsAbs") && len(node.Args) >= 1 {
+				if val, pos, ok := isUnixAbsLit(node.Args[0]); ok {
+					report(pos, val)
+				}
+			}
+		case *ast.KeyValueExpr:
+			keyName := ""
+			switch k := node.Key.(type) {
+			case *ast.BasicLit:
+				if k.Kind == token.STRING {
+					keyName, _ = strconv.Unquote(k.Value)
+				}
+			case *ast.Ident:
+				keyName = k.Name
+			case *ast.SelectorExpr:
+				keyName = k.Sel.Name
+			}
+			if pathResolvedConfigKeys[keyName] {
+				if val, pos, ok := isUnixAbsLit(node.Value); ok {
+					report(pos, val)
+				}
+			}
+		case *ast.BasicLit:
+			if node.Kind == token.STRING {
+				if val, err := strconv.Unquote(node.Value); err == nil {
+					if m := jsonUnixAbsConfigPath.FindStringSubmatch(val); m != nil {
+						report(node.Pos(), m[2])
+					}
+				}
+			}
+		}
+		return true
+	})
+	return errs
+}
+
 func TestAllowExceptionParsing(t *testing.T) {
 	now := time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC)
 	if ok, msg := checkException(`x // xf-allow: gcp-auth-hint | temp waiver | expires 2027-01-01 | approved-by @ashish`, "gcp-auth-hint", now); !ok || msg != "" {
