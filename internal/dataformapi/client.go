@@ -23,11 +23,9 @@ import (
 )
 
 // ErrAuth means there are no usable credentials: none are set up, the login
-// has expired, or Dataform rejected them. Logging in again usually fixes it.
+// has expired, or Dataform rejected them. Use gcpauth.AuthHint() for
+// sign-in guidance.
 var ErrAuth = errors.New("no valid Google credentials")
-
-// AuthHint tells the user how to fix ErrAuth.
-const AuthHint = "run `gcloud auth application-default login`"
 
 const (
 	defaultBaseURL = "https://dataform.googleapis.com"

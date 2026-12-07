@@ -8,12 +8,9 @@ import (
 )
 
 // ErrAuth means there are no usable credentials: none are set up, the login
-// has expired, or the warehouse rejected them. Logging in again usually
-// fixes it. Its words are BigQuery's, the only warehouse so far.
+// has expired, or the warehouse rejected them. Use gcpauth.AuthHint() for
+// Google sign-in guidance.
 var ErrAuth = errors.New("no valid Google credentials")
-
-// AuthHint tells the user how to fix ErrAuth.
-const AuthHint = "run `gcloud auth application-default login`"
 
 // ErrNoWarehouse means a warehouse that runs queries on compute the user
 // picks (a Databricks SQL warehouse) has none picked yet.

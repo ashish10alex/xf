@@ -39,7 +39,7 @@ type tableSource struct {
 	url func(project.Target) string
 }
 
-var bigQuery = tableSource{name: "BigQuery", authHint: warehouse.AuthHint, required: warehouse.ModeRequired, url: project.Target.ConsoleURL}
+var bigQuery = tableSource{name: "BigQuery", required: warehouse.ModeRequired, url: project.Target.ConsoleURL}
 
 // sourceOf is the tableSource of a Config's TableSource.
 func sourceOf(ts *TableSource) tableSource {
