@@ -29,6 +29,9 @@ const loaded = {};
 const loading = {};
 const fns = () => loaded[dialect()] || null;
 
+// loadedFunctions is the current dialect's functions if already fetched, else null.
+export const loadedFunctions = () => fns();
+
 // loadFunctions asks the server for the dialect's functions, once.
 export function loadFunctions() {
   const d = dialect();

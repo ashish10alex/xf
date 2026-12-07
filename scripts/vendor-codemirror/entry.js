@@ -4,7 +4,7 @@ export { EditorView, Decoration, WidgetType, ViewPlugin, gutter, GutterMarker, g
 export { history, historyKeymap, defaultKeymap, indentWithTab } from '@codemirror/commands';
 export { sql, SQLDialect, StandardSQL } from '@codemirror/lang-sql';
 export { json } from '@codemirror/lang-json';
-export { syntaxHighlighting, HighlightStyle, bracketMatching, indentOnInput, StreamLanguage, syntaxTree } from '@codemirror/language';
+export { syntaxHighlighting, HighlightStyle, bracketMatching, indentOnInput, StreamLanguage, syntaxTree, syntaxTreeAvailable, ensureSyntaxTree } from '@codemirror/language';
 export { javascript as javascriptMode, json as jsonMode } from '@codemirror/legacy-modes/mode/javascript';
 export { yaml as yamlMode } from '@codemirror/legacy-modes/mode/yaml';
 export { toml as tomlMode } from '@codemirror/legacy-modes/mode/toml';

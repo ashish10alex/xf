@@ -347,6 +347,7 @@ function mountSourceEditor(parent) {
     },
     say,
   });
+  hooks.sourceLanguage = (v) => (v ? languageFor(v.lang, dbt()) : languageFor('', false));
   hooks.sourceShown = (v) => {
     if (v) ed.setLanguage(languageFor(v.lang, dbt()));
     blameShown(ed.view, v, true);

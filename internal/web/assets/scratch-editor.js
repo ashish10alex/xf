@@ -6,12 +6,23 @@
 import * as cm from './vendor/codemirror.mjs';
 import { createEditor, warehouseSQL, builtins, isBlock, formatText } from './editor.js';
 import { completionExtensions, hoverAtCursor } from './scratch-complete.js';
-import { loadFunctions, dialect } from './scratch-functions.js';
+import { loadFunctions, loadedFunctions, dialect } from './scratch-functions.js';
 import { SC, setEditor, refreshMeta, scratchSay, onEdit, scheduleDry, runScratch, flushSave, cancelRun, isRunning, nextScratchTab, closeTab, newDraft } from './scratch.js';
 import { redraw, post } from './state.js';
 
-// sqlOf is the language of the project's warehouse, its functions colored.
-const sqlOf = (functions) => warehouseSQL(dialect(), functions);
+// sqlOf is the language of the project's warehouse, its functions colored,
+// cached per dialect so re-opening Scratch doesn't rebuild the SQLDialect.
+const sqlCache = new Map();
+const sqlOf = (functions) => {
+  const d = dialect();
+  const key = d + ':' + (functions ? functions.length : 0);
+  let lang = sqlCache.get(key);
+  if (!lang) {
+    lang = warehouseSQL(d, functions);
+    sqlCache.set(key, lang);
+  }
+  return lang;
+};
 
 // scope is the SQL a run runs: the selection, else the whole file.
 function scopeOf(view) {
@@ -30,8 +41,9 @@ export const scratchExShort = {
 export function mountEditor(parent, onFocus) {
   const run = () => { runScratch(); return true; };
 
+  const had = loadedFunctions();
   const ed = createEditor(parent, {
-    language: sqlOf([]),
+    language: had ? sqlOf(builtins(had.list)) : sqlOf([]),
     placeholder: 'SELECT … then cmd+enter runs it',
     extensions: [...completionExtensions()],
     keys: [
@@ -63,7 +75,7 @@ export function mountEditor(parent, onFocus) {
   const view = ed.view;
   function format() { formatText(ed, (text) => post('/api/format', { scratch: true, text }), scratchSay); }
 
-  loadFunctions().then((F) => { if (F) ed.setLanguage(sqlOf(builtins(F.list))); });
+  if (!had) loadFunctions().then((F) => { if (F && !view.destroyed) ed.setLanguage(sqlOf(builtins(F.list))); });
 
   const handle = {
     doc: ed.doc,
@@ -116,12 +128,13 @@ export function mountEditor(parent, onFocus) {
 // vim's keys to move, search, select and yank part of it (a CTE to run on
 // its own). ctrl+w gives the keys back to the results.
 export function mountRunSQL(parent) {
+  const had = loadedFunctions();
   const ed = createEditor(parent, {
-    language: sqlOf([]),
+    language: had ? sqlOf(builtins(had.list)) : sqlOf([]),
     readOnly: true,
     say: scratchSay,
     leave: () => { SC.focus = 'results'; redraw(); },
   });
-  loadFunctions().then((F) => { if (F) ed.setLanguage(sqlOf(builtins(F.list))); });
+  if (!had) loadFunctions().then((F) => { if (F && !ed.view.destroyed) ed.setLanguage(sqlOf(builtins(F.list))); });
   return ed;
 }

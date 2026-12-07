@@ -490,7 +490,9 @@ const mdMode = { name: 'markdown', startState: mdStart, copyState: mdCopy, token
 
 const sqlxLanguage = streamOf('sqlx', true, false);
 const dbtLanguage = streamOf('dbt', false, true);
+const sqlLanguage = streamOf('sql', false, false);
 const jsLanguage = cm.StreamLanguage.define(js);
+const plainLanguage = [];
 // The other files the source pane opens from the file tree: a project's
 // settings and schema files, a dbt Python model, scripts, Terraform.
 const otherModes = { json: cm.jsonMode, yaml: cm.yamlMode, toml: cm.tomlMode, python: cm.pythonMode, shell: cm.shellMode, hcl: hclMode, markdown: mdMode };
@@ -504,8 +506,8 @@ export function languageFor(lang, dbt) {
   switch (lang) {
     case 'sqlx': return sqlxLanguage;
     case 'js': return jsLanguage;
-    case 'sql': return dbt ? dbtLanguage : streamOf('sql', false, false);
+    case 'sql': return dbt ? dbtLanguage : sqlLanguage;
   }
-  if (!otherModes[lang]) return [];
+  if (!otherModes[lang]) return plainLanguage;
   return (otherLanguages[lang] ||= cm.StreamLanguage.define(otherModes[lang]));
 }

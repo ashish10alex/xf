@@ -148,10 +148,11 @@ function show(v, keepCursor) {
     }
     return;
   }
+  const lang = hooks.sourceLanguage ? hooks.sourceLanguage(v) : undefined;
   const kept = keptFile;
   keptFile = null;
-  if (kept && kept.file === v.file) putBack(v, kept);
-  else ed.set(v.text, keepCursor);
+  if (kept && kept.file === v.file) putBack(v, kept, lang);
+  else ed.set(v.text, keepCursor, lang);
   ed.setReadOnly(!!v.readOnly);
   setBase(ed.view, v.base);
   const doc = ed.view.state.doc;
@@ -206,17 +207,17 @@ let keptFile = null;
 // putBack shows loaded file v as the workspace kept it: its unsaved text
 // and undo history; its undo history when the file is as it was; else the
 // file as it is now, the cursor where it was.
-function putBack(v, k) {
+function putBack(v, k, lang) {
   if (k.dirty && k.base) {
-    ed.restore(k.editor);
+    ed.restore(k.editor, lang);
     SRC.view = { ...v, text: k.base.text, hash: k.base.hash };
     SRC.dirty = ed.doc() !== SRC.view.text;
     SRC.stale = SRC.dirty && k.base.hash !== v.hash;
     if (SRC.dirty) setTimeout(() => armAutosave(true), 0);
   } else if (k.hash === v.hash && k.editor.doc === v.text) {
-    ed.restore(k.editor);
+    ed.restore(k.editor, lang);
   } else {
-    ed.set(v.text);
+    ed.set(v.text, false, lang);
     const sel = k.editor.selection;
     const r = sel && sel.ranges && sel.ranges[sel.main || 0];
     if (r) ed.view.dispatch({ selection: { anchor: Math.min(r.head, ed.view.state.doc.length) } });

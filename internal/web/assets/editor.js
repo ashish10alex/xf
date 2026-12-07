@@ -937,6 +937,55 @@ export function createEditor(parent, opts) {
     return true;
   };
 
+  // CodeMirror's LanguageState.init only parses the first 3000 chars and
+  // StreamLanguage stops at the viewport, leaving the rest to ParseWorker's
+  // idle timer (100–500 ms, and a full 500 ms in macOS WKWebView where
+  // requestIdleCallback is absent). Keep the visible viewport parsed
+  // immediately (synchronously on set/setLanguage/restore, and in a microtask
+  // before paint on scroll or resize) within a short time budget so huge
+  // files still never stall.
+  let view = null;
+  let timedOut = null;
+  let parsePending = false;
+  const hasLanguage = (state) => {
+    const cur = language.get(state);
+    return Array.isArray(cur) ? cur.length > 0 : !!cur;
+  };
+  const ensureViewport = (budget = 40) => {
+    if (!view || view.destroyed || !hasLanguage(view.state)) return;
+    const { state } = view;
+    const lang = language.get(state);
+    if (timedOut && timedOut.doc === state.doc && timedOut.lang === lang) return;
+    const upto = Math.min(view.viewport.to, state.doc.length);
+    if (upto <= 0) return;
+    const curTree = cm.syntaxTree(state);
+    if (curTree.length >= upto && (upto > 200000 || cm.syntaxTreeAvailable(state, upto))) return;
+    const tree = cm.ensureSyntaxTree(state, upto, budget);
+    if (!tree) { timedOut = { doc: state.doc, lang }; return; }
+    timedOut = null;
+    if (tree !== curTree) {
+      const wasQuiet = quiet;
+      quiet = true;
+      try { view.dispatch({}); } finally { quiet = wasQuiet; }
+    }
+  };
+  const scheduleViewportParse = () => {
+    if (parsePending) return;
+    parsePending = true;
+    queueMicrotask(() => {
+      parsePending = false;
+      ensureViewport();
+    });
+  };
+  const viewportHighlight = cm.ViewPlugin.fromClass(class {
+    constructor() { scheduleViewportParse(); }
+    update(u) {
+      if (u.viewportChanged || u.docChanged || u.transactions.some((tr) => tr.reconfigured)) {
+        scheduleViewportParse();
+      }
+    }
+  });
+
   const extensions = [
     // ctrl+n and ctrl+p move through the completions as vim's popup menu
     // does; with none open they are vim's. It comes before vim's own
@@ -988,6 +1037,7 @@ export function createEditor(parent, opts) {
     wrapping.of([]),
     editable.of(EditorState.readOnly.of(!!opts.readOnly)),
     highlight,
+    viewportHighlight,
     theme,
     opts.placeholder ? cm.placeholder(opts.placeholder) : [],
     ...(opts.extensions || []),
@@ -1012,7 +1062,8 @@ export function createEditor(parent, opts) {
       if (!quiet && opts.onUpdate) opts.onUpdate(u);
     }),
   ];
-  const view = new EditorView({ parent, state: EditorState.create({ doc: opts.doc || '', extensions }) });
+  view = new EditorView({ parent, state: EditorState.create({ doc: opts.doc || '', extensions }) });
+  ensureViewport();
 
   owners.set(view, { ...opts, ex: { write: save, quit: () => leave(view), ...(opts.ex || {}) } });
   if (opts.wrap === false) unwrapped.add(view);
@@ -1035,14 +1086,24 @@ export function createEditor(parent, opts) {
     // never brings back the text before it, which autosave would then
     // write over this file. The same file read again (keepCursor) keeps its
     // history, as vim's undoreload does, and the same text adds nothing.
-    set(text, keepCursor) {
-      if (keepCursor && text === view.state.doc.toString()) return;
+    set(text, keepCursor, lang) {
+      if (keepCursor && text === view.state.doc.toString()) {
+        if (lang !== undefined && lang !== language.get(view.state)) {
+          quiet = true;
+          try {
+            view.dispatch({ effects: language.reconfigure(lang) });
+            ensureViewport();
+          } finally { quiet = false; }
+        }
+        return;
+      }
       quiet = true;
       try {
         const head = Math.min(view.state.selection.main.head, text.length);
         const top = view.scrollDOM.scrollTop;
-        view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text }, selection: { anchor: keepCursor ? head : 0 },
-          effects: keepCursor ? [] : undo.reconfigure([]) });
+        const effects = keepCursor ? [] : [undo.reconfigure([])];
+        if (lang !== undefined && lang !== language.get(view.state)) effects.push(language.reconfigure(lang));
+        view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text }, selection: { anchor: keepCursor ? head : 0 }, effects });
         if (!keepCursor) {
           view.dispatch({ effects: undo.reconfigure(cm.history()) });
           const a = cm.getCM(view);
@@ -1050,14 +1111,15 @@ export function createEditor(parent, opts) {
           if (list) { list.clear(); adapterJumps.delete(a); }
         }
         view.scrollDOM.scrollTop = keepCursor ? top : 0;
+        ensureViewport();
       } finally { quiet = false; }
     },
     // save is the text, selection and undo history as JSON, for a tab's
     // workspace (workspace.js); light leaves the history out. restore puts
     // one back, the language and read-only kept.
     save: (light) => view.state.toJSON(light ? undefined : savedFields),
-    restore(json) {
-      const lang = language.get(view.state);
+    restore(json, nextLang) {
+      const lang = nextLang !== undefined ? nextLang : language.get(view.state);
       const ro = editable.get(view.state);
       quiet = true;
       try {
@@ -1074,9 +1136,14 @@ export function createEditor(parent, opts) {
           view.dispatch({ effects: undo.reconfigure([]) });
           view.dispatch({ effects: undo.reconfigure([historyField.init(() => past), cm.history()]) });
         }
+        ensureViewport();
       } finally { quiet = false; }
     },
-    setLanguage: (ext) => view.dispatch({ effects: language.reconfigure(ext) }),
+    setLanguage(ext) {
+      if (language.get(view.state) === ext) return;
+      view.dispatch({ effects: language.reconfigure(ext) });
+      ensureViewport();
+    },
     setReadOnly: (on) => view.dispatch({ effects: editable.reconfigure(EditorState.readOnly.of(!!on)) }),
     // setMarks underlines each diagnostic ({from, to, severity, message}),
     // an error's message at the end of its line; none clears them.
