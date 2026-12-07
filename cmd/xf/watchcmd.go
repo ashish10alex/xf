@@ -20,6 +20,7 @@ import (
 	"github.com/ashish10alex/xf/internal/config"
 	"github.com/ashish10alex/xf/internal/dataformapi"
 	"github.com/ashish10alex/xf/internal/frontend"
+	"github.com/ashish10alex/xf/internal/gcpauth"
 	"github.com/ashish10alex/xf/internal/project"
 	"github.com/ashish10alex/xf/internal/runhistory"
 )
@@ -88,7 +89,7 @@ func runWatch(args []string) int {
 	code, err := watchWorkflow(ctx, input[0], *dir, sf, *asJSON, os.Stdout, os.Stderr, newProgressPrinter(os.Stderr).terminal)
 	if err != nil {
 		if errors.Is(err, dataformapi.ErrAuth) {
-			err = fmt.Errorf("%w: to log in, %s", err, dataformapi.AuthHint)
+			err = fmt.Errorf("%w: %s", err, gcpauth.AuthHint())
 		}
 		fmt.Fprintln(os.Stderr, "xf watch:", err)
 		return watchCouldntRead

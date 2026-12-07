@@ -13,6 +13,7 @@ import (
 	"github.com/ashish10alex/xf/internal/dataformapi"
 	"github.com/ashish10alex/xf/internal/deferral"
 	"github.com/ashish10alex/xf/internal/frontend"
+	"github.com/ashish10alex/xf/internal/gcpauth"
 	"github.com/ashish10alex/xf/internal/project"
 	"github.com/ashish10alex/xf/internal/runhistory"
 )
@@ -389,7 +390,7 @@ func (p *projectState) startFailed(seq int, err error) {
 	p.run.running, p.run.cancel = false, nil
 	p.appendLocked(logLine{Text: "✗ could not start " + what + ": " + err.Error(), Tone: "error"})
 	if errors.Is(err, dataformapi.ErrAuth) {
-		p.appendLocked(logLine{Text: "  to log in, " + dataformapi.AuthHint, Tone: "warn"})
+		p.appendLocked(logLine{Text: "  " + gcpauth.AuthHint(), Tone: "warn"})
 	}
 	p.run.title = "failed to start"
 	p.mu.Unlock()

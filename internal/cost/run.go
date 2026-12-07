@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/ashish10alex/xf/internal/changes"
+	"github.com/ashish10alex/xf/internal/gcpauth"
 	"github.com/ashish10alex/xf/internal/impact"
 	"github.com/ashish10alex/xf/internal/project"
 	"github.com/ashish10alex/xf/internal/warehouse"
@@ -1301,6 +1302,9 @@ func Run(ctx context.Context, res *changes.Result, head Head, deps Deps, progres
 	// Refused every time, the check wasn't made: a report of nothing but
 	// failures would pass any limit.
 	if len(items) > 0 && !slices.ContainsFunc(failures, func(err error) bool { return !denied(err) }) {
+		if errors.Is(failures[0], warehouse.ErrAuth) {
+			return nil, fmt.Errorf("BigQuery refused every dry run: %w (%s)", failures[0], gcpauth.AuthHint())
+		}
 		return nil, fmt.Errorf("BigQuery refused every dry run: %w", failures[0])
 	}
 

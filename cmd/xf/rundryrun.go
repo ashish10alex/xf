@@ -3,16 +3,20 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ashish10alex/xf/internal/backend"
 	"github.com/ashish10alex/xf/internal/deferral"
 	"github.com/ashish10alex/xf/internal/frontend"
+	"github.com/ashish10alex/xf/internal/gcpauth"
 	"github.com/ashish10alex/xf/internal/project"
+	"github.com/ashish10alex/xf/internal/warehouse"
 )
 
 // xf run --dry-run (ADR 0038): the plan of a run, from dry runs that write
@@ -35,6 +39,7 @@ type dryRunPlan struct {
 	TotalBytes int64       `json:"totalBytes"`
 	TotalUSD   float64     `json:"totalUSD"`
 	Failed     int         `json:"failed"`
+	AuthHint   string      `json:"authHint,omitempty"`
 	Note       string      `json:"note,omitempty"`
 }
 
@@ -115,6 +120,7 @@ func (rc *runCtx) dryRun(ctx context.Context, plan *runPlan) (int, error) {
 	rewrite := rc.tool == backend.Dataform && len(read) > 0
 	out.Builds = make([]plannedRun, len(plan.runSet))
 	var wg sync.WaitGroup
+	var authFailed atomic.Bool
 	sem := make(chan struct{}, dryRunWorkers)
 	for i, id := range plan.runSet {
 		a := g.Actions[id]
@@ -146,6 +152,9 @@ func (rc *runCtx) dryRun(ctx context.Context, plan *runPlan) (int, error) {
 						missing = project.ActionID(m[1] + "." + m[2] + "." + m[3])
 					}
 					switch {
+					case errors.Is(err, warehouse.ErrAuth):
+						p.Error = msg
+						authFailed.Store(true)
 					case missing != "" && missing == a.ID && q.Label == "incremental":
 						// Its own table isn't built yet, so its first run
 						// is the full build, dry run beside it.
@@ -166,6 +175,9 @@ func (rc *runCtx) dryRun(ctx context.Context, plan *runPlan) (int, error) {
 	wg.Wait()
 	if ctx.Err() != nil {
 		return 0, ctx.Err()
+	}
+	if authFailed.Load() {
+		out.AuthHint = gcpauth.AuthHint()
 	}
 	for _, b := range out.Builds {
 		for _, d := range b.DryRuns {
@@ -269,6 +281,9 @@ func planText(p dryRunPlan, now time.Time) string {
 		fmt.Fprintf(&b, " · %s failed", plural(p.Failed, "dry run"))
 	}
 	b.WriteString("\n")
+	if p.AuthHint != "" {
+		fmt.Fprintf(&b, "hint: %s\n", p.AuthHint)
+	}
 	return b.String()
 }
 

@@ -13,6 +13,7 @@ import (
 	"sync"
 	"unicode/utf8"
 
+	"github.com/ashish10alex/xf/internal/gcpauth"
 	"github.com/ashish10alex/xf/internal/navigate"
 	"github.com/ashish10alex/xf/internal/project"
 	"github.com/ashish10alex/xf/internal/warehouse"
@@ -425,7 +426,7 @@ func reason(err error) string {
 		if strings.Contains(msg, "Databricks") || strings.Contains(msg, "Snowflake") {
 			return msg
 		}
-		return msg + "; " + warehouse.AuthHint
+		return msg + "; " + gcpauth.AuthHint()
 	}
 	return err.Error()
 }

@@ -360,6 +360,8 @@ usage:
                               repository and the region it lives in
   xf config [flags]          show the settings xf would use and where each came from;
                               --auth adds the Google accounts, --json prints JSON
+  xf doctor [flags]          check your local dev environment (dataform/dbt, gcloud,
+                              Google credentials, project setup) and how to fix gaps
   xf lsp                     language server for editors (LSP on stdin and stdout)
   xf serve [--dir dir]       the engine xf web, xf lsp and the CLI share; started for
                               you and stopped a few seconds after the last one leaves

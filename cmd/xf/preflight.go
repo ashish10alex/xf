@@ -35,28 +35,28 @@ var (
 )
 
 // inCI says xf runs in a CI job, where the probes run as CI's identity.
-func inCI(getenv func(string) string) bool {
-	return getenv("CI") == "true" || getenv("GITHUB_ACTIONS") == "true" || getenv("GITLAB_CI") == "true"
-}
+func inCI(getenv func(string) string) bool { return gcpauth.InCI(getenv) }
 
 // preflightProbes are the probes for the project at root (ADR 0041). pr and
 // prErr are FindPR's, when xf check comments.
 func preflightProbes(name, root, base string, settings config.Loaded, comment bool, pr *check.PR, prErr error) check.Probes {
 	p := check.Probes{
-		Dbt:     name == backend.DBT,
-		Base:    "origin/" + base,
-		Git:     func(args ...string) (string, error) { return gitOut(root, args...) },
-		ADC:     func(ctx context.Context) gcpauth.ADC { return gcpauth.Lookup{}.ADC(ctx) },
-		AsYou:   !inCI(os.Getenv),
-		Comment: comment,
-		PR:      pr,
-		PRErr:   prErr,
+		Dbt:           name == backend.DBT,
+		Base:          "origin/" + base,
+		Git:           func(args ...string) (string, error) { return gitOut(root, args...) },
+		ADC:           func(ctx context.Context) gcpauth.ADC { return gcpauth.Lookup{}.ADC(ctx) },
+		GcloudMissing: !gcpauth.GcloudFound(),
+		AsYou:         !inCI(os.Getenv),
+		Comment:       comment,
+		PR:            pr,
+		PRErr:         prErr,
 	}
 	if p.Dbt {
 		p.Bin, p.BinErr = resolveDbtBin(settings, root)
 		p.Prod = prodSetting(root, settings, config.KeyDbtProdTarget, unsetDbtProdTarget(settings, os.Getenv) == "")
 	} else {
 		p.Bin, p.BinErr = resolveBin(settings)
+		p.NpmMissing = errors.Is(p.BinErr, dataform.ErrNotOnPath) && !dataform.NpmFound()
 		p.CoreNeeded, p.CoreVersion = dataformCore(root)
 		p.Prod = prodSetting(root, settings, config.KeyProdCompilerOptions, settings.IsSet(config.KeyProdCompilerOptions))
 		p.DefaultProject, p.DefaultUnknown = defaultProject(root, settings)

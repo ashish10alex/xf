@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"github.com/ashish10alex/xf/internal/engine"
 	"github.com/ashish10alex/xf/internal/frontend"
 	"github.com/ashish10alex/xf/internal/project"
+	"github.com/ashish10alex/xf/internal/warehouse"
 )
 
 // Pane 2's errors tab groups a failing compile's errors by kind and takes
@@ -143,5 +145,50 @@ func TestSkippedGraphWarning(t *testing.T) {
 			t.Fatal("the compiling state never arrived")
 		}
 		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func TestInstallCLIPrereqFix(t *testing.T) {
+	p := &projectState{
+		tool: "dataform",
+		install: &InstallCLI{
+			Name:    "dataform",
+			Command: "npm i -g @dataform/cli",
+			Found:   func() bool { return false },
+			Prereq: func() *FixPrereq {
+				return &FixPrereq{
+					Why:   "dataform isn't installed — Node.js (npm) is needed first",
+					Note:  "install Node.js (https://nodejs.org), then run `npm i -g @dataform/cli`",
+					NoRun: true,
+				}
+			},
+		},
+	}
+	p.st.Err = errors.New(`could not find "dataform" on PATH`)
+	f := p.fixLocked(true)
+	if f == nil || !f.NoRun || f.Command != "" || !strings.Contains(f.Why, "Node.js") || !strings.Contains(f.Note, "npm i -g @dataform/cli") {
+		t.Fatalf("fixLocked(true) = %+v, want non-runnable Node.js prerequisite fix", f)
+	}
+}
+
+func TestScratchDryRunAuthErrorBeforeProjectCheck(t *testing.T) {
+	eng := newFakeEngine(testGraph())
+	_, ts, c := newTestProject(t, &Project{
+		Deps: frontend.Deps{
+			Engine: eng,
+			Root:   t.TempDir(),
+			DryRun: func(context.Context, string, string, string) (*warehouse.Check, error) {
+				t.Error("DryRun should not be called when warehouse client fails auth")
+				return nil, nil
+			},
+		},
+		Warehouse: func(context.Context) (warehouse.Warehouse, error) {
+			return nil, warehouse.ErrAuth
+		},
+	})
+	var v scratchDryView
+	postJSON(t, c, ts.URL+"/api/scratch/dryrun", map[string]string{"sql": "SELECT 1"}, &v)
+	if !v.Auth || v.AuthFix == nil || !strings.Contains(v.Error, warehouse.ErrAuth.Error()) {
+		t.Fatalf("scratchDryView = %+v, want Auth=true with AuthFix preserving ErrAuth", v)
 	}
 }

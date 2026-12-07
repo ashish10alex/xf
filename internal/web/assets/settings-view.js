@@ -70,7 +70,7 @@ export function statusItems(info) {
       if (!r.label || r.label === 'xf') return;
       const next = bin.rows[i + 1];
       const version = next && !next.label ? next.value || '' : '';
-      if (!r.value || /^\(not (found|on PATH)\)/.test(r.value)) {
+      if (!r.value || /^\(not (found|on PATH)\b/.test(r.value)) {
         out.push({ state: r.warn ? 'warn' : 'off', title: r.label + ' not found', note: '' });
       } else if (version === '…') {
         out.push({ state: 'wait', title: r.label, note: 'reading its version…' });
@@ -397,7 +397,7 @@ export function attentionItems(info, warnings = [], keys = []) {
         if (activeBackend === 'dataform' && isDbt) continue;
         if (!activeBackend && isDbt && (!S.picker || !S.picker.some((p) => p.backend === 'dbt'))) continue;
 
-        const cmdMatch = k.from && k.from.match(/(npm i(?: -g)? [^\s,)]+|brew install [^\s,)]+|pip install [^,)]+)/);
+        const cmdMatch = k.from && k.from.match(/(npm i(?: -g)? [^\s,)`]+|brew install(?: --cask)? [^\s,)`]+|pip install [^,)`]+)/);
         const cmd = cmdMatch ? cmdMatch[1] : '';
         const tool = isDf ? 'dataform' : 'dbt';
         out.push({
@@ -431,7 +431,7 @@ export function attentionItems(info, warnings = [], keys = []) {
       }
       let cmd = '';
       if (r.note) {
-        const m = r.note.match(/(npm i(?: -g)? [^\s,)]+|brew install [^\s,)]+|pip install [^,)]+)/);
+        const m = r.note.match(/(npm i(?: -g)? [^\s,)`]+|brew install(?: --cask)? [^\s,)`]+|pip install [^,)`]+)/);
         if (m) cmd = m[1];
       }
       const msg = (r.label ? r.label + ': ' : '') + r.value;

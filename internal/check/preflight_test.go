@@ -328,3 +328,19 @@ func TestReportWithPreflight(t *testing.T) {
 		t.Errorf("JSON: %s, %v", data, err)
 	}
 }
+
+func TestPreflightMissingGcloudAndNpmHints(t *testing.T) {
+	p := goodProbes()
+	p.Bin, p.BinErr, p.NpmMissing = "", errors.New(`could not find "dataform" on PATH`), true
+	p.AsYou, p.GcloudMissing = true, true
+	p.ADC = func(context.Context) gcpauth.ADC { return gcpauth.ADC{Error: "no Application Default Credentials"} }
+	pre := Run(context.Background(), p)
+	df := line(t, pre, "Dataform CLI", "dataform")
+	if !strings.Contains(df.Fix, "Node.js") {
+		t.Errorf("Dataform CLI fix = %q, want Node.js prerequisite", df.Fix)
+	}
+	g := line(t, pre, "Google", "no Application Default Credentials")
+	if !strings.Contains(g.Fix, "Google Cloud CLI") || !strings.Contains(g.Fix, gcpauth.LoginHint) {
+		t.Errorf("Google fix = %q, want gcloud install + login hint", g.Fix)
+	}
+}

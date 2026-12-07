@@ -7,6 +7,7 @@ import (
 
 	"github.com/ashish10alex/xf/internal/dataformapi"
 	"github.com/ashish10alex/xf/internal/frontend"
+	"github.com/ashish10alex/xf/internal/gcpauth"
 )
 
 // watchWorkflow follows a workflow invocation xf did not start: a scheduled
@@ -63,7 +64,7 @@ func (p *projectState) watchWorkflow(w http.ResponseWriter, r *http.Request) {
 		cancel()
 		msg := err.Error()
 		if errors.Is(err, dataformapi.ErrAuth) {
-			msg += ": to log in, " + dataformapi.AuthHint
+			msg += ": " + gcpauth.AuthHint()
 		}
 		writeJSON(w, okView{Message: msg})
 		return

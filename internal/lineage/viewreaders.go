@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ashish10alex/xf/internal/gcpauth"
 	"github.com/ashish10alex/xf/internal/project"
 	"github.com/ashish10alex/xf/internal/warehouse"
 )
@@ -741,7 +742,7 @@ func (v *viewReadersSource) formatQueryError(bk viewBatchKey, err error) error {
 	}
 	var api *warehouse.APIError
 	if errors.As(err, &api) && api.Status == http.StatusUnauthorized {
-		return fmt.Errorf("authentication failed reading BigQuery INFORMATION_SCHEMA.VIEWS in %s (re-authenticate with xf auth or gcloud): %s", bk.viewProject, api.Message)
+		return fmt.Errorf("authentication failed reading BigQuery INFORMATION_SCHEMA.VIEWS in %s (%s): %s", bk.viewProject, gcpauth.AuthHint(), api.Message)
 	}
 	if errors.As(err, &api) && api.Status == http.StatusForbidden {
 		return fmt.Errorf("no access to BigQuery INFORMATION_SCHEMA.VIEWS in %s (needs roles/bigquery.metadataViewer): %s", bk.viewProject, api.Message)

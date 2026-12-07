@@ -687,6 +687,7 @@ table.grid th.sortable:hover, table.grid th.sorted { color: var(--fg); }
   margin-top: 6px; padding: 3px 8px; background: var(--bg); border: 1px solid var(--rule); border-radius: 4px;
   color: var(--fg); font-weight: 600; white-space: pre-wrap; overflow-wrap: anywhere;
 }
+.fix-note { margin-top: 4px; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .fix-actions { display: flex; gap: 8px; margin-top: 8px; }
 .fix-run {
   font: inherit; font-weight: 700; color: var(--bg); background: var(--amber); border: 1px solid var(--amber);
@@ -1138,11 +1139,16 @@ mark.cur { background: var(--amber); color: var(--bg); }
 .auth-cmd.copied { border-color: var(--green); color: var(--green); }
 .auth-cmd.copied code { color: var(--green); }
 .auth-note { font-size: 12px; }
-.auth-more { margin-left: auto; white-space: nowrap; }
+.auth-actions { margin-left: auto; display: inline-flex; align-items: center; gap: 10px; align-self: flex-start; }
+.auth-more { white-space: nowrap; }
+.auth-dismiss { color: var(--dim); padding: 0 2px; line-height: 1; }
+.auth-dismiss:hover { color: var(--fg); }
 .auth-run { white-space: nowrap; }
+.project-setup-warn { margin: 4px 0 6px; padding: 5px 10px; }
+.sc-auth-warn { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 @media (max-width: 600px) {
   .auth-warn { flex-direction: column; gap: 6px; }
-  .auth-more { margin-left: 0; }
+  .auth-actions { margin-left: 0; }
 }
 
 /* phones: the panes stack */

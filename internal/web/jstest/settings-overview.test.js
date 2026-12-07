@@ -42,8 +42,10 @@ test('lookups still going wait; a missing tool is amber only when the rows say s
   const going = [{ title: 'binaries' }, { label: 'dataform', value: '/bin/dataform' }, { value: '…' },
     { title: 'google cloud' }, { label: 'xf uses', value: '…' }, { title: 'git' }, { label: 'branch', value: '…' }];
   assert.deepEqual(statusItems(going).map((i) => i.state), ['wait', 'wait', 'wait']);
-  const missing = [{ title: 'binaries' }, { label: 'dataform', value: '(not found)', warn: true }, { label: 'dbt', value: '(not on PATH)', note: 'pip install dbt-bigquery' }];
-  assert.deepEqual(titles(statusItems(missing)), ['warn dataform not found', 'off dbt not found']);
+  const missing = [{ title: 'binaries' }, { label: 'dataform', value: '(not found)', warn: true },
+    { label: 'dataform', value: '(not on PATH when xf web opened it)', warn: true },
+    { label: 'dbt', value: '(not on PATH)', note: 'pip install dbt-bigquery' }];
+  assert.deepEqual(titles(statusItems(missing)), ['warn dataform not found', 'warn dataform not found', 'off dbt not found']);
 });
 
 test("a version line that names its tool shows the number alone", () => {

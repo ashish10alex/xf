@@ -376,10 +376,30 @@ func openWebProject(sf *settingFlags, root, name string) (*web.Project, error) {
 	if d, ok := b.(dataform.Backend); ok && d.Bin == "" {
 		// Opened without the CLI (openWebBackend): the page says how to
 		// install it, and compiles again once it is on PATH.
-		p.InstallCLI = &web.InstallCLI{Name: "dataform", Command: dataform.InstallCommand, Found: func() bool {
-			_, err := resolveBin(settings)
-			return err == nil
-		}}
+		p.InstallCLI = &web.InstallCLI{
+			Name:    "dataform",
+			Command: dataform.InstallCommand,
+			Found: func() bool {
+				_, err := resolveBin(settings)
+				return err == nil
+			},
+			Prereq: func() *web.FixPrereq {
+				if dataform.NpmFound() {
+					return nil
+				}
+				cmd := dataform.NodeInstallCommand()
+				note := "then run `" + dataform.InstallCommand + "`"
+				if cmd == "" {
+					note = dataform.NodeInstallHint() + ", then run `" + dataform.InstallCommand + "`"
+				}
+				return &web.FixPrereq{
+					Why:     "dataform isn't installed — Node.js (npm) is needed first",
+					Command: cmd,
+					Note:    note,
+					NoRun:   cmd == "",
+				}
+			},
+		}
 	}
 	p.ScratchWarnGB, _ = strconv.ParseFloat(settings.ScratchWarnGB, 64)
 	p.ScratchConfirmGB, _ = strconv.ParseFloat(settings.ScratchConfirmGB, 64)

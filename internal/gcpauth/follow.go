@@ -8,11 +8,14 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
 	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/google"
+
+	"github.com/ashish10alex/xf/internal/backend/cmdrun"
 )
 
 // xf follows the Application Default Credentials: a new login (gcloud auth
@@ -103,7 +106,14 @@ func (c *Credentials) current() (oauth2.TokenSource, string, string, error) {
 	// any one request.
 	creds, err := google.FindDefaultCredentials(context.Background(), c.scope)
 	if err != nil {
-		c.ts, c.quota, c.project, c.err = nil, "", "", fmt.Errorf("%w: %v", ErrNoCredentials, err)
+		e := ErrNoCredentials
+		switch {
+		case os.Getenv(EnvFile) != "":
+			e = fmt.Errorf("%w ($%s: %s)", ErrNoCredentials, EnvFile, cmdrun.FirstLine(err.Error()))
+		case !strings.Contains(err.Error(), "could not find default credentials"):
+			e = fmt.Errorf("%w: %s", ErrNoCredentials, cmdrun.FirstLine(err.Error()))
+		}
+		c.ts, c.quota, c.project, c.err = nil, "", "", e
 		return nil, "", "", c.err
 	}
 	var file struct {

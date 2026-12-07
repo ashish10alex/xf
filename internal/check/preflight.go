@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ashish10alex/xf/internal/backend/dataform"
 	"github.com/ashish10alex/xf/internal/forge"
 	"github.com/ashish10alex/xf/internal/gcpauth"
 	"github.com/ashish10alex/xf/internal/warehouse"
@@ -121,6 +122,12 @@ type Probes struct {
 	// Bin is the Dataform CLI or dbt; BinErr why it wasn't found.
 	Bin    string
 	BinErr error
+	// NpmMissing is true when npm is not on PATH (so `npm i -g @dataform/cli`
+	// needs Node.js first).
+	NpmMissing bool
+	// GcloudMissing is true when gcloud is not on PATH (so local ADC login
+	// needs the Google Cloud CLI installed first).
+	GcloudMissing bool
 	// Core is @dataform/core: CoreNeeded says package.json lists it,
 	// CoreVersion the version node_modules has, "" for none.
 	CoreNeeded  bool
@@ -208,9 +215,9 @@ func Run(ctx context.Context, p Probes) *Preflight {
 		}
 		switch {
 		case a.Error != "" && a.Type == "":
-			add(Line{Name: "Google", Status: Fail, Detail: a.Error, Fix: googleFix(p.AsYou)})
+			add(Line{Name: "Google", Status: Fail, Detail: a.Error, Fix: googleFix(p.AsYou, p.GcloudMissing)})
 		case a.Error != "":
-			add(Line{Name: "Google", Status: Fail, Detail: who + ": " + a.Error, Fix: googleFix(p.AsYou)})
+			add(Line{Name: "Google", Status: Fail, Detail: who + ": " + a.Error, Fix: googleFix(p.AsYou, p.GcloudMissing)})
 		default:
 			signedIn = true
 			add(Line{Name: "Google", Status: Pass, Detail: who})
@@ -239,9 +246,9 @@ func Run(ctx context.Context, p Probes) *Preflight {
 	return out
 }
 
-func googleFix(asYou bool) string {
+func googleFix(asYou, gcloudMissing bool) string {
 	if asYou {
-		return gcpauth.LoginHint
+		return gcpauth.AuthHintFor(!gcloudMissing)
 	}
 	return "export " + gcpauth.EnvFile + " before xf check: a service account key, or a workload identity federation config"
 }
@@ -253,7 +260,10 @@ func tools(p Probes, add func(Line)) {
 	}
 	switch {
 	case p.BinErr != nil:
-		fix := "npm i -g @dataform/cli, or set dataformBin"
+		fix := dataform.InstallCommand + ", or set dataformBin"
+		if p.NpmMissing {
+			fix = dataform.NodeInstallHint() + ", then " + dataform.InstallCommand + ", or set dataformBin"
+		}
 		if p.Dbt {
 			fix = "install dbt and its adapter, or set dbtBin"
 		}
@@ -360,7 +370,7 @@ func access(ctx context.Context, p Probes, out *Preflight, add func(Line)) {
 			fix = "grant it to the identity xf runs as"
 		}
 		if errors.Is(err, warehouse.ErrAuth) {
-			fix = googleFix(p.AsYou)
+			fix = googleFix(p.AsYou, p.GcloudMissing)
 		}
 		add(Line{Name: "BigQuery", Status: Fail, Detail: "jobs in " + u.project + " (" + u.why + asYou + "): " + oneLine(errText(err)), Fix: fix})
 	}

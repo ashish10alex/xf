@@ -92,13 +92,19 @@ func InfoEntries(deps Deps, o InfoRead) []InfoEntry {
 	case o.VersionDone:
 		version = o.Version
 	}
+	toolBin, toolFrom := info.ToolBin, info.ToolFrom
+	if info.ToolBinNow != nil {
+		if b, from := info.ToolBinNow(); b != "" {
+			toolBin, toolFrom = b, from
+		}
+	}
 	toolWarn := func(r [3]string) bool {
-		return r[0] == tool && (r[1] == "" || strings.HasPrefix(r[1], "(not found)") || (o.VersionDone && o.VersionErr != nil))
+		return r[0] == tool && (r[1] == "" || strings.HasPrefix(r[1], "(not found)") || strings.HasPrefix(r[1], "(not on PATH") || (o.VersionDone && o.VersionErr != nil))
 	}
 	binaries := [][3]string{
 		{"xf", info.Exe, ""},
 		{"", info.Build, ""},
-		{tool, info.ToolBin, info.ToolFrom},
+		{tool, toolBin, toolFrom},
 		{"", version, ""},
 	}
 	if f := info.Format; f != nil {
@@ -132,11 +138,12 @@ func InfoEntries(deps Deps, o InfoRead) []InfoEntry {
 
 	if info.ADC != nil || info.Gcloud != nil {
 		section("google cloud")
+		gcloudMissing := o.GcloudDone && o.Gcloud.IsNotFound()
 		var cloud [][3]string
 		switch {
 		case info.ADC == nil:
 		case o.ADCDone:
-			cloud = o.ADC.Rows(deps.Backend == "dbt")
+			cloud = o.ADC.RowsWithGcloud(deps.Backend == "dbt", gcloudMissing)
 		default:
 			cloud = [][3]string{{"xf uses", "…", ""}}
 		}

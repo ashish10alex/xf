@@ -123,14 +123,24 @@ export function actOnErrorRow(i) {
 
 // runFix runs a fix's command in the terminal tab, which it shows with
 // the keys: the errors tab's, such as one that installs the missing CLI,
-// after which the project compiles again; with run, the log's, such as
-// dataform init-creds. Without a terminal tab it copies it.
-export async function runFix(run = false) {
-  const f = run ? runLogFix() : S.errors && S.errors.fix;
+// after which the project compiles again; with 'run' (or true), the log's,
+// such as dataform init-creds; with 'auth', Google sign-in / gcloud install.
+// Without a terminal tab it copies it.
+export async function runFix(kind = false) {
+  const isRun = kind === true || kind === 'run';
+  const isAuth = kind === 'auth';
+  const f = isAuth
+    ? ((S.view && S.view.authFix) || (S.errors && S.errors.authFix))
+    : isRun
+      ? runLogFix()
+      : (S.errors && S.errors.fix);
   const cmd = f && f.command;
   if (!cmd) return;
-  if (!S.caps.terminal) { copy(cmd, 'copied the command: run it in a terminal' + (run ? '' : ', then compile')); return; }
-  try { await post('/api/term/fix', { run, term: activeTerm() }); } catch (e) { say(e.message); return; }
+  if (!S.caps.terminal || f.noRun) {
+    copy(cmd, 'copied the command: run it in a terminal' + (isRun || isAuth ? '' : ', then compile'));
+    return;
+  }
+  try { await post('/api/term/fix', { run: isRun, auth: isAuth, term: activeTerm() }); } catch (e) { say(e.message); return; }
   showTerm();
   redraw();
 }

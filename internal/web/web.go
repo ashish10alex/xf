@@ -236,6 +236,18 @@ type InstallCLI struct {
 	Name, Command string
 	// Found says whether the CLI can be found now.
 	Found func() bool
+	// Prereq, when set, checks whether installing Command needs something
+	// else first (such as Node.js/npm before `npm i -g @dataform/cli`).
+	Prereq func() *FixPrereq
+}
+
+// FixPrereq describes a missing prerequisite needed before InstallCLI.Command
+// can run.
+type FixPrereq struct {
+	Why     string
+	Command string
+	Note    string
+	NoRun   bool
 }
 
 // Editor is what the page needs to change the editor o opens files with,

@@ -222,8 +222,10 @@ type ProjectInfo struct {
 	// Exe is xf's own executable and Build what Go knows of its build.
 	Exe, Build string
 	// ToolBin is the tool's binary and ToolFrom where xf found it, e.g.
-	// "PATH".
+	// "PATH". ToolBinNow, when set, resolves the binary freshly each time the
+	// info overlay opens (used when xf web opened without the CLI on PATH).
 	ToolBin, ToolFrom string
+	ToolBinNow        func() (bin, from string)
 	// Format is the sqlfluff that formats SQL (ADR 0024), shown beside
 	// the tool's binary; nil leaves it out.
 	Format *InfoBin

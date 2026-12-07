@@ -4,7 +4,7 @@
 import { h } from './vendor/preact.mjs';
 import { useCallback, useEffect, useRef, useState } from './vendor/hooks.mjs';
 import htm from './vendor/htm.mjs';
-import { S, redraw, hooks, openProjects, openWarehousePicker, openProfilePicker, commandsKey } from './state.js';
+import { S, copy, redraw, hooks, openProjects, openWarehousePicker, openProfilePicker, commandsKey } from './state.js';
 import { ThemeButton } from './theme-view.js';
 import { WindowsPill, startTearDrag, wasDragged } from './windows-view.js';
 import * as sc from './scratch.js';
@@ -119,6 +119,15 @@ function DryChip() {
   const stale = d.pending && !d.ok && !d.error;
   if (stale) return html`<span class="dim">dry run… ${SPIN[Math.floor(Date.now() / 90) % SPIN.length]}</span>`;
   if (!d.ok) {
+    if (d.auth) {
+      const cmd = d.authFix && d.authFix.command;
+      return html`<span class="warn sc-auth-warn" title=${d.error}>
+        <span>⚠ no Google credentials</span>
+        ${cmd && html` · <button class="auth-cmd" title="Copy command" onClick=${() => copy(cmd, 'copied: ' + cmd)}><code>${cmd}</code></button>`}
+        ${d.authFix && d.authFix.note && html` <span class="dim">${d.authFix.note}</span>`}
+        ${!cmd && html` · <button class="link" onClick=${() => hooks.openSettings && hooks.openSettings()}>settings</button>`}
+      </span>`;
+    }
     return html`<span class="error" title=${d.error}>dry run ✗ ${shortErr(d.error)}</span>`;
   }
   if (d.noDryRun) {

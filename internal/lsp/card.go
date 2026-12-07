@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/ashish10alex/xf/internal/gcpauth"
 	"github.com/ashish10alex/xf/internal/navigate"
 	"github.com/ashish10alex/xf/internal/project"
 	"github.com/ashish10alex/xf/internal/warehouse"
@@ -52,7 +53,9 @@ func sourceOf(ts *TableSource) tableSource {
 // card renders the hover for one table reference. tbl is BigQuery's metadata,
 // or nil with bqErr saying why (bqErr is also nil when BigQuery wasn't asked).
 func card(ref navigate.TableRef, tbl *warehouse.Table, bqErr error, timeout time.Duration) string {
-	return cardFrom(bigQuery, ref, tbl, bqErr, timeout)
+	src := bigQuery
+	src.authHint = gcpauth.AuthHint()
+	return cardFrom(src, ref, tbl, bqErr, timeout)
 }
 
 // cardFrom is card with the metadata from src.

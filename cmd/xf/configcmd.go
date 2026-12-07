@@ -108,7 +108,7 @@ func lookUpLocation(ctx context.Context, settings config.Loaded, root, repo stri
 	}
 	client, err := dataformapi.NewClient(ctx)
 	if err != nil {
-		return "", fmt.Errorf("%w (%s)", err, dataformapi.AuthHint)
+		return "", fmt.Errorf("%w (%s)", err, gcpauth.AuthHint())
 	}
 	_, _ = fmt.Fprintf(out, "looking for Dataform repository %q in %s…\n", repo, project)
 	found, err := client.FindRepository(ctx, project, repo)
@@ -209,7 +209,7 @@ func lookUpGoogleCloud(ctx context.Context, l gcpauth.Lookup) *googleCloud {
 func printGoogleCloud(w io.Writer, c googleCloud, dbt bool) {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	_, _ = fmt.Fprintln(tw, "\ngoogle cloud")
-	for _, r := range append(c.ADC.Rows(dbt), c.Gcloud.Rows(c.ADC)...) {
+	for _, r := range append(c.ADC.RowsWithGcloud(dbt, c.Gcloud.IsNotFound()), c.Gcloud.Rows(c.ADC)...) {
 		// As in xf web's project info, a note follows its value closely.
 		line := "  " + r[0] + "\t" + r[1]
 		if r[2] != "" {

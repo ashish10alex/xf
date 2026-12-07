@@ -37,6 +37,16 @@ test('a lookup still going flags nothing', () => {
   assert.deepEqual(attentionItems(info, [], []), []);
 });
 
+test('missing ADC and missing gcloud produces a single attention item with full brew command', () => {
+  const info = [{ title: 'google cloud' },
+    { label: 'xf uses', value: '(not signed in)', note: 'no Application Default Credentials', warn: true },
+    { value: 'run `brew install --cask gcloud-cli`', note: 'then run `gcloud auth application-default login`', warn: true },
+    { label: 'gcloud', value: '(not installed)', note: 'gcloud not found on PATH' }];
+  const items = attentionItems(info, [], []);
+  assert.equal(items.length, 1);
+  assert.equal(items[0].command, 'brew install --cask gcloud-cli');
+});
+
 test('the pyrefly note names the config, or offers to create one', async () => {
   const { pyreflyNote } = await import('../assets/settings-view.js');
   assert.equal(pyreflyNote(null), null);

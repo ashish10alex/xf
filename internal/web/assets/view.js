@@ -165,7 +165,8 @@ function ActionsPane({ fill }) {
           ? html`<span class="dvalue warn" title=${'before this compile: ' + d.value}><${Busy} label="waiting for compile…" /></span>`
           : html`<span class=${'dvalue ' + (d.tone || '')}>${d.value}</span>`}</div>`)}
       </div>`)}
-      ${v && v.auth && html`<div class="warn pad">${v.auth}</div>`}
+      ${v && v.authFix ? html`<div class="pad"><${FixBox} fix=${v.authFix} run=${() => st.runFix('auth')} /></div>`
+        : v && v.auth && html`<div class="warn pad">${v.auth}</div>`}
     </div>`;
   }
   const paneFile = v ? v.file : S.lastPane && S.plainFile ? S.lastPane.file : '';
@@ -599,11 +600,12 @@ function FixBox({ fix, run }) {
   return html`<div class="fix-box">
     <div class="fix-head">⚑ fix</div>
     <div class="fix-why">${fix.why}</div>
-    <div class="fix-cmd"><span class="dim">$ </span>${fix.command}</div>
-    <div class="fix-actions">
-      ${S.caps.terminal && html`<button class="fix-run" title="type it into the terminal tab and press enter" onMouseDown=${act(run)}>▸ run in terminal</button>`}
+    ${fix.command && html`<div class="fix-cmd"><span class="dim">$ </span>${fix.command}</div>`}
+    ${fix.note && html`<div class="fix-note dim">${fix.note}</div>`}
+    ${fix.command && html`<div class="fix-actions">
+      ${S.caps.terminal && !fix.noRun && html`<button class="fix-run" title="type it into the terminal tab and press enter" onMouseDown=${act(run)}>▸ run in terminal</button>`}
       <button class="fix-copy" title=${fix.command} onMouseDown=${act(() => st.copy(fix.command, 'copied the command'))}>copy</button>
-    </div>
+    </div>`}
   </div>`;
 }
 
@@ -1470,9 +1472,10 @@ function ErrorsOverlay() {
       out.push(html`<div class="sec-title">compile warnings</div>`);
       e.warnings.forEach((x) => out.push(html`<div class="warn">${x.file}</div><pre>${x.message}</pre>`));
     }
-    if (e.dryRun.length || e.auth) {
+    if (e.dryRun.length || e.auth || e.authFix) {
       out.push(html`<div class="sec-title">dry run errors</div>`);
-      if (e.auth) out.push(html`<div class="warn">${e.auth}</div>`);
+      if (e.authFix) out.push(html`<${FixBox} fix=${e.authFix} run=${() => st.runFix('auth')} />`);
+      else if (e.auth) out.push(html`<div class="warn">${e.auth}</div>`);
       e.dryRun.forEach((x) => out.push(html`<div class="error"><button class="link error" onClick=${() => { S.overlay = null; st.selectAction(x.id); }}>${x.name}${x.label ? ' (' + x.label + ')' : ''}</button><span class="dim">${x.file ? ' · ' + x.file : ''}</span></div><pre>${x.msg}</pre>`));
     }
     if (!out.length) out.push(html`<div class="dim">no errors</div>`);
@@ -2625,6 +2628,7 @@ function Project() {
   const compiling = S.state && S.state.compiling;
   return html`<div class="app">
     <div class=${'compile-bar' + (compiling ? ' on' : '')}></div>
+    ${!S.setupDismissed && html`<${AuthWarning} cls="project-setup-warn" onDismiss=${() => { S.setupDismissed = true; redraw(); }} />`}
     ${body}
     <${StatusLine} />
     <${Footer} />
@@ -2797,12 +2801,12 @@ function openWord(p) {
   return n ? 'open · Window ' + n : 'open';
 }
 
-// AuthWarning is the picker's banner for a Google sign-in that needs
-// attention, which the server looks up after the picker shows.
-function AuthWarning() {
+// AuthWarning is the banner for a Google sign-in that needs attention
+// (shown on the picker and, dismissibly, at the top of a BigQuery project).
+function AuthWarning({ cls = '', onDismiss = null } = {}) {
+  const [copiedCmd, setCopiedCmd] = useState('');
   const alerts = S.pickerAuth;
   if (!alerts || !alerts.length) return null;
-  const [copiedCmd, setCopiedCmd] = useState('');
   const doCopy = (cmd) => {
     const sel = window.getSelection && window.getSelection().toString();
     if (sel && sel.length > 0) return;
@@ -2810,18 +2814,21 @@ function AuthWarning() {
     setCopiedCmd(cmd);
     setTimeout(() => setCopiedCmd(''), 1800);
   };
-  return html`<div class="auth-warn" role="alert">
+  return html`<div class=${'auth-warn' + (cls ? ' ' + cls : '')} role="alert">
     ${alerts.map((a) => {
       const isCopied = copiedCmd === a.command;
       return html`<div class="auth-line">
         <span class="auth-msg">⚠ ${a.message}</span>
-        <span class="auth-run">run <span class=${'auth-cmd' + (isCopied ? ' copied' : '')} role="button" tabindex="0" title="Click to copy, or select text"
+        ${a.command && html`<span class="auth-run">run <span class=${'auth-cmd' + (isCopied ? ' copied' : '')} role="button" tabindex="0" title="Click to copy, or select text"
           onClick=${() => doCopy(a.command)}
-          onKeyDown=${(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); doCopy(a.command); } }}><code>${isCopied ? '✓ copied' : a.command}</code></span></span>
+          onKeyDown=${(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); doCopy(a.command); } }}><code>${isCopied ? '✓ copied' : a.command}</code></span></span>`}
         ${a.note && html`<span class="dim auth-note">${a.note}</span>`}
       </div>`;
     })}
-    <button class="link auth-more" onClick=${() => st.hooks.openSettings()}>details in settings</button>
+    <span class="auth-actions">
+      <button class="link auth-more" onClick=${() => st.hooks.openSettings()}>details in settings</button>
+      ${onDismiss && html`<button class="link auth-dismiss" title="Dismiss banner" aria-label="Dismiss" onClick=${onDismiss}>✕</button>`}
+    </span>
   </div>`;
 }
 

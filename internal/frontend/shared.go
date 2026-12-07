@@ -456,11 +456,12 @@ func landingRows(info LandingInfo, o landingRead) []InfoRow {
 		return out
 	}
 	out = append(out, InfoRow{Title: "google cloud"})
+	gcloudMissing := o.cliDone && o.cli.IsNotFound()
 	var cloud [][3]string
 	switch {
 	case info.ADC == nil:
 	case o.adcDone:
-		cloud = o.adc.Rows(false)
+		cloud = o.adc.RowsWithGcloud(false, gcloudMissing)
 	default:
 		cloud = [][3]string{{"xf uses", "…", ""}}
 	}

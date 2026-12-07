@@ -383,11 +383,42 @@ func TestResolveBinary(t *testing.T) {
 
 	t.Run("not on PATH", func(t *testing.T) {
 		_, err := ResolveBinary("", func(string) string { return "" }, func(string) (string, error) { return "", exec.ErrNotFound })
-		if err == nil || !strings.Contains(err.Error(), `could not find "dataform" on PATH`) || !strings.Contains(err.Error(), InstallCommand) {
+		if err == nil || !strings.Contains(err.Error(), `could not find "dataform" on PATH`) || !strings.Contains(err.Error(), InstallCommand) || !strings.Contains(err.Error(), "Node.js") {
 			t.Errorf("got %v", err)
 		}
 		if !errors.Is(err, ErrNotOnPath) {
 			t.Errorf("%v isn't ErrNotOnPath", err)
+		}
+	})
+	t.Run("not on PATH with npm available", func(t *testing.T) {
+		_, err := ResolveBinary("", func(string) string { return "" }, func(name string) (string, error) {
+			if name == "npm" {
+				return "/usr/local/bin/npm", nil
+			}
+			return "", exec.ErrNotFound
+		})
+		if err == nil || !strings.Contains(err.Error(), InstallCommand) || strings.Contains(err.Error(), "Node.js") {
+			t.Errorf("got %v, want InstallCommand without Node.js prerequisite when npm is present", err)
+		}
+	})
+	t.Run("nodeInstallHint by OS and brew", func(t *testing.T) {
+		hasBrew := func(name string) (string, error) {
+			if name == "brew" {
+				return "/opt/homebrew/bin/brew", nil
+			}
+			return "", exec.ErrNotFound
+		}
+		noBrew := func(string) (string, error) { return "", exec.ErrNotFound }
+		if got := nodeInstallCommand("darwin", hasBrew); got != "brew install node" {
+			t.Errorf("darwin+brew = %q", got)
+		}
+		if got := nodeInstallCommand("darwin", noBrew); got != "" {
+			t.Errorf("darwin without brew = %q", got)
+		}
+		for _, goos := range []string{"linux", "windows"} {
+			if got := nodeInstallHint(goos, hasBrew); strings.Contains(got, "brew") || !strings.Contains(got, NodeInstallURL) {
+				t.Errorf("%s hint = %q", goos, got)
+			}
 		}
 	})
 	// A binary that was named and isn't there is a setting to fix, not a

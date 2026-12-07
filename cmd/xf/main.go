@@ -94,6 +94,8 @@ func main() {
 		os.Exit(runRun(args[1:]))
 	case "watch":
 		os.Exit(runWatch(args[1:]))
+	case "doctor":
+		os.Exit(runDoctor(args[1:]))
 	default:
 		if strings.HasPrefix(args[0], "-") {
 			fmt.Fprintf(os.Stderr, "xf: unknown flag %q (see xf --help)\n", args[0])

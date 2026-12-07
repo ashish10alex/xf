@@ -21,6 +21,7 @@ import (
 	"github.com/ashish10alex/xf/internal/changes"
 	"github.com/ashish10alex/xf/internal/config"
 	"github.com/ashish10alex/xf/internal/deferral"
+	"github.com/ashish10alex/xf/internal/diagnose"
 	"github.com/ashish10alex/xf/internal/engine"
 	"github.com/ashish10alex/xf/internal/frontend"
 	"github.com/ashish10alex/xf/internal/project"
@@ -581,10 +582,26 @@ func (rc *runCtx) run(ctx context.Context, plan *runPlan) (int, error) {
 		return 0, err
 	}
 	fmt.Fprintln(os.Stderr, "xf: $ "+run.Cmdline)
+	var needsInitCreds, needsCoreInstall bool
 	for line := range run.Lines {
+		if rc.tool == backend.Dataform {
+			if diagnose.NeedsInitCreds(line) {
+				needsInitCreds = true
+			}
+			if diagnose.NeedsCoreInstall(line) {
+				needsCoreInstall = true
+			}
+		}
 		fmt.Println(line)
 	}
 	res := <-run.Done
+	if res.ExitCode != 0 && !res.Canceled && rc.tool == backend.Dataform {
+		if needsInitCreds {
+			fmt.Fprintln(os.Stderr, "xf: hint: this project has no .df-credentials.json; run `dataform init-creds` to set up Dataform CLI credentials")
+		} else if needsCoreInstall {
+			fmt.Fprintln(os.Stderr, "xf: hint: run `dataform install` to install @dataform/core")
+		}
+	}
 	switch {
 	case res.Canceled:
 		return runInterrupted, nil

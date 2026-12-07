@@ -28,11 +28,74 @@ import (
 // LoginCommand signs xf's credentials in again, and CLILoginCommand the
 // gcloud CLI's; the hints say to run them.
 const (
-	LoginCommand    = "gcloud auth application-default login"
-	CLILoginCommand = "gcloud auth login"
-	LoginHint       = "run `" + LoginCommand + "`"
-	CLILoginHint    = "run `" + CLILoginCommand + "`"
+	LoginCommand     = "gcloud auth application-default login"
+	CLILoginCommand  = "gcloud auth login"
+	LoginHint        = "run `" + LoginCommand + "`"
+	CLILoginHint     = "run `" + CLILoginCommand + "`"
+	GcloudInstallURL = "https://cloud.google.com/sdk/docs/install"
+	gcloudNotFound   = "gcloud not found on PATH"
 )
+
+// GcloudInstallCommand returns a command to install the Google Cloud CLI on
+// platforms with a single standard one available, or "" elsewhere (use GcloudInstallURL).
+func GcloudInstallCommand() string { return gcloudInstallCommand(runtime.GOOS, exec.LookPath) }
+
+func gcloudInstallCommand(goos string, lookPath func(string) (string, error)) string {
+	if goos == "darwin" && lookPath != nil {
+		if _, err := lookPath("brew"); err == nil {
+			return "brew install --cask gcloud-cli"
+		}
+	}
+	return ""
+}
+
+// GcloudInstallHint describes how to install the Google Cloud CLI.
+func GcloudInstallHint() string { return gcloudInstallHint(runtime.GOOS, exec.LookPath) }
+
+func gcloudInstallHint(goos string, lookPath func(string) (string, error)) string {
+	if cmd := gcloudInstallCommand(goos, lookPath); cmd != "" {
+		return "install the Google Cloud CLI (`" + cmd + "`, or " + GcloudInstallURL + ")"
+	}
+	return "install the Google Cloud CLI (" + GcloudInstallURL + ")"
+}
+
+// InCI reports whether xf is running in a CI environment (GitHub Actions,
+// GitLab CI, or generic CI=true), where interactive `gcloud` login is not
+// applicable.
+func InCI(getenv func(string) string) bool {
+	if getenv == nil {
+		return false
+	}
+	return getenv("CI") == "true" || getenv("GITHUB_ACTIONS") == "true" || getenv("GITLAB_CI") == "true"
+}
+
+// GcloudFound reports whether the gcloud binary is available on PATH.
+func GcloudFound() bool {
+	_, err := exec.LookPath("gcloud")
+	return err == nil
+}
+
+// AuthHintForEnv returns the sign-in guidance for missing or expired ADC,
+// accounting for CI environments and whether gcloud is installed locally.
+func AuthHintForEnv(inCI, gcloudInstalled bool) string {
+	if inCI {
+		return "export " + EnvFile + " (service account key or workload identity federation config)"
+	}
+	if gcloudInstalled {
+		return LoginHint
+	}
+	return GcloudInstallHint() + ", then " + LoginHint
+}
+
+// AuthHintFor returns the local sign-in guidance for missing or expired ADC:
+// LoginHint when gcloud is installed, or an install-first instruction when not.
+func AuthHintFor(gcloudInstalled bool) string {
+	return AuthHintForEnv(false, gcloudInstalled)
+}
+
+// AuthHint returns sign-in guidance for the current environment (CI vs local,
+// and whether gcloud is on PATH).
+func AuthHint() string { return AuthHintForEnv(InCI(os.Getenv), GcloudFound()) }
 
 // reauthText is the value that says an account must sign in again.
 const reauthText = "(reauthentication required)"
@@ -76,6 +139,8 @@ type CLI struct {
 	Project string `json:"project"`
 	// Error is why gcloud didn't say.
 	Error string `json:"error,omitempty"`
+	// NotFound is true when the gcloud binary was not found on PATH.
+	NotFound bool `json:"notFound,omitempty"`
 	// SignInError is why the account didn't get a token, and Reauth
 	// whether that is because it must sign in again. bq and gcloud's own
 	// commands use this account; xf's calls use the ADC.
@@ -83,11 +148,19 @@ type CLI struct {
 	Reauth      bool   `json:"reauth,omitempty"`
 }
 
+// IsNotFound reports whether the gcloud CLI could not be found on PATH.
+func (c CLI) IsNotFound() bool {
+	return c.NotFound || c.Error == gcloudNotFound
+}
+
 // Lookup finds the accounts. The zero value asks Google and runs gcloud.
 type Lookup struct {
 	TokenInfoURL string       // "" for Google's
 	GcloudBin    string       // the gcloud binary, "" for gcloud on PATH
 	HTTP         *http.Client // nil for http.DefaultClient
+	// Offline skips network calls (token refresh, tokeninfo, and
+	// `gcloud auth print-access-token`), inspecting local config/files only.
+	Offline bool
 }
 
 // ADC reads the Application Default Credentials and signs in with them,
@@ -116,6 +189,9 @@ func (l Lookup) ADC(ctx context.Context) ADC {
 		a.Source, a.SourceFrom = sourceFile()
 	}
 	a.Account = cmp.Or(file.ClientEmail, impersonated(file.ImpersonationURL))
+	if l.Offline {
+		return a
+	}
 
 	tok, err := creds.TokenSource.Token()
 	if err != nil {
@@ -203,7 +279,7 @@ func (l Lookup) Gcloud(ctx context.Context) CLI {
 	bin := cmp.Or(l.GcloudBin, "gcloud")
 	out, err := cmdrun.Command(ctx, bin, "config", "list", "--format=json").Output()
 	if err != nil {
-		return CLI{Error: gcloudError(ctx, err)}
+		return CLI{Error: gcloudError(ctx, err), NotFound: errors.Is(err, exec.ErrNotFound)}
 	}
 	var cfg struct {
 		Core struct {
@@ -215,7 +291,7 @@ func (l Lookup) Gcloud(ctx context.Context) CLI {
 		return CLI{Error: "gcloud config list printed no JSON"}
 	}
 	c := CLI{Account: cfg.Core.Account, Project: cfg.Core.Project}
-	if c.Account == "" {
+	if c.Account == "" || l.Offline {
 		return c
 	}
 	// The token goes nowhere (Output only keeps stderr for the error).
@@ -233,7 +309,7 @@ func (l Lookup) Gcloud(ctx context.Context) CLI {
 func gcloudError(ctx context.Context, err error) string {
 	switch exitErr, exited := errors.AsType[*exec.ExitError](err); {
 	case errors.Is(err, exec.ErrNotFound):
-		return "gcloud not found on PATH"
+		return gcloudNotFound
 	case ctx.Err() != nil:
 		return "gcloud timed out"
 	case exited:
@@ -274,11 +350,35 @@ func TypeText(t string) string {
 	return t
 }
 
+// IsUserCredential reports whether a's credential type uses interactive gcloud
+// login (no credentials yet, or authorized_user), as opposed to a service
+// account key or workload identity federation file.
+func (a ADC) IsUserCredential() bool {
+	return a.Type == "" || a.Type == "authorized_user"
+}
+
 // Rows are a's rows in the project info and in xf config --auth: a label,
 // a value and a note each. dbt adds that dbt itself signs in its own way.
 func (a ADC) Rows(dbt bool) [][3]string {
+	return a.RowsWithGcloud(dbt, false)
+}
+
+// RowsWithGcloud is Rows, tailoring the sign-in hint when gcloudMissing is true
+// so users aren't told to run `gcloud` before installing it.
+func (a ADC) RowsWithGcloud(dbt, gcloudMissing bool) [][3]string {
+	hintRow := [3]string{"", LoginHint, ""}
+	if !a.IsUserCredential() {
+		where := cmp.Or(a.SourceFrom, a.Source, "your credentials file")
+		hintRow = [3]string{"", "check " + where, ""}
+	} else if gcloudMissing {
+		if cmd := GcloudInstallCommand(); cmd != "" {
+			hintRow = [3]string{"", "run `" + cmd + "`", "then " + LoginHint + " (or see " + GcloudInstallURL + ")"}
+		} else {
+			hintRow = [3]string{"", GcloudInstallHint(), "then " + LoginHint}
+		}
+	}
 	if a.Error != "" && a.Type == "" {
-		return [][3]string{{"xf uses", "(not signed in)", a.Error}, {"", LoginHint, ""}}
+		return [][3]string{{"xf uses", "(not signed in)", a.Error}, hintRow}
 	}
 	account, note := cmp.Or(a.Account, "(unknown account)"), ""
 	if a.Error != "" {
@@ -292,7 +392,7 @@ func (a ADC) Rows(dbt bool) [][3]string {
 	}
 	rows := [][3]string{{"xf uses", account, note}}
 	if a.Error != "" {
-		rows = append(rows, [3]string{"", LoginHint, ""})
+		rows = append(rows, hintRow)
 	}
 	typeNote := ""
 	if dbt {
@@ -309,6 +409,9 @@ func (a ADC) Rows(dbt bool) [][3]string {
 // isn't the one xf uses, and when it can't sign in.
 func (c CLI) Rows(adc ADC) [][3]string {
 	if c.Error != "" {
+		if c.IsNotFound() && adc.Error != "" {
+			return [][3]string{{"gcloud", "(not installed)", c.Error}}
+		}
 		return [][3]string{{"gcloud", "(unknown)", c.Error}}
 	}
 	note := ""
@@ -347,6 +450,8 @@ func (c CLI) otherTools(adc ADC) string {
 func Warn(row [3]string) bool {
 	v := row[1]
 	return v == LoginHint || v == CLILoginHint || v == "(not signed in)" ||
+		strings.HasPrefix(v, "run `") || strings.HasPrefix(v, "install the Google Cloud CLI") ||
+		strings.HasPrefix(v, "check ") ||
 		strings.HasSuffix(v, reauthText) || strings.HasSuffix(v, "(sign-in failed)")
 }
 
@@ -354,24 +459,42 @@ func Warn(row [3]string) bool {
 // that mends it and what it stops.
 type Alert struct {
 	Message string `json:"message"`
-	Command string `json:"command"`
+	Command string `json:"command,omitempty"`
 	Note    string `json:"note,omitempty"`
 }
 
 // Alerts are adc's and c's problems worth a banner: xf's own credentials
-// missing or failing, and the gcloud CLI needing reauthentication. gcloud
-// missing, or failing some other way, is left to the settings page: xf
-// doesn't need it.
+// missing or failing, and the gcloud CLI needing reauthentication. When ADC
+// is missing or failing and gcloud itself is not installed, the alert tells
+// the user to install gcloud first instead of running a missing binary.
 func Alerts(adc ADC, c CLI) []Alert {
 	var out []Alert
 	const xfCalls = "xf's BigQuery, lineage and Dataform API calls fail until then"
-	switch {
-	case adc.Reauth:
-		out = append(out, Alert{Message: "xf's Google sign-in needs reauthentication", Command: LoginCommand, Note: xfCalls})
-	case adc.Error != "" && adc.Type == "":
-		out = append(out, Alert{Message: "xf has no Google sign-in (Application Default Credentials)", Command: LoginCommand, Note: xfCalls})
-	case adc.Error != "":
-		out = append(out, Alert{Message: "xf's Google sign-in failed: " + adc.Error, Command: LoginCommand, Note: xfCalls})
+	if adc.Reauth || adc.Error != "" {
+		var msg string
+		switch {
+		case adc.Reauth:
+			msg = "xf's Google sign-in needs reauthentication"
+		case adc.Type == "":
+			msg = "xf has no Google sign-in (Application Default Credentials)"
+		default:
+			msg = "xf's Google sign-in failed: " + adc.Error
+		}
+		switch {
+		case !adc.IsUserCredential():
+			where := cmp.Or(adc.SourceFrom, adc.Source, "your credentials file")
+			out = append(out, Alert{Message: msg, Note: "check " + where + " — " + xfCalls})
+		case c.IsNotFound():
+			msg += " — gcloud isn't installed"
+			cmd := GcloudInstallCommand()
+			note := "then " + LoginHint + " — " + xfCalls
+			if cmd == "" {
+				note = GcloudInstallHint() + ", then " + LoginHint + " — " + xfCalls
+			}
+			out = append(out, Alert{Message: msg, Command: cmd, Note: note})
+		default:
+			out = append(out, Alert{Message: msg, Command: LoginCommand, Note: xfCalls})
+		}
 	}
 	if c.Reauth {
 		out = append(out, Alert{Message: "gcloud needs reauthentication", Command: CLILoginCommand, Note: c.otherTools(adc)})

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 )
 
@@ -13,6 +14,38 @@ const BinEnv = "DATAFORM_BIN"
 
 // InstallCommand installs the Dataform CLI.
 const InstallCommand = "npm i -g @dataform/cli"
+
+// NodeInstallURL is the official Node.js download page.
+const NodeInstallURL = "https://nodejs.org"
+
+// NodeInstallCommand returns a standard CLI command to install Node.js/npm on
+// platforms that have one available, or "" elsewhere (use NodeInstallURL).
+func NodeInstallCommand() string { return nodeInstallCommand(runtime.GOOS, exec.LookPath) }
+
+func nodeInstallCommand(goos string, lookPath func(string) (string, error)) string {
+	if goos == "darwin" && lookPath != nil {
+		if _, err := lookPath("brew"); err == nil {
+			return "brew install node"
+		}
+	}
+	return ""
+}
+
+// NodeInstallHint describes how to install Node.js (which provides npm).
+func NodeInstallHint() string { return nodeInstallHint(runtime.GOOS, exec.LookPath) }
+
+func nodeInstallHint(goos string, lookPath func(string) (string, error)) string {
+	if cmd := nodeInstallCommand(goos, lookPath); cmd != "" {
+		return "install Node.js (`" + cmd + "`, or " + NodeInstallURL + ")"
+	}
+	return "install Node.js (" + NodeInstallURL + ")"
+}
+
+// NpmFound reports whether npm is available on PATH.
+func NpmFound() bool {
+	_, err := exec.LookPath("npm")
+	return err == nil
+}
 
 // ErrNotOnPath is what ResolveBinary's error is when no binary was named
 // and "dataform" isn't on PATH, which installing the CLI fixes.
@@ -54,7 +87,13 @@ func ResolveBinaryFrom(bin, source string, getenv func(string) string, lookPath 
 				hint += " (from " + source + ")"
 			}
 		}
-		msg := fmt.Sprintf("%s. Install the Dataform CLI (%s), or set --dataform-bin, $%s or \"dataformBin\" in .xf/config.json", hint, InstallCommand, BinEnv)
+		install := fmt.Sprintf("Install the Dataform CLI (%s),", InstallCommand)
+		if source == "PATH" {
+			if _, npmErr := lookPath("npm"); npmErr != nil {
+				install = fmt.Sprintf("First %s, then install the Dataform CLI (%s);", nodeInstallHint(runtime.GOOS, lookPath), InstallCommand)
+			}
+		}
+		msg := fmt.Sprintf("%s. %s or set --dataform-bin, $%s or \"dataformBin\" in .xf/config.json", hint, install, BinEnv)
 		if source == "PATH" {
 			return "", notOnPath{msg}
 		}

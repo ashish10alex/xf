@@ -135,9 +135,10 @@ export const S = {
   // openWorktrees are, by an open project's root, its repository's
   // worktrees that aren't open, for the column's projects tab, as read.
   openWorktrees: null,
-  // pickerAuth are the sign-in problems the picker warns of
-  // (gcpauth.Alerts), null until the server has looked.
+  // pickerAuth are the sign-in problems the picker (and project setup banner)
+  // warns of (gcpauth.Alerts), null until the server has looked.
   pickerAuth: null,
+  setupDismissed: false,
   // key is the project this tab shows, as its URL names it (?project=),
   // '' on the projects; every request names it (ADR 0008).
   key: '',
@@ -673,21 +674,44 @@ window.addEventListener('focus', () => {
   // Back from a terminal that may have logged in again: xf web looks for
   // a new Google login, and on one every page retries its failed dry runs
   // and says so (credentials.go).
-  if (S.mode === 'project') post('/api/credentials').catch(() => {});
+  if (S.mode === 'project') {
+    post('/api/credentials').catch(() => {});
+    if (S.pickerAuth && S.pickerAuth.length) checkPickerAuth();
+  }
   if (S.mode === 'picker' && S.pickerAuth && S.pickerAuth.length) checkPickerAuth();
   if (hooks.settingsOpen && hooks.settingsOpen() && hooks.refreshSettingsInfo) hooks.refreshSettingsInfo();
 });
 
+// isOnDemandWarehouse reports whether the active project builds in Databricks
+// or Snowflake (where Google ADC alerts do not apply).
+export function isOnDemandWarehouse(caps = S.caps) {
+  const wh = caps && caps.warehouse;
+  return wh === 'databricks' || wh === 'snowflake';
+}
+
+// syncProjectAuth fetches Google sign-in alerts for BigQuery projects, and
+// clears any picker Google alerts when entering a Databricks/Snowflake project.
+export function syncProjectAuth(caps = S.caps) {
+  if (isOnDemandWarehouse(caps)) {
+    ++authSeq; // cancel any in-flight /api/picker/auth response
+    S.pickerAuth = null;
+    return;
+  }
+  checkPickerAuth();
+}
+
 // startProject starts the page on project p, and with ws the workspace
 // view this tab kept for it (see viewPart).
-function startProject(p, ws, popout = false) {
+export function startProject(p, ws, popout = false) {
   S.mode = 'project';
   S.boot = p;
+  S.setupDismissed = false;
   if (hooks.vimKeys) hooks.vimKeys(p.vimKeys);
   noteVimMode(p.vimMode);
   if (hooks.vimMode) hooks.vimMode(p.vimMode);
   if (hooks.wrapLines) hooks.wrapLines(p.wrapLines);
   S.caps = p.caps;
+  syncProjectAuth(S.caps);
   S.terms = [];
   S.termId = 0;
   S.termNames = {};
@@ -878,7 +902,17 @@ export function setState(st, first) {
   S.state = st;
   // A compile can change what the project can do: its manifest says the
   // warehouse, where the dbt target stood in (ADR 0042).
-  if (st.caps) S.caps = st.caps;
+  if (st.caps) {
+    const wasOnDemand = isOnDemandWarehouse(S.caps);
+    S.caps = st.caps;
+    const nowOnDemand = isOnDemandWarehouse(S.caps);
+    if (nowOnDemand) {
+      ++authSeq;
+      S.pickerAuth = null;
+    } else if (!first && wasOnDemand) {
+      checkPickerAuth();
+    }
+  }
   if (st.compiling && (!prev || !prev.compiling)) {
     S.compileStarted = Date.now();
     if (prev) { readGit(); readBranch(); }

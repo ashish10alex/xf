@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/ashish10alex/xf/internal/diagnose"
+	"github.com/ashish10alex/xf/internal/gcpauth"
 )
 
 // fix is the command the errors tab offers for a failing compile, or the
@@ -16,7 +17,9 @@ import (
 // wrong.
 type fix struct {
 	Why     string `json:"why"`
-	Command string `json:"command"`
+	Command string `json:"command,omitempty"`
+	Note    string `json:"note,omitempty"`
+	NoRun   bool   `json:"noRun,omitempty"`
 	// core says the command is dataform install, after which the project
 	// compiles again.
 	core bool
@@ -30,6 +33,11 @@ func (p *projectState) fixLocked(missing bool) *fix {
 		return nil
 	}
 	if missing {
+		if p.install.Prereq != nil {
+			if pr := p.install.Prereq(); pr != nil {
+				return &fix{Why: pr.Why, Command: pr.Command, Note: pr.Note, NoRun: pr.NoRun || pr.Command == ""}
+			}
+		}
 		return &fix{Why: p.tool + " isn't installed", Command: p.install.Command}
 	}
 	if p.tool != "dataform" || !diagnose.NeedsCoreInstall(p.st.Err.Error()) {
@@ -42,6 +50,33 @@ func (p *projectState) fixLocked(missing bool) *fix {
 		return nil
 	}
 	return &fix{Why: "the project's @dataform/core is missing or doesn't match the CLI", Command: p.dataformCommand("install"), core: true}
+}
+
+// authFixLocked returns a fix card for missing/expired Google credentials on
+// BigQuery projects (nil for Databricks/Snowflake, which have their own setup).
+func (p *projectState) authFixLocked() *fix {
+	if p.onDemandLocked() != nil {
+		return nil
+	}
+	if gcpauth.GcloudFound() {
+		return &fix{
+			Why:     "dry runs need Google credentials",
+			Command: gcpauth.LoginCommand,
+			Note:    "xf retries automatically once you sign in",
+		}
+	}
+	if cmd := gcpauth.GcloudInstallCommand(); cmd != "" {
+		return &fix{
+			Why:     "dry runs need Google credentials — gcloud isn't installed",
+			Command: cmd,
+			Note:    "then " + gcpauth.LoginHint,
+		}
+	}
+	return &fix{
+		Why:   "dry runs need Google credentials — gcloud isn't installed",
+		Note:  gcpauth.GcloudInstallHint() + ", then " + gcpauth.LoginHint,
+		NoRun: true,
+	}
 }
 
 // runFixLocked is the fix for the run that just failed, from its log, nil
@@ -103,6 +138,7 @@ func (p *projectState) termFix(w http.ResponseWriter, r *http.Request) {
 	}
 	var req struct {
 		Run  bool `json:"run"`
+		Auth bool `json:"auth"`
 		Term int  `json:"term"`
 	}
 	if !readJSON(w, r, &req) {
@@ -111,17 +147,20 @@ func (p *projectState) termFix(w http.ResponseWriter, r *http.Request) {
 	missing := p.cliMissing()
 	p.mu.Lock()
 	var f *fix
-	if req.Run {
+	switch {
+	case req.Auth:
+		f = p.authFixLocked()
+	case req.Run:
 		for _, l := range p.run.lines {
 			if l.Fix != nil {
 				f = l.Fix
 			}
 		}
-	} else {
+	default:
 		f = p.fixLocked(missing)
 	}
 	p.mu.Unlock()
-	if f == nil {
+	if f == nil || f.Command == "" || f.NoRun {
 		http.Error(w, "nothing to fix", http.StatusConflict)
 		return
 	}

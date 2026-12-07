@@ -19,6 +19,7 @@ import (
 	"github.com/ashish10alex/xf/internal/diagnose"
 	"github.com/ashish10alex/xf/internal/engine"
 	"github.com/ashish10alex/xf/internal/frontend"
+	"github.com/ashish10alex/xf/internal/gcpauth"
 	"github.com/ashish10alex/xf/internal/navigate"
 	"github.com/ashish10alex/xf/internal/project"
 	"github.com/ashish10alex/xf/internal/session"
@@ -1000,6 +1001,7 @@ type actionView struct {
 	// anything else on its columns.
 	TableType string      `json:"tableType,omitempty"`
 	Auth      string      `json:"auth,omitempty"`
+	AuthFix   *fix        `json:"authFix,omitempty"`
 	Lineage   lineageView `json:"lineage"`
 	SQL       sqlView     `json:"sql"`
 	Columns   columnsView `json:"columns"`
@@ -1084,7 +1086,8 @@ func (p *projectState) action(w http.ResponseWriter, r *http.Request) {
 		v.Pane = append(v.Pane, paneAction{actionRef: ref, Details: details})
 	}
 	if auth && !p.isOnDemandLocked() {
-		v.Auth = "dry runs need Google credentials: " + warehouse.AuthHint + ", then c"
+		v.Auth = "dry runs need Google credentials: " + gcpauth.AuthHint()
+		v.AuthFix = p.authFixLocked()
 	}
 	for _, d := range byLineageKind(g.Dependencies(a.ID)) {
 		v.Lineage.Up = append(v.Lineage.Up, p.refOf(d))

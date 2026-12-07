@@ -17,7 +17,15 @@ import (
 )
 
 // ErrAuth means there are no usable credentials, as for BigQuery.
-var ErrAuth = errors.New("not signed in to Google Cloud: run `gcloud auth application-default login`")
+var ErrAuth = errors.New("not signed in to Google Cloud")
+
+func authError(detail error) error {
+	hint := gcpauth.AuthHint()
+	if detail != nil && detail.Error() != gcpauth.ErrNoCredentials.Error() {
+		return fmt.Errorf("%w: %s (%v)", ErrAuth, hint, detail)
+	}
+	return fmt.Errorf("%w: %s", ErrAuth, hint)
+}
 
 const (
 	defaultBaseURL = "https://datalineage.googleapis.com"
@@ -46,7 +54,7 @@ type Client struct {
 func NewClient(context.Context) (*Client, error) {
 	creds, err := gcpauth.NewCredentials(scope)
 	if err != nil {
-		return nil, fmt.Errorf("%w (%v)", ErrAuth, err)
+		return nil, authError(err)
 	}
 	c := NewClientWith(creds.Client(), defaultBaseURL, "")
 	c.creds = creds
@@ -145,7 +153,7 @@ func (c *Client) post(ctx context.Context, u string, body []byte, parent string)
 		}
 		var re *oauth2.RetrieveError
 		if errors.As(err, &re) || errors.Is(err, gcpauth.ErrNoCredentials) {
-			return nil, ErrAuth
+			return nil, authError(nil)
 		}
 		return nil, err
 	}
@@ -165,7 +173,7 @@ func (c *Client) post(ctx context.Context, u string, body []byte, parent string)
 func apiError(status int, body []byte, parent string) error {
 	switch status {
 	case http.StatusUnauthorized:
-		return ErrAuth
+		return authError(nil)
 	case http.StatusForbidden:
 		return fmt.Errorf("no access to Data Lineage in %s: it needs the Data Lineage API enabled and roles/datalineage.viewer", projectOf(parent))
 	}

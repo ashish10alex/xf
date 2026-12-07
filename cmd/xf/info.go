@@ -63,8 +63,23 @@ func projectInfo(root, name string, b backend.Backend, settings config.Loaded) *
 		info.ToolBin, info.ToolFrom = absPath(b.Bin), row(config.KeyDataformBin).from
 		if b.Bin == "" { // xf web opened it without the CLI
 			info.ToolBin = "(not on PATH when xf web opened it)"
+			info.ToolBinNow = func() (string, string) {
+				bin, err := resolveBin(settings)
+				if err != nil {
+					return "", ""
+				}
+				return absPath(bin), "PATH"
+			}
+			info.ToolVersion = func(ctx context.Context) (string, error) {
+				bin, err := resolveBin(settings)
+				if err != nil {
+					return "", nil
+				}
+				return dataform.Backend{Bin: bin}.Version(ctx)
+			}
+		} else {
+			info.ToolVersion = b.Version
 		}
-		info.ToolVersion = b.Version
 		info.Format = sqlfluffInfo(root, settings, row(config.KeySqlfluffBin).from)
 	case *dbt.Backend:
 		info.ToolBin, info.ToolFrom = absPath(b.Bin), row(config.KeyDbtBin).from

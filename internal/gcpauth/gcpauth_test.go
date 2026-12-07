@@ -237,3 +237,103 @@ func TestGcloudNeedsReauthentication(t *testing.T) {
 		t.Errorf("Gcloud with no account = %+v", got)
 	}
 }
+
+func TestAlertsAndRowsWhenGcloudNotInstalled(t *testing.T) {
+	noADC := ADC{Error: "no Application Default Credentials"}
+	noGcloud := CLI{Error: "gcloud not found on PATH", NotFound: true}
+
+	alerts := Alerts(noADC, noGcloud)
+	if len(alerts) != 1 {
+		t.Fatalf("alerts = %+v, want 1", alerts)
+	}
+	if !strings.Contains(alerts[0].Message, "gcloud isn't installed") {
+		t.Errorf("alert message = %q, want mention of gcloud not installed", alerts[0].Message)
+	}
+	if alerts[0].Command == LoginCommand {
+		t.Errorf("alert command = %q, shouldn't tell user to run missing gcloud binary directly", alerts[0].Command)
+	}
+	if !strings.Contains(alerts[0].Note, LoginHint) {
+		t.Errorf("alert note = %q, want %q", alerts[0].Note, LoginHint)
+	}
+
+	adcRows := noADC.RowsWithGcloud(false, true)
+	if len(adcRows) != 2 || !Warn(adcRows[0]) || !Warn(adcRows[1]) {
+		t.Errorf("RowsWithGcloud = %q, want both rows warned", adcRows)
+	}
+	if adcRows[1][1] == LoginHint {
+		t.Errorf("RowsWithGcloud hint = %q, shouldn't be bare LoginHint when gcloud is missing", adcRows[1][1])
+	}
+
+	// CLI.Rows reports (not installed) without duplicating a Warn row.
+	cliRows := noGcloud.Rows(noADC)
+	if len(cliRows) != 1 || cliRows[0][1] != "(not installed)" || Warn(cliRows[0]) {
+		t.Errorf("CLI.Rows without ADC = %q, want (not installed) non-warn so ADC owns the fix", cliRows)
+	}
+
+	// A failing service-account key suggests checking the file, not installing gcloud.
+	badKey := ADC{Type: "service_account", Account: "sa@proj.iam.gserviceaccount.com", SourceFrom: "$" + EnvFile, Error: "bad key"}
+	keyAlerts := Alerts(badKey, noGcloud)
+	if len(keyAlerts) != 1 || keyAlerts[0].Command != "" || !strings.Contains(keyAlerts[0].Note, "$"+EnvFile) {
+		t.Errorf("bad key alerts = %+v, want file check note with no gcloud command", keyAlerts)
+	}
+	keyRows := badKey.RowsWithGcloud(false, true)
+	if !strings.Contains(keyRows[1][1], "$"+EnvFile) {
+		t.Errorf("bad key rows = %q, want file check hint", keyRows)
+	}
+}
+
+func TestGcloudInstallHintsByOSAndCI(t *testing.T) {
+	hasBrew := func(name string) (string, error) {
+		if name == "brew" {
+			return "/opt/homebrew/bin/brew", nil
+		}
+		return "", os.ErrNotExist
+	}
+	noBrew := func(string) (string, error) { return "", os.ErrNotExist }
+
+	if got := gcloudInstallCommand("darwin", hasBrew); got != "brew install --cask gcloud-cli" {
+		t.Errorf("darwin+brew cmd = %q", got)
+	}
+	if got := gcloudInstallCommand("darwin", noBrew); got != "" {
+		t.Errorf("darwin without brew cmd = %q, want empty", got)
+	}
+	if got := gcloudInstallHint("darwin", noBrew); strings.Contains(got, "brew") || !strings.Contains(got, GcloudInstallURL) {
+		t.Errorf("darwin without brew hint = %q", got)
+	}
+	for _, goos := range []string{"linux", "windows"} {
+		if got := gcloudInstallCommand(goos, hasBrew); got != "" {
+			t.Errorf("%s cmd = %q, want empty", goos, got)
+		}
+		if got := gcloudInstallHint(goos, hasBrew); strings.Contains(got, "brew") || !strings.Contains(got, GcloudInstallURL) {
+			t.Errorf("%s hint = %q", goos, got)
+		}
+	}
+
+	if got := AuthHintForEnv(true, false); !strings.Contains(got, EnvFile) || strings.Contains(got, "gcloud") {
+		t.Errorf("CI auth hint = %q, want $%s without gcloud", got, EnvFile)
+	}
+	if !InCI(func(k string) string { return map[string]string{"GITHUB_ACTIONS": "true"}[k] }) {
+		t.Error("InCI missed GITHUB_ACTIONS=true")
+	}
+	if InCI(func(string) string { return "" }) {
+		t.Error("InCI true for empty env")
+	}
+}
+
+func TestOfflineLookupSkipsNetwork(t *testing.T) {
+	path := writeCreds(t, map[string]string{
+		"type": "authorized_user", "client_id": "id", "client_secret": "secret", "refresh_token": "stale",
+		"token_uri": "http://127.0.0.1:1/should-not-be-called", "quota_project_id": "sandbox",
+	})
+	got := Lookup{Offline: true}.ADC(context.Background())
+	if got.Error != "" || got.Type != "authorized_user" || got.Source != path || got.QuotaProject != "sandbox" {
+		t.Errorf("offline ADC = %+v", got)
+	}
+	l := Lookup{GcloudBin: testutil.FakeCLI(t, "gcloud"), Offline: true}
+	t.Setenv("FAKE_GCLOUD_CONFIG", `{"core": {"account": "me@home.example", "project": "my-proj"}}`)
+	t.Setenv("FAKE_GCLOUD_TOKEN_ERROR", "should not be called")
+	cli := l.Gcloud(context.Background())
+	if cli.Account != "me@home.example" || cli.SignInError != "" {
+		t.Errorf("offline Gcloud = %+v, want no token check", cli)
+	}
+}

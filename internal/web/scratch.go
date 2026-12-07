@@ -25,6 +25,7 @@ import (
 
 	"github.com/ashish10alex/xf/internal/config"
 	"github.com/ashish10alex/xf/internal/cost"
+	"github.com/ashish10alex/xf/internal/gcpauth"
 	"github.com/ashish10alex/xf/internal/project"
 	"github.com/ashish10alex/xf/internal/warehouse"
 )
@@ -295,7 +296,7 @@ func (p *projectState) scratchDefaults(ctx context.Context) scratchDefaultsView 
 		v.Project, v.Location = cmp.Or(v.Project, g.DefaultDatabase), cmp.Or(v.Location, g.DefaultLocation)
 	}
 	if v.Project == "" {
-		v.Project, _ = p.scratchProject(ctx, "")
+		v.Project, _, _ = p.scratchProject(ctx, "")
 	}
 	return v
 }
@@ -401,7 +402,7 @@ func (p *projectState) scratchCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	proj, location := g.DryRunTarget(a)
 	if proj == "" {
-		proj, _ = p.scratchProject(r.Context(), "")
+		proj, _, _ = p.scratchProject(r.Context(), "")
 	}
 	var sql string
 	switch req.Form {
@@ -585,6 +586,7 @@ type scratchDryView struct {
 	OK            bool   `json:"ok"`
 	Error         string `json:"error,omitempty"`
 	Auth          bool   `json:"auth,omitempty"`
+	AuthFix       *fix   `json:"authFix,omitempty"`
 	Bytes         int64  `json:"bytes"`
 	Accuracy      string `json:"accuracy,omitempty"`
 	StatementType string `json:"statementType,omitempty"`
@@ -682,7 +684,16 @@ func (p *projectState) scratchDryRun(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, v)
 		return
 	}
-	proj, ok := p.scratchProject(r.Context(), f.Project)
+	proj, ok, authErr := p.scratchProject(r.Context(), f.Project)
+	if authErr != nil {
+		p.mu.Lock()
+		v.AuthFix = p.authFixLocked()
+		p.mu.Unlock()
+		v.Auth = true
+		v.Error = authErr.Error() + " (" + gcpauth.AuthHint() + ")"
+		writeJSON(w, v)
+		return
+	}
 	if !ok {
 		v.Error, v.Auth = "no project to dry run in: set one in the first line of the scratch, or a quota project with gcloud", false
 		writeJSON(w, v)
@@ -693,9 +704,16 @@ func (p *projectState) scratchDryRun(w http.ResponseWriter, r *http.Request) {
 	d, err := p.deps.DryRun(ctx, proj, f.Location, req.SQL)
 	if err != nil {
 		v.Auth = errors.Is(err, warehouse.ErrAuth)
-		v.Error = err.Error()
-		if apiErr, ok := errors.AsType[*warehouse.APIError](err); ok {
-			v.Error = apiErr.Message
+		if v.Auth {
+			p.mu.Lock()
+			v.AuthFix = p.authFixLocked()
+			p.mu.Unlock()
+			v.Error = err.Error() + " (" + gcpauth.AuthHint() + ")"
+		} else {
+			v.Error = err.Error()
+			if apiErr, ok := errors.AsType[*warehouse.APIError](err); ok {
+				v.Error = apiErr.Message
+			}
 		}
 		writeJSON(w, v)
 		return
@@ -717,15 +735,24 @@ func (p *projectState) scratchDryRun(w http.ResponseWriter, r *http.Request) {
 }
 
 // scratchProject is the project a scratch's jobs are billed to: the one in
-// its header, else the credentials' quota project.
-func (p *projectState) scratchProject(ctx context.Context, header string) (string, bool) {
+// its header, else the credentials' quota project. When credentials fail with
+// warehouse.ErrAuth, that error is returned so callers surface a sign-in hint
+// instead of a misleading "no project" error.
+func (p *projectState) scratchProject(ctx context.Context, header string) (string, bool, error) {
 	if header != "" {
-		return header, true
+		return header, true, nil
 	}
-	if c, err := p.bq(ctx); err == nil && c.DefaultProject() != "" {
-		return c.DefaultProject(), true
+	c, err := p.bq(ctx)
+	if err != nil {
+		if errors.Is(err, warehouse.ErrAuth) {
+			return "", false, err
+		}
+		return "", false, nil
 	}
-	return "", false
+	if c.DefaultProject() != "" {
+		return c.DefaultProject(), true, nil
+	}
+	return "", false, nil
 }
 
 // ---- running ----
@@ -769,7 +796,11 @@ func (p *projectState) scratchRun(w http.ResponseWriter, r *http.Request) {
 		writeError(w, errors.New("nothing to run"))
 		return
 	}
-	proj, ok := p.scratchProject(r.Context(), f.Project)
+	proj, ok, authErr := p.scratchProject(r.Context(), f.Project)
+	if authErr != nil && !p.isOnDemand() {
+		writeError(w, fmt.Errorf("%w (%s)", authErr, gcpauth.AuthHint()))
+		return
+	}
 	if !ok && !p.isOnDemand() {
 		writeError(w, errors.New("no project to run in: set project=… in the first line of the scratch"))
 		return

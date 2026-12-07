@@ -18,6 +18,7 @@ import (
 	"github.com/ashish10alex/xf/internal/diagnose"
 	"github.com/ashish10alex/xf/internal/engine"
 	"github.com/ashish10alex/xf/internal/frontend"
+	"github.com/ashish10alex/xf/internal/gcpauth"
 	"github.com/ashish10alex/xf/internal/impact"
 	"github.com/ashish10alex/xf/internal/project"
 	"github.com/ashish10alex/xf/internal/warehouse"
@@ -554,11 +555,12 @@ func (p *projectState) errorsView(w http.ResponseWriter, r *http.Request) {
 		Stale      bool           `json:"stale,omitempty"`
 		// Bin is the tool's binary; At and Took are when the failed
 		// compile finished and how long it took, as seen here.
-		Bin    string        `json:"bin,omitempty"`
-		At     time.Time     `json:"at,omitzero"`
-		Took   float64       `json:"took,omitempty"`
-		DryRun []dryRunError `json:"dryRun"`
-		Auth   string        `json:"auth,omitempty"`
+		Bin     string        `json:"bin,omitempty"`
+		At      time.Time     `json:"at,omitzero"`
+		Took    float64       `json:"took,omitempty"`
+		DryRun  []dryRunError `json:"dryRun"`
+		Auth    string        `json:"auth,omitempty"`
+		AuthFix *fix          `json:"authFix,omitempty"`
 		// Fix is the command that may get the compile going again, such
 		// as one that installs the CLI it couldn't find; nil for none.
 		Fix *fix `json:"fix,omitempty"`
@@ -592,9 +594,11 @@ func (p *projectState) errorsView(w http.ResponseWriter, r *http.Request) {
 	errs, auth := p.dryRunErrorsLocked()
 	v.DryRun = nonNil(errs)
 	if auth {
-		v.Auth = "no credentials: " + warehouse.AuthHint
 		if od := p.onDemandLocked(); od != nil {
 			v.Auth = "no credentials: " + od.AuthHint
+		} else {
+			v.Auth = "no credentials: " + gcpauth.AuthHint()
+			v.AuthFix = p.authFixLocked()
 		}
 	}
 	starts := p.retryOldFailuresLocked()
