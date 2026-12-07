@@ -12,7 +12,7 @@ import { answerProd, askDefer, changedKey, checkKey, closeChecks, closeChecksPop
 import { errorsTabKey, errorsTabShown, nextSQLTab, pickSQLTab, readErrors, showErrorsTab, sqlTabOn } from './errors-tab.js';
 import { clearHistory, closeTerm, closeWatch, hasTabs, jobsTableKey, loadTerms, logKey, logTabs, newTerm, nextTab, openKept, openURL, openWatch, setTerms } from './log-tabs.js';
 import { askRemoveWorktreeHere, closeScratchPicker, cycleProject, nextOpenProject, openByName, openScratchPicker, openScratchWarehouse, pickScratchWarehouse, pickerKey, readOpenWorktrees, setPickerQuery, stopFind, switchProject } from './picker.js';
-import { columnsKey, searchSQLFromPalette, sqlKey } from './sql-pane.js';
+import { columnsKey, copySQL, searchSQLFromPalette, sqlKey } from './sql-pane.js';
 import { unsavedIn, noteVimMode, vimOn } from './vim-mode.js';
 
 // hooks are what modules that import this one (scratch.js) fill in, for the
@@ -2373,6 +2373,7 @@ function commands() {
     if (S.caps.editor) add('Open: choose the editor o uses', '', () => openEditorPicker(null, false));
     if (v.consoleUrl) add('Open: in ' + tablesSite(), 'u', () => openTable(v));
     add('Copy: `table` name', 'y', () => copyTarget(v));
+    if (v.sql && !v.sql.empty && v.sql.plain && v.sql.plain.length) add('Copy: compiled SQL', '', copySQL);
   }
   // The paths are of the file the source pane shows, a file with no
   // action too; with the pane hidden, of the action's.
@@ -3237,7 +3238,7 @@ export function clickLineage(i, jump) {
   redraw();
 }
 
-export { vim, toggleColumns, toggleIncremental, toggleFlag, startRun, toggleLineage, focusLog, nextTab, openKept, compile, openTable, copyTarget, copyPath, openInEditor, showErrorsOrSay, openPalette as palette };
+export { vim, toggleColumns, toggleIncremental, toggleFlag, startRun, toggleLineage, focusLog, nextTab, openKept, compile, openTable, copyTarget, copyPath, copySQL, openInEditor, showErrorsOrSay, openPalette as palette };
 
 // What other modules take from here, now kept in modules of their own.
 export { backToMergeList, canConfirmMerge, cancelWorktreeName, closeBase, closeMerge, confirmMerge, fetchBases, fetchBranches, fetchMerge, moveBase, moveBranches, moveMerge, nameWorktree, newBranchName, openBase, openBranches, openMerge, openNewWorktree, openSCMFromMerge, openWorktree, pickBase, selectMergeBranch, setBaseQuery, setBranchesQuery, setMergeQuery, setWorktreeName, switchBranch, toggleMergeRef, worktreeFolder } from './branches.js';

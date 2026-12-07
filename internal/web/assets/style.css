@@ -443,6 +443,8 @@ body.resizing { cursor: row-resize; user-select: none; }
 /* 0 sql */
 .sql-pane { flex: 1 1 0; min-height: 120px; }
 .sql-pane .pane-body { padding: 4px 0 0; }
+.pane-title .sql-copy-btn { margin-left: auto; flex: none; font-weight: 500; }
+.pane-title .sql-copy-btn.copied { color: var(--green); }
 
 /* When the source pane is open it takes the full height on the left while
    actions, lineage, run and the compiled SQL stack on the right; the log

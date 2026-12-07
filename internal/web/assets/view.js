@@ -306,6 +306,24 @@ function codeLine(tokens, plainLen, marks) {
   return out;
 }
 
+// sqlScrollTarget is the pixel scrollTop for a vim buffer offset, clamped to
+// the container's maximum scrollTop so the last line stays flush at the bottom.
+export function sqlScrollTarget(offset, scrollHeight, clientHeight, lh = LH) {
+  const maxTop = Math.max(scrollHeight - clientHeight, 0);
+  return Math.min(Math.max(offset * lh, 0), maxTop);
+}
+
+// sqlScrollOffset maps a .sql-scroll element's pixel scrollTop back to a vim
+// buffer offset. When clientHeight isn't a multiple of LH, the browser clamps
+// scrollTop below (lineCount - height) * LH at the bottom; treating maxTop as
+// the maximum offset keeps the cursor and visual selection on the last line.
+export function sqlScrollOffset(scrollTop, scrollHeight, clientHeight, lineCount, height, lh = LH) {
+  const maxOff = Math.max(lineCount - height, 0);
+  const maxTop = Math.max(scrollHeight - clientHeight, 0);
+  if (maxTop > 0 && scrollTop >= maxTop - 0.5) return maxOff;
+  return Math.min(Math.max(Math.round(scrollTop / lh), 0), maxOff);
+}
+
 function SQLBody() {
   const b = S.buf;
   const v = S.view;
@@ -313,6 +331,7 @@ function SQLBody() {
   const el = useRef(null);
   const charW = useRef(8);
   const drag = useRef(false);
+  const syncedTop = useRef(null);
 
   useLayoutEffect(() => {
     const box = el.current;
@@ -332,7 +351,12 @@ function SQLBody() {
   useLayoutEffect(() => {
     const box = el.current;
     if (!box) return;
-    if (Math.abs(box.scrollTop - b.offset * LH) > 1) box.scrollTop = b.offset * LH;
+    const wantTop = sqlScrollTarget(b.offset, box.scrollHeight, box.clientHeight);
+    const prev = box.scrollTop;
+    if (Math.abs(prev - wantTop) > 0.5) {
+      box.scrollTop = wantTop;
+      if (box.scrollTop !== prev) syncedTop.current = box.scrollTop;
+    }
     const cur = box.querySelector('.cursor');
     if (cur && focused) {
       const gutter = box.querySelector('.gutter');
@@ -371,7 +395,13 @@ function SQLBody() {
   }
   return html`<div class="sql-scroll" ref=${el}
       onScroll=${(e) => {
-        const off = Math.round(e.currentTarget.scrollTop / LH);
+        const box = e.currentTarget;
+        if (syncedTop.current !== null && Math.abs(box.scrollTop - syncedTop.current) <= 1) {
+          syncedTop.current = null;
+          return;
+        }
+        syncedTop.current = null;
+        const off = sqlScrollOffset(box.scrollTop, box.scrollHeight, box.clientHeight, b.text.length, b.height);
         if (off !== b.offset) { vim.scrollView(b, off - b.offset); redraw(); }
       }}
       onMouseDown=${(e) => {
@@ -471,6 +501,9 @@ function SQLPane() {
   const on = st.sqlTabOn();
   const errs = on === 'errors';
   const lin = on === 'lineage';
+  const [copiedSQL, setCopiedSQL] = useState(false);
+  const copyTimer = useRef(0);
+  useEffect(() => () => clearTimeout(copyTimer.current), []);
   const tab = (name, label) => html`<span class=${'tab' + (on === name ? ' on' : '')}
     onMouseDown=${(e) => { e.stopPropagation(); st.pickSQLTab(name); st.setFocus(name === 'lineage' ? 'lineage' : 'sql'); redraw(); }}>${label}</span>`;
   const counts = v ? ` ↑${v.lineage.up.length} ↓${v.lineage.down.length}` : '';
@@ -493,9 +526,20 @@ function SQLPane() {
     onMouseDown=${(e) => { e.stopPropagation(); if (S.incremental !== incr) st.toggleIncremental(); redraw(); }}>${label}</span>`;
   const inc = v && v.hasIncremental
     ? html`<span class="variant" title="SQL for an incremental run or a full rebuild (i)"><span class="dim"> · </span>${side(true, 'incremental')}<span class="dim"> / </span>${side(false, 'full')}</span>` : null;
+  const doCopySQL = () => {
+    if (!st.copySQL()) return;
+    setCopiedSQL(true);
+    clearTimeout(copyTimer.current);
+    copyTimer.current = setTimeout(() => setCopiedSQL(false), 1800);
+  };
+  const hasSQL = on === 'sql' && !!(v && v.sql && !v.sql.empty && v.sql.plain && v.sql.plain.length);
+  const copyBtn = hasSQL && html`<span class=${'tab-btn sql-copy-btn' + (copiedSQL ? ' copied' : '')} role="button" tabindex="0" title="Copy compiled SQL" aria-label="Copy compiled SQL"
+    onMouseDown=${(e) => { e.stopPropagation(); e.preventDefault(); doCopySQL(); }}
+    onKeyDown=${(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); doCopySQL(); } }}>${copiedSQL ? '✓ copied' : 'copy sql'}</span>`;
   return html`<${Pane} id="sql" focused=${S.focus === 'sql' || S.focus === 'lineage'} cls="sql-pane"
       busy=${compilingOver() && !errs ? '' : null} old=${errs ? '' : oldness()}
       title=${html`${title}${bits.length ? html`<span class="dim"> · ${bits.join(' · ')}</span>` : ''}${lin ? null : inc}${S.zoomed ? html`<span class="dim"> · zoom (esc)</span>` : ''}`}
+      tabs=${copyBtn}
       note=${lin && st.lineageRows().length ? 'double-click jumps · ⌫ back' : ''}>
     ${errs ? html`<${ErrorsBody} />` : lin ? html`<${LineageBody} />` : S.cols.shown ? html`<${ColumnsBody} />` : html`<${SQLBody} />`}
     ${!errs && !lin && html`<${SQLSearchLine} />`}

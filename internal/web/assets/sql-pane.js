@@ -9,6 +9,17 @@ function startSQLSearch() {
   S.sqlSearch = { typing: true, query: '', from: vim.pos(b), prev: b.search, prevHl: b.hlHits };
 }
 
+export function copySQL() {
+  const v = S.view;
+  if (!v || !v.sql || v.sql.empty || !v.sql.plain || !v.sql.plain.length) {
+    say('no SQL to copy');
+    return false;
+  }
+  const n = v.sql.plain.length;
+  copy(v.sql.plain.join('\n'), `copied SQL (${n} line${n === 1 ? '' : 's'})`);
+  return true;
+}
+
 export function searchSQLFromPalette() {
   if (S.cols.shown) toggleColumns();
   setFocus('sql');
