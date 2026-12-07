@@ -148,6 +148,10 @@ type Config struct {
 	// when Hosts are set (--allow-host) or behind a proxy.
 	ClipboardRead  func() (string, error)
 	ClipboardWrite func(string) error
+	// Updater checks for a newer xf release, installs it, and optionally
+	// restarts xf app onto the new binary (update.go). Ignored when Hosts
+	// are set (--allow-host) or behind a proxy.
+	Updater *Updater
 }
 
 // Project is an open project.
@@ -307,6 +311,8 @@ type Server struct {
 	pageLog pageLog
 	// credsGen is the credentials' generation last seen (credentials.go).
 	credsGen uint64
+	// update holds in-app update check and apply state (update.go).
+	update updateTracker
 }
 
 // New makes a server for cfg, starting to follow its project's engine.
@@ -367,6 +373,9 @@ func (s *Server) running() bool {
 // busy is what holds off auto-exit: "the run" while one goes, "the
 // terminal command" while a terminal tab runs one, "" for nothing.
 func (s *Server) busy() string {
+	if s.isUpdating() {
+		return "the update"
+	}
 	if s.running() {
 		return "the run"
 	}
@@ -485,6 +494,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/open-url", s.openURL)
 	mux.HandleFunc("GET /api/clipboard", s.clipboardRead)
 	mux.HandleFunc("POST /api/clipboard", s.clipboardWrite)
+	mux.HandleFunc("GET /api/update", s.updateStatus)
+	mux.HandleFunc("POST /api/update/check", s.updateCheck)
+	mux.HandleFunc("POST /api/update/apply", s.updateApply)
+	mux.HandleFunc("POST /api/update/restart", s.updateRestart)
 	s.forgeRoutes(mux)
 	s.worktreeRoutes(mux)
 	s.projectRoutes(mux)

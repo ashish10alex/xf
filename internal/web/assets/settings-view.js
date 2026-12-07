@@ -12,7 +12,7 @@ import { h } from './vendor/preact.mjs';
 import { useState, useEffect, useRef } from './vendor/hooks.mjs';
 import htm from './vendor/htm.mjs';
 import * as cm from './vendor/codemirror.mjs';
-import { S, redraw, copy } from './state.js';
+import { S, redraw, copy, openLink } from './state.js';
 import { createEditor } from './editor.js';
 import * as se from './settings.js';
 import { GitHosting } from './forge-view.js';
@@ -171,6 +171,101 @@ function ChangedLink() {
   }}>${text} →</button>`;
 }
 
+// updateNotice turns /api/update's UpdateStatus into what UpdateBanner shows,
+// or null when update controls are hidden.
+export function updateNotice(u) {
+  if (!u) return null;
+  const label = u.current || u.version || '';
+  switch (u.state) {
+    case 'checking':
+      return { tone: 'idle', title: 'Checking for updates…', detail: label ? 'current ' + label : '', busy: true };
+    case 'updating':
+      return { tone: 'busy', title: u.message || 'Updating xf…', detail: u.note || '', busy: true };
+    case 'updated':
+      return {
+        tone: 'ok',
+        title: u.updatedTo ? 'Updated to ' + u.updatedTo : 'Update installed',
+        detail: u.canRestart ? 'Restart xf to apply the new version.' : 'Restart xf web to use the new version.',
+        action: u.canRestart ? 'restart' : '',
+        releaseUrl: u.releaseUrl || '',
+      };
+    case 'available': {
+      const parts = [];
+      if (u.current) parts.push('current ' + u.current);
+      if (u.note) parts.push(u.note);
+      return {
+        tone: 'info',
+        title: 'xf ' + u.latest + ' is available',
+        detail: parts.join(' · '),
+        action: u.canUpdate ? 'update' : '',
+        command: !u.canUpdate ? (u.command || '') : '',
+        releaseUrl: u.releaseUrl || '',
+      };
+    }
+    case 'error':
+      return { tone: 'error', title: 'Update check or install failed', detail: u.error || 'unknown error', action: 'check' };
+    case 'up-to-date': {
+      const detail = !u.current ? [u.message, u.note].filter(Boolean).join(' · ') : (u.note || '');
+      return {
+        tone: 'idle',
+        title: u.current ? 'xf ' + u.current + ' is up to date' : (label ? 'xf ' + label : 'xf'),
+        detail,
+        action: 'check',
+        releaseUrl: !u.current ? (u.releaseUrl || '') : '',
+      };
+    }
+    default:
+      return {
+        tone: 'idle',
+        title: label ? 'xf ' + label : 'xf',
+        detail: u.note || '',
+        action: 'check',
+      };
+  }
+}
+
+function restartReasons(ask) {
+  const parts = [];
+  if (ask.draft) parts.push('unsaved JSON settings draft');
+  if (ask.unsaved && ask.unsaved.length) parts.push('unsaved changes in ' + ask.unsaved.slice(0, 3).join(', ') + (ask.unsaved.length > 3 ? ' (+' + (ask.unsaved.length - 3) + ' more)' : ''));
+  if (ask.scratch) parts.push('a scratch query is running');
+  if (ask.busy) parts.push(ask.busy + ' is still running');
+  return parts.join('; ');
+}
+
+// UpdateBanner shows xf's update status and controls (check, update, restart).
+// When onlyActive is true (on the Settings tab), it stays hidden unless an
+// update is available, running, installed, errored, or being checked.
+function UpdateBanner({ onlyActive }) {
+  const u = SET.update;
+  const n = updateNotice(u);
+  if (!n) return null;
+  if (onlyActive && (u.state === 'idle' || u.state === 'up-to-date')) return null;
+  const ask = SET.restartAsk;
+  return html`<div class=${'set-update ' + n.tone} role=${n.tone === 'error' ? 'alert' : 'status'}>
+    <div class="set-update-main">
+      <span class="set-update-title">
+        ${n.tone === 'info' || n.tone === 'ok' || n.tone === 'busy' ? html`<i class="ov-dot"></i>` : ''}
+        <b>${n.title}</b>
+        ${n.releaseUrl && html`<button class="link set-update-notes" onClick=${() => openLink(n.releaseUrl)}>release notes ↗</button>`}
+      </span>
+      ${n.detail && html`<span class="set-update-detail">${n.detail}</span>`}
+      ${n.command && html`<span class="set-update-cmd">run <button class="auth-cmd" title="Copy the command" onClick=${() => copy(n.command, 'copied: ' + n.command)}><code>${n.command}</code></button></span>`}
+    </div>
+    <div class="set-update-actions">
+      ${n.action === 'check' && html`<button class="link" disabled=${n.busy} onClick=${() => se.checkUpdate(true)}>Check for updates</button>`}
+      ${n.action === 'update' && html`<button class="run-btn" onClick=${() => se.applyUpdate()}>Update now</button>`}
+      ${n.action === 'restart' && !ask && html`<button class="run-btn" disabled=${SET.restarting} onClick=${() => se.restartApp(false)}>${SET.restarting ? 'Restarting…' : 'Restart now'}</button>`}
+    </div>
+    ${ask && html`<div class="set-update-confirm" role="alertdialog">
+      <span>${restartReasons(ask) || 'Work is in progress'} — restart anyway?</span>
+      <span class="spacer"></span>
+      <button class="run-btn" onClick=${() => se.restartApp(true)}>Restart anyway</button>
+      <button class="link" onClick=${() => se.cancelRestart()}>cancel</button>
+    </div>`}
+  </div>`;
+}
+
 function Overview() {
   const d = SET.data;
   const items = statusItems(SET.info);
@@ -180,6 +275,7 @@ function Overview() {
         <i class="ov-dot"></i><b>${it.title}</b>${it.note && html`<span class="dim">${it.note}</span>`}</span>`)}
       <${ChangedLink} />
     </div>
+    <${UpdateBanner} onlyActive=${false} />
     <${AttentionWarning} />
     ${d && d.pending.length > 0 && html`<div class="set-banner">${plural(d.pending.length, 'change')} apply when the project reopens: ${d.pending.join(', ')}
       <button class="run-btn" disabled=${SET.reopening} onClick=${() => se.reopen()}><kbd>R</kbd> ${SET.reopening ? 'reopening…' : 'reopen now'}</button></div>`}
@@ -643,6 +739,7 @@ export function SettingsBody({ list, sections, hosts }) {
   const q = SET.query.trim();
   let n = -1;
   return html`
+    <${UpdateBanner} onlyActive=${se.hasInfo()} />
     <${AttentionWarning} />
     ${d.pending.length > 0 && html`<div class="set-banner">${plural(d.pending.length, 'change')} apply when the project reopens: ${d.pending.join(', ')}
       <button class="run-btn" disabled=${SET.reopening} onClick=${() => se.reopen()}><kbd>R</kbd> ${SET.reopening ? 'reopening…' : 'reopen now'}</button></div>`}

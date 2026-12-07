@@ -842,6 +842,7 @@ function openEvents() {
   // which its own events tell.
   on('theme', (t) => { if (!(t.global && S.mode === 'project')) applyTheme(t, null, t.own); });
   on('settings', (ev) => { if (hooks.settingsChanged) hooks.settingsChanged(ev); if (hooks.targetSettings) hooks.targetSettings(); });
+  on('update', (st) => { if (hooks.updateChanged) hooks.updateChanged(st); });
   // A reopen (reopen.go) compiles the project again beside the one on
   // show, which stays drawn; once it has, the page loads again on it. A
   // replace, not a reload, so the view transition (index.html) keeps this
@@ -864,6 +865,7 @@ function openEvents() {
     if (!leaving) goAfterClose(ev.key, ev.open, (S.boot ? S.boot.name : ev.key) + ' was closed' + (ev.by ? ' in ' + ev.by : '') + (ev.why ? ': ' + ev.why : ''));
   });
   on('quit', () => { S.mode = 'gone'; closeEvents(); });
+  on('restarting', () => { S.restarting = true; S.mode = 'gone'; closeEvents(); });
   // xf web is stopping (ctrl+c in its terminal): the stream ends next,
   // and is opened again in case it comes back on the same port.
   on('stopping', () => { S.lost = 'stopped'; });
@@ -2314,6 +2316,7 @@ export function checksCommands() {
   }
   add('View: colour theme', '', () => openThemePicker('theme'), T.choice.theme === 'auto' ? 'auto' : themeName(T.choice.theme));
   if (hooks.openSettings) add('View: settings and project info', 'ctrl+,', () => hooks.openSettings());
+  if (hooks.checkUpdates) add('xf: check for updates', '', () => hooks.checkUpdates());
   if (hooks.openWindows) add('View: browser windows', '', hooks.openWindows, (hooks.otherWindows() + 1) + ' open');
   if (S.checksPopout) {
     add('Close checks window', 'ctrl+q', () => closeChecksPopout());
@@ -2441,6 +2444,7 @@ function commands() {
   if (S.caps.follow) toggle('View: follow editor', S.following, 'F', toggleFollow);
   add('View: colour theme', '', () => openThemePicker('theme'), T.choice.theme === 'auto' ? 'auto' : themeName(T.choice.theme));
   add('View: settings and project info', 'ctrl+,', () => hooks.openSettings());
+  if (hooks.checkUpdates) add('xf: check for updates', '', () => hooks.checkUpdates());
   add('Project: switch or add', '', openProjects, S.openIn === 'new-tab' ? 'in a new tab' : 'in this tab');
   const next = nextOpenProject();
   if (next) add('Project: next open project', '', cycleProject, next.name);

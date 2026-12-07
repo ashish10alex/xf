@@ -2970,7 +2970,9 @@ function Page() {
   switch (S.mode) {
     case 'loading': return html`<div class="app center"><div class="ramp wide"></div></div>`;
     case 'error': return html`<div class="app center"><p class="error">${S.flash}</p></div>`;
-    case 'gone': return html`<div class="app center gone"><p><span class="badge">XF</span> xf web has quit.</p><p class="dim">Start it again with <code>xf web</code>.</p></div>`;
+    case 'gone': return S.restarting
+      ? html`<div class="app center gone"><p><span class="badge">XF</span> Restarting xf…</p><p class="dim">Opening the updated app.</p></div>`
+      : html`<div class="app center gone"><p><span class="badge">XF</span> xf web has quit.</p><p class="dim">Start it again with <code>xf web</code>.</p></div>`;
   }
   if (SET.open) return html`<${SettingsPage} />`;
   if (S.mode === 'picker') return html`<${Picker} />`;

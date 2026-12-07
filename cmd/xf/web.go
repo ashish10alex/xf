@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -223,6 +224,15 @@ func startWeb(pf projectFlags, sf *settingFlags, o webStart) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	cfg.Quit = stop
+	var restart atomic.Bool
+	if o.native {
+		cfg.Updater = webUpdater(func() {
+			restart.Store(true)
+			stop()
+		})
+	} else {
+		cfg.Updater = webUpdater(nil)
+	}
 	srv, err := web.New(cfg)
 	if err != nil {
 		return err
@@ -235,7 +245,7 @@ func startWeb(pf projectFlags, sf *settingFlags, o webStart) error {
 	url := srv.URL(l)
 	fmt.Fprintln(os.Stderr, cmdName+":", url)
 	if o.native {
-		return serveNative(ctx, stop, srv, l, url, cfg.Log)
+		return serveNative(ctx, stop, &restart, srv, l, url, cfg.Log)
 	}
 	fmt.Fprintln(os.Stderr, cmdName+": ctrl+c quits")
 	if note != "" && !o.noOpen {
@@ -254,7 +264,7 @@ func startWeb(pf projectFlags, sf *settingFlags, o webStart) error {
 // serveNative serves xf web while the Mac app shows its page, on the main
 // thread, until either stops: xf web's end closes the app's windows, and
 // quitting the app stops xf web.
-func serveNative(ctx context.Context, stop func(), srv *web.Server, l net.Listener, url string, log func(string)) error {
+func serveNative(ctx context.Context, stop func(), restart *atomic.Bool, srv *web.Server, l net.Listener, url string, log func(string)) error {
 	stopped := make(chan struct{})
 	var serveErr error
 	go func() {
@@ -275,6 +285,11 @@ func serveNative(ctx context.Context, stop func(), srv *web.Server, l net.Listen
 	err := macapp.Run(o)
 	stop()
 	<-stopped
+	if restart != nil && restart.Load() && err == nil {
+		if rerr := restartNativeApp(); rerr != nil {
+			return fmt.Errorf("restarting xf app: %w", rerr)
+		}
+	}
 	return cmp.Or(err, serveErr)
 }
 

@@ -39,6 +39,9 @@ export const SET = {
   goTo: '',        // a section to scroll to on the next draw
   closing: false,  // asking whether to save or discard JSON drafts before closing
   json: {},        // level → its file in the JSON view (see fileState)
+  update: null,    // /api/update state (null when unavailable or remote)
+  restartAsk: null, // { busy, unsaved, draft, scratch } when restart needs confirmation
+  restarting: false,
 };
 
 const reopenKey = 'xf-web:settings-reopen';
@@ -58,7 +61,7 @@ export const hasDraft = (level) => (level ? fileState(level).draft !== null : Ob
 
 // openSettings shows the page, on view when given, else the one it showed
 // last: in a project both levels, else the user's.
-export async function openSettings(view) {
+export async function openSettings(view, opts = {}) {
   SET.open = true;
   if (view) SET.view = view;
   SET.cursor = 0;
@@ -71,16 +74,100 @@ export async function openSettings(view) {
   SET.errors = {};
   SET.drafts = {};
   SET.closing = false;
+  SET.restartAsk = null;
   SET.json = {};
   SET.section = '';
   SET.info = null;
   SET.pyrefly = null;
   redraw();
   const info = readInfo(false); // beside the settings, not after them
+  if (opts.checkUpdate) {
+    checkUpdate(true);
+  } else {
+    loadUpdate().then(() => {
+      if (SET.update && SET.update.state !== 'updating' && SET.update.state !== 'updated' && SET.update.state !== 'checking') {
+        checkUpdate(false);
+      }
+    });
+  }
   await load();
   if (!hasProject() && SET.tab === 'project') SET.tab = 'user';
   if (SET.mode === 'json') loadFile(levelName());
   await info;
+}
+
+// loadUpdate fetches the cached update status without hitting GitHub.
+// Unavailable (404) or remote (403) servers hide update controls quietly.
+export async function loadUpdate() {
+  try {
+    SET.update = await get('/api/update');
+  } catch {
+    SET.update = null;
+  }
+  redraw();
+}
+
+// checkUpdate asks the server to check GitHub for a newer release.
+// force=false reuses a recent cached check and fails silently when offline.
+export async function checkUpdate(force = true) {
+  SET.restartAsk = null;
+  if (force && SET.update && SET.update.state !== 'updating' && SET.update.state !== 'updated') {
+    SET.update = { ...SET.update, state: 'checking', error: '' };
+    redraw();
+  }
+  try {
+    SET.update = await post('/api/update/check', { force: !!force });
+  } catch (e) {
+    if (force) {
+      SET.update = { ...(SET.update || { version: '', method: '', canUpdate: false, canRestart: false }), state: 'error', error: e.message };
+    }
+  }
+  redraw();
+}
+
+// applyUpdate starts downloading/installing the latest release. Progress
+// and completion also arrive over the server's "update" event.
+export async function applyUpdate() {
+  SET.restartAsk = null;
+  try {
+    SET.update = await post('/api/update/apply');
+  } catch (e) {
+    SET.update = { ...(SET.update || {}), state: 'error', error: e.message };
+  }
+  redraw();
+}
+
+// restartApp restarts xf app onto the updated binary, confirming first when
+// there are unsaved changes or an active run.
+export async function restartApp(force = false) {
+  if (SET.restarting) return;
+  const draft = hasDraft();
+  const scratch = !!(hooks.scratchRunning && hooks.scratchRunning());
+  if (!force && (draft || scratch)) {
+    SET.restartAsk = { draft, scratch, busy: '', unsaved: [] };
+    redraw();
+    return;
+  }
+  SET.restarting = true;
+  SET.restartAsk = null;
+  redraw();
+  try {
+    const r = await post('/api/update/restart', { force: !!force });
+    if (r && r.ok === false) {
+      SET.restarting = false;
+      SET.restartAsk = { busy: r.busy || '', unsaved: r.unsaved || [], draft: false, scratch: false };
+      redraw();
+    }
+  } catch (e) {
+    SET.restarting = false;
+    say(e.message);
+    redraw();
+  }
+}
+
+export function cancelRestart() {
+  SET.restartAsk = null;
+  redraw();
 }
 
 // refreshInfo asks again for the info rows, e.g. after the user re-authenticates
@@ -398,8 +485,14 @@ export async function reopen() {
   }
 }
 
-// reopenAfterReload opens the page again after Reopen now reloaded it.
+// reopenAfterReload opens the page again after Reopen now reloaded it,
+// or opens Settings on the update check when xf.app opened with #check-updates.
 export function reopenAfterReload() {
+  if (typeof location !== 'undefined' && location.hash === '#check-updates') {
+    try { history.replaceState(null, '', location.pathname + location.search); } catch { /* ignore */ }
+    openSettings('overview', { checkUpdate: true });
+    return;
+  }
   let tab = null;
   try { tab = sessionStorage.getItem(reopenKey); sessionStorage.removeItem(reopenKey); } catch { /* no storage */ }
   if (!tab) return;
@@ -730,6 +823,13 @@ window.addEventListener('beforeunload', (e) => {
 hooks.settingsOpen = () => SET.open;
 hooks.settingsKey = settingsKey;
 hooks.openSettings = openSettings;
+hooks.checkUpdates = () => openSettings('overview', { checkUpdate: true });
+hooks.updateChanged = (st) => {
+  SET.update = st;
+  if (!st || st.state !== 'updated') SET.restartAsk = null;
+  redraw();
+};
+globalThis.xfCheckUpdates = () => openSettings('overview', { checkUpdate: true });
 // settingsShowAll shows every setting on the Settings tab: Git hosting
 // opens there (forge.js).
 hooks.settingsShowAll = () => { setView('settings'); setOnly('all'); };

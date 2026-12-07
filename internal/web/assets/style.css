@@ -1618,7 +1618,25 @@ body.sc-dragging { user-select: none; cursor: grabbing !important; }
 @keyframes ov-wait { 50% { opacity: 0.3; } }
 .ov-changed { border: 0; background: none; padding: 0; cursor: pointer; color: var(--green); font: inherit; }
 .ov-changed:hover { text-decoration: underline; text-underline-offset: 3px; }
-.ov .set-attention, .ov .set-banner { margin-top: 14px; }
+.ov .set-attention, .ov .set-banner, .ov .set-update { margin-top: 14px; }
+.set-update { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; padding: 9px 12px; margin: 12px 0 0; border: 1px solid var(--rule); border-radius: 6px; font-size: 13px; background: var(--panel); }
+.set-update.info { border-color: var(--focus); background: color-mix(in srgb, var(--focus) 8%, transparent); }
+.set-update.info .ov-dot { background: var(--focus); }
+.set-update.busy { border-color: var(--focus); background: color-mix(in srgb, var(--focus) 8%, transparent); }
+.set-update.busy .ov-dot { background: var(--focus); animation: ov-wait 1.2s ease-in-out infinite; }
+.set-update.ok { border-color: var(--green); background: color-mix(in srgb, var(--green) 10%, transparent); }
+.set-update.ok .ov-dot { background: var(--green); }
+.set-update.error { border-color: var(--red); background: color-mix(in srgb, var(--red) 8%, transparent); }
+.set-update.error .set-update-title b { color: var(--red); }
+.set-update-main { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; flex: 1; min-width: 0; }
+.set-update-title { display: inline-flex; align-items: baseline; gap: 7px; }
+.set-update-title b { font-weight: 600; color: var(--fg); }
+.set-update-notes { font-size: 12px; color: var(--blue); margin-left: 2px; }
+.set-update-detail { font-size: 12.5px; color: var(--dim); overflow-wrap: anywhere; }
+.set-update-cmd { font-size: 12.5px; color: var(--dim); }
+.set-update-actions { display: flex; align-items: center; gap: 10px; margin-left: auto; flex: none; }
+.set-update-confirm { flex-basis: 100%; display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding-top: 8px; margin-top: 2px; border-top: 1px solid color-mix(in srgb, var(--amber) 45%, transparent); color: var(--amber); font-size: 12.5px; }
+.set-update-confirm .spacer { flex: 1; }
 .ov-groups { columns: 2 440px; column-gap: 56px; }
 .ov-group { break-inside: avoid; padding-top: 20px; }
 .ov-group h3 { font: 600 14px/1.4 var(--sans); color: var(--fg); margin: 0 0 6px; }

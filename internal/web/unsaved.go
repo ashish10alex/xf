@@ -112,6 +112,31 @@ func (s *Server) unsavedOf(root, except string) []string {
 	return out
 }
 
+// allUnsaved returns every file any live tab has unsaved changes in, across
+// all projects, for updateRestart's confirmation check.
+func (s *Server) allUnsaved() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	seen := map[string]bool{}
+	for id, t := range s.tabs {
+		if t.streams <= 0 && time.Since(t.gone) > tabGrace {
+			delete(s.tabs, id)
+			continue
+		}
+		for _, files := range t.unsaved {
+			for _, f := range files {
+				seen[f] = true
+			}
+		}
+	}
+	out := make([]string, 0, len(seen))
+	for f := range seen {
+		out = append(out, f)
+	}
+	sort.Strings(out)
+	return out
+}
+
 // unsaved answers the files of the page's project that other tabs have
 // unsaved changes in (?tab= names the page's own), for q's confirm.
 func (s *Server) unsaved(w http.ResponseWriter, r *http.Request) {

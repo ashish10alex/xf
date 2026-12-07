@@ -5,6 +5,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -18,8 +19,11 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"time"
+
+	"github.com/ashish10alex/xf/internal/macapp"
 )
 
 // releasesURL is where xf's GitHub Releases are; tests point it at a fake.
@@ -39,6 +43,100 @@ const (
 	installGo     // go install …@version
 	installSource // built from a checkout
 )
+
+func (m installMethod) String() string {
+	switch m {
+	case installRelease:
+		return "release"
+	case installHomebrew:
+		return "homebrew"
+	case installScoop:
+		return "scoop"
+	case installWinget:
+		return "winget"
+	case installGo:
+		return "go"
+	default:
+		return "source"
+	}
+}
+
+// releaseNewer reports whether release tag latest is newer than current.
+// Standard vMAJOR.MINOR.PATCH[-pre] tags are compared numerically so v0.10.0
+// beats v0.9.0 and a newer local tag isn't treated as older; non-standard
+// tags fall back to inequality.
+func releaseNewer(latest, current string) bool {
+	if latest == "" || current == "" || latest == current {
+		return false
+	}
+	la, lpre, lok := parseSemver(latest)
+	ca, cpre, cok := parseSemver(current)
+	if !lok || !cok {
+		return latest != current
+	}
+	for i := range 3 {
+		if la[i] != ca[i] {
+			return la[i] > ca[i]
+		}
+	}
+	if lpre == "" && cpre != "" {
+		return true
+	}
+	if lpre != "" && cpre == "" {
+		return false
+	}
+	return lpre > cpre
+}
+
+func parseSemver(tag string) (nums [3]int, pre string, ok bool) {
+	s, hadV := strings.CutPrefix(tag, "v")
+	if !hadV {
+		return nums, "", false
+	}
+	if core, rest, cut := strings.Cut(s, "-"); cut {
+		s, pre = core, rest
+	}
+	parts := strings.Split(s, ".")
+	if len(parts) != 3 {
+		return nums, "", false
+	}
+	for i, p := range parts {
+		n, err := strconv.Atoi(p)
+		if err != nil || n < 0 {
+			return nums, "", false
+		}
+		nums[i] = n
+	}
+	return nums, pre, true
+}
+
+// resolveUpdateTarget returns the executable path to update (ran, e.g. a
+// Homebrew symlink on PATH), its resolved target (resolved, which
+// detectInstall inspects), and bundleDir (the folder holding xf.app when
+// running from an app bundle, else "").
+func resolveUpdateTarget() (ran, resolved, bundleDir string, err error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return "", "", "", fmt.Errorf("can't find this xf's executable: %w", err)
+	}
+	return updateTargetFor(exe, macapp.Source)
+}
+
+func updateTargetFor(exe string, bundleSource func(string) string) (ran, resolved, bundleDir string, err error) {
+	ran = exe
+	if macapp.InBundle(exe) {
+		// exe is <dir>/xf.app/Contents/MacOS/xf; bundleDir is <dir>.
+		bundleDir = filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(exe))))
+		if src := bundleSource(exe); src != "" {
+			ran = src
+		}
+	}
+	resolved = ran
+	if r, serr := filepath.EvalSymlinks(ran); serr == nil {
+		resolved = r
+	}
+	return ran, resolved, bundleDir, nil
+}
 
 // detectInstall says how the xf at exe was installed, from its path and
 // the build info Go recorded in it (nil when there is none).
@@ -94,15 +192,9 @@ skills xf installed (xf skills update).
 	if fs.NArg() > 0 {
 		return fmt.Errorf("unexpected arguments: %v (see xf update --help)", fs.Args())
 	}
-	exe, err := os.Executable()
+	ran, exe, bundleDir, err := resolveUpdateTarget()
 	if err != nil {
-		return fmt.Errorf("can't find this xf's executable: %w", err)
-	}
-	// The path as run, often a link (Homebrew's on PATH), leads to the
-	// new xf after the update; the file it resolves to may be gone.
-	ran := exe
-	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
-		exe = resolved
+		return err
 	}
 	bi, _ := debug.ReadBuildInfo()
 	if err := update(os.Stdout, exe, bi, detectInstall(exe, bi)); err != nil {
@@ -112,20 +204,23 @@ skills xf installed (xf skills update).
 	// updates them.
 	refreshSkills(os.Stdout, ran)
 	if runtime.GOOS == "darwin" {
-		refreshMacApp(os.Stdout, ran)
+		refreshMacApp(os.Stdout, os.Stderr, ran, bundleDir)
 	}
 	return nil
 }
 
-// refreshMacApp copies the new xf into ~/Applications/xf.app when it is
-// installed, so the next launch from the Dock or Spotlight doesn't have
-// to copy, sign and re-exec it first.
-func refreshMacApp(w io.Writer, exe string) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return
+// refreshMacApp copies the new xf into xf.app when it is installed (in
+// bundleDir, or ~/Applications when bundleDir is ""), so the next launch
+// from the Dock or Spotlight doesn't have to copy, sign and re-exec it first.
+func refreshMacApp(w, errOut io.Writer, exe, bundleDir string) {
+	if bundleDir == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return
+		}
+		bundleDir = filepath.Join(home, "Applications")
 	}
-	if _, err := os.Stat(filepath.Join(home, "Applications", "xf.app", "Contents", "MacOS", "xf")); err != nil {
+	if _, err := os.Stat(filepath.Join(bundleDir, macapp.BundleName, "Contents", "MacOS", "xf")); err != nil {
 		return
 	}
 	if _, err := os.Stat(exe); err != nil {
@@ -133,14 +228,20 @@ func refreshMacApp(w io.Writer, exe string) {
 			return
 		}
 	}
-	c := exec.Command(exe, "app", "refresh")
-	c.Stdout, c.Stderr = w, os.Stderr
+	c := exec.Command(exe, "app", "refresh", "--dir", bundleDir)
+	c.Stdout, c.Stderr = w, errOut
 	_ = c.Run()
 }
 
 // update updates the xf at exe, installed by method, writing what it does
 // to w.
 func update(w io.Writer, exe string, bi *debug.BuildInfo, method installMethod) error {
+	return updateContext(context.Background(), w, true, exe, bi, method)
+}
+
+// updateContext is update with a context; when interactive is false (called
+// from xf app / xf web), child commands get no stdin and write stderr to w.
+func updateContext(ctx context.Context, w io.Writer, interactive bool, exe string, bi *debug.BuildInfo, method installMethod) error {
 	// What to run to update xf with the package manager that installed it.
 	var cmd []string
 	switch method {
@@ -155,7 +256,7 @@ func update(w io.Writer, exe string, bi *debug.BuildInfo, method installMethod) 
 	case installWinget:
 		cmd = []string{"winget", "upgrade", "--id", "AshishAlex.xf"}
 	case installRelease:
-		return selfUpdate(w, http.DefaultClient, exe, releaseVersion(bi), runtime.GOOS, runtime.GOARCH)
+		return selfUpdateContext(ctx, w, http.DefaultClient, exe, releaseVersion(bi), runtime.GOOS, runtime.GOARCH)
 	}
 	// Scoop and winget can't replace an xf.exe that runs, and this one does.
 	if method == installScoop || method == installWinget {
@@ -180,8 +281,12 @@ func update(w io.Writer, exe string, bi *debug.BuildInfo, method installMethod) 
 			}
 		}
 	}
-	c := exec.Command(cmd[0], cmd[1:]...)
-	c.Stdin, c.Stdout, c.Stderr = os.Stdin, w, os.Stderr
+	c := exec.CommandContext(ctx, cmd[0], cmd[1:]...)
+	if interactive {
+		c.Stdin, c.Stdout, c.Stderr = os.Stdin, w, os.Stderr
+	} else {
+		c.Stdout, c.Stderr = w, w
+	}
 	if err := c.Run(); err != nil {
 		restore()
 		return fmt.Errorf("%s: %w", strings.Join(cmd, " "), err)
@@ -193,11 +298,15 @@ func update(w io.Writer, exe string, bi *debug.BuildInfo, method installMethod) 
 // selfUpdate replaces the xf at exe, release current ("" when unknown),
 // with the latest release's build for goos and goarch, if it is newer.
 func selfUpdate(w io.Writer, client *http.Client, exe, current, goos, goarch string) error {
-	latest, err := latestRelease(client)
+	return selfUpdateContext(context.Background(), w, client, exe, current, goos, goarch)
+}
+
+func selfUpdateContext(ctx context.Context, w io.Writer, client *http.Client, exe, current, goos, goarch string) error {
+	latest, err := latestReleaseContext(ctx, client)
 	if err != nil {
 		return err
 	}
-	if latest == current {
+	if current != "" && !releaseNewer(latest, current) {
 		_, _ = fmt.Fprintf(w, "xf %s is the latest release\n", current)
 		return nil
 	}
@@ -207,11 +316,11 @@ func selfUpdate(w io.Writer, client *http.Client, exe, current, goos, goarch str
 	}
 	base := releasesURL + "/download/" + latest + "/"
 	_, _ = fmt.Fprintf(w, "downloading xf %s (%s)\n", latest, archive)
-	data, err := download(client, base+archive)
+	data, err := downloadContext(ctx, client, base+archive)
 	if err != nil {
 		return err
 	}
-	sums, err := download(client, base+"checksums.txt")
+	sums, err := downloadContext(ctx, client, base+"checksums.txt")
 	if err != nil {
 		return err
 	}
@@ -237,10 +346,18 @@ func selfUpdate(w io.Writer, client *http.Client, exe, current, goos, goarch str
 // releases/latest redirects (…/releases/tag/v0.0.3); unlike GitHub's API,
 // that isn't rate limited.
 func latestRelease(client *http.Client) (string, error) {
+	return latestReleaseContext(context.Background(), client)
+}
+
+func latestReleaseContext(ctx context.Context, client *http.Client) (string, error) {
 	c := *client
 	c.Timeout = 30 * time.Second
 	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	resp, err := c.Get(releasesURL + "/latest")
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, releasesURL+"/latest", nil)
+	if err != nil {
+		return "", fmt.Errorf("can't find xf's latest release: %w", err)
+	}
+	resp, err := c.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("can't find xf's latest release: %w", err)
 	}
@@ -259,9 +376,17 @@ const maxDownload = 200 << 20
 // download reads url's body. A proxy that blocks or holds the file answers
 // with its own web page, which is said so.
 func download(client *http.Client, url string) ([]byte, error) {
+	return downloadContext(context.Background(), client, url)
+}
+
+func downloadContext(ctx context.Context, client *http.Client, url string) ([]byte, error) {
 	c := *client
 	c.Timeout = 5 * time.Minute
-	resp, err := c.Get(url)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, fmt.Errorf("downloading %s: %w; nothing was installed", url, err)
+	}
+	resp, err := c.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("downloading %s: %w; nothing was installed", url, err)
 	}

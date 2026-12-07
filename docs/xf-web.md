@@ -77,6 +77,7 @@ It holds a copy of the `xf` that installed it, and when that `xf` changes (`brew
 
 - `⌘N` opens another window on the page the app started on (the list of projects, from the Dock), `⌘W` closes one, `⌘Q` quits, `⌘=` / `⌘-` / `⌘0` zoom every window (kept for the next start), and `⌘R` reloads.
   A project or Scratch opened "in a new tab" opens in a new window.
+- **xf → Check for Updates…** in the menu bar (or **Settings → Overview**, or `>` *xf: check for updates*) checks GitHub for a newer release, updates the underlying `xf` binary (release archive, Homebrew, or `go install`) and refreshes `xf.app`, then offers **Restart now** to relaunch onto the new version (confirming first if anything is unsaved or running).
 - Closing a window, or quitting, with an unsaved file or setting asks first, as a browser's tab does.
 - Links to other sites (a merge request, a pipeline, a BigQuery job) open in your browser, and an exported CSV goes to Downloads.
 - Closing every window stops xf web after 45 seconds, as in a browser; until then, clicking xf in the Dock opens a window again.
@@ -237,7 +238,7 @@ See [ADR 0047](adr/0047-xf-web-draws-the-dependency-graph.md).
 **Settings (xf web only).**
 The gear at the foot of the rail (below), or `ctrl+,`, opens the settings page.
 It has two tabs, `o` and `s` switch between them, and it opens on the one it showed last.
-The **Overview** is the project info, read-only: a line on top says how things stand (the tool and its version, the Google sign-in, the branch and what it compares with, the editor), then each section lists its labels and values, in two columns on a wide window.
+The **Overview** is the project info, read-only: a line on top says how things stand (the tool and its version, the Google sign-in, the branch and what it compares with, the editor), an update bar checks for newer `xf` releases (updating in place for release, Homebrew and `go install` builds, with **Restart now** in `xf app`, or showing the CLI command for Scoop and winget; disabled when `--allow-host` is set), then each section lists its labels and values, in two columns on a wide window.
 A click on a path copies it, and `r` reads it all again.
 Outside a project it is **Tools & sign-in**: the tools xf found and the Google accounts.
 The **Settings** are every key xf knows (those of the project's tool), organized into sidebar groups: **Tool** (Dataform, dbt), **Warehouse** (BigQuery — including `usdPerTiB` for BigQuery's price per TiB, applied live to query cost reports — Databricks, Snowflake) and **General** (Git, Editor, Appearance, App, Vim), with what each does. Inside a project, warehouses it doesn't build in are hidden unless a key is set in the file or by a flag, or matched by search.

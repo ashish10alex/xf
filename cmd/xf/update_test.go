@@ -211,3 +211,87 @@ func TestUpdateFromSource(t *testing.T) {
 		t.Errorf("updating a source build gave %v", err)
 	}
 }
+
+func TestReleaseNewer(t *testing.T) {
+	for _, tc := range []struct {
+		latest, current string
+		want            bool
+	}{
+		{"v0.0.3", "v0.0.2", true},
+		{"v0.10.0", "v0.9.0", true},
+		{"v1.0.0", "v0.99.99", true},
+		{"v0.0.3", "v0.0.3", false},
+		{"v0.0.2", "v0.0.3", false},
+		{"v0.9.0", "v0.10.0", false},
+		{"v0.1.0", "v0.1.0-rc1", true},
+		{"v0.1.0-rc1", "v0.1.0", false},
+		{"v0.0.3", "", false},
+		{"", "v0.0.2", false},
+	} {
+		if got := releaseNewer(tc.latest, tc.current); got != tc.want {
+			t.Errorf("releaseNewer(%q, %q) = %v, want %v", tc.latest, tc.current, got, tc.want)
+		}
+	}
+}
+
+func TestUpdateTargetForBundle(t *testing.T) {
+	dir := t.TempDir()
+	cask := filepath.Join(dir, "Caskroom", "xf", "0.0.2", "xf")
+	if err := os.MkdirAll(filepath.Dir(cask), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cask, []byte("bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "bin", "xf")
+	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(cask, link); err != nil {
+		t.Skip("symlinks not supported:", err)
+	}
+	bundleExe := filepath.Join(dir, "Applications", "xf.app", "Contents", "MacOS", "xf")
+	ran, resolved, bundleDir, err := updateTargetFor(bundleExe, func(string) string { return link })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ran != link {
+		t.Errorf("ran = %q, want %q", ran, link)
+	}
+	if bundleDir != filepath.Join(dir, "Applications") {
+		t.Errorf("bundleDir = %q, want %q", bundleDir, filepath.Join(dir, "Applications"))
+	}
+	bi := &debug.BuildInfo{Main: debug.Module{Version: "v0.0.2"}}
+	if m := detectInstall(resolved, bi); m != installHomebrew {
+		t.Errorf("detectInstall(%q) = %v, want homebrew", resolved, m)
+	}
+}
+
+func TestUpdateInfoFor(t *testing.T) {
+	release := &debug.BuildInfo{Main: debug.Module{Version: "v0.1.0"}}
+	for _, tc := range []struct {
+		method    installMethod
+		bi        *debug.BuildInfo
+		restart   bool
+		canUpdate bool
+		hasCmd    bool
+	}{
+		{installRelease, release, true, true, false},
+		{installHomebrew, release, true, true, false},
+		{installGo, release, false, true, false},
+		{installScoop, release, false, false, true},
+		{installWinget, release, false, false, true},
+		{installSource, &debug.BuildInfo{Main: debug.Module{Version: "(devel)"}}, true, false, false},
+	} {
+		info := updateInfoFor(tc.bi, tc.method, tc.restart)
+		if info.CanUpdate != tc.canUpdate {
+			t.Errorf("%s: CanUpdate = %v, want %v", tc.method, info.CanUpdate, tc.canUpdate)
+		}
+		if (info.Command != "") != tc.hasCmd {
+			t.Errorf("%s: Command = %q, want hasCmd=%v", tc.method, info.Command, tc.hasCmd)
+		}
+		if info.CanRestart != tc.restart {
+			t.Errorf("%s: CanRestart = %v, want %v", tc.method, info.CanRestart, tc.restart)
+		}
+	}
+}

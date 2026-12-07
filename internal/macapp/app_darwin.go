@@ -360,6 +360,9 @@ func registerDelegate() error {
 		{Cmd: sel("xfNewWindow:"), Fn: func(self objc.ID, _ objc.SEL, _ objc.ID) {
 			the.newWindow(the.o.URL, nil)
 		}},
+		{Cmd: sel("xfCheckUpdates:"), Fn: func(self objc.ID, _ objc.SEL, _ objc.ID) {
+			the.checkUpdates()
+		}},
 		{Cmd: sel("xfReload:"), Fn: func(self objc.ID, _ objc.SEL, _ objc.ID) {
 			if wv := the.keyWebView(); wv != 0 {
 				send(wv, "reload")
@@ -418,6 +421,24 @@ func (a *app) windowOf(wv objc.ID) objc.ID {
 
 func (a *app) keyWebView() objc.ID {
 	return a.windows[send(a.ns, "keyWindow")]
+}
+
+// checkUpdates opens Settings and checks for updates in the active window
+// (or opens a new window onto the update check if all windows are closed).
+func (a *app) checkUpdates() {
+	wv := a.keyWebView()
+	if wv == 0 {
+		for win, v := range a.windows {
+			send(win, "makeKeyAndOrderFront:", objc.ID(0))
+			wv = v
+			break
+		}
+	}
+	if wv == 0 {
+		a.newWindow(a.o.URL+"#check-updates", nil)
+		return
+	}
+	send(wv, "evaluateJavaScript:completionHandler:", nsString("window.xfCheckUpdates && window.xfCheckUpdates()"), objc.ID(0))
 }
 
 func (a *app) setTitle(wv objc.ID, title string) {
@@ -648,6 +669,7 @@ func buildMenu() {
 	bar := newMenu("")
 	addSubmenu(bar, "xf", []item{
 		{title: "About xf", action: "orderFrontStandardAboutPanel:"},
+		{title: "Check for Updates…", action: "xfCheckUpdates:", target: true},
 		sep,
 		{title: "Hide xf", action: "hide:", key: "h", mods: keyCommand},
 		{title: "Hide Others", action: "hideOtherApplications:", key: "h", mods: keyCommand | keyOption},
