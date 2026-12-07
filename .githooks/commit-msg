@@ -17,7 +17,7 @@ Write it as type(scope): description, e.g.
     feat(web): inline git blame on the cursor's line
     fix(engine): dry runs let BigQuery pick the location
 types: $(echo "$types" | sed 's/|/, /g'); feat, fix and perf reach the release notes, the rest don't.
-scope: the area, one lowercase word: web, tui, engine, lsp, nvim, a subcommand (check, run, impact, cost), release, agents, adr, site.
+scope: the area, one lowercase word: web, app, engine, lsp, nvim, a subcommand (check, run, impact, cost, doctor), release, agents, adr, site.
 A ! before the colon marks a breaking change.
 EOF
 exit 1

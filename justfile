@@ -87,6 +87,7 @@ check:
 
 [windows]
 check:
+    $unformatted = gofmt -l .; if ($unformatted) { Write-Error "gofmt needed:`n$unformatted"; exit 1 }
     go vet ./...
     go test ./...
 

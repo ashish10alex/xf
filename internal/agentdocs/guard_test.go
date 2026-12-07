@@ -251,6 +251,73 @@ func checkUnixAbsTestPaths(rel string, src []byte, now time.Time) []string {
 	return errs
 }
 
+// TestNoDeletedInternalUI prevents stale references to the removed internal/ui
+// package from creeping back into code, hooks, or docs outside historical ADRs
+// (46 files had stale references left behind after b8763b2, cleaned up in 4f494a0).
+func TestNoDeletedInternalUI(t *testing.T) {
+	now := time.Now().UTC()
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		name := d.Name()
+		if d.IsDir() {
+			if path != root && (name == ".git" || name == "vendor" || name == "node_modules" || name == "dist" || name == "testdata") {
+				return filepath.SkipDir
+			}
+			relDir, _ := filepath.Rel(root, path)
+			if filepath.ToSlash(relDir) == "docs/adr" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		switch filepath.Ext(name) {
+		case ".go", ".js", ".mjs", ".css", ".md", ".sh", ".ps1", ".yml", ".yaml":
+		default:
+			if !strings.HasPrefix(filepath.ToSlash(path), "../../.githooks/") {
+				return nil
+			}
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		if rel == "internal/agentdocs/guard_test.go" || rel == "CLAUDE.md" || rel == "AGENTS.md" {
+			return nil
+		}
+		src, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		for _, msg := range checkNoDeletedInternalUI(rel, src, now) {
+			t.Error(msg)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func checkNoDeletedInternalUI(rel string, src []byte, now time.Time) []string {
+	var errs []string
+	for i, line := range strings.Split(string(src), "\n") {
+		if !strings.Contains(line, "internal/ui") {
+			continue
+		}
+		lineNo := i + 1
+		if ok, expErr := checkException(line, "no-deleted-internal-ui", now); ok {
+			continue
+		} else if expErr != "" {
+			errs = append(errs, fmt.Sprintf("%s:%d: %s", rel, lineNo, expErr))
+			continue
+		}
+		errs = append(errs, fmt.Sprintf("%s:%d: stale reference to deleted package internal/ui; shared front-end logic lives in internal/frontend and the browser UI in internal/web", rel, lineNo))
+	}
+	return errs
+}
+
 func TestAllowExceptionParsing(t *testing.T) {
 	now := time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC)
 	if ok, msg := checkException(`x // xf-allow: gcp-auth-hint | temp waiver | expires 2027-01-01 | approved-by @ashish`, "gcp-auth-hint", now); !ok || msg != "" {

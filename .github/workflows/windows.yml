@@ -25,6 +25,13 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - name: gofmt
+        run: |
+          $unformatted = gofmt -l .
+          if ($unformatted) {
+            Write-Error "gofmt needed:`n$unformatted"
+            exit 1
+          }
       - name: go vet
         run: go vet ./...
       - name: go test
