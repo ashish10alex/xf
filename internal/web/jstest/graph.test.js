@@ -1,12 +1,13 @@
 // The dependency graph page (ADR 0047): hjkl move along a column and to
-// the next one, preferring an action joined to the selected one; the
-// finder has the keys while open; an edge
+// the next one, preferring an action joined to the selected one; a
+// selection lights its lineage; expanding adds only what is left out and
+// keeps it in view; the finder has the keys while open; an edge
 // runs through its bends; the title says what the view shows.
 
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { GR, move, findKey, depGraphKey, focusOn, backTo, sameView } from '../assets/graph.js';
-import { edgePath, viewTitle, crumb, colourOf, geometry, NODE_W, NODE_H, COL_W, ROW_H, MAX_W, GAP } from '../assets/graph-view.js';
+import { GR, move, findKey, depGraphKey, focusOn, backTo, sameView, expand, lineage } from '../assets/graph.js';
+import { edgePath, viewTitle, crumb, colourOf, geometry, showAround, NODE_W, NODE_H, COL_W, ROW_H, MAX_W, GAP } from '../assets/graph-view.js';
 
 const n = (name, col, row) => ({ id: 'p.d.' + name, name, label: 'd.' + name, col, row });
 
@@ -139,4 +140,47 @@ test('the trail goes back to any view before, forgetting those after', () => {
   assert.equal(GR.back.length, 1);
   assert.equal(crumb(GR.back[0]), 'whole project');
   assert.equal(crumb({ base: { kind: 'up', root: 'p.d.orders' }, clicked: ['x'] }), '‹ orders +1');
+});
+
+test('the lineage is everything read and everything reading, directly or not', () => {
+  const { up, down } = lineage(GR.g, 'p.d.stg');
+  assert.deepEqual([...up], ['p.d.raw']);
+  assert.deepEqual([...down], ['p.d.orders']);
+  const r = lineage(GR.g, 'p.d.orders');
+  assert.deepEqual([...r.up].sort(), ['p.d.raw', 'p.d.stg']);
+  assert.equal(r.down.size, 0);
+  assert.equal(lineage(GR.g, 'p.d.other').up.size, 0, 'joined to nothing');
+});
+
+test('expand with nothing left out keeps the view; in the whole project it focuses', () => {
+  expand('p.d.orders'); // no moreUp or moreDown
+  assert.equal(GR.back.length, 0);
+  assert.equal(GR.view.clicked.length, 0);
+  assert.equal(GR.sel, 'p.d.orders');
+  GR.g.nodes.find((x) => x.id === 'p.d.raw').moreUp = 2;
+  expand('p.d.raw');
+  assert.deepEqual(GR.view.clicked, ['p.d.raw']);
+  assert.equal(GR.back.length, 1, 'back undoes an expand');
+  GR.view = { base: { kind: 'full' }, clicked: [] };
+  GR.back = [];
+  expand('p.d.stg');
+  assert.ok(sameView(GR.view, { base: { kind: 'table', root: 'p.d.stg' }, clicked: [] }));
+});
+
+test('after an expand, the action and its neighbours are brought into view, moving as little as it can', () => {
+  const geo = { w: NODE_W, col: COL_W };
+  const box = { width: 2000, height: 1000 };
+  // In view already: nothing moves.
+  let p = { x: 50, y: 50, k: 1 };
+  showAround(GR.g.nodes.find((x) => x.id === 'p.d.stg'), GR.g, geo, p, box);
+  assert.deepEqual(p, { x: 50, y: 50, k: 1 });
+  // raw (column 0) off the left edge: it pans right just enough.
+  p = { x: -100, y: 50, k: 1 };
+  showAround(GR.g.nodes.find((x) => x.id === 'p.d.stg'), GR.g, geo, p, box);
+  assert.equal(p.x, 24);
+  assert.equal(p.k, 1);
+  // Too wide for the box: it zooms out to fit, not below 0.35.
+  p = { x: 0, y: 0, k: 1 };
+  showAround(GR.g.nodes.find((x) => x.id === 'p.d.stg'), GR.g, geo, p, { width: 500, height: 1000 });
+  assert.ok(p.k < 1 && p.k >= 0.35, 'zoomed out to ' + p.k);
 });

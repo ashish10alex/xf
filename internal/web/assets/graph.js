@@ -2,7 +2,8 @@
 // what, as the Dataform Tools extension's dependency graph shows them. A
 // view starts from the whole project, an action with what it reads and
 // what reads it, an action with everything upstream or downstream of it,
-// or a tag; clicking an action adds what it reads and what reads it.
+// or a tag. A click selects an action and lights up its lineage; a
+// double-click (or space) adds what it reads and what reads it.
 // Assertions are hidden at first, a path through them drawn dashed. The
 // server works out what a view shows and where (frontend.BuildDepGraph);
 // this module keeps the view, the selection, pan and zoom, and the keys.
@@ -20,7 +21,8 @@ export const GR = {
   loading: false,
   error: '',
   sel: '',           // the selected action's id
-  pan: null,         // { x, y, k, fit, center }: fit is the view last fitted, center an action to bring into view
+  pan: null,         // { x, y, k, fit, center, anchor }: fit is the view last fitted, center an action to bring into view,
+                     // anchor { id, sx, sy, g } an action to keep where it was on screen once g is redrawn
   index: null,       // { tags }: for the tag picker
   find: null,        // the finder: { query, items, cursor, total, badKind, loading }
   schema: null,      // the side panel: { id, loading, fields, error }
@@ -156,12 +158,43 @@ export const rootID = () => (GR.view ? GR.view.base.root || '' : '');
 // ---- views ----
 
 // expand adds what id reads and what reads it, as a click in the
-// extension's graph does.
+// extension's graph does. The action stays where it is on screen, so the
+// graph grows around it instead of jumping. In the whole project, where
+// nothing is left out, it focuses on the action instead.
 export function expand(id) {
   if (!GR.view || !id) return;
   GR.sel = id;
-  if (GR.view.base.kind === 'full' || GR.view.clicked.includes(id)) { redraw(); return; }
+  if (GR.view.base.kind === 'full') { focusOn(id); return; }
+  const n = nodeOf(id);
+  if (GR.view.clicked.includes(id) || (n && !n.moreUp && !n.moreDown)) {
+    say('everything ' + (n ? n.name : id) + ' reads and that reads it is shown');
+    redraw();
+    return;
+  }
+  const at = zoomActions.screenOf && zoomActions.screenOf(id);
+  if (at && GR.pan) GR.pan.anchor = { id, ...at, g: GR.g };
   setView({ base: GR.view.base, clicked: [...GR.view.clicked, id] }, { center: id });
+}
+
+// lineage is everything id reads (up) and everything that reads it
+// (down), directly or not, among g's edges.
+export function lineage(g, id) {
+  const up = new Set(), down = new Set();
+  if (!g || !id) return { up, down };
+  const ups = new Map(), downs = new Map();
+  const add = (m, k, v) => { const l = m.get(k); if (l) l.push(v); else m.set(k, [v]); };
+  for (const e of g.edges) { add(ups, e.down, e.up); add(downs, e.up, e.down); }
+  const walk = (m, set) => {
+    const stack = [id];
+    while (stack.length) {
+      for (const next of m.get(stack.pop()) || []) {
+        if (next !== id && !set.has(next)) { set.add(next); stack.push(next); }
+      }
+    }
+  };
+  walk(ups, up);
+  walk(downs, down);
+  return { up, down };
 }
 
 // focusOn shows id with what it reads and what reads it.
@@ -365,8 +398,9 @@ export function findKey(k) {
 
 // ---- pan and zoom ----
 
-// zoomBy zooms about the middle of the graph's box; fit fits the graph.
-export const zoomActions = { zoomBy: null, fit: () => { if (GR.pan) GR.pan.fit = ''; redraw(); } };
+// zoomBy zooms about the middle of the graph's box; fit fits the graph;
+// screenOf is where an action's box is on screen, { sx, sy }.
+export const zoomActions = { zoomBy: null, screenOf: null, fit: () => { if (GR.pan) GR.pan.fit = ''; redraw(); } };
 
 // ---- keys ----
 

@@ -2303,7 +2303,11 @@ body.sc-dragging { user-select: none; cursor: grabbing !important; }
 
 /* The dependency graph page (graph-view.js, ADR 0047): its actions in
    columns, each coloured by its dataset (--ds) on its bar, border and a
-   tint; the selected one's edges in the focus colour. */
+   tint; the selected one's edges in the focus colour, its lineage lit and
+   the rest faded. */
+.dg-page .set-top { flex-wrap: nowrap; }
+.dg-page .set-top > * { flex: none; }
+.dg-page .set-top > .dg-trail { flex: 0 1 auto; overflow: hidden; }
 .dg-trail { display: inline-flex; align-items: center; gap: 6px; min-width: 0; font: 12px/1.5 var(--mono); }
 .dg-trail .link { font: inherit; white-space: nowrap; }
 .dg-crumb { max-width: 22ch; overflow: hidden; text-overflow: ellipsis; }
@@ -2312,11 +2316,15 @@ body.sc-dragging { user-select: none; cursor: grabbing !important; }
 .dg-main { flex: 1; min-height: 0; display: flex; }
 .dg-canvas { flex: 1; min-width: 0; position: relative; }
 .dg-graph { position: absolute; inset: 0; overflow: hidden; cursor: grab; user-select: none; touch-action: none; }
-.dg-graph:active { cursor: grabbing; }
+.dg-graph.panning, .dg-graph.panning .dg-node { cursor: grabbing; }
 .dg-graph svg { display: block; }
 .dg-edge { fill: none; stroke: color-mix(in srgb, var(--dim) 50%, transparent); stroke-width: 1.4; }
 .dg-edge.via { stroke-dasharray: 6 4; }
 .dg-edge.on { stroke: var(--focus); stroke-width: 2.2; }
+.dg-edge.lin { stroke: color-mix(in srgb, var(--focus) 55%, transparent); stroke-width: 1.6; }
+.dg-edge.faded { opacity: 0.25; }
+.dg-node.faded { opacity: 0.32; }
+.dg-node.faded.off { opacity: 0.2; }
 .dg-arrowhead { fill: color-mix(in srgb, var(--dim) 75%, transparent); }
 .dg-arrowhead.on { fill: var(--focus); }
 .dg-node { cursor: pointer; --ds: var(--dim); }
@@ -2335,6 +2343,10 @@ body.sc-dragging { user-select: none; cursor: grabbing !important; }
 .dg-node.sel .dg-box { stroke: var(--focus); stroke-width: 2.6; fill: color-mix(in srgb, var(--ds) 12%, var(--sel)); }
 .dg-name { fill: var(--fg); font: 600 12px var(--mono); }
 .dg-sub { fill: var(--dim); font: 11px var(--mono); }
+.dg-more { cursor: pointer; }
+.dg-more rect { fill: var(--bg); stroke: color-mix(in srgb, var(--focus) 70%, var(--rule)); stroke-width: 1.2; }
+.dg-more text { fill: var(--focus); font: 600 10px var(--mono); }
+.dg-more:hover rect { fill: color-mix(in srgb, var(--focus) 22%, var(--bg)); stroke: var(--focus); }
 .dg-root { fill: var(--focus); font: 600 9px var(--mono); text-transform: uppercase; letter-spacing: 0.06em; }
 .dg-legend { position: absolute; top: 8px; right: 10px; max-width: 45%; display: flex; flex-wrap: wrap; gap: 3px 12px; justify-content: flex-end;
   font: 11px/1.5 var(--mono); color: var(--dim); background: color-mix(in srgb, var(--bg) 88%, transparent); padding: 4px 9px; border: 1px solid var(--rule); border-radius: 6px; }

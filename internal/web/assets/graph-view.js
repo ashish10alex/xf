@@ -140,7 +140,7 @@ export function DepGraphPage() {
     <${Details} />
     ${GR.find && html`<${Finder} f=${GR.find} />`}
     <div class="footer set-footer">
-      <span class="keys">${[['hjkl', 'move'], ['space', 'open around'], ['enter', 'open file'], ['H/L', 'all up/downstream'], ['.', 'focus'], ['W', 'whole project'], ['a', 'assertions'], ['⌫', 'back'], ['/', 'find'], ['f', 'fit'], ['ctrl+q', 'back to the project']]
+      <span class="keys">${[['hjkl', 'move'], ['space', 'expand'], ['enter', 'open file'], ['H/L', 'all up/downstream'], ['.', 'focus'], ['W', 'whole project'], ['a', 'assertions'], ['⌫', 'back'], ['/', 'find'], ['f', 'fit'], ['ctrl+q', 'back to the project']]
         .map(([k, d]) => html`<span class="key"><kbd>${k}</kbd> ${d}</span>`)}</span>
       <span class="spacer"></span>${S.flash && html`<span class="warn">${S.flash}</span>`}
     </div>
@@ -211,6 +211,10 @@ function Graph({ g }) {
     apply();
   };
   gr.zoomActions.zoomBy = (f) => { if (!box.current) return; const r = box.current.getBoundingClientRect(); zoomAt(r.width / 2, r.height / 2, p.k * f); };
+  gr.zoomActions.screenOf = (id) => {
+    const n = g.nodes.find((x) => x.id === id);
+    return n ? { sx: n.col * geo.col * p.k + p.x, sy: n.row * ROW_H * p.k + p.y } : null;
+  };
   useEffect(() => {
     if (!box.current) return;
     const r = box.current.getBoundingClientRect();
@@ -230,6 +234,16 @@ function Graph({ g }) {
       }
       p.fit = sig;
     }
+    // An action expanded stays where it was on screen, once the graph
+    // laid out again around it is drawn.
+    if (p.anchor && p.anchor.g !== g) {
+      const a = p.anchor, n = g.nodes.find((x) => x.id === a.id);
+      p.anchor = null;
+      if (n) {
+        p.x = a.sx - n.col * geo.col * p.k; p.y = a.sy - n.row * ROW_H * p.k;
+        showAround(n, g, geo, p, r);
+      }
+    }
     if (p.center) {
       const n = g.nodes.find((x) => x.id === p.center);
       p.center = '';
@@ -244,21 +258,45 @@ function Graph({ g }) {
     }
     apply();
   });
+  // Scrolling (two fingers on a trackpad) pans, as in a map or a design
+  // tool; a pinch, or ctrl or ⌘ with the wheel, zooms about the pointer.
   const onWheel = (e) => {
     e.preventDefault();
-    const r = box.current.getBoundingClientRect();
-    zoomAt(e.clientX - r.left, e.clientY - r.top, p.k * Math.exp(-e.deltaY * 0.0015));
+    const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
+    const dx = e.deltaX * unit, dy = e.deltaY * unit;
+    if (e.ctrlKey || e.metaKey) {
+      const r = box.current.getBoundingClientRect();
+      zoomAt(e.clientX - r.left, e.clientY - r.top, p.k * Math.exp(-Math.max(-30, Math.min(30, dy)) * 0.01));
+      return;
+    }
+    if (e.shiftKey && !dx) { p.x -= dy; } else { p.x -= dx; p.y -= dy; }
+    apply();
   };
+  // A drag pans from anywhere, an action included; a press that doesn't
+  // move is a click, and a click on the background clears the selection.
   const onDown = (e) => {
-    if (e.button !== 0 || e.target.closest('.dg-node')) return;
+    if (e.button !== 0 || e.target.closest('button, .dg-more, .dg-legend')) return;
     const x0 = e.clientX, y0 = e.clientY, gx = p.x, gy = p.y;
-    const move = (ev) => { p.x = gx + ev.clientX - x0; p.y = gy + ev.clientY - y0; apply(); };
-    const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
+    p.dragged = false;
+    const move = (ev) => {
+      if (!p.dragged && Math.abs(ev.clientX - x0) + Math.abs(ev.clientY - y0) < 4) return;
+      if (!p.dragged) box.current.classList.add('panning');
+      p.dragged = true;
+      p.x = gx + ev.clientX - x0; p.y = gy + ev.clientY - y0; apply();
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up);
+      if (box.current) box.current.classList.remove('panning');
+    };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
   };
+  const onClick = (e) => {
+    if (p.dragged || e.target.closest('.dg-node')) return;
+    if (GR.sel) gr.select('');
+  };
   return html`<div class="dg-graph" ref=${box} onWheel=${onWheel} onPointerDown=${onDown}>
-    <svg width="100%" height="100%">
+    <svg width="100%" height="100%" onClick=${onClick}>
       <defs><marker id="dg-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead" /></marker>
         <marker id="dg-arrow-on" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="dg-arrowhead on" /></marker></defs>
       <g ref=${layer} transform=${`translate(${p.x},${p.y}) scale(${p.k})`}>
@@ -270,9 +308,36 @@ function Graph({ g }) {
       <button class="link" title="Fit the graph to the view (f)" onClick=${gr.zoomActions.fit}>fit</button>
       <button class="link" title="Zoom in (+)" onClick=${() => gr.zoomActions.zoomBy(1.25)}>+</button>
       <button class="link" title="Zoom out (-)" onClick=${() => gr.zoomActions.zoomBy(0.8)}>−</button>
-      <span class="dim">drag to pan · scroll to zoom · click an action to open what is around it</span>
+      <span class="dim">${GR.view && GR.view.base.kind !== 'full'
+        ? 'click to select · double-click or +N to expand · drag or scroll to pan · pinch or ⌘ scroll to zoom'
+        : 'click to select · double-click to focus · drag or scroll to pan · pinch or ⌘ scroll to zoom'}</span>
     </div>
   </div>`;
+}
+
+// showAround moves the pan p as little as it can so that n and the
+// actions joined to it are in the box r, zooming out (not below 0.35)
+// when they don't fit, so what an expand added is in view.
+export function showAround(n, g, geo, p, r, margin = 24) {
+  const ids = new Set([n.id]);
+  for (const e of g.edges) { if (e.up === n.id) ids.add(e.down); if (e.down === n.id) ids.add(e.up); }
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const m of g.nodes) {
+    if (!ids.has(m.id)) continue;
+    x0 = Math.min(x0, m.col * geo.col); x1 = Math.max(x1, m.col * geo.col + geo.w);
+    y0 = Math.min(y0, m.row * ROW_H); y1 = Math.max(y1, m.row * ROW_H + NODE_H);
+  }
+  const fw = r.width - 2 * margin, fh = r.height - 2 * margin;
+  if (fw <= 0 || fh <= 0) return;
+  const need = Math.min(fw / (x1 - x0), fh / (y1 - y0));
+  if (need < p.k) {
+    // Zoom out about n's place on screen, then fit around it.
+    const k = Math.max(need, 0.35), sx = n.col * geo.col * p.k + p.x, sy = n.row * ROW_H * p.k + p.y;
+    p.x = sx - n.col * geo.col * k; p.y = sy - n.row * ROW_H * k; p.k = k;
+  }
+  const shift = (lo, hi, min, max) => (hi - lo > max - min ? (min + max) / 2 - (lo + hi) / 2 : lo < min ? min - lo : hi > max ? max - hi : 0);
+  p.x += shift(x0 * p.k + p.x, x1 * p.k + p.x, margin, r.width - margin);
+  p.y += shift(y0 * p.k + p.y, y1 * p.k + p.y, margin, r.height - margin);
 }
 
 // Layer draws the edges and actions; it draws again only when they, the
@@ -285,32 +350,55 @@ class Layer extends Component {
 
   render({ g, geo, sel, root, legend }) {
     const at = new Map(g.nodes.map((n) => [n.id, n]));
-    // The selected action's edges go last, on top of the others.
-    const touches = (e) => !!sel && (e.up === sel || e.down === sel);
-    const edges = [...g.edges.filter((e) => !touches(e)), ...g.edges.filter(touches)].map((e) => {
+    // With an action selected, its lineage (everything it reads and that
+    // reads it, directly or not) is lit and the rest fades; its own edges
+    // are brightest and go last, on top of the others.
+    const lin = sel && at.has(sel) ? gr.lineage(g, sel) : null;
+    const inLin = (id) => !lin || id === sel || lin.up.has(id) || lin.down.has(id);
+    const level = (e) => (!lin ? 0 : e.up === sel || e.down === sel ? 2
+      : (lin.up.has(e.up) && (lin.up.has(e.down))) || (lin.down.has(e.down) && lin.down.has(e.up)) ? 1 : -1);
+    const ranked = g.edges.map((e) => [level(e), e]).sort((a, b) => a[0] - b[0]);
+    const edges = ranked.map(([lv, e]) => {
       const u = at.get(e.up), d = at.get(e.down);
       if (!u || !d) return null;
-      const on = touches(e);
-      return html`<path class=${'dg-edge' + (on ? ' on' : '') + (e.via ? ' via' : '')} d=${edgePath(u, d, e.bends, geo)}
-        marker-end=${on ? 'url(#dg-arrow-on)' : 'url(#dg-arrow)'}>${e.via && html`<title>${'via ' + e.via.join(', ')}</title>`}</path>`;
+      const cls = 'dg-edge' + (lv === 2 ? ' on' : lv === 1 ? ' lin' : lv < 0 ? ' faded' : '') + (e.via ? ' via' : '');
+      return html`<path class=${cls} d=${edgePath(u, d, e.bends, geo)}
+        marker-end=${lv === 2 ? 'url(#dg-arrow-on)' : 'url(#dg-arrow)'}>${e.via && html`<title>${'via ' + e.via.join(', ')}</title>`}</path>`;
     });
-    return html`${edges}${g.nodes.map((n) => html`<${Node} n=${n} geo=${geo} sel=${n.id === sel} root=${n.id === root} legend=${legend} />`)}`;
+    const expandable = gr.GR.view && gr.GR.view.base.kind !== 'full';
+    return html`${edges}${g.nodes.map((n) => html`<${Node} n=${n} geo=${geo} sel=${n.id === sel} root=${n.id === root} legend=${legend}
+      faded=${!inLin(n.id)} more=${expandable} />`)}`;
   }
 }
 
-function Node({ n, geo, sel, root, legend }) {
+// Node is an action's box. A badge on its top corner counts what it reads
+// (left) or what reads it (right) that the view leaves out; clicking one,
+// or double-clicking the box, adds them.
+function Node({ n, geo, sel, root, legend, faded, more }) {
   const cls = 'dg-node' + (sel ? ' sel' : '') + (root ? ' root' : '') + (n.external ? ' ext' : '') + (n.unknown ? ' unknown' : '')
-    + (n.assertion ? ' asrt' : '') + (n.disabled ? ' off' : '') + (legend ? '' : ' plain');
+    + (n.assertion ? ' asrt' : '') + (n.disabled ? ' off' : '') + (legend ? '' : ' plain') + (faded ? ' faded' : '');
+  const dragged = () => GR.pan && GR.pan.dragged;
+  const hint = more ? 'double-click: show what it reads and what reads it' : 'double-click: focus on it';
+  const badge = (count, x, side) => html`<g class="dg-more" transform=${`translate(${x},0)`}
+    onClick=${(e) => { e.stopPropagation(); gr.expand(n.id); }} onDblClick=${(e) => e.stopPropagation()}>
+    <title>${count + (side === 'up' ? ' more it reads' : ' more that read it') + ', not shown: click to add them'}</title>
+    <rect x=${-badgeW(count) / 2} y="-8" width=${badgeW(count)} height="16" rx="8" />
+    <text y="4" text-anchor="middle">${side === 'up' ? '‹' : ''}+${count}${side === 'down' ? '›' : ''}</text>
+  </g>`;
   return html`<g class=${cls} style=${'--ds:' + colourOf(n.schema)} transform=${`translate(${n.col * geo.col},${n.row * ROW_H})`}
-    onClick=${() => gr.expand(n.id)}>
-    <title>${n.id}${n.file ? '\n' + n.file : ''}${n.tags && n.tags.length ? '\ntags: ' + n.tags.join(', ') : ''}${n.disabled ? '\ndisabled' : ''}\n\nclick: open what it reads and what reads it</title>
+    onClick=${() => { if (!dragged()) gr.select(n.id); }} onDblClick=${() => gr.expand(n.id)}>
+    <title>${n.id}${n.file ? '\n' + n.file : ''}${n.tags && n.tags.length ? '\ntags: ' + n.tags.join(', ') : ''}${n.disabled ? '\ndisabled' : ''}\n\nclick: select it and light up its lineage\n${hint}</title>
     <rect class="dg-box" width=${geo.w} height=${NODE_H} rx="6" />
     <rect class="dg-bar" width="4" height=${NODE_H - 8} x="1" y="4" rx="2" />
-    ${root && html`<text x=${geo.w - 10} y="15" text-anchor="end" class="dg-root">root</text>`}
+    ${root && html`<text x=${geo.w - 10} y="20" text-anchor="end" class="dg-root">root</text>`}
     <text x="14" y="20" class="dg-name">${clip(n.name, geo.nameFits(root))}</text>
     <text x="14" y="37" class="dg-sub">${clip(subOf(n), geo.subFits)}</text>
+    ${more && n.moreUp > 0 && badge(n.moreUp, 0, 'up')}
+    ${more && n.moreDown > 0 && badge(n.moreDown, geo.w, 'down')}
   </g>`;
 }
+
+const badgeW = (count) => 22 + String(count).length * 7;
 
 // Legend lists the datasets shown and their colours.
 function Legend({ g }) {
@@ -325,12 +413,15 @@ function Legend({ g }) {
 // Details is the selected action, with what can be done with it.
 function Details() {
   const n = gr.selected();
-  if (!n) return html`<div class="dg-details dim">Click an action, or move with hjkl, to see it here.</div>`;
+  if (!n) return html`<div class="dg-details dim">Click an action, or move with hjkl, to see it here and light up what it reads and what reads it.</div>`;
+  const full = GR.view && GR.view.base.kind === 'full';
+  const hidden = (n.moreUp || 0) + (n.moreDown || 0);
   const btn = (label, key, title, f, off) => html`<button class="run-btn" disabled=${off} title=${title + (key ? ' (' + key + ')' : '')} onClick=${f}>${label}${key && html` <span class="dim">${key}</span>`}</button>`;
   return html`<div class="dg-details">
     <span class="dg-ds-dot" style=${'background:' + colourOf(n.schema)}></span>
     <b class="mono">${n.label}</b> <span class="dim">${n.kind}${n.file ? ' · ' + n.file : ''}${n.tags && n.tags.length ? ' · tags: ' + n.tags.join(', ') : ''}</span>
     <span class="spacer"></span>
+    ${!full && btn(hidden ? `expand +${hidden}` : 'expand', 'space', hidden ? 'Add what it reads and what reads it that the view leaves out (or double-click it)' : 'Everything it reads and that reads it is shown', () => gr.expand(n.id), !hidden)}
     ${btn('open file', 'enter', 'Open its file (leaves the page)', () => gr.openFile(), !n.file)}
     ${btn('focus', '.', 'Show it with what it reads and what reads it', () => gr.focusOn(n.id), gr.sameView(GR.view, { base: { kind: 'table', root: n.id }, clicked: [] }))}
     ${btn('‹ all upstream', 'H', 'Show everything it reads, directly or not', () => gr.upstream(n.id))}

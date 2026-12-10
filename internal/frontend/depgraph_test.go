@@ -235,3 +235,26 @@ func TestDepGraphLarge(t *testing.T) {
 	}
 	t.Logf("laid out %d actions, %d edges, %d columns in %v", len(got.Nodes), len(got.Edges), got.Cols, time.Since(start))
 }
+
+// Each node counts the edges the view leaves out on each side, which a
+// click on it would add; the whole project leaves none out.
+func TestDepGraphCountsHidden(t *testing.T) {
+	g := depGraphFixture()
+	more := func(d DepGraph) map[string][2]int {
+		out := map[string][2]int{}
+		for _, n := range d.Nodes {
+			out[strings.TrimPrefix(string(n.ID), "p.d.")] = [2]int{n.MoreUp, n.MoreDown}
+		}
+		return out
+	}
+	got := more(BuildDepGraph(g, GraphView{Base: GraphBase{Kind: GraphTable, Root: id("stg")}}))
+	want := map[string][2]int{"raw": {0, 1}, "stg": {0, 0}, "orders": {1, 1}}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("table on stg: more = %v, want %v", got, want)
+	}
+	for name, m := range more(BuildDepGraph(g, GraphView{Base: GraphBase{Kind: GraphFull}, Assertions: true})) {
+		if m != [2]int{} {
+			t.Errorf("whole project: %s has %v more", name, m)
+		}
+	}
+}

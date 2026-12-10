@@ -46,6 +46,10 @@ type DepNode struct {
 	ID  project.ActionID `json:"id"`
 	Col int              `json:"col"`
 	Row float64          `json:"row"`
+	// MoreUp and MoreDown count its edges the view leaves out: what it
+	// reads, and what reads it. Clicking it in the view adds them.
+	MoreUp   int `json:"moreUp,omitempty"`
+	MoreDown int `json:"moreDown,omitempty"`
 }
 
 // DepEdge says Down reads Up. Via names the hidden assertions a dashed
@@ -119,14 +123,37 @@ func BuildDepGraph(g *project.Graph, view GraphView) DepGraph {
 		view.Base.Kind = GraphFull
 	}
 	view.Clicked = slices.DeleteFunc(slices.Clone(view.Clicked), func(id project.ActionID) bool { return g.Actions[id] == nil })
+	all := edges
 	ids, edges = viewOf(g, view, ids, edges)
 	out := layoutGraph(ids, edges)
+	countHidden(out.Nodes, all, edges)
 	out.View = view
 	out.Assertions = asserts
 	if view.Clicked == nil {
 		out.View.Clicked = []project.ActionID{}
 	}
 	return out
+}
+
+// countHidden sets each node's MoreUp and MoreDown: the edges of all
+// touching it that the view's edges leave out.
+func countHidden(nodes []DepNode, all, shown []depEdge) {
+	key := func(e depEdge) [2]project.ActionID { return [2]project.ActionID{e.up, e.down} }
+	drawn := make(map[[2]project.ActionID]bool, len(shown))
+	for _, e := range shown {
+		drawn[key(e)] = true
+	}
+	up, down := map[project.ActionID]int{}, map[project.ActionID]int{}
+	for _, e := range all {
+		if e.up == e.down || drawn[key(e)] {
+			continue
+		}
+		down[e.up]++
+		up[e.down]++
+	}
+	for i := range nodes {
+		nodes[i].MoreUp, nodes[i].MoreDown = up[nodes[i].ID], down[nodes[i].ID]
+	}
 }
 
 func compareTargets(a, b *project.Action) int {

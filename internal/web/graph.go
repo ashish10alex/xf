@@ -24,6 +24,10 @@ type graphNode struct {
 	Schema    string   `json:"schema"`
 	Tags      []string `json:"tags,omitempty"`
 	Assertion bool     `json:"assertion,omitempty"`
+	// MoreUp and MoreDown count what it reads and what reads it that the
+	// view leaves out.
+	MoreUp   int `json:"moreUp,omitempty"`
+	MoreDown int `json:"moreDown,omitempty"`
 }
 
 // graphResponse is a view of the graph laid out, or why there is none.
@@ -52,7 +56,7 @@ func (p *projectState) graphView(w http.ResponseWriter, r *http.Request) {
 	out := graphResponse{View: d.View, Nodes: make([]graphNode, len(d.Nodes)), Edges: nonNil(d.Edges), Cols: d.Cols, Rows: d.Rows, Assertions: d.Assertions}
 	for i, n := range d.Nodes {
 		a := g.Actions[n.ID]
-		out.Nodes[i] = graphNode{actionRef: p.refOf(a), Col: n.Col, Row: n.Row, Schema: a.Target.Schema, Tags: a.Tags, Assertion: frontend.IsAssertion(a)}
+		out.Nodes[i] = graphNode{actionRef: p.refOf(a), Col: n.Col, Row: n.Row, Schema: a.Target.Schema, Tags: a.Tags, Assertion: frontend.IsAssertion(a), MoreUp: n.MoreUp, MoreDown: n.MoreDown}
 	}
 	writeJSON(w, out)
 }
