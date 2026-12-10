@@ -70,7 +70,7 @@ function Body({ v }) {
     <div class="ins-filters">
       <label class="ins-global">
         <span class="ins-lbl">Filter</span>
-        <textarea class="ins-in ins-wrap" rows="1" spellcheck="false" autocomplete="off" placeholder="e.g. order_id = 'A1' or created_date >= '2024-01-01'"
+        <textarea class="ins-in ins-wrap" rows="1" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" placeholder="e.g. order_id = 'A1' or created_date >= '2024-01-01'"
           title="enter dry runs every ticked row; shift+enter starts a new line; pasting tidies the spaces, as leaving the box does"
           value=${IN.global} onInput=${(e) => ins.setGlobal(e.currentTarget.value)}
           onPaste=${(e) => ins.pasteFilter(e, ins.setGlobal)}
@@ -80,7 +80,7 @@ function Body({ v }) {
       <label class="ins-check" title="Every row uses the filter above; off, each row has its own"><input type="checkbox" checked=${IN.applyAll} onChange=${(e) => ins.setApplyAll(e.currentTarget.checked)} /> apply to all</label>
       <label class="ins-desc">
         <span class="ins-lbl">Description</span>
-        <input class="ins-in" spellcheck="false" placeholder="optional, saved with a preset (e.g. QA debug for incident #123)"
+        <input class="ins-in" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" placeholder="optional, saved with a preset (e.g. QA debug for incident #123)"
           value=${IN.description} onInput=${(e) => ins.setDescription(e.currentTarget.value)} />
       </label>
     </div>
@@ -90,7 +90,7 @@ function Body({ v }) {
         <button class=${'tab' + (IN.tab === 'graph' ? ' on' : '')} onClick=${() => { IN.tab = 'graph'; redraw(); }}>graph</button>
       </span>
       <span class="ins-search">
-        <input class="ins-in" type="search" spellcheck="false" autocomplete="off" placeholder="search tables"
+        <input class="ins-in" type="search" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" placeholder="search tables"
           title="Shows only the tables whose name or table has this; esc clears it"
           value=${IN.search} onInput=${(e) => ins.setSearch(e.currentTarget.value)}
           onKeyDown=${(e) => { if (e.key === 'Escape') { e.preventDefault(); if (IN.search) ins.setSearch(''); else e.currentTarget.blur(); } }} />
@@ -151,7 +151,7 @@ function Row({ n }) {
       ${n.depth < 0 && html`<div class="ins-read dim">added by hand · <button class="link" title="Take it off the page" onClick=${(e) => { e.stopPropagation(); ins.removeTable(n.key); }}>remove</button></div>`}
     </td>
     <td class="ins-filter">
-      <textarea class=${'ins-in ins-lines' + (!IN.applyAll && IN.global && r.filter === IN.global ? ' ins-same' : '')} rows=${Math.min(5, ins.filterOf(n.key).split('\n').length)} spellcheck="false" autocomplete="off" readonly=${IN.applyAll}
+      <textarea class=${'ins-in ins-lines' + (!IN.applyAll && IN.global && r.filter === IN.global ? ' ins-same' : '')} rows=${Math.min(5, ins.filterOf(n.key).split('\n').length)} spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" readonly=${IN.applyAll}
         title=${(IN.applyAll ? 'apply to all is on: the filter above is every row\'s' : (r.filter === IN.global ? 'the same as the filter above; ' : '') + 'enter dry runs it; shift+enter starts a new line') + (ins.filterOf(n.key) ? '\n\n' + ins.filterOf(n.key) : '')}
         placeholder="no filter (full table scan)" value=${ins.filterOf(n.key)}
         onInput=${(e) => ins.setRowFilter(n.key, e.currentTarget.value)}
@@ -483,7 +483,7 @@ function Picker({ p }) {
   return html`<${Modal} title=${p.add ? 'dependency inspector · add a table' : 'dependency inspector · pick a model'} cls="palette" onClose=${() => { IN.pick = null; }}>
     <div class="query">
       <span class="prompt">></span>
-      <input value=${p.query} placeholder=${p.add ? 'find a table to add' : 'find a model'} spellcheck="false" autocomplete="off"
+      <input value=${p.query} placeholder=${p.add ? 'find a table to add' : 'find a model'} spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off"
         ref=${(e) => e && document.activeElement !== e && e.focus()}
         onInput=${(e) => ins.findModels(e.currentTarget.value)}
         onKeyDown=${(e) => {

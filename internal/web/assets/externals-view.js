@@ -89,7 +89,7 @@ export function ExternalsTable() {
     <span class="caret" onMouseDown=${(e) => { e.stopPropagation(); toggleCollapsed(); }}>${EXT.collapsed ? '▸' : '▾'}</span>
     <span class="ext-title" onMouseDown=${(e) => { e.stopPropagation(); toggleCollapsed(); }}>declarations in this file</span>
     <span class="dim ext-count">${count}</span>
-    ${!EXT.collapsed && html`<input class="ext-filter" value=${EXT.filter} placeholder="Filter…" spellcheck="false" autocomplete="off"
+    ${!EXT.collapsed && html`<input class="ext-filter" value=${EXT.filter} placeholder="Filter…" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off"
       onMouseDown=${(e) => e.stopPropagation()} onInput=${(e) => setFilter(e.currentTarget.value)} onKeyDown=${filterKey} />`}
   </div>`;
   const picked = all.find((r) => r.id === S.sel);

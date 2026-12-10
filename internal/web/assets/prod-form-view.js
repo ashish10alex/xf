@@ -53,7 +53,7 @@ export function ProdForm({ holder, options, disabled, focus, unset, onInput, onD
   const leave = (e) => { if (onDone && !(e.relatedTarget && e.currentTarget.contains(e.relatedTarget))) onDone(false); };
   const box = (name, label) => html`<label class="pf-row">
     <span class="pf-label">${label}</span>
-    <input class="set-input" value=${f[name]} placeholder=${boxHint(name, names)} spellcheck="false" autocomplete="off" disabled=${disabled}
+    <input class="set-input" value=${f[name]} placeholder=${boxHint(name, names)} spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" disabled=${disabled}
       ref=${(e) => { if (e && focus && name === 'project' && !holder.focused) { holder.focused = true; e.focus(); } }}
       onInput=${set(name)} onKeyDown=${key} />
   </label>`;
@@ -66,7 +66,7 @@ export function ProdForm({ holder, options, disabled, focus, unset, onInput, onD
     ${holder.more
       ? html`<label class="pf-row">
           <span class="pf-label">More flags</span>
-          <input class="set-input" value=${f.more} placeholder="e.g. --vars=env=prod" spellcheck="false" autocomplete="off" disabled=${disabled}
+          <input class="set-input" value=${f.more} placeholder="e.g. --vars=env=prod" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" disabled=${disabled}
             ref=${(e) => { if (e && holder.focusMore) { holder.focusMore = false; e.focus(); } }}
             onInput=${set('more')} onKeyDown=${key} />
         </label>`

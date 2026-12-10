@@ -343,7 +343,7 @@ function Control({ k, i }) {
       onClick=${() => { SET.cursor = i; se.save(k, c); }}>${c}</button>`)}</span>`;
   }
   return html`<input class="set-input" value=${draft !== undefined ? draft : fv !== null ? fv : ''} disabled=${!!lock}
-    inputmode=${k.kind === 'number' ? 'decimal' : 'text'} spellcheck="false" autocomplete="off" autocapitalize="off"
+    inputmode=${k.kind === 'number' ? 'decimal' : 'text'} spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off"
     placeholder=${lock ? '' : inUse(k) ? k.value : 'not set · ' + k.hint}
     ref=${(e) => { if (e && SET.editing === k.key && document.activeElement !== e) { e.focus(); e.select(); } }}
     onFocus=${() => { SET.editing = k.key; SET.cursor = i; redraw(); }}
@@ -851,7 +851,7 @@ export function SettingsPage() {
     : !d ? html`<div class="dim pad">reading…</div>` : html`
       ${SET.mode === 'ui' && html`<div class="set-search">
         <span class="set-search-icon">${lens}</span>
-        <input value=${SET.query} placeholder="Search settings" spellcheck="false" autocomplete="off" aria-label="Search settings"
+        <input value=${SET.query} placeholder="Search settings" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" aria-label="Search settings"
           ref=${(e) => { if (e && SET.typing && document.activeElement !== e) e.focus(); }}
           onFocus=${() => { if (!SET.typing) { SET.typing = true; redraw(); } }}
           onInput=${(e) => { SET.query = e.currentTarget.value; SET.cursor = 0; SET.reveal = true; redraw(); }}

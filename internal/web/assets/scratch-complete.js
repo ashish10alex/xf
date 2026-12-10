@@ -831,6 +831,9 @@ export function cardDOM(card) {
     const find = el('input', 'sc-card-find');
     find.placeholder = `Filter ${cols.length} columns…`;
     find.spellcheck = false;
+    find.autocomplete = 'off';
+    find.autocapitalize = 'off';
+    find.setAttribute('autocorrect', 'off');
     find.hidden = true;
     root.append(find);
     const table = el('div', 'sc-card-table');

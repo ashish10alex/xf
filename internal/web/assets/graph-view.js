@@ -178,7 +178,7 @@ function Finder({ f }) {
   return html`<${Modal} title="dependency graph · find an action" cls="palette" onClose=${gr.closeFind}>
     <div class="query">
       <span class="prompt">#</span>
-      <input value=${f.query} placeholder="find an action ($kind for one kind)" spellcheck="false" autocomplete="off"
+      <input value=${f.query} placeholder="find an action ($kind for one kind)" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off"
         ref=${(e) => e && document.activeElement !== e && e.focus()}
         onInput=${(e) => gr.findActions(e.currentTarget.value)}
         onKeyDown=${(e) => { if (gr.findKey(keyName(e))) { e.preventDefault(); e.stopPropagation(); } }} />
@@ -356,7 +356,7 @@ function Schema({ s }) {
   };
   const box = (which, placeholder, cls) => html`<div class=${'col-search-box' + cls + (s[which] ? ' active' : '')}>
     ${which === 'name' && html`<span class="col-search-icon" aria-hidden="true">⌕</span>`}
-    <input class="col-search-input" value=${s[which]} placeholder=${placeholder} spellcheck="false" autocomplete="off"
+    <input class="col-search-input" value=${s[which]} placeholder=${placeholder} spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off"
       onInput=${(e) => gr.setColumnFilter(which, e.currentTarget.value)} onKeyDown=${boxKey} />
     ${s[which] && html`<button class="col-search-clear" title="Clear" onMouseDown=${(e) => { e.preventDefault(); gr.setColumnFilter(which, ''); }}>×</button>`}
   </div>`;

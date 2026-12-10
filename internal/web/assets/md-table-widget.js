@@ -263,6 +263,8 @@ function draw(root, m) {
       input.className = 'md-tbl-in';
       input.spellcheck = false;
       input.autocomplete = 'off';
+      input.autocapitalize = 'off';
+      input.setAttribute('autocorrect', 'off');
       input.dataset.r = r;
       input.dataset.c = c;
       input.value = cellValue(m, r, c);

@@ -35,7 +35,7 @@ function Field({ name, placeholder, children }) {
     }
   });
   return html`<div class="ps-field">
-    <input ref=${input} value=${F[name]} placeholder=${placeholder} spellcheck="false" autocomplete="off" data-search=${name}
+    <input ref=${input} value=${F[name]} placeholder=${placeholder} spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" data-search=${name}
       onInput=${(e) => sr.set(name, e.target.value)}
       onFocus=${() => { if (S.focus !== 'tree') { setFocus('tree'); redraw(); } }}
       onKeyDown=${(e) => { if (sr.boxKey(e)) { e.preventDefault(); e.stopPropagation(); redraw(); } }} />

@@ -155,12 +155,12 @@ function HostForm() {
       ${a.test && html`<div class=${'set-src ' + (a.test.startsWith('✓') ? 'ok' : a.test.startsWith('✗') ? 'error' : '')}>${a.test}</div>`}
     </div>
     <div class="set-ctl">
-      ${!a.known && html`<input class="set-input" placeholder="host" value=${a.host} spellcheck="false" autocomplete="off" autocapitalize="off"
+      ${!a.known && html`<input class="set-input" placeholder="host" value=${a.host} spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off"
         ref=${(e) => { if (e && !a.focused) { a.focused = true; e.focus(); } }}
         onInput=${(e) => { a.host = e.currentTarget.value; }} onKeyDown=${keys} />`}
       ${!a.known && html`<div class="set-field">${kinds.map(([k, label]) => html`<button class=${'chip' + (a.kind === k ? ' on' : '')} onClick=${() => { a.kind = k; redraw(); }}>${label}</button>`)}</div>`}
       <input class="set-input" type="password" placeholder="token" value=${a.token}
-        spellcheck="false" autocomplete="off" ref=${(e) => { if (e && a.known && !a.focused) { a.focused = true; e.focus(); } }}
+        spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" ref=${(e) => { if (e && a.known && !a.focused) { a.focused = true; e.focus(); } }}
         onInput=${(e) => { a.token = e.currentTarget.value; }} onKeyDown=${keys} />
       <div class="set-field">
         <button class="chip on" onClick=${() => fg.saveHost()}>save</button>

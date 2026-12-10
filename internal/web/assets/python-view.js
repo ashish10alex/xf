@@ -140,7 +140,7 @@ function InterpreterPicker() {
                   ${!o.picked && !overridden && html`<span class="ok small">current</span>`}`
               : r.custom
                 ? html`<span class="ed-name">another path</span>
-                  <input class="text" value=${o.custom} placeholder="e.g. ~/envs/dbt/bin/python" spellcheck="false"
+                  <input class="text" value=${o.custom} placeholder="e.g. ~/envs/dbt/bin/python" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off"
                     ref=${(e) => e && custom && document.activeElement !== e && e.focus()}
                     onFocus=${() => { o.cursor = i; redraw(); }}
                     onInput=${(ev) => { o.custom = ev.currentTarget.value; o.err = ''; }}

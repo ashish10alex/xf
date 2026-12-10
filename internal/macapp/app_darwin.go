@@ -126,6 +126,7 @@ func run(o Options) error {
 	// Until [NSApp run] has its own, objects made here are released when
 	// this pool drains.
 	pool := send(send(class("NSAutoreleasePool"), "alloc"), "init")
+	disableTextSubstitutions()
 	the = &app{o: o, windows: map[objc.ID]objc.ID{}, closeOK: map[objc.ID]bool{}, asking: map[objc.ID]bool{}, zoom: savedZoom()}
 	the.ns = send(class("NSApplication"), "sharedApplication")
 	send(the.ns, "setActivationPolicy:", activationPolicyRegular)
@@ -462,6 +463,41 @@ func (a *app) setZoom(z float64) {
 	}
 	defaults := send(class("NSUserDefaults"), "standardUserDefaults")
 	send(defaults, "setDouble:forKey:", z, nsString("xfPageZoom"))
+}
+
+// textSubstitutionDefaults are macOS WebKit and AppKit defaults that drive
+// automatic spelling correction, capitalization, quotes, dashes, text
+// replacement and inline predictions. xf's inputs hold code, identifiers and
+// file paths, so none of those belong in its WKWebView.
+var textSubstitutionDefaults = []string{
+	"WebAutomaticSpellingCorrectionEnabled",
+	"WebContinuousSpellCheckingEnabled",
+	"WebAutomaticTextReplacementEnabled",
+	"WebAutomaticQuoteSubstitutionEnabled",
+	"WebAutomaticDashSubstitutionEnabled",
+	"NSAutomaticSpellingCorrectionEnabled",
+	"NSAutomaticCapitalizationEnabled",
+	"NSAutomaticQuoteSubstitutionEnabled",
+	"NSAutomaticDashSubstitutionEnabled",
+	"NSAutomaticPeriodSubstitutionEnabled",
+	"NSAutomaticTextCompletionEnabled",
+	"NSAutomaticInlinePredictionEnabled",
+}
+
+// disableTextSubstitutions writes false to xf's application defaults domain
+// (which beats macOS's NSGlobalDomain keyboard settings) before the first
+// WKWebView is created.
+func disableTextSubstitutions() {
+	disableTextSubstitutionsOn(send(class("NSUserDefaults"), "standardUserDefaults"))
+}
+
+func disableTextSubstitutionsOn(defaults objc.ID) {
+	if defaults == 0 {
+		return
+	}
+	for _, k := range textSubstitutionDefaults {
+		send(defaults, "setBool:forKey:", false, nsString(k))
+	}
 }
 
 func savedZoom() float64 {

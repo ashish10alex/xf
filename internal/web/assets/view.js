@@ -431,7 +431,7 @@ function SQLBody() {
 function SQLSearchLine() {
   const s = S.sqlSearch;
   if (!s.typing) return null;
-  return html`<div class="search-line">/<input autofocus value=${s.query} spellcheck="false"
+  return html`<div class="search-line">/<input autofocus value=${s.query} spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off"
     ref=${(e) => e && document.activeElement !== e && e.focus()}
     onInput=${(e) => st.setSQLSearchQuery(e.currentTarget.value)}
     onKeyDown=${(e) => {
@@ -451,7 +451,7 @@ function ColumnsBody() {
     ${total > 0 && html`<div class="col-search-bar">
       <div class=${'col-search-box' + (c.name ? ' active' : '')}>
         <span class="col-search-icon" aria-hidden="true">⌕</span>
-        <input class="col-search-input" value=${c.name} placeholder="Search columns by name or description… (/)" spellcheck="false" autocomplete="off"
+        <input class="col-search-input" value=${c.name} placeholder="Search columns by name or description… (/)" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off"
           ref=${(e) => e && c.typing && c.focusType !== true && document.activeElement !== e && e.focus()}
           onInput=${(e) => { c.name = e.currentTarget.value; c.cursor = 0; redraw(); }}
           onFocus=${() => { c.typing = true; c.focusType = false; st.setFocus('sql'); }}
@@ -460,7 +460,7 @@ function ColumnsBody() {
         ${c.name && html`<button class="col-search-clear" title="Clear search (esc)" onMouseDown=${(e) => { e.preventDefault(); c.name = ''; c.cursor = 0; redraw(); }}>×</button>`}
       </div>
       <div class=${'col-search-box type-box' + (c.type ? ' active' : '')}>
-        <input class="col-search-input" value=${c.type} placeholder="Filter type (e.g. INT64)…" spellcheck="false" autocomplete="off"
+        <input class="col-search-input" value=${c.type} placeholder="Filter type (e.g. INT64)…" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off"
           ref=${(e) => e && c.typing && c.focusType === true && document.activeElement !== e && e.focus()}
           onInput=${(e) => { c.type = e.currentTarget.value; c.cursor = 0; redraw(); }}
           onFocus=${() => { c.typing = true; c.focusType = true; st.setFocus('sql'); }}
@@ -794,7 +794,7 @@ function JobsBar({ jobs, shown }) {
   return html`<div class="col-search-bar jobs-bar">
     <div class=${'col-search-box' + (S.jobsQuery ? ' active' : '')}>
       <span class="col-search-icon" aria-hidden="true">⌕</span>
-      <input class="col-search-input" value=${S.jobsQuery} placeholder="Search jobs… (/)" title="Search by target, state or failure" spellcheck="false" autocomplete="off"
+      <input class="col-search-input" value=${S.jobsQuery} placeholder="Search jobs… (/)" title="Search by target, state or failure" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off"
         ref=${(e) => e && typing && document.activeElement !== e && e.focus()}
         onInput=${(e) => { st.setJobsQuery(e.currentTarget.value); redraw(); }}
         onFocus=${() => { if (!S.jobsTyping) { S.jobsTyping = true; st.setFocus('log'); redraw(); } }}
@@ -1269,7 +1269,7 @@ function Palette() {
   return html`<${Modal} title=${title} cls="palette">
     <div class="query">
       <span class="prompt">${(commands || symbols || projects) ? '' : '>'}</span>
-      <input value=${p.query} placeholder=${projects ? 'find open project' : symbols ? 'find symbol, table or :line' : commands ? 'find command' : files ? 'find file · # action · > command · @ symbol' : 'find action'} spellcheck="false" autocomplete="off"
+      <input value=${p.query} placeholder=${projects ? 'find open project' : symbols ? 'find symbol, table or :line' : commands ? 'find command' : files ? 'find file · # action · > command · @ symbol' : 'find action'} spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off"
         ref=${(e) => e && document.activeElement !== e && e.focus()}
         onInput=${(e) => st.setPaletteQuery(e.currentTarget.value)}
         onKeyDown=${(e) => {
@@ -1411,7 +1411,7 @@ function helpSections() {
 
 function SearchBox({ o, matches }) {
   if (!o.typing && !o.query) return null;
-  return html`<div class="search-line">/<input value=${o.query} spellcheck="false" readOnly=${!o.typing}
+  return html`<div class="search-line">/<input value=${o.query} spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" readOnly=${!o.typing}
     ref=${(e) => e && o.typing && document.activeElement !== e && e.focus()}
     onInput=${(e) => { o.query = e.currentTarget.value; o.cur = 0; const m = matches(); if (m.length) st.scrollToMatch(m[0]); redraw(); }}
     onKeyDown=${(e) => {
@@ -1836,7 +1836,7 @@ function TagsOverlay() {
   return html`<${Modal} title="run tags" api=${S.flags.api}>
     <div class="query">
       <span class="prompt">></span>
-      <input value=${t.query} placeholder="find tag" spellcheck="false" readOnly=${t.options}
+      <input value=${t.query} placeholder="find tag" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" readOnly=${t.options}
         ref=${(e) => e && !t.options && document.activeElement !== e && e.focus()}
         onInput=${(e) => st.setTagsQuery(e.currentTarget.value)}
         onKeyDown=${(e) => {
@@ -2252,7 +2252,7 @@ function WatchPrompt() {
       <p class="dim">Paste the ID of a workflow, or the URL of its page in the Cloud console. xf adds it to the history as external and shows what each action's BigQuery job cost; if it is still running, xf follows it until it ends.</p>
       <label class="opt on">
         <span class="prompt">></span>
-        <input class="text" value=${w.input} placeholder="1700000000-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" spellcheck="false" disabled=${w.busy}
+        <input class="text" value=${w.input} placeholder="1700000000-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" disabled=${w.busy}
           ref=${(e) => e && !w.busy && document.activeElement !== e && e.focus()}
           onInput=${(e) => { w.input = e.currentTarget.value; w.err = ''; }} /></label>
       <p class="dim small">An ID alone is looked for in this project's Dataform repository; the URL says which repository, location and project.</p>
@@ -2287,7 +2287,7 @@ function EditorPicker() {
             <span class="lead">${i === e.cursor ? '▸' : ''}</span>
             ${r.custom
               ? html`<span class="ed-name">another command</span>
-                  <input class="text" value=${e.custom} placeholder="e.g. code --reuse-window" spellcheck="false"
+                  <input class="text" value=${e.custom} placeholder="e.g. code --reuse-window" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off"
                     ref=${(el) => el && custom && document.activeElement !== el && el.focus()}
                     onFocus=${() => { e.cursor = i; redraw(); }}
                     onInput=${(ev) => { e.custom = ev.currentTarget.value; e.err = ''; }}

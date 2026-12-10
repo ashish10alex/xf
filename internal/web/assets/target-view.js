@@ -25,7 +25,7 @@ function Field({ d }) {
   return html`<label class=${cls} title=${flag != null ? 'set by --' + d.key.replace(/[A-Z]/g, (c) => '-' + c.toLowerCase()) + ' for this run' : TGT.errors[d.key] || d.title}>
     <span class="tgt-lab">${d.label}</span>
     ${!prefix && under}
-    <input value=${text} disabled=${flag != null || TGT.saving} spellcheck="false" autocomplete="off" autocapitalize="off"
+    <input value=${text} disabled=${flag != null || TGT.saving} spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off"
       style=${prefix && text ? 'flex:0 1 auto;width:' + (text.length + 1) + 'ch' : ''}
       placeholder=${inUse ? inUse + ' (workflow settings)' : prefix ? 'none' : 'no suffix'}
       aria-label=${d.label}

@@ -167,7 +167,7 @@ function Prompt() {
     : p.move ? 'move ' + p.path + ' to (a new folder is made)' : 'rename or move ' + p.path;
   return html`<div class="tree-prompt">
     <div class="dim">${label}</div>
-    <input ref=${input} value=${p.value} spellcheck="false" autocomplete="off" disabled=${p.busy}
+    <input ref=${input} value=${p.value} spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" disabled=${p.busy}
       onInput=${(e) => { p.value = e.target.value; if (p.error) { p.error = ''; redraw(); } }}
       onKeyDown=${(e) => {
         if (e.key === 'Enter') { e.preventDefault(); tr.submitPrompt(); }
@@ -184,7 +184,7 @@ function Filter() {
   if (!T.filtering && !T.filter) return null;
   return html`<div class="tree-filter">
     <span class="dim">/</span>
-    <input ref=${input} value=${T.filter} spellcheck="false" autocomplete="off" readOnly=${!T.filtering}
+    <input ref=${input} value=${T.filter} spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" readOnly=${!T.filtering}
       onInput=${(e) => tr.setFilter(e.target.value)}
       onKeyDown=${(e) => {
         if (e.key === 'Enter') { e.preventDefault(); tr.endFilter(true); }

@@ -447,7 +447,7 @@ function Prompt() {
   const label = p.kind === 'branch' ? 'new branch' + (p.from ? ' at ' + p.short : ' from HEAD, with your changes') : 'stash every change, the new files too: message (optional)';
   return html`<div class="tree-prompt">
     <div class="dim">${label}</div>
-    <input ref=${input} value=${p.value} spellcheck="false" autocomplete="off"
+    <input ref=${input} value=${p.value} spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off"
       onInput=${(e) => { p.value = e.target.value; }}
       onKeyDown=${(e) => {
         if (e.key === 'Enter') { e.preventDefault(); sc.submitPrompt(); setFocus('tree'); }
@@ -463,7 +463,7 @@ function Filter() {
   if (!G.filtering && !G.filter) return null;
   return html`<div class="tree-filter">
     <span class="dim">/</span>
-    <input ref=${input} value=${G.filter} spellcheck="false" autocomplete="off" readOnly=${!G.filtering}
+    <input ref=${input} value=${G.filter} spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" readOnly=${!G.filtering}
       onInput=${(e) => sc.setFilter(e.target.value)}
       onKeyDown=${(e) => {
         if (e.key === 'Enter') { e.preventDefault(); sc.endFilter(true); }

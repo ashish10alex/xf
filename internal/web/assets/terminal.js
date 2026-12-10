@@ -73,7 +73,7 @@ function open(s) {
   // xterm's hidden textarea takes the keys. Password managers (iCloud
   // Passwords' "Enable Password AutoFill" bubble, 1Password, LastPass,
   // Bitwarden) look for a field to fill: tell them this is not one.
-  for (const [k, v] of Object.entries({ autocomplete: 'off', 'data-form-type': 'other', 'data-1p-ignore': 'true',
+  for (const [k, v] of Object.entries({ autocomplete: 'off', autocapitalize: 'off', autocorrect: 'off', 'data-form-type': 'other', 'data-1p-ignore': 'true',
     'data-lpignore': 'true', 'data-bwignore': 'true', 'data-protonpass-ignore': 'true' })) term.textarea.setAttribute(k, v);
   // xterm leaves xf's own keys to xf.
   term.attachCustomKeyEventHandler((e) => {
