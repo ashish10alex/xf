@@ -658,7 +658,7 @@ async function diagnose() {
     const b = starts[d.line] + Math.min(Math.max(d.end, d.start + 1), lines[d.line].length);
     const from = Math.min(sinceSave.mapPos(a, 1), doc.length);
     const to = Math.min(Math.max(sinceSave.mapPos(b, -1), from), doc.length);
-    diags.push({ from, to, severity: 'error', message: d.message, source: d.source });
+    diags.push({ from, to, severity: 'error', message: d.message, detail: d.detail || '', fix: d.fix || '', source: d.source });
   }
   ed.setMarks(diags);
 }

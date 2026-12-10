@@ -485,7 +485,7 @@ func TestSourceDiagnostics(t *testing.T) {
 	eng := newFakeEngine(testGraph())
 	dry := func(ctx context.Context, project, location, sql string) (*warehouse.Check, error) {
 		if strings.Contains(sql, "SELECT id") {
-			return nil, &warehouse.APIError{Status: 400, Message: "Unrecognized name: id at [1:8]"}
+			return nil, &warehouse.APIError{Status: 400, Message: "Unrecognized name: id; Did you mean order_id? at [1:8]"}
 		}
 		return &warehouse.Check{}, nil
 	}
@@ -500,19 +500,25 @@ func TestSourceDiagnostics(t *testing.T) {
 		t.Fatalf("diagnostics = %+v", v.Diagnostics)
 	}
 	d := v.Diagnostics[0]
-	if d.Line != 0 || d.Start != 7 || d.End != 9 || d.Severity != "error" || !strings.Contains(d.Message, "Unrecognized name: id") {
+	if d.Line != 0 || d.Start != 7 || d.End != 9 || d.Severity != "error" || !strings.Contains(d.Message, "Unrecognized name: id") || d.Fix != "order_id" {
 		t.Errorf("diagnostic = %+v", d)
 	}
 	if v.Hash != hashOf([]byte("SELECT id\nFROM `p.raw.orders`")) {
 		t.Errorf("hash = %s", v.Hash)
 	}
 
-	// A compile error in the file is shown instead of dry runs.
+	// A compile error in the file is shown instead of dry runs, keeping its
+	// headline single-line and its raw stack in Detail.
 	g := testGraph()
-	eng.states <- engine.State{Graph: g, Compiles: 2, Errors: []project.CompilationError{{FileName: "definitions/orders.sqlx", Message: "Unexpected token"}}}
+	stackPath := filepath.ToSlash(path)
+	eng.states <- engine.State{Graph: g, Compiles: 2, Errors: []project.CompilationError{{
+		FileName: "definitions/orders.sqlx",
+		Message:  "Unexpected token",
+		Stack:    stackPath + ":1\nSELECT id\n       ^^\n\nSyntaxError: Unexpected token\n    at new Script (node:vm:1:1)",
+	}}}
 	waitFor(t, s.only().hasErrors)
 	getJSON(t, c, ts.URL+"/api/source/diagnostics?file=definitions/orders.sqlx", &v)
-	if len(v.Diagnostics) != 1 || !strings.Contains(v.Diagnostics[0].Message, "Unexpected token") || v.Diagnostics[0].Source != "dataform compile" {
+	if len(v.Diagnostics) != 1 || v.Diagnostics[0].Message != "SyntaxError: Unexpected token" || v.Diagnostics[0].Start != 7 || v.Diagnostics[0].End != 9 || !strings.Contains(v.Diagnostics[0].Detail, "node:vm") || v.Diagnostics[0].Source != "dataform compile" {
 		t.Errorf("diagnostics with a compile error = %+v", v.Diagnostics)
 	}
 }

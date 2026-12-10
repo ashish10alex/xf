@@ -36,6 +36,9 @@ type Diagnostic struct {
 	Line, Start, End int
 	Severity         Severity
 	Source, Message  string
+	// Detail is raw multi-line context for a diagnostic (for example a syntax
+	// error's stack), kept separate from Message so single-line views stay crisp.
+	Detail string
 	// Fix is what BigQuery suggests replacing the range with ("Did you mean
 	// X?"); empty when it suggests nothing.
 	Fix string
@@ -68,7 +71,13 @@ func Compile(root, tool string, errs []project.CompilationError, read func(strin
 		if err != nil {
 			src = nil
 		}
-		d := Diagnostic{File: file, Severity: Error, Source: tool + " compile", Message: compileMessage(e)}
+		d := Diagnostic{
+			File:     file,
+			Severity: Error,
+			Source:   tool + " compile",
+			Message:  compileMessage(e),
+			Detail:   compileDetail(e),
+		}
 		d.Line, d.Start, d.End, _ = compileErrorRange(e, src)
 		if !contains(out[file], d) {
 			out[file] = append(out[file], d)
@@ -149,28 +158,57 @@ func Snippet(e project.CompilationError) string {
 	return strings.TrimRight(strings.Join(context, "\n"), "\n ")
 }
 
-// compileMessage is the error's message plus, for a syntax error, its
-// Snippet.
+// errorTypeLine matches V8's "SyntaxError: ..." summary line in a stack snippet.
+var errorTypeLine = regexp.MustCompile(`^([A-Za-z]*Error):\s*(.+)$`)
+
+// compileMessage returns a single, clean headline for e without echoing the
+// source line or ASCII carets. When e.Stack prefixes e.Message with an error
+// class ("SyntaxError: ..."), that prefix is kept once.
 func compileMessage(e project.CompilationError) string {
-	snippet := Snippet(e)
-	if snippet == "" || strings.Contains(e.Message, snippet) {
-		return e.Message
+	msg := strings.TrimSpace(e.Message)
+	if snippet := Snippet(e); snippet != "" {
+		for _, l := range strings.Split(snippet, "\n") {
+			l = strings.TrimSpace(l)
+			m := errorTypeLine.FindStringSubmatch(l)
+			if m == nil {
+				continue
+			}
+			if msg == "" || strings.EqualFold(strings.TrimSpace(m[2]), msg) {
+				return m[1] + ": " + strings.TrimSpace(m[2])
+			}
+		}
 	}
-	return e.Message + "\n" + snippet
+	return msg
+}
+
+// compileDetail returns the raw stack context for e when it adds information
+// beyond the headline message.
+func compileDetail(e project.CompilationError) string {
+	raw := strings.TrimSpace(e.Stack)
+	if raw == "" || raw == compileMessage(e) {
+		return ""
+	}
+	return raw
 }
 
 // compileErrorRange is where in src e goes; ok is false when e names no
 // place, and the range is then src's first line.
 func compileErrorRange(e project.CompilationError, src []byte) (line, start, end int, ok bool) {
-	first, _, _ := strings.Cut(e.Stack, "\n")
-	if m := stackLine.FindStringSubmatch(first); m != nil && strings.HasSuffix(project.SlashPath(m[1]), e.FileName) {
-		n, _ := strconv.Atoi(m[2])
-		code := ""
-		if lines := strings.SplitN(e.Stack, "\n", 3); len(lines) > 1 {
-			code = lines[1]
+	lines := strings.Split(e.Stack, "\n")
+	if len(lines) > 0 {
+		if m := stackLine.FindStringSubmatch(lines[0]); m != nil && strings.HasSuffix(project.SlashPath(m[1]), e.FileName) {
+			n, _ := strconv.Atoi(m[2])
+			code, caret := "", ""
+			if len(lines) > 1 {
+				code = lines[1]
+			}
+			if len(lines) > 2 {
+				caret = lines[2]
+			}
+			n = codeLine(src, n-1, code)
+			s, endCol := caretSpan(lineText(src, n), code, caret)
+			return n, s, endCol, true
 		}
-		n = codeLine(src, n-1, code)
-		return n, 0, len(lineText(src, n)), true
 	}
 	for _, re := range unresolved {
 		m := re.FindStringSubmatch(e.Message)
@@ -183,6 +221,90 @@ func compileErrorRange(e project.CompilationError, src []byte) (line, start, end
 		}
 	}
 	return 0, 0, len(lineText(src, 0)), false
+}
+
+// caretSpan maps V8's "  ^^^^" caret marker from stackCode onto byte columns of
+// srcLine. When no caret line is present, it falls back to the line's
+// non-whitespace content so leading indentation is not underlined.
+func caretSpan(srcLine []byte, stackCode, caretLine string) (int, int) {
+	lineStr := string(srcLine)
+	srcIndent := leadingSpaceRunes(lineStr)
+	fallbackStart := runeByteOffset(lineStr, srcIndent)
+	fallbackEnd := len(srcLine)
+	if fallbackStart >= fallbackEnd {
+		fallbackStart = 0
+	}
+
+	cStart, cEnd, ok := caretRunes(caretLine)
+	if !ok {
+		return fallbackStart, fallbackEnd
+	}
+	delta := srcIndent - leadingSpaceRunes(stackCode)
+	rStart := max(0, cStart+delta)
+	rEnd := max(rStart+1, cEnd+delta)
+	bStart := runeByteOffset(lineStr, rStart)
+	bEnd := runeByteOffset(lineStr, rEnd)
+	if bStart >= len(srcLine) {
+		if len(srcLine) == 0 {
+			return 0, 0
+		}
+		return max(fallbackStart, len(srcLine)-1), len(srcLine)
+	}
+	if bEnd <= bStart {
+		bEnd = min(len(srcLine), bStart+1)
+	}
+	return bStart, bEnd
+}
+
+// caretRunes returns the [start, end) rune columns of a V8 caret line made
+// solely of leading spaces/tabs and one or more '^' characters.
+func caretRunes(line string) (int, int, bool) {
+	line = strings.TrimRight(line, " \t\r")
+	if line == "" {
+		return 0, 0, false
+	}
+	start, idx := -1, 0
+	for _, r := range line {
+		switch {
+		case r == '^':
+			if start < 0 {
+				start = idx
+			}
+		case (r == ' ' || r == '\t') && start < 0:
+		default:
+			return 0, 0, false
+		}
+		idx++
+	}
+	if start < 0 {
+		return 0, 0, false
+	}
+	return start, idx, true
+}
+
+func leadingSpaceRunes(s string) int {
+	n := 0
+	for _, r := range s {
+		if r != ' ' && r != '\t' {
+			break
+		}
+		n++
+	}
+	return n
+}
+
+func runeByteOffset(s string, target int) int {
+	if target <= 0 {
+		return 0
+	}
+	n := 0
+	for i := range s {
+		if n == target {
+			return i
+		}
+		n++
+	}
+	return len(s)
 }
 
 // codeLine is the line of src nearest to line n that reads code, the line

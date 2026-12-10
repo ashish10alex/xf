@@ -1001,6 +1001,8 @@ type diagnosticView struct {
 	End      int    `json:"end"`
 	Severity string `json:"severity"`
 	Message  string `json:"message"`
+	Detail   string `json:"detail,omitempty"`
+	Fix      string `json:"fix,omitempty"`
 	Source   string `json:"source"`
 }
 
@@ -1059,7 +1061,7 @@ func (p *projectState) sourceDiagnostics(w http.ResponseWriter, r *http.Request)
 		}
 		line := lines[d.Line]
 		out = append(out, diagnosticView{Line: d.Line, Start: unitsAt(line, d.Start), End: unitsAt(line, d.End),
-			Severity: "error", Message: d.Message, Source: d.Source})
+			Severity: "error", Message: d.Message, Detail: d.Detail, Fix: d.Fix, Source: d.Source})
 	}
 	writeJSON(w, struct {
 		Hash        string           `json:"hash"`

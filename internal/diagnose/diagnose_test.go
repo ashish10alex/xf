@@ -181,9 +181,12 @@ func TestCompileSyntaxErrorStack(t *testing.T) {
 		Stack:    "/tmp/abc/definitions/a.sqlx:3\n  dependencies: [\"x],\n                 ^^^^\n\nSyntaxError: Invalid or unexpected token\n    at new Script (node:vm:117:7)\n    at VMScript._compile (x.js:1:1)",
 	}}}
 	got := renderAll([]byte(src), Compile(root, "dataform", g.Errors, os.ReadFile)[file])
-	want := "2 error \"  dependencies: [\\\"x],\": Invalid or unexpected token\n  dependencies: [\"x],\n                 ^^^^\n\nSyntaxError: Invalid or unexpected token"
+	want := "2 error \"\\\"x],\": SyntaxError: Invalid or unexpected token"
 	if len(got) != 1 || got[0] != want {
 		t.Fatalf("got %q\nwant %q", got, want)
+	}
+	if d := Compile(root, "dataform", g.Errors, os.ReadFile)[file][0]; !strings.Contains(d.Detail, "^^^^") || !strings.Contains(d.Detail, "node:vm") {
+		t.Errorf("Detail = %q, want raw stack with carets and frames", d.Detail)
 	}
 	if n := Line(root, g.Errors[0], os.ReadFile); n != 3 {
 		t.Errorf("Line = %d, want 3", n)
@@ -193,6 +196,59 @@ func TestCompileSyntaxErrorStack(t *testing.T) {
 	}
 	if k := Kind(g.Errors[0]); k != KindRoot {
 		t.Errorf("Kind = %q, want %q", k, KindRoot)
+	}
+}
+
+func TestCompileSyntaxErrorCaretSpan(t *testing.T) {
+	root := t.TempDir()
+	file := filepath.Join(root, "includes", "column_description.js")
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	src := "\nconst column_description = {\n  CAPAC : \"Capacity for an attribute ? \"\n  PIP_CODE: \"Pipeline Code\",\n}\n"
+	if err := os.WriteFile(file, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stackPath := filepath.ToSlash(file)
+	e := project.CompilationError{
+		FileName: "includes/column_description.js",
+		Message:  "Unexpected identifier 'PIP_CODE'",
+		Stack:    stackPath + ":4\n  PIP_CODE: \"Pipeline Code\",\n  ^^^^^^^^\n\nSyntaxError: Unexpected identifier 'PIP_CODE'\n    at new Script (node:vm:117:7)",
+	}
+	ds := Compile(root, "dataform", []project.CompilationError{e}, os.ReadFile)[file]
+	if len(ds) != 1 {
+		t.Fatalf("diagnostics = %+v", ds)
+	}
+	if got, want := render([]byte(src), ds[0]), `3 error "PIP_CODE": SyntaxError: Unexpected identifier 'PIP_CODE'`; got != want {
+		t.Errorf("got %q\nwant %q", got, want)
+	}
+	if strings.Contains(ds[0].Message, "\n") {
+		t.Errorf("Message should stay single-line, got %q", ds[0].Message)
+	}
+	if !strings.Contains(ds[0].Detail, "^^^^^^^^") {
+		t.Errorf("Detail = %q, want raw stack", ds[0].Detail)
+	}
+
+	// Indentation delta between compiled JS and source line still highlights exact token.
+	eIndent := project.CompilationError{
+		FileName: "includes/column_description.js",
+		Message:  "Unexpected identifier 'PIP_CODE'",
+		Stack:    stackPath + ":4\n      PIP_CODE: \"Pipeline Code\",\n      ^^^^^^^^\n\nSyntaxError: Unexpected identifier 'PIP_CODE'",
+	}
+	dsIndent := Compile(root, "dataform", []project.CompilationError{eIndent}, os.ReadFile)[file]
+	if got, want := render([]byte(src), dsIndent[0]), `3 error "PIP_CODE": SyntaxError: Unexpected identifier 'PIP_CODE'`; got != want {
+		t.Errorf("indented stack: got %q\nwant %q", got, want)
+	}
+
+	// Without a caret line, fallback trims leading indentation.
+	eNoCaret := project.CompilationError{
+		FileName: "includes/column_description.js",
+		Message:  "Unexpected identifier 'PIP_CODE'",
+		Stack:    stackPath + ":4\n  PIP_CODE: \"Pipeline Code\",\nSyntaxError: Unexpected identifier 'PIP_CODE'",
+	}
+	dsNoCaret := Compile(root, "dataform", []project.CompilationError{eNoCaret}, os.ReadFile)[file]
+	if got, want := render([]byte(src), dsNoCaret[0]), `3 error "PIP_CODE: \"Pipeline Code\",": SyntaxError: Unexpected identifier 'PIP_CODE'`; got != want {
+		t.Errorf("no caret fallback: got %q\nwant %q", got, want)
 	}
 }
 

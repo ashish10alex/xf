@@ -530,7 +530,7 @@ export function cardOf(lines, meta) {
 // vim.diagnostic.goto_next does, and show its message in a card.
 export function jumpToError(view, dir, say) {
   const list = [];
-  cm.forEachDiagnostic(view.state, (d, from) => list.push({ from, message: d.full || d.message, source: d.source || '' }));
+  cm.forEachDiagnostic(view.state, (d, from, to) => list.push({ ...d, from, to }));
   if (!list.length) { if (say) say('no errors'); return; }
   list.sort((a, b) => a.from - b.from);
   const head = view.state.selection.main.head;
@@ -538,7 +538,7 @@ export function jumpToError(view, dir, say) {
   if (i < 0) i = dir > 0 ? 0 : list.length - 1;
   const d = list[i];
   view.dispatch({ selection: { anchor: d.from }, scrollIntoView: true });
-  showCard(view, d.from, () => cardOf([['cm-card-error', d.message]], [d.source, i + 1 + ' of ' + list.length].filter(Boolean).join(' · ')));
+  showCard(view, d.from, () => diagnosticCard(view, [d], { index: i + 1, total: list.length, close: () => view.dispatch({ effects: setCard.of(null) }) }));
 }
 
 // ---- gx: open web link under cursor ----
@@ -1064,50 +1064,300 @@ export async function clipText() {
   return cm.Vim.getRegisterController().getRegister('"').toString();
 }
 
-// ---- the error lens ----
+// ---- the error lens & diagnostic card ----
 
-// The line an error names is tinted, and its message follows the line's
-// text, so it reads without hovering the underline.
-class LensWidget extends cm.WidgetType {
-  constructor(message, warning) { super(); this.message = message; this.warning = warning; }
-  eq(other) { return other.message === this.message && other.warning === this.warning; }
-  toDOM() {
-    const span = document.createElement('span');
-    span.className = 'cm-lens' + (this.warning ? ' cm-lens-warn' : '');
-    // BigQuery ends a message with where it is, which the line shows.
-    span.textContent = this.message.replace(/\s*at \[\d+:\d+\]\s*$/, '');
-    span.title = this.message;
-    return span;
-  }
+const errPrefixRE = /^([A-Za-z]*Error):\s*(.+)$/;
+const missingCommaRE = /\bUnexpected (?:identifier|string|number|token)\b/i;
+const valueEndRE = /(?:["'`\]})]|\b(?:true|false|null|\d+|[A-Za-z_$][\w$]*))$/;
+const contEndRE = /(?:[,;{[(?:+]|=>|&&|\|\|)$/;
+
+// lensSummary turns any diagnostic message into a clean single-line summary:
+// first non-empty line, BigQuery's trailing "at [L:C]" dropped, whitespace
+// collapsed so the inline pill never wraps or stretches a line's height.
+export function lensSummary(message) {
+  const first = String(message || '').split(/\r?\n/).find((l) => l.trim()) || '';
+  return first.replace(/\s*at \[\d+:\d+\]\s*$/, '').replace(/\s+/g, ' ').trim();
 }
 
+// splitDiagnostic splits "SyntaxError: Unexpected identifier" into its badge
+// label and body, falling back to a source- or severity-derived badge.
+export function splitDiagnostic(message, source, severity) {
+  const clean = lensSummary(message);
+  const m = errPrefixRE.exec(clean);
+  if (m) return { badge: m[1], body: m[2] };
+  const s = String(source || '').toLowerCase();
+  if (s.includes('bigquery')) return { badge: 'BigQuery', body: clean };
+  if (s === 'pyrefly') return { badge: 'Python', body: clean };
+  if (s === 'xf config') return { badge: 'Config', body: clean };
+  if (s.includes('compile')) return { badge: 'Compile', body: clean };
+  return { badge: severity === 'warning' ? 'Warning' : 'Error', body: clean };
+}
+
+// diagnosticHint suggests a likely cause on the line above when JS/SQLX hits
+// an unexpected token right after a line that looks like a missing comma.
+export function diagnosticHint(doc, from, message) {
+  if (!doc || !missingCommaRE.test(message || '')) return '';
+  const line = doc.lineAt(Math.min(Math.max(from, 0), doc.length));
+  for (let n = line.number - 1; n >= Math.max(1, line.number - 3); n--) {
+    const prev = doc.line(n).text.replace(/\/\/.*$/, '').trimEnd();
+    if (!prev) continue;
+    if (!contEndRE.test(prev) && valueEndRE.test(prev)) {
+      return `Line ${n} may be missing a trailing comma.`;
+    }
+    break;
+  }
+  return '';
+}
+
+// diagnosticCard builds the rich hover / click card for one or more
+// diagnostics on a line: badge, source + Ln:Col, copy/close buttons, message,
+// optional contextual hint, BigQuery quick fix, and collapsible raw stack.
+export function diagnosticCard(view, items, opts = {}) {
+  const doc = view.state.doc;
+  const first = items[0];
+  const warning = first.severity === 'warning';
+  const line = doc.lineAt(Math.min(Math.max(first.from, 0), doc.length));
+  const col = first.from - line.from + 1;
+  const { badge } = splitDiagnostic(first.message, first.source, first.severity);
+
+  const root = document.createElement('div');
+  root.className = 'cm-dcard' + (warning ? ' cm-dcard-warn' : '');
+
+  const head = document.createElement('div');
+  head.className = 'cm-dcard-head';
+
+  const left = document.createElement('div');
+  left.className = 'cm-dcard-left';
+  const badgeEl = document.createElement('span');
+  badgeEl.className = 'cm-dcard-badge';
+  badgeEl.textContent = badge;
+  const meta = document.createElement('span');
+  meta.className = 'cm-dcard-meta';
+  const bits = [];
+  if (first.source) bits.push(first.source);
+  bits.push(`Ln ${line.number}:${col}`);
+  if (opts.index && opts.total > 1) bits.push(`${opts.index} of ${opts.total}`);
+  else if (items.length > 1) bits.push(`${items.length} issues`);
+  meta.textContent = bits.join(' · ');
+  left.append(badgeEl, meta);
+
+  const actions = document.createElement('div');
+  actions.className = 'cm-dcard-actions';
+  const copyBtn = document.createElement('button');
+  copyBtn.type = 'button';
+  copyBtn.className = 'cm-dcard-btn';
+  copyBtn.textContent = 'copy';
+  copyBtn.title = 'Copy diagnostic';
+  copyBtn.onmousedown = (e) => e.preventDefault();
+  copyBtn.onclick = () => {
+    const text = items.map((d) => {
+      const headLine = lensSummary(d.message);
+      const raw = d.detail || (d.full && d.full !== d.message ? d.full : '');
+      return raw ? `${headLine}\n${raw}` : headLine;
+    }).join('\n\n');
+    writeSystemClipboard(text);
+    copyBtn.textContent = 'copied';
+    setTimeout(() => { copyBtn.textContent = 'copy'; }, 1400);
+  };
+  actions.append(copyBtn);
+
+  if (opts.close) {
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'cm-dcard-btn cm-dcard-close';
+    closeBtn.textContent = '×';
+    closeBtn.title = 'Close (Esc)';
+    closeBtn.onmousedown = (e) => e.preventDefault();
+    closeBtn.onclick = () => opts.close();
+    actions.append(closeBtn);
+  }
+  head.append(left, actions);
+  root.append(head);
+
+  const body = document.createElement('div');
+  body.className = 'cm-dcard-body';
+
+  for (let idx = 0; idx < items.length; idx++) {
+    const d = items[idx];
+    const entry = document.createElement('div');
+    entry.className = 'cm-dcard-item' + (d.severity === 'warning' ? ' is-warn' : '');
+
+    const msg = document.createElement('div');
+    msg.className = 'cm-dcard-msg';
+    msg.textContent = lensSummary(d.message);
+    entry.append(msg);
+
+    const hint = diagnosticHint(doc, d.from, d.message);
+    if (hint) {
+      const hintEl = document.createElement('div');
+      hintEl.className = 'cm-dcard-hint';
+      hintEl.textContent = 'hint: ' + hint;
+      entry.append(hintEl);
+    }
+
+    const raw = d.detail || (d.full && d.full !== d.message ? d.full : '');
+    const canFix = !!(d.fix && !view.state.readOnly);
+    if (canFix || raw) {
+      const foot = document.createElement('div');
+      foot.className = 'cm-dcard-foot';
+      if (canFix) {
+        const fixBtn = document.createElement('button');
+        fixBtn.type = 'button';
+        fixBtn.className = 'cm-dcard-fix';
+        fixBtn.textContent = 'Replace with ' + d.fix;
+        fixBtn.onmousedown = (e) => e.preventDefault();
+        fixBtn.onclick = () => {
+          let from = Math.min(Math.max(d.from, 0), view.state.doc.length);
+          let to = Math.min(Math.max(d.to, from), view.state.doc.length);
+          cm.forEachDiagnostic(view.state, (cur, cFrom, cTo) => {
+            if (cur.fix === d.fix && cur.message === d.message) { from = cFrom; to = cTo; }
+          });
+          view.dispatch({ changes: { from, to, insert: d.fix }, effects: setCard.of(null) });
+          view.focus();
+        };
+        foot.append(fixBtn);
+      }
+      if (raw) {
+        const toggle = document.createElement('button');
+        toggle.type = 'button';
+        toggle.className = 'cm-dcard-toggle';
+        toggle.textContent = 'Raw stack ▾';
+        const pre = document.createElement('pre');
+        pre.className = 'cm-dcard-stack';
+        pre.textContent = raw;
+        pre.hidden = true;
+        toggle.onmousedown = (e) => e.preventDefault();
+        toggle.onclick = () => {
+          pre.hidden = !pre.hidden;
+          toggle.textContent = pre.hidden ? 'Raw stack ▾' : 'Hide stack ▴';
+        };
+        foot.append(toggle);
+        entry.append(foot, pre);
+      } else {
+        entry.append(foot);
+      }
+    }
+    body.append(entry);
+  }
+
+  root.append(body);
+  return root;
+}
+
+// The line an error names is tinted, marked in the gutter, and summarised in a
+// single-line pill at its end; clicking the pill pins the full diagnostic card.
+class LensWidget extends cm.WidgetType {
+  constructor(items, warning, lineNum) {
+    super();
+    this.items = items;
+    this.summary = lensSummary(items[0].message);
+    this.count = items.length;
+    this.warning = warning;
+    this.lineNum = lineNum;
+  }
+  eq(other) {
+    return other.summary === this.summary && other.count === this.count && other.warning === this.warning && other.lineNum === this.lineNum;
+  }
+  toDOM(view) {
+    const pill = document.createElement('span');
+    pill.className = 'cm-lens' + (this.warning ? ' cm-lens-warn' : '');
+    pill.setAttribute('role', 'button');
+    pill.title = this.summary + ' (click for details)';
+
+    const dot = document.createElement('span');
+    dot.className = 'cm-lens-dot';
+    dot.setAttribute('aria-hidden', 'true');
+
+    const text = document.createElement('span');
+    text.className = 'cm-lens-text';
+    text.textContent = this.summary;
+    pill.append(dot, text);
+
+    if (this.count > 1) {
+      const more = document.createElement('span');
+      more.className = 'cm-lens-count';
+      more.textContent = '+' + (this.count - 1);
+      pill.append(more);
+    }
+
+    pill.onmousedown = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const key = 'lens:' + this.lineNum;
+      const cur = view.state.field(cardField, false);
+      if (cur && cur.key === key) {
+        view.dispatch({ effects: setCard.of(null) });
+        return;
+      }
+      // Read live diagnostic positions in case the buffer was edited since setMarks.
+      const line = view.state.doc.line(Math.min(this.lineNum, view.state.doc.lines));
+      const live = [];
+      cm.forEachDiagnostic(view.state, (d, from, to) => {
+        if (from >= line.from && from <= line.to && (d.severity === 'error' || d.severity === 'warning')) {
+          live.push({ ...d, from, to });
+        }
+      });
+      const shown = live.length ? live : this.items;
+      shown.sort((a, b) => (a.severity === 'error' ? 0 : 1) - (b.severity === 'error' ? 0 : 1));
+      const pos = Math.min(Math.max(shown[0].from, line.from), line.to);
+      view.dispatch({
+        effects: setCard.of({
+          pos,
+          key,
+          build: () => diagnosticCard(view, shown, { close: () => view.dispatch({ effects: setCard.of(null) }) }),
+        }),
+      });
+    };
+    return pill;
+  }
+  ignoreEvent() { return true; }
+}
+
+const lensErrGutterMark = new class extends cm.GutterMarker { elementClass = 'cm-lens-gutter-err'; }();
+const lensWarnGutterMark = new class extends cm.GutterMarker { elementClass = 'cm-lens-gutter-warn'; }();
+
+const emptyLens = { deco: cm.Decoration.none, gutter: cm.RangeSet.empty };
 const setLens = cm.StateEffect.define();
 const lensField = cm.StateField.define({
-  create: () => cm.Decoration.none,
-  update(deco, tr) {
-    deco = deco.map(tr.changes);
-    for (const e of tr.effects) if (e.is(setLens)) deco = e.value;
-    return deco;
+  create: () => emptyLens,
+  update(val, tr) {
+    let next = tr.docChanged
+      ? { deco: val.deco.map(tr.changes), gutter: val.gutter.map(tr.changes) }
+      : val;
+    for (const e of tr.effects) if (e.is(setLens)) next = e.value;
+    return next;
   },
-  provide: (f) => EditorView.decorations.from(f),
+  provide: (f) => [
+    EditorView.decorations.from(f, (v) => v.deco),
+    cm.gutterLineClass.from(f, (v) => v.gutter),
+  ],
 });
 
-// lensOf is the lens of each error, and with warnings of each warning
-// too: the first of a line names it, an error before a warning.
+// lensOf builds the line tint, gutter dot, and single-line EOL pill for each
+// line that has an error (or warning when warnings is true). Multiple
+// diagnostics on the same line collapse into one pill with a +N counter.
 function lensOf(doc, diags, warnings) {
-  const ranges = [];
-  const seen = new Set();
+  const byLine = new Map();
   const shown = diags.filter((d) => d.severity === 'error' || (warnings && d.severity === 'warning'));
   shown.sort((a, b) => (a.severity === 'error' ? 0 : 1) - (b.severity === 'error' ? 0 : 1));
   for (const d of shown) {
-    const line = doc.lineAt(Math.min(d.from, doc.length));
-    if (seen.has(line.number)) continue;
-    seen.add(line.number);
-    const warning = d.severity !== 'error';
-    ranges.push(cm.Decoration.line({ class: warning ? 'cm-lens-line cm-lens-warn-line' : 'cm-lens-line' }).range(line.from));
-    ranges.push(cm.Decoration.widget({ widget: new LensWidget(d.message, warning), side: 1 }).range(line.to));
+    const line = doc.lineAt(Math.min(Math.max(d.from, 0), doc.length));
+    let entry = byLine.get(line.number);
+    if (!entry) { entry = { line, items: [] }; byLine.set(line.number, entry); }
+    entry.items.push(d);
   }
-  return cm.Decoration.set(ranges.sort((a, b) => a.from - b.from || a.value.startSide - b.value.startSide), true);
+  const ranges = [];
+  const gutterRanges = [];
+  for (const { line, items } of [...byLine.values()].sort((a, b) => a.line.from - b.line.from)) {
+    const warning = items[0].severity !== 'error';
+    ranges.push(cm.Decoration.line({ class: warning ? 'cm-lens-line cm-lens-warn-line' : 'cm-lens-line' }).range(line.from));
+    ranges.push(cm.Decoration.widget({ widget: new LensWidget(items, warning, line.number), side: 1 }).range(line.to));
+    gutterRanges.push((warning ? lensWarnGutterMark : lensErrGutterMark).range(line.from));
+  }
+  return {
+    deco: cm.Decoration.set(ranges.sort((a, b) => a.from - b.from || a.value.startSide - b.value.startSide), true),
+    gutter: cm.RangeSet.of(gutterRanges, true),
+  };
 }
 
 // ---- wrapping long lines ----
@@ -1420,9 +1670,14 @@ export function createEditor(parent, opts) {
     },
     setReadOnly: (on) => view.dispatch({ effects: editable.reconfigure(EditorState.readOnly.of(!!on)) }),
     // setMarks underlines each diagnostic ({from, to, severity, message}),
-    // an error's message at the end of its line; none clears them.
+    // shows a single-line pill at the end of its line, and renders a rich
+    // hover card on the underlined range; none clears them.
     setMarks(diags) {
-      const list = diags || [];
+      const list = (diags || []).map((d) => (
+        d.renderMessage
+          ? d
+          : { ...d, renderMessage: (v) => diagnosticCard(v, [d], { hover: true }) }
+      ));
       view.dispatch(cm.setDiagnostics(view.state, list), { effects: setLens.of(lensOf(view.state.doc, list, opts.lensWarnings)) });
     },
     focus: () => view.focus(),

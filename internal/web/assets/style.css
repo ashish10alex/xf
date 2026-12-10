@@ -1455,9 +1455,41 @@ body.sc-dragging { user-select: none; cursor: grabbing !important; }
 .sc-sort { color: var(--focus); }
 .cm-diagnostic { padding: 3px 8px; border-left: 3px solid var(--red); font: 12px/1.4 var(--mono); }
 .cm-diagnostic-error { border-left-color: var(--red); }
+.cm-diagnostic:has(> .cm-dcard) { padding: 0; border-left: 0; }
 .cm-tooltip-lint { max-width: 70ch; }
-.cm-line.cm-lens-line, .cm-line.cm-lens-line.cm-activeLine { background: color-mix(in srgb, var(--red) 10%, transparent); }
-.cm-lens { color: var(--red); font-style: italic; padding-left: 2ch; opacity: .9; white-space: pre; }
+.cm-tooltip-lint:has(.cm-dcard) { max-width: min(64ch, 86vw); }
+.cm-line.cm-lens-line, .cm-line.cm-lens-line.cm-activeLine { background: color-mix(in srgb, var(--red) 7%, transparent); }
+.cm-lineNumbers .cm-gutterElement.cm-lens-gutter-err,
+.cm-lineNumbers .cm-gutterElement.cm-lens-gutter-warn { position: relative; font-weight: 600; }
+.cm-lineNumbers .cm-gutterElement.cm-lens-gutter-err { color: var(--red); }
+.cm-lineNumbers .cm-gutterElement.cm-lens-gutter-warn { color: var(--amber); }
+.cm-lineNumbers .cm-gutterElement.cm-lens-gutter-err::before,
+.cm-lineNumbers .cm-gutterElement.cm-lens-gutter-warn::before { content: ""; position: absolute; left: 2px; top: 50%; width: 5px; height: 5px; border-radius: 50%; transform: translateY(-50%); background: currentColor; }
+.cm-lens { --lens-c: var(--red); display: inline-flex; align-items: center; gap: 6px; vertical-align: middle; margin-left: 2.2ch; padding: 0 7px; height: 18px; line-height: 18px; border-radius: 4px; max-width: min(56ch, 52vw); font: 11.5px/18px var(--mono); font-style: normal; white-space: nowrap; color: color-mix(in srgb, var(--lens-c) 82%, var(--fg)); background: color-mix(in srgb, var(--lens-c) 12%, transparent); border: 1px solid color-mix(in srgb, var(--lens-c) 28%, transparent); cursor: pointer; user-select: none; transition: background 120ms ease, border-color 120ms ease; }
+.cm-lens:hover { background: color-mix(in srgb, var(--lens-c) 20%, transparent); border-color: color-mix(in srgb, var(--lens-c) 45%, transparent); }
+.cm-lens-dot { width: 5px; height: 5px; border-radius: 50%; flex: none; background: var(--lens-c); }
+.cm-lens-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.cm-lens-count { flex: none; padding: 0 4px; border-radius: 3px; font-size: 10px; line-height: 14px; font-weight: 600; background: color-mix(in srgb, var(--lens-c) 24%, transparent); color: var(--fg); }
+.cm-dcard { --dcard-c: var(--red); min-width: min(32ch, 80vw); max-width: min(64ch, 86vw); font: 12px/1.45 var(--mono); color: var(--fg); }
+.cm-dcard.cm-dcard-warn { --dcard-c: var(--amber); }
+.cm-dcard-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 10px; border-bottom: 1px solid var(--rule); background: color-mix(in srgb, var(--panel) 84%, var(--bg)); }
+.cm-dcard-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.cm-dcard-badge { flex: none; padding: 1px 6px; border-radius: 3px; font: 600 10px/14px var(--chrome); letter-spacing: 0.02em; color: color-mix(in srgb, var(--dcard-c) 88%, var(--fg)); background: color-mix(in srgb, var(--dcard-c) 15%, transparent); border: 1px solid color-mix(in srgb, var(--dcard-c) 34%, transparent); }
+.cm-dcard-meta { color: var(--dim); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cm-dcard-actions { display: flex; align-items: center; gap: 4px; flex: none; }
+.cm-dcard-btn { border: 1px solid var(--rule); background: transparent; color: var(--dim); border-radius: 3px; padding: 1px 6px; font: 10.5px/15px var(--mono); cursor: pointer; }
+.cm-dcard-btn:hover { color: var(--fg); border-color: color-mix(in srgb, var(--fg) 30%, var(--rule)); background: color-mix(in srgb, var(--fg) 6%, transparent); }
+.cm-dcard-close { padding: 1px 5px; font-size: 12px; }
+.cm-dcard-body { padding: 8px 10px; display: flex; flex-direction: column; gap: 8px; }
+.cm-dcard-item + .cm-dcard-item { padding-top: 8px; border-top: 1px solid var(--rule); }
+.cm-dcard-msg { color: var(--fg); white-space: pre-wrap; overflow-wrap: anywhere; }
+.cm-dcard-hint { margin-top: 6px; padding: 5px 8px; border-radius: 4px; font: 11.5px/1.4 var(--sans); color: color-mix(in srgb, var(--amber) 85%, var(--fg)); background: color-mix(in srgb, var(--amber) 10%, transparent); border: 1px solid color-mix(in srgb, var(--amber) 26%, transparent); }
+.cm-dcard-foot { margin-top: 7px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.cm-dcard-fix { padding: 2px 8px; border-radius: 4px; cursor: pointer; font: 600 11px/16px var(--mono); color: var(--bg); background: var(--focus); border: 1px solid transparent; }
+.cm-dcard-fix:hover { filter: brightness(1.08); }
+.cm-dcard-toggle { border: 0; background: none; padding: 0; cursor: pointer; color: var(--dim); font: 11px/16px var(--mono); }
+.cm-dcard-toggle:hover { color: var(--fg); }
+.cm-dcard-stack { margin: 6px 0 0; padding: 6px 8px; border-radius: 4px; background: var(--bg); border: 1px solid var(--rule); color: var(--dim); font: 11px/1.4 var(--mono); max-height: 180px; overflow: auto; white-space: pre; }
 .cm-card { padding: 6px 10px; max-width: min(90ch, 80vw); font: 12px/1.45 var(--mono); }
 .cm-card-error { color: var(--red); white-space: pre-wrap; }
 .cm-card-meta { color: var(--dim); margin-top: 3px; }
@@ -1666,8 +1698,8 @@ body.sc-dragging { user-select: none; cursor: grabbing !important; }
 .set-json-box { flex: 1; min-height: 0; position: relative; }
 .set-json-cm { position: absolute; inset: 0; }
 .set-json-cm .cm-editor { height: 100%; }
-.cm-line.cm-lens-warn-line, .cm-line.cm-lens-warn-line.cm-activeLine { background: color-mix(in srgb, var(--amber) 10%, transparent); }
-.cm-lens.cm-lens-warn { color: var(--amber); }
+.cm-line.cm-lens-warn-line, .cm-line.cm-lens-warn-line.cm-activeLine { background: color-mix(in srgb, var(--amber) 7%, transparent); }
+.cm-lens.cm-lens-warn { --lens-c: var(--amber); }
 .set-footer { display: flex; align-items: center; gap: 14px; padding: 4px 18px 6px; border-top: 1px solid var(--rule); }
 .set-footer .spacer { flex: 1; }
 .set-footer > .keys { min-width: 0; overflow: hidden; flex-wrap: nowrap; }
