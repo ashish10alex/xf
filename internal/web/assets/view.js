@@ -460,7 +460,7 @@ function ColumnsBody() {
         ${c.name && html`<button class="col-search-clear" title="Clear search (esc)" onMouseDown=${(e) => { e.preventDefault(); c.name = ''; c.cursor = 0; redraw(); }}>×</button>`}
       </div>
       <div class=${'col-search-box type-box' + (c.type ? ' active' : '')}>
-        <input class="col-search-input" value=${c.type} placeholder="Filter type (e.g. INT64)…" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off"
+        <input class="col-search-input" value=${c.type} placeholder="Type, e.g. INT64…" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off"
           ref=${(e) => e && c.typing && c.focusType === true && document.activeElement !== e && e.focus()}
           onInput=${(e) => { c.type = e.currentTarget.value; c.cursor = 0; redraw(); }}
           onFocus=${() => { c.typing = true; c.focusType = true; st.setFocus('sql'); }}

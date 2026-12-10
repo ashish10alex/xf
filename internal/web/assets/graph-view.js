@@ -370,7 +370,7 @@ function Schema({ s }) {
           : html`
       ${total > 0 && html`<div class="col-search-bar">
         ${box('name', 'Search columns by name or description…', '')}
-        ${box('type', 'Filter type (e.g. INT64)…', ' type-box')}
+        ${box('type', 'Type, e.g. INT64…', ' type-box')}
         <span class="dim col-count">${fields.length === total ? `${total} column${total === 1 ? '' : 's'}` : `${fields.length} of ${total}`}</span>
       </div>`}
       ${c.note && html`<div class="dim col-note">${c.note}</div>`}

@@ -607,7 +607,7 @@ body.v-resizing { cursor: col-resize; user-select: none; }
   background: var(--bg); border: 1px solid var(--rule); border-radius: 5px;
   padding: 2px 8px; transition: border-color 0.15s, box-shadow 0.15s;
 }
-.col-search-box.type-box { flex: 0 1 180px; min-width: 130px; }
+.col-search-box.type-box { flex: 0 1 180px; min-width: 150px; }
 .col-search-box:focus-within, .col-search-box.active { border-color: var(--focus); box-shadow: 0 0 0 2px var(--focus-glow); }
 .col-search-icon { color: var(--dim); font-size: 13px; line-height: 1; user-select: none; }
 .col-search-input {
@@ -1409,8 +1409,9 @@ body.sc-dragging { user-select: none; cursor: grabbing !important; }
 .sc-card-meta { color: var(--dim); font-size: 11px; line-height: 1.4; margin: 1px 0; white-space: normal; overflow-wrap: anywhere; }
 /* rtl cuts a long path from the left, so the file's name shows; the bdi keeps the text's own order. */
 .sc-card-layout .sc-card-file { color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; direction: rtl; text-align: left; }
-.sc-card-query { border: 0; border-radius: 3px; padding: 0 6px; cursor: pointer; font: 600 11px/16px var(--mono); color: var(--bg); background: var(--green); }
-.sc-card-query:hover { filter: brightness(1.1); }
+/* A tint, not a fill; the hover keeps its own colour over .sc-card-link:hover's blue. */
+.sc-card-query { border: 1px solid color-mix(in srgb, var(--green) 35%, transparent); border-radius: 3px; padding: 0 6px; cursor: pointer; font: 600 11px/14px var(--mono); color: color-mix(in srgb, var(--green) 85%, var(--fg)); background: color-mix(in srgb, var(--green) 12%, transparent); }
+.sc-card-query:hover { color: var(--green); background: color-mix(in srgb, var(--green) 22%, transparent); text-decoration: none; }
 .sc-card-colhead { color: var(--dim); font: 600 9px/16px var(--chrome); letter-spacing: 0.06em; text-transform: uppercase; opacity: 0.8; }
 .sc-card-layout { display: grid; grid-template-columns: max-content minmax(0, 1fr); column-gap: 8px; margin: 3px 0 1px; font-size: 11px; line-height: 1.4; }
 .sc-card-layout-key { color: var(--dim); font: 600 10px/1.5 var(--chrome); letter-spacing: 0.02em; }
