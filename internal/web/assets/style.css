@@ -1389,7 +1389,9 @@ body.sc-dragging { user-select: none; cursor: grabbing !important; }
 .cm-tooltip-autocomplete ul li[aria-selected] { background: var(--sel) !important; color: var(--fg) !important; }
 .cm-completionDetail { color: var(--dim); font-style: normal; margin-left: 1em; }
 .cm-completionInfo { max-width: 40ch; white-space: pre-wrap; }
-.sc-card { padding: 7px 10px; width: max-content; max-width: min(76ch, 85vw); max-height: min(320px, 45vh); overflow-y: auto; overflow-x: hidden; font: 12px/1.4 var(--mono); }
+/* Grid (not block) so WebKit subtracts a vertical scrollbar from children's
+   containing width instead of clipping the right edge (columns, file path). */
+.sc-card { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; padding: 7px 10px; width: max-content; max-width: min(76ch, 85vw); max-height: min(320px, 45vh); overflow-y: auto; overflow-x: hidden; font: 12px/1.4 var(--mono); }
 .sc-card-head { display: flex; align-items: baseline; gap: 6px; margin-bottom: 3px; }
 .sc-card-kind { flex: none; font: 700 9px/14px var(--chrome); letter-spacing: 0.04em; text-transform: uppercase; color: var(--dim); border: 1px solid var(--rule); border-radius: 3px; padding: 0 4px; }
 .sc-card-title { font-weight: 600; font-size: 12px; color: var(--blue); overflow-wrap: anywhere; flex: 1; min-width: 0; }
