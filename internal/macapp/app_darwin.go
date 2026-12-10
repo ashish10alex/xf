@@ -127,6 +127,7 @@ func run(o Options) error {
 	// this pool drains.
 	pool := send(send(class("NSAutoreleasePool"), "alloc"), "init")
 	disableTextSubstitutions()
+	disableKeyBindingPrefixes()
 	the = &app{o: o, windows: map[objc.ID]objc.ID{}, closeOK: map[objc.ID]bool{}, asking: map[objc.ID]bool{}, zoom: savedZoom()}
 	the.ns = send(class("NSApplication"), "sharedApplication")
 	send(the.ns, "setActivationPolicy:", activationPolicyRegular)
@@ -497,6 +498,33 @@ func disableTextSubstitutionsOn(defaults objc.ID) {
 	}
 	for _, k := range textSubstitutionDefaults {
 		send(defaults, "setBool:forKey:", false, nsString(k))
+	}
+}
+
+// keyBindingPrefixDefaults are AppKit's Emacs-style key-binding prefixes.
+// NSQuotedKeystrokeBinding defaults to ^q (ctrl+q): when WKWebView runs
+// AppKit's NSTextInputContext on ctrl+q, it arms quoted-insert mode even
+// if JS calls preventDefault, causing a subsequent un-prevented Escape in
+// an editor to insert literal U+001B characters. NSRepeatCountBinding has
+// no AppKit default, but users who bind it globally (commonly to ^u) would
+// collide with vim's ctrl+u half-page up. Setting both to "" in xf's
+// defaults domain disables them before NSApplication starts.
+var keyBindingPrefixDefaults = []string{
+	"NSQuotedKeystrokeBinding",
+	"NSRepeatCountBinding",
+}
+
+func disableKeyBindingPrefixes() {
+	disableKeyBindingPrefixesOn(send(class("NSUserDefaults"), "standardUserDefaults"))
+}
+
+func disableKeyBindingPrefixesOn(defaults objc.ID) {
+	if defaults == 0 {
+		return
+	}
+	empty := nsString("")
+	for _, k := range keyBindingPrefixDefaults {
+		send(defaults, "setObject:forKey:", empty, nsString(k))
 	}
 }
 

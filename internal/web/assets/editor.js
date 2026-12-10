@@ -7,6 +7,7 @@
 import * as cm from './vendor/codemirror.mjs';
 import { toggleSelection, toggleRange } from './comment.js';
 import { undoesWith, vimOn as vimSetting, noteVimMode } from './vim-mode.js';
+import { note } from './diag.js';
 
 const { EditorView, EditorState, keymap, Prec, tags } = cm;
 
@@ -219,6 +220,51 @@ const openSearch = bindingOf(cm.searchKeymap, 'Mod-f');
 
 // openFind opens the find panel in view, as cmd+f (ctrl+f) does.
 export function openFind(view) { if (openSearch) openSearch.run(view); }
+
+// ---- stray key codes ----
+
+// macOS names keys with no character (arrows, function keys, Home, End…)
+// by Private Use Area code points (AppKit reserves U+F700–U+F7FF; U+F8FF
+// is the typed Apple logo and is kept) and control keys by C0 controls
+// (for example, U+001B when AppKit's NSQuotedKeystrokeBinding quotes
+// Escape after ctrl+q). An input change made only of those code points is
+// dropped and noted in the page log with its code points so it can never
+// corrupt or autosave a file. Tab, newline, CR, pastes, drops, loaded
+// files and changes containing ordinary text are kept as they are.
+const strayRE = /^[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\uf700-\uf7ff]+$/u;
+export const strayText = (s) => s.length > 0 && strayRE.test(s);
+
+export const dropStrayKeys = EditorState.transactionFilter.of((tr) => {
+  if (!tr.docChanged || !tr.isUserEvent('input') || tr.isUserEvent('input.paste') || tr.isUserEvent('input.drop')) return tr;
+  const keep = [], dropped = [];
+  tr.changes.iterChanges((from, to, _fb, _tb, text) => {
+    const s = text.toString();
+    if (strayText(s)) dropped.push(s);
+    else keep.push({ from, to, insert: text });
+  });
+  if (!dropped.length) return tr;
+  note('editor dropped typed ' + dropped.map((s) => [...s].map((c) => 'U+' + c.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')).join(' ')).join(', '), true);
+  if (!keep.length) return [];
+  const changes = tr.startState.changes(keep);
+  return { changes, selection: tr.startState.selection.map(changes, 1), effects: tr.effects, scrollIntoView: tr.scrollIntoView, userEvent: tr.annotation(tr.constructor.userEvent) };
+});
+
+// In vim normal mode, Escape falls past vim and the editor's overlays
+// without calling preventDefault(). Under WebKit/AppKit (Safari as well
+// as xf app), an un-prevented Escape after ctrl+q triggers AppKit's
+// quoted-keystroke binding and inserts literal U+001B characters.
+// Consuming bare Escape at lowest precedence lets every keymap, vim mode,
+// panel, card and tooltip run first, keeps CodeMirror's Esc→Tab focus
+// escape hatch working, and stops the browser acting on the leftover key.
+export const vimEscapeConsumed = (e) => vimOn && e.key === 'Escape' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey;
+
+export const consumeVimEscape = Prec.lowest(EditorView.domEventHandlers({
+  keydown(e, v) {
+    if (!vimEscapeConsumed(e)) return false;
+    if (v && typeof v.setTabFocusMode === 'function') v.setTabFocusMode(2000);
+    return true;
+  },
+}));
 
 // escapeOff is esc without vim: it closes the first thing open of the
 // completions, the card, the mouse's hover card, the find panel and the
@@ -1025,6 +1071,8 @@ export function createEditor(parent, opts) {
     ])),
     // ctrl+v's block is a range per line.
     EditorState.allowMultipleSelections.of(true),
+    dropStrayKeys,
+    consumeVimEscape,
     undo.of(cm.history()),
     keysSlot.of(keysExt(vimOn)),
     cm.lineNumbers(),
