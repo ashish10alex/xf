@@ -411,7 +411,8 @@ See [ADR 0024](adr/0024-xf-formats-sql-with-sqlfluff.md).
 `⌘b` hides it and `ctrl+g` swaps to Source Control.
 It searches the files the tree lists as you type, skipping binary files and files over 2 MB, and stops at 5,000 matches.
 `alt+c`, `alt+w` and `alt+r` toggle match case, whole word and regular expressions (RE2, with `$1` in a replacement); the `…` shows fields for files to include and exclude (`definitions/**`, `*.md, includes/`).
-`enter` or `↓` goes to the matches: `j`/`k` show each one in the source pane, `enter` goes there, `h`/`l` close and open a file's matches, `x` dismisses one, `/` goes back to the box.
+`enter` or `↓` goes to the matches: `j`/`k` show each one in the source pane, `enter` goes there, `h`/`l` close and open a file's matches, `x` dismisses one, `y`/`Y` copy its file's path, `/` goes back to the box.
+A right-click on a match, a file or the list's empty space shows a menu: open, replace, dismiss, copy the line, the path or every match, reveal the file in the tree, collapse or expand all, search again and clear.
 `F4` and `shift+F4` go to the next and previous match from anywhere.
 The `▸` beside the box shows the replace field: each match then shows what it becomes, `r` replaces the match or file under the cursor, and `⌘⌥↵` (`ctrl+alt+↵`) replaces them all after asking.
 Matches in the file the source pane shows change in its editor, where `u` undoes them; other files change on disk, and "undo replace" puts back the last replace's files that haven't changed since.

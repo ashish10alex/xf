@@ -10,9 +10,10 @@
 // replaced in the editor instead, where u undoes them, and the server keeps
 // the last replace's other files for an undo (POST /api/search/undo).
 
-import { S, post, redraw, hooks, setFocus, onMac, say } from './state.js';
+import { S, post, redraw, hooks, setFocus, onMac, say, copy, absPath } from './state.js';
 import { SRC, sourceEditor, goToLine } from './source.js';
-import { T, showView } from './tree.js';
+import { T, showView, reveal } from './tree.js';
+import { showMenu } from './ctx-menu.js';
 import { undoesWith } from './vim-mode.js';
 
 export const F = {
@@ -257,6 +258,99 @@ function dismiss(r) {
   F.cursor = (after[Math.min(i, after.length - 1)] || {}).key || '';
 }
 
+// allOpen says whether every file listed shows its matches.
+export const allOpen = () => files().every((f) => !F.closed[f.path]);
+
+// collapseAll closes every file's matches, the cursor going to its file;
+// expandAll opens them all. One button flips between them.
+export function collapseAll() {
+  const r = current();
+  for (const f of files()) F.closed[f.path] = true;
+  if (r) F.cursor = 'f:' + r.path;
+}
+
+export function expandAll() { F.closed = {}; }
+
+export function toggleAll() { if (allOpen()) collapseAll(); else expandAll(); }
+
+// clear empties the box and the list, and the box gets the keys.
+export function clear() {
+  set('query', '');
+  Object.assign(F, { dismissed: {}, closed: {}, cursor: '', prompt: null, box: 'query' });
+  setFocus('tree');
+}
+
+// copyPath is y (abs) and Y: the row's file's path as the system writes
+// it, or as the project does.
+export function copyPath(r, abs) {
+  if (!r) return;
+  const p = abs ? absPath(r.path) : r.path;
+  copy(p, 'copied ' + p);
+}
+
+// copyLine copies a match's line, trimmed.
+function copyLine(r) {
+  if (!r || r.kind !== 'match') return;
+  const m = r.m;
+  copy((m.lineText != null ? m.lineText : m.before + m.text + m.after).trim(), 'copied line ' + (m.line + 1) + ' of ' + r.path);
+}
+
+// asText is the list as VS Code's Copy All writes it: each file's path,
+// then its matches' lines, numbered.
+export function asText(fs = files()) {
+  return fs.map((f) => f.path + '\n' + f.matches.map((m) => '  ' + (m.line + 1) + ': ' + (m.lineText != null ? m.lineText : m.before + m.text + m.after).trim()).join('\n')).join('\n\n');
+}
+
+function copyAll(fs) {
+  const c = fs.reduce((n, f) => n + f.matches.length, 0);
+  if (!c) { say('nothing to copy'); return; }
+  copy(asText(fs), 'copied ' + c + ' match' + (c === 1 ? '' : 'es') + ' in ' + fs.length + ' file' + (fs.length === 1 ? '' : 's'));
+}
+
+// revealRow shows the row's file in the file tree.
+function revealRow(r) {
+  if (!r) return;
+  showView('files');
+  reveal(r.path, true);
+}
+
+// rowMenu is a right-click on a row, or with r null on the list's empty
+// space: the cursor goes there and the menu shows at xy. Each item does
+// what its key does.
+export function rowMenu(r, xy, scrollEl) {
+  restore();
+  F.prompt = null;
+  if (r) F.cursor = r.key;
+  setFocus('tree');
+  redraw();
+  const noReplace = F.replacing ? '' : 'show the replace field';
+  const items = [];
+  if (r) {
+    if (r.kind === 'match') items.push({ label: 'Open', key: 'enter', run: () => show(r, true) });
+    else items.push({ label: 'Open File', run: () => show({ ...r, kind: 'match', m: r.file.matches[0] }, true) });
+    items.push(
+      { label: r.kind === 'match' ? 'Replace' : 'Replace in File', key: 'r', off: noReplace, run: () => replaceRow(r) },
+      { label: 'Dismiss', key: 'x', run: () => dismiss(r) },
+      '-');
+    if (r.kind === 'match') items.push({ label: 'Copy Line', run: () => copyLine(r) });
+    else items.push({ label: 'Copy Matches', run: () => copyAll([r.file]) });
+    items.push(
+      { label: 'Copy Path', key: 'y', run: () => copyPath(r, true) },
+      { label: 'Copy Relative Path', key: 'Y', run: () => copyPath(r, false) },
+      { label: 'Reveal in File Tree', run: () => revealRow(r) },
+      '-');
+  }
+  const none = files().length ? '' : 'no results';
+  items.push(
+    allOpen() ? { label: 'Collapse All', off: none, run: collapseAll } : { label: 'Expand All', run: expandAll },
+    { label: 'Copy All', off: none, run: () => copyAll(files()) },
+    '-',
+    { label: 'Replace All…', key: onMac ? '⌘⌥↵' : 'ctrl+alt+↵', off: noReplace || none, run: askReplaceAll },
+    { label: 'Search Again', key: 'R', off: F.query ? '' : 'nothing searched', run: () => { search(0); } },
+    { label: 'Clear', off: F.query ? '' : 'nothing searched', run: clear });
+  showMenu(items, xy, { scrollEl });
+}
+
 // ---- the box ----
 
 // openSearch is the key: the view shows with the box focused, on the
@@ -441,6 +535,8 @@ export function key(k) {
     case 'h': case 'left': up(r); return true;
     case 'x': dismiss(r); return true;
     case 'r': replaceRow(r); return true;
+    case 'y': copyPath(r, true); return true;
+    case 'Y': copyPath(r, false); return true;
     case 'R': search(0); say('searching again'); return true;
     case '/': case 'esc': F.box = 'query'; return true;
   }

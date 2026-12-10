@@ -1878,13 +1878,34 @@ body.sc-dragging { user-select: none; cursor: grabbing !important; }
 .ps-toggle:hover, .ps-more:hover { color: var(--fg); background: var(--bg-2); }
 .ps-toggle.on { color: var(--focus); border-color: var(--focus); background: var(--focus-glow); }
 .ps-more.on { color: var(--focus); }
+/* The … sits after the query field; the fields under it keep its width. */
+.ps-more, .ps-more-gap { flex: none; width: 20px; padding: 0; text-align: center; }
+.ps-clear {
+  flex: none; border: 0; background: none; color: var(--dim); cursor: pointer;
+  padding: 0 3px; font-size: 14px; line-height: 1; border-radius: 3px;
+}
+.ps-clear:hover { color: var(--fg); background: var(--bg-2); }
+.ps-tool {
+  flex: none; border: 0; background: none; color: var(--dim); cursor: pointer;
+  font: 13px/16px var(--mono); padding: 0 3px; border-radius: 3px;
+}
+.ps-tool:hover { color: var(--fg); background: var(--bg-2); }
+/* One line under the pane, however narrow the column. */
+.ps-pane > .pane-note { max-width: calc(100% - 24px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ps-summary { display: flex; align-items: center; gap: 0.6ch; padding: 0 8px 2px; min-height: var(--lh); font-size: 12px; white-space: nowrap; overflow: hidden; }
 .ps-summary .spacer { flex: 1; }
 .ps-file .tree-name { font-weight: 600; }
 .ps-dir { margin-left: 1ch; font-weight: 400; color: var(--dim); font-size: 12px; }
 .ps-count { flex: none; padding: 0 5px; border-radius: 8px; font-size: 10px; line-height: 15px; color: var(--fg); background: var(--bg-2); border: 1px solid var(--rule); }
 .ps-match { padding-left: 3.5ch; }
-.ps-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+.ps-text { flex: 1; min-width: 0; display: flex; overflow: hidden; white-space: pre; }
+/* In a narrow column the match stays in view: the text after it goes
+   first, then the text before it, cut from its start. */
+.ps-text > * { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ps-before { flex-shrink: 10; min-width: 2ch; direction: rtl; text-align: left; }
+.ps-before > span { direction: ltr; unicode-bidi: embed; }
+.ps-after { flex-shrink: 1000; }
+.ps-text > mark, .ps-text > ins { flex-shrink: 0; max-width: 60%; align-self: center; line-height: 1.35; }
 .ps-hit { background: color-mix(in srgb, var(--amber) 30%, transparent); color: inherit; border-radius: 2px; }
 .ps-old { background: color-mix(in srgb, var(--red) 22%, transparent); color: inherit; text-decoration: line-through; border-radius: 2px; }
 .ps-new { background: color-mix(in srgb, var(--green) 22%, transparent); text-decoration: none; border-radius: 2px; }

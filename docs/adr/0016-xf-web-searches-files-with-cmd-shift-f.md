@@ -22,7 +22,8 @@ On a phone the view covers the page, as the tree does, and a tap on a match clos
   A match's line is cut to a few words before it and a line after.
 - **Keys.**
   In the box, enter or ↓ goes to the list, esc back to the source editor.
-  In the list, j/k move and show the match in the source pane without the keys leaving the list or the jump list growing; enter goes there, the editor in vim's normal mode at the match; h/l close and open a file's matches; x dismisses a match or a file; r replaces the match or the file's; `/` or esc goes back to the box.
+  In the list, j/k move and show the match in the source pane without the keys leaving the list or the jump list growing; enter goes there, the editor in vim's normal mode at the match; h/l close and open a file's matches; x dismisses a match or a file; r replaces the match or the file's; y and Y copy the file's path, absolute and in the project, as in the tree; `/` or esc goes back to the box.
+  A right-click on a match, a file or the list's empty space shows a menu, as the tree's does (shift+right-click gives the browser's): what the keys do, and copy the line or every match, reveal the file in the tree, collapse or expand all, search again and clear.
   F4 and shift+F4 go to the next and previous match from anywhere.
 - **Replacing.**
   A `▸` beside the box shows the replace field.
