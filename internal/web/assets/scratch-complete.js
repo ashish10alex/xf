@@ -1,4 +1,5 @@
-// Table and column completion and table hover for the Scratch editor.
+// Table and column completion, and table and column hover, for the Scratch
+// editor.
 //
 // Tables come first from the project's own models, then from BigQuery as
 // the name is typed (`project.` lists datasets, `dataset.` lists tables);
@@ -982,6 +983,98 @@ export function keyOnFocus(dom, keep) {
   return dom;
 }
 
+// ---- column hover ----
+
+// columnWordAt is the column name clean (blank's text) has at pos, read
+// from its line only: a plain or backticked name, with the names before it
+// joined by dots (an alias, a struct's columns) as qual, {from, to, name,
+// qual}; null anywhere else, a function's name included.
+export function columnWordAt(clean, pos) {
+  const ls = clean.lastIndexOf('\n', pos - 1) + 1;
+  let le = clean.indexOf('\n', pos);
+  if (le < 0) le = clean.length;
+  const line = clean.slice(ls, le), at = pos - ls;
+  const PART = /`[^`\n]+`|[A-Za-z_][A-Za-z0-9_]*/y;
+  for (const m of line.matchAll(/(?:`[^`\n]+`|[A-Za-z_][A-Za-z0-9_]*)(?:\.(?:`[^`\n]+`|[A-Za-z_][A-Za-z0-9_]*))*/g)) {
+    if (m.index > at) break;
+    if (at > m.index + m[0].length) continue;
+    if (/[\w$@.]/.test(line[m.index - 1] || '')) return null;
+    const parts = [];
+    for (let i = m.index; i < m.index + m[0].length;) {
+      PART.lastIndex = i;
+      const p = PART.exec(line)[0];
+      parts.push({ from: i, to: i + p.length, name: unquote(p) });
+      i += p.length + 1;
+    }
+    const k = parts.findIndex((p) => at <= p.to);
+    const p = parts[k];
+    if (k === parts.length - 1 && /^\s*\(/.test(line.slice(p.to))) return null;
+    return { from: ls + p.from, to: ls + p.to, name: p.name, qual: parts.slice(0, k).map((x) => x.name) };
+  }
+  return null;
+}
+
+// columnMatches are the columns qual.name names in tables ({ name,
+// aliases, cols }), as { t, f, path }: qual's first name a table's name or
+// alias limits them to that table, the rest walk its structs.
+export function columnMatches(tables, qual, name) {
+  const lo = (s) => s.toLowerCase();
+  let from = tables, path = qual;
+  if (qual.length) {
+    const named = tables.filter((t) => lo(t.name) === lo(qual[0]) || t.aliases.some((a) => lo(a) === lo(qual[0])));
+    if (named.length) { from = named; path = qual.slice(1); }
+  }
+  const out = [];
+  for (const t of from) {
+    const fields = path.length ? walk(t.cols, path) : t.cols;
+    const f = fields && fields.find((x) => lo(x.name) === lo(name));
+    if (f) out.push({ t, f, path });
+  }
+  return out;
+}
+
+// columnCard shows a column: its name and type, the table it is in, and
+// its description; a name in several tables, each.
+export function columnCard(matches) {
+  const root = el('div', 'sc-card sc-fn sc-col');
+  const types = [...new Set(matches.map((m) => typeText(m.f)).filter(Boolean))];
+  root.append(el('pre', 'sc-fn-sig', [...matches[0].path, matches[0].f.name].join('.') + (types.length ? ': ' + types.join(' / ') : '')));
+  let docs = 0;
+  for (const m of matches) {
+    const bits = [m.t.name + (m.t.aliases.length ? ' (' + m.t.aliases.join(', ') + ')' : '')];
+    if (types.length > 1 && typeText(m.f)) bits.push(typeText(m.f));
+    if (m.f.mode === 'REQUIRED') bits.push('not null');
+    if (m.f.fields) bits.push(m.f.fields.length + ' fields');
+    root.append(el('div', 'sc-card-line sc-col-where', bits.join(' · ')));
+    const prev = matches[matches.indexOf(m) - 1];
+    if (m.f.description && !(prev && prev.f.description === m.f.description)) { root.append(el('div', 'sc-card-line', m.f.description)); docs++; }
+  }
+  if (!docs) root.append(el('div', 'sc-card-line sc-col-none', 'no description'));
+  return root;
+}
+
+// scratchColumnAt is the column the Scratch query names at pos, from the
+// tables its statement reads (the cards completion keeps), and a make for
+// its card; null for anything else.
+async function scratchColumnAt(state, pos) {
+  const sql = state.doc.toString();
+  const w = columnWordAt(blank(sql), pos);
+  if (!w) return null;
+  const [a, b] = statementAt(sql, pos);
+  const tables = new Map();
+  for (const r of parseRefs(sql).filter((x) => x.start >= a && x.start < b)) {
+    const t = resolve(r);
+    if (!t) continue;
+    const key = (t.project + '.' + t.dataset + '.' + t.table).toLowerCase();
+    const e = tables.get(key) || { name: r.parts[r.parts.length - 1], aliases: [], t };
+    if (r.alias && !e.aliases.includes(r.alias)) e.aliases.push(r.alias);
+    tables.set(key, e);
+  }
+  const shown = await Promise.all([...tables.values()].map(async (e) => ({ ...e, cols: columnsOf(await tableCard(e.t)) })));
+  const m = columnMatches(shown, w.qual, w.name);
+  return m.length ? { from: w.from, to: w.to, make: () => columnCard(m) } : null;
+}
+
 // refAt is the table the text names at pos, with its parsed reference.
 function refAt(view, pos) {
   const ref = parseRefs(view.state.doc.toString()).find((r) => pos >= r.start && pos <= r.end);
@@ -993,7 +1086,9 @@ const hover = cm.hoverTooltip(async (view, pos) => {
   const hit = refAt(view, pos);
   if (!hit) {
     const fn = functionAt(view.state, pos);
-    return fn ? { pos: fn.from, end: fn.to, above: true, create: () => ({ dom: pinHover(view, fn.from, fn.to, functionCard(fn.fn)) }) } : null;
+    if (fn) return { pos: fn.from, end: fn.to, above: true, create: () => ({ dom: pinHover(view, fn.from, fn.to, functionCard(fn.fn)) }) };
+    const col = await scratchColumnAt(view.state, pos);
+    return col ? { pos: col.from, end: col.to, above: true, create: () => ({ dom: pinHover(view, col.from, col.to, col.make()) }) } : null;
   }
   const card = await tableCard(hit.t, true);
   if (!card) return null;
@@ -1018,8 +1113,8 @@ const closeCard = (view) => () => { if (view.state.field(cardField, false)) view
 // pinHover is a card the mouse showed, which a click in it makes K's.
 const pinHover = (view, pos, end, dom) => keyOnFocus(dom, (d) => view.dispatch({ effects: [cm.closeHoverTooltips, setCard.of({ pos, end, make: () => keyedCard(d, view, closeCard(view)) })] }));
 
-// hoverAtCursor is vim's K: the card of the table or function the cursor is
-// on, or off again when it is showing. It says whether there was one to show.
+// hoverAtCursor is vim's K: the card of the table, function or column the
+// cursor is on, or off again when it is showing. It says whether there was one to show.
 export async function hoverAtCursor(view) {
   if (view.state.field(cardField, false)) { view.dispatch({ effects: setCard.of(null) }); return true; }
   const head = view.state.selection.main.head;
@@ -1027,8 +1122,10 @@ export async function hoverAtCursor(view) {
   const hit = refAt(view, head);
   if (!hit) {
     const fn = functionAt(view.state, head);
-    if (!fn) return false;
-    view.dispatch({ effects: setCard.of({ pos: fn.from, end: fn.to, make: keyed(() => functionCard(fn.fn)) }) });
+    if (fn) { view.dispatch({ effects: setCard.of({ pos: fn.from, end: fn.to, make: keyed(() => functionCard(fn.fn)) }) }); return true; }
+    const col = await scratchColumnAt(view.state, head);
+    if (!col) return false;
+    view.dispatch({ effects: setCard.of({ pos: col.from, end: col.to, make: keyed(col.make) }) });
     return true;
   }
   const card = await tableCard(hit.t, true);

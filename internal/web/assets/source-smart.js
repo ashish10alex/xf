@@ -9,6 +9,8 @@
 //     Scratch view's table cards: after alias. only that table's
 //   - K (or the mouse) on a ref shows its table's card, or says why it
 //     has no schema
+//   - K (or the mouse) on a column of a table the file refers to shows its
+//     type, table and description, from the cards completion keeps
 //   - K (or the mouse) on a config key shows what it does (navigate's
 //     config.go), its values and the action types that read it
 //   - K (or the mouse) on an includes name in JavaScript (parameters.X,
@@ -35,7 +37,7 @@ import { S, get, post, redraw, hooks, setFocus, say, onMac, tablesSite } from '.
 import { SRC, sourceEditor, goToPlace, isLibraryFile } from './source.js';
 import { wordMarks } from './diff.js';
 import { jumpWithin } from './editor.js';
-import { tableCard, cardDOM, keyedCard, keyOnFocus, columnsOf, mergeColumns, quoteIdent, words, NOT_ALIAS, blank, inFromList, byParts, partsResult, afterTable, madeColumns, clearModelsCache } from './scratch-complete.js';
+import { tableCard, cardDOM, keyedCard, keyOnFocus, columnsOf, mergeColumns, quoteIdent, words, NOT_ALIAS, blank, inFromList, byParts, partsResult, afterTable, madeColumns, clearModelsCache, columnWordAt, columnMatches, columnCard } from './scratch-complete.js';
 import { loadFunctions, functionOptions, clauseOptions, inPivotAggregate, valueOptions, functionAt, functionCard, functionExtensions } from './scratch-functions.js';
 import { sqlText, inJavaScript } from './sqlx.js';
 import { pathSource, unlessPaths, pathExtensions } from './source-paths.js';
@@ -210,6 +212,31 @@ async function refAt(state, pos) {
   return { hit, make: withDefer(() => cardDOM(card)) };
 }
 
+// columnAt is the column of a table the file refers to at pos ({from, to,
+// make}), from the cards completion keeps, or null. It reads only the
+// SQL, so nothing in a config { }, ${ }, Jinja, a comment or a string.
+export async function columnAt(state, pos) {
+  const sql = sqlOf(state);
+  if (sql === null) return null;
+  const w = columnWordAt(blank(sql), pos);
+  if (!w) return null;
+  const text = state.doc.toString();
+  const res = await refsOf(text);
+  if (!res) return null;
+  const tables = new Map();
+  for (const r of res.refs) {
+    if (!r.hasTable) continue;
+    const key = r.project + '.' + r.dataset + '.' + r.table;
+    const t = tables.get(key) || { ref: r, name: r.table, aliases: [] };
+    const alias = aliasOf(text, r);
+    if (alias && !t.aliases.includes(alias)) t.aliases.push(alias);
+    tables.set(key, t);
+  }
+  const shown = await Promise.all([...tables.values()].map(async (t) => ({ ...t, cols: columnsOf(await tableCard(t.ref)) })));
+  const m = columnMatches(shown, w.qual, w.name);
+  return m.length ? { from: w.from, to: w.to, make: () => columnCard(m) } : null;
+}
+
 // refUnder is the ref at the cursor ({project, dataset, table, …}), or
 // null: what the context menu's Copy Table Name copies.
 export async function refUnder(view) {
@@ -342,8 +369,8 @@ function configKeyCard(k) {
   return root;
 }
 
-// cardAtCursor is K: the card of the ref, function, includes name or
-// config key the cursor is on, or off again.
+// cardAtCursor is K: the card of the ref, function, includes name, config
+// key or column the cursor is on, or off again.
 async function cardAtCursor(view) {
   if (isPy()) { if (hooks.pythonCard) hooks.pythonCard(view); return; }
   if (view.state.field(cardField, false)) { view.dispatch({ effects: setCard.of(null) }); return; }
@@ -364,7 +391,12 @@ async function cardAtCursor(view) {
     if (k) { view.dispatch({ effects: setCard.of({ pos: k.from, end: k.to, make: keyed(() => configKeyCard(k)) }) }); return; }
   }
   const r = await refAt(view.state, head);
-  if (!r.hit) { say(sqlOf(view.state) === null ? r.why : 'no table or function under the cursor'); return; }
+  if (!r.hit) {
+    const col = await columnAt(view.state, head);
+    if (col) { view.dispatch({ effects: setCard.of({ pos: col.from, end: col.to, make: keyed(col.make) }) }); return; }
+    say(sqlOf(view.state) === null ? r.why : 'no table, column or function under the cursor');
+    return;
+  }
   view.dispatch({ effects: setCard.of({ pos: r.hit.from, end: r.hit.to, make: keyed(r.make) }) });
 }
 
@@ -385,7 +417,9 @@ const hover = cm.hoverTooltip(async (view, pos, side) => {
     if (k) return { pos: k.from, end: k.to, above: true, create: () => ({ dom: pinHover(view, k.from, k.to, configKeyCard(k)) }) };
   }
   const r = await refAt(view.state, pos);
-  return r.hit ? { pos: r.hit.from, end: r.hit.to, above: true, create: () => ({ dom: pinHover(view, r.hit.from, r.hit.to, r.make()) }) } : null;
+  if (r.hit) return { pos: r.hit.from, end: r.hit.to, above: true, create: () => ({ dom: pinHover(view, r.hit.from, r.hit.to, r.make()) }) };
+  const col = await columnAt(view.state, pos);
+  return col ? { pos: col.from, end: col.to, above: true, create: () => ({ dom: pinHover(view, col.from, col.to, col.make()) }) } : null;
 }, { hoverTime: 350 });
 
 // ---- go to definition ----
