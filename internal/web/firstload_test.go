@@ -17,7 +17,7 @@ import (
 // fits: when one doesn't, raise it by 25 KB.
 const (
 	maxFirstLoadModules = 59
-	maxFirstLoadBytes   = 1_910_000 // 1,892,167 on 2026-12-07
+	maxFirstLoadBytes   = 1_935_000 // 1,916,565 on 2026-12-10
 	maxFirstLoadDepth   = 4         // main.js is 1
 )
 

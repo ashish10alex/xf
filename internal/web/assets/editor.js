@@ -8,6 +8,7 @@ import * as cm from './vendor/codemirror.mjs';
 import { toggleSelection, toggleRange } from './comment.js';
 import { undoesWith, vimOn as vimSetting, noteVimMode } from './vim-mode.js';
 import { note } from './diag.js';
+import { openLink as openWebLink } from './state.js';
 
 const { EditorView, EditorState, keymap, Prec, tags } = cm;
 
@@ -540,6 +541,220 @@ export function jumpToError(view, dir, say) {
   showCard(view, d.from, () => cardOf([['cm-card-error', d.message]], [d.source, i + 1 + ' of ' + list.length].filter(Boolean).join(' · ')));
 }
 
+// ---- gx: open web link under cursor ----
+
+const urlTrail = /[.,;:!?'"`*~]$/;
+const bracketPairs = { ')': '(', ']': '[', '}': '{' };
+const bareURLRE = /^(?:https?:\/\/|www\.[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)/i;
+const bareStopRE = /[\s<>"'`]/;
+const beforeWWW = /[A-Za-z0-9_./:@-]/;
+const refDefRE = /^[ ]{0,3}\[([^\]]+)\]:[ \t]*(?:<([^>\n]+)>|([^\s]+))/;
+const normRef = (s) => s.trim().replace(/\s+/g, ' ').toLowerCase();
+
+function countChar(s, ch) {
+  let n = 0;
+  for (let i = 0; i < s.length; i++) if (s[i] === ch) n++;
+  return n;
+}
+
+function cleanURL(raw) {
+  let s = raw;
+  while (s.length) {
+    const last = s[s.length - 1];
+    if (urlTrail.test(s)) { s = s.slice(0, -1); continue; }
+    const open = bracketPairs[last];
+    if (open && countChar(s, last) > countChar(s, open)) { s = s.slice(0, -1); continue; }
+    break;
+  }
+  if (!s) return null;
+  const www = /^www\./i.test(s);
+  const full = (www ? 'https://' + s : s).replace(/^https?:/i, (m) => m.toLowerCase());
+  if (!/^https?:\/\//.test(full)) return null;
+  try {
+    const u = new URL(full);
+    if ((u.protocol !== 'http:' && u.protocol !== 'https:') || !u.hostname || !/[^.]/.test(u.hostname)) return null;
+    if (www && (u.hostname.match(/\./g) || []).length < 2) return null;
+    return { url: full, len: s.length };
+  } catch {
+    return null;
+  }
+}
+
+function findBracketEnd(text, open) {
+  let depth = 0;
+  for (let i = open; i < text.length; i++) {
+    if (text[i] === '\\' && i + 1 < text.length) { i++; continue; }
+    if (text[i] === '[') depth++;
+    else if (text[i] === ']') {
+      depth--;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
+function parseMarkdownTarget(text, openParen) {
+  let i = openParen + 1;
+  while (i < text.length && (text[i] === ' ' || text[i] === '\t')) i++;
+  if (i >= text.length) return null;
+  let dest = '';
+  if (text[i] === '<') {
+    const gt = text.indexOf('>', i + 1);
+    if (gt < 0) return null;
+    dest = text.slice(i + 1, gt);
+    i = gt + 1;
+  } else {
+    const start = i;
+    let depth = 0;
+    while (i < text.length && !/\s/.test(text[i])) {
+      if (text[i] === '\\' && i + 1 < text.length) { i += 2; continue; }
+      if (text[i] === '(') depth++;
+      else if (text[i] === ')') {
+        if (depth === 0) break;
+        depth--;
+      }
+      i++;
+    }
+    dest = text.slice(start, i);
+  }
+  if (!dest) return null;
+  while (i < text.length && (text[i] === ' ' || text[i] === '\t')) i++;
+  if (i < text.length && (text[i] === '"' || text[i] === "'" || text[i] === '(')) {
+    const closeQ = text[i] === '(' ? ')' : text[i];
+    i++;
+    while (i < text.length && text[i] !== closeQ) {
+      if (text[i] === '\\' && i + 1 < text.length) i++;
+      i++;
+    }
+    if (i >= text.length) return null;
+    i++;
+    while (i < text.length && (text[i] === ' ' || text[i] === '\t')) i++;
+  }
+  if (text[i] !== ')') return null;
+  return { dest, end: i };
+}
+
+function refDefsOf(doc) {
+  const defs = new Map();
+  if (!doc) return defs;
+  const add = (line) => {
+    const m = refDefRE.exec(line);
+    if (!m) return;
+    const key = normRef(m[1]);
+    if (key && !defs.has(key)) defs.set(key, m[2] || m[3]);
+  };
+  if (typeof doc === 'string') {
+    for (const l of doc.split('\n')) add(l);
+  } else if (typeof doc.iterLines === 'function') {
+    for (const it = doc.iterLines(); !it.next().done;) add(it.value);
+  }
+  return defs;
+}
+
+function findLinks(text, doc) {
+  const links = [];
+  let defs = null;
+  const lookupRef = (label) => {
+    const k = normRef(label);
+    if (!k) return null;
+    if (!defs) defs = refDefsOf(doc);
+    return defs.get(k) || null;
+  };
+  for (let i = 0; i < text.length;) {
+    if (text[i] === '[' || (text[i] === '!' && text[i + 1] === '[')) {
+      const open = text[i] === '!' ? i + 1 : i;
+      const close = findBracketEnd(text, open);
+      if (close > open) {
+        if (text[close + 1] === '(') {
+          const target = parseMarkdownTarget(text, close + 1);
+          if (target) {
+            const c = cleanURL(target.dest);
+            if (c) links.push({ from: i, to: target.end + 1, url: c.url });
+            i = target.end + 1;
+            continue;
+          }
+        } else if (text[close + 1] === '[') {
+          const refEnd = findBracketEnd(text, close + 1);
+          if (refEnd > close + 1) {
+            const label = text.slice(close + 2, refEnd) || text.slice(open + 1, close);
+            const def = lookupRef(label);
+            const c = def && cleanURL(def);
+            if (c) {
+              links.push({ from: i, to: refEnd + 1, url: c.url });
+              i = refEnd + 1;
+              continue;
+            }
+          }
+        } else if (text[close + 1] !== ':') {
+          const def = lookupRef(text.slice(open + 1, close));
+          const c = def && cleanURL(def);
+          if (c) {
+            links.push({ from: i, to: close + 1, url: c.url });
+            i = close + 1;
+            continue;
+          }
+        }
+      }
+      i++;
+      continue;
+    }
+    const rest = text.slice(i);
+    if (bareURLRE.test(rest) && (!/^www\./i.test(rest) || i === 0 || !beforeWWW.test(text[i - 1]))) {
+      let end = i;
+      while (end < text.length && !bareStopRE.test(text[end])) end++;
+      const c = cleanURL(text.slice(i, end));
+      if (c) links.push({ from: i, to: i + c.len, url: c.url });
+      i = end;
+      continue;
+    }
+    i++;
+  }
+  return links;
+}
+
+// urlAt is the web link in text under col, or the first after it on the
+// line (including Markdown inline and reference links); null with none.
+export function urlAt(text, col, doc) {
+  const links = findLinks(text, doc);
+  for (const l of links) {
+    if (col >= l.from && col < l.to) return l.url;
+  }
+  for (const l of links) {
+    if (l.from > col) return l.url;
+  }
+  return null;
+}
+
+// urlInText is the first web link in text (e.g. a visual selection), or null.
+export function urlInText(text, doc) {
+  for (const line of text.split('\n')) {
+    const u = urlAt(line, 0, doc);
+    if (u) return u;
+  }
+  return null;
+}
+
+// openLinkAtCursor opens the web link under the cursor (or in the selection
+// when visual is true, or when visual is omitted and text is selected).
+export function openLinkAtCursor(view, sayFn, openFn, visual) {
+  const sel = view.state.selection.main;
+  const doc = view.state.doc;
+  const useSel = visual === true || (visual === undefined && !sel.empty);
+  const url = useSel
+    ? urlInText(view.state.sliceDoc(sel.from, sel.to), doc)
+    : (() => {
+      const line = doc.lineAt(sel.head);
+      return urlAt(line.text, sel.head - line.from, doc);
+    })();
+  if (!url) {
+    if (sayFn) sayFn(useSel ? 'no link in the selection' : 'no link under the cursor');
+    return null;
+  }
+  (openFn || openWebLink)(url);
+  if (sayFn) sayFn('opening ' + url);
+  return url;
+}
+
 // ---- xf's vim keys ----
 
 // The commands xf adds to vim's normal mode, by the config key that names
@@ -624,6 +839,16 @@ export function setVimKeys(keys) {
     });
     cm.Vim.mapCommand('gf', 'action', 'xf:goToFile', {}, { context: 'normal' });
     cm.Vim.mapCommand('gF', 'action', 'xf:goToFile', { line: true }, { context: 'normal' });
+    // gx opens the web link under the cursor (or after it on the line, or
+    // the visual selection's) in the browser, as vim's gx does.
+    cm.Vim.defineAction('xf:openLink', (adapter, args) => {
+      const o = ownerOf(adapter);
+      const visual = !!(args && args.visual);
+      openLinkAtCursor(adapter.cm6, o && o.say, o && o.openLink, visual);
+      if (visual) cm.Vim.exitVisualMode(adapter);
+    });
+    cm.Vim.mapCommand('gx', 'action', 'xf:openLink', {}, { context: 'normal' });
+    cm.Vim.mapCommand('gx', 'action', 'xf:openLink', { visual: true }, { context: 'visual' });
     // gc comments out the lines a motion covers, or the visual selection's,
     // or brings them back in, as vim-commentary's: gcc the line, 3gcc
     // three, gcip the paragraph, . again (comment.js).
@@ -938,6 +1163,7 @@ export function holdUnwrapped(view, on) {
 //   stageHunk    what gsh does, given the view
 //   menu         what gm does, given the view: opens a context menu
 //   goToFile     what gf (and gF, line true) does, given the view and line
+//   openLink     optional opener for gx (defaults to state.js's openLink)
 //   completeFile what ctrl+x ctrl+f does in insert mode, given the view
 //   jumps        its own jump list, for ctrl+o and ctrl+i (see installJumps);
 //                without vim, its addAt(from, to) and step(n) do them

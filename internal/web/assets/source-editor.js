@@ -5,7 +5,7 @@
 // making it again, so its unsaved text and undo history stay.
 
 import * as cm from './vendor/codemirror.mjs';
-import { createEditor, formatText, jumpToError, inserting, vimMode } from './editor.js';
+import { createEditor, formatText, jumpToError, inserting, vimMode, openLinkAtCursor } from './editor.js';
 import { languageFor } from './sqlx.js';
 import { gitHunks, jumpToHunk, undoHunk, stageHunk } from './git-hunks.js';
 import { SRC, setSourceEditor, save, discard, recreateDeleted, closeDeleted, onEdit, onMode, onLeave, sourceJumps, altFile, altFileName, showingImage, imageZoom, imageReset, imageCycleBg, toggleImageSource } from './source.js';
@@ -70,6 +70,7 @@ hooks.sourceCommands = () => {
     ['Go to: next error in file', '', () => jumpToError(v, 1, say)],
     ['Go to: previous error in file', '', () => jumpToError(v, -1, say)],
     ['Go to: file named under the cursor', '', () => goToFile(v, false)],
+    ['Open: link under the cursor in browser', '', () => openLinkAtCursor(v, say)],
   ];
   if (SRC.view.image && SRC.view.image.source) out.push(['Image: preview SVG', '', toggleImageSource]);
   if (altFileName()) out.push(['Go to: the file before', '', altFile, altFileName()]);
