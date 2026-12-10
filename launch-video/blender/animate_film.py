@@ -25,10 +25,10 @@ from mathutils import Vector, Matrix
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 LAUNCH_DIR = os.path.abspath(os.path.join(SCRIPT_DIR, ".."))
 TEX_DIR = os.path.join(SCRIPT_DIR, "textures")
-SCREEN_MP4 = os.path.join(LAUNCH_DIR, "out", "macbook_screen_v5.mp4")
+SCREEN_MP4 = os.path.join(LAUNCH_DIR, "out", "macbook_screen_v6.mp4")
 
 FPS = 24.0
-TOTAL_FRAMES = 804  # 804 / 24 = 33.500s -> 60-frame (2.50s) EndCard = 36.000s exact
+TOTAL_FRAMES = 996  # 996 / 24 = 41.500s -> 60-frame (2.50s) EndCard = 44.000s exact
 
 STATE_VISUALS = {
     "pass": {
@@ -590,11 +590,84 @@ def evaluate_frame(f, eye_imgs):
         )
 
     # =========================================================================
-    # SHOT 8 (f 673..720, 28.00s..29.96s, Bar 15): FLAT FACE-ON BENCHMARKS!
-    # Native 1080p face-on showing ALL FOUR frontier models cleanly & legibly!
+    # SHOT 7B..7E (f 673..864, 28.00s..35.96s, 8.00s): XF WEB & XF APP SHOWCASE!
+    # 4 crisp 2.00s native 1080p face-on beats synced to the 120 BPM bar grid:
+    #   7B (673..720): Hover Definitions & Column Hover
+    #   7C (721..768): Live BigQuery Preview Panel (⌘↵)
+    #   7D (769..816): Interactive Dependency Graph (M) + Dry-Run Columns
+    #   7E (817..864): Native xf.app · Dependency Inspector & 20+ Live Themes
     # =========================================================================
     elif f <= 720:
         sf = f - 673  # 0..47
+        t = ease_in_out(sf / 47.0)
+        state = "pass"
+        arm_deg = 86.0
+        spill_col = (0.30, 0.88, 0.72)
+        spill_energy = 40.0
+
+        p0 = screen_world_point(-0.012, 0.002)
+        p1 = screen_world_point(0.012, 0.000)
+        look = lerp_vec(p0, p1, t)
+        c0 = p0 + fwd * 8.24 - right * 0.24 + up * 0.02
+        c1 = p1 + fwd * 7.98 + right * 0.08 + up * 0.01
+        aim_camera(cam, lerp_vec(c0, c1, t), look, lens=52.0, fstop=11.0, focus_pt=scr_center, roll_deg=lerp(-0.22, 0.0, t), use_dof=False)
+
+    elif f <= 768:
+        sf = f - 721  # 0..47
+        t = ease_in_out(sf / 47.0)
+        state = "pass"
+        arm_deg = 86.0
+        spill_col = (0.34, 0.90, 0.56)
+        spill_energy = 42.0
+
+        p0 = screen_world_point(0.010, 0.002)
+        p1 = screen_world_point(-0.010, 0.000)
+        look = lerp_vec(p0, p1, t)
+        c0 = p0 + fwd * 8.22 + right * 0.24 + up * 0.02
+        c1 = p1 + fwd * 7.96 - right * 0.06 + up * 0.01
+        aim_camera(cam, lerp_vec(c0, c1, t), look, lens=52.0, fstop=11.0, focus_pt=scr_center, roll_deg=lerp(0.20, 0.0, t), use_dof=False)
+
+    elif f <= 816:
+        sf = f - 769  # 0..47
+        t = ease_in_out(sf / 47.0)
+        state = "pass"
+        arm_deg = 86.0
+        spill_col = (0.28, 0.94, 0.62)
+        spill_energy = 44.0
+
+        p0 = screen_world_point(-0.010, 0.002)
+        p1 = screen_world_point(0.010, 0.000)
+        look = lerp_vec(p0, p1, t)
+        c0 = p0 + fwd * 8.26 - right * 0.22 + up * 0.02
+        c1 = p1 + fwd * 8.00 + right * 0.06 + up * 0.01
+        aim_camera(cam, lerp_vec(c0, c1, t), look, lens=52.0, fstop=11.0, focus_pt=scr_center, roll_deg=lerp(-0.18, 0.0, t), use_dof=False)
+
+    elif f <= 864:
+        sf = f - 817  # 0..47
+        t = ease_in_out(sf / 47.0)
+        state = "pass"
+        arm_deg = 86.0
+        if sf < 16:
+            spill_col = (0.24, 0.92, 0.48)
+        elif sf < 32:
+            spill_col = (0.36, 0.56, 0.98)
+        else:
+            spill_col = (0.72, 0.50, 0.98)
+        spill_energy = 44.0
+
+        p0 = screen_world_point(0.010, 0.002)
+        p1 = screen_world_point(-0.010, 0.000)
+        look = lerp_vec(p0, p1, t)
+        c0 = p0 + fwd * 8.24 + right * 0.22 + up * 0.02
+        c1 = p1 + fwd * 7.98 - right * 0.06 + up * 0.01
+        aim_camera(cam, lerp_vec(c0, c1, t), look, lens=52.0, fstop=11.0, focus_pt=scr_center, roll_deg=lerp(0.18, 0.0, t), use_dof=False)
+
+    # =========================================================================
+    # SHOT 8 (f 865..912, 36.00s..37.96s): FLAT FACE-ON BENCHMARKS!
+    # Native 1080p face-on showing ALL FOUR frontier models cleanly & legibly!
+    # =========================================================================
+    elif f <= 912:
+        sf = f - 865  # 0..47
         t = ease_in_out(sf / 47.0)
         state = "pass"
         arm_deg = 86.0
@@ -609,12 +682,12 @@ def evaluate_frame(f, eye_imgs):
         aim_camera(cam, lerp_vec(c0, c1, t), look, lens=52.0, fstop=11.0, focus_pt=scr_center, roll_deg=lerp(-0.2, 0.0, t), use_dof=False)
 
     # =========================================================================
-    # SHOT 9 (f 721..804, 30.00s..33.46s, Bars 16-17): HERO FINALE -> CLEAN SETTLE!
+    # SHOT 9 (f 913..996, 38.00s..41.46s): HERO FINALE -> CLEAN SETTLE!
     # Glides right of Vane so NO blurred barrier shards enter the left edge, settling
     # smoothly into dark #0b0d0c right into the 2.50s (60-frame) End Card!
     # =========================================================================
     else:
-        sf = f - 721  # 0..83
+        sf = f - 913  # 0..83
         state = "pass"
         arm_deg = 86.0 + math.sin(sf * 0.14) * 1.4
         vane_rot_z = math.radians(6.0)
@@ -649,7 +722,7 @@ def evaluate_frame(f, eye_imgs):
     crown.rotation_euler = (0.0, 0.0, math.radians(dial_deg))
     set_vane_visual_state(state, eye_imgs, energy_mult=energy_mult)
     set_screen_spill(spill_col, spill_energy)
-    set_text_shot_mode((f <= 96) or (241 <= f <= 624) or (673 <= f <= 720))
+    set_text_shot_mode((f <= 96) or (241 <= f <= 624) or (673 <= f <= 912))
 
 
 def configure_v2_cycles(opts):

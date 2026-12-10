@@ -1,5 +1,6 @@
 import React from 'react';
 import { AbsoluteFill, interpolate, spring, staticFile, useCurrentFrame } from 'remotion';
+import { XfWebShowcase } from './XfWebShowcase';
 
 const fontCss = `
 @font-face {
@@ -803,18 +804,29 @@ export const MacBookScreen: React.FC = () => {
   } else if (frame < 672) {
     content = <GatePassScene f={frame - 624} />;
     appTitle = 'xf check — passed';
-  } else if (frame < 720) {
-    content = <BenchmarkScene f={frame - 672} />;
+  } else if (frame < 864) {
+    const sf = frame - 672;
+    content = <XfWebShowcase f={sf} />;
+    appTitle =
+      sf < 48
+        ? 'xf.app — Hover Definitions & Column Hover'
+        : sf < 96
+          ? 'xf web — Live Preview Panel (⌘↵)'
+          : sf < 144
+            ? 'xf web — Dependency Graph'
+            : 'xf.app — Dependency Inspector & Themes';
+  } else if (frame < 912) {
+    content = <BenchmarkScene f={frame - 864} />;
     appTitle = 'xf.dataformtools.com · Benchmarks';
   } else {
-    content = <LogoBloomScene f={frame - 720} />;
+    content = <LogoBloomScene f={frame - 912} />;
     appTitle = 'xf';
   }
 
   return (
     <AbsoluteFill style={{ backgroundColor: C.bg, color: C.fg, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
       <style>{fontCss}</style>
-      {frame < 720 && <MenuBar app={appTitle} />}
+      {frame < 912 && <MenuBar app={appTitle} />}
       {content}
     </AbsoluteFill>
   );
