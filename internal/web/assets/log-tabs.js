@@ -92,6 +92,24 @@ export async function newTerm() {
   redraw();
 }
 
+// nextTermId is the shell dir steps from the active one, wrapping round,
+// or 0 when fewer than two shells are open.
+export function nextTermId(dir = 1) {
+  if (S.terms.length < 2) return 0;
+  const i = S.terms.indexOf(activeTerm());
+  return S.terms[(i + dir + S.terms.length) % S.terms.length];
+}
+
+// nextTerm goes to the next open terminal (dir -1: the one before),
+// showing the terminal and giving it the keys.
+export function nextTerm(dir = 1) {
+  const id = nextTermId(dir);
+  if (!id) return false;
+  S.termId = id;
+  if (S.checks) { S.checksTerm = true; S.checksTermFocus = true; } else showTerm();
+  return true;
+}
+
 // closeTerm stops shell id (the one shown) and drops its tab, showing
 // the one beside it. Closing the last one hides the panel, as VS Code
 // does; the terminal then shows a new shell.

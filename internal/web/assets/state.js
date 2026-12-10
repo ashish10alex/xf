@@ -10,7 +10,7 @@ import { part, setWorkspaceRoot, saveWorkspace, workspaceOf, restoreParts, unsav
 import { baseKey, branchesKey, closeBase, closeMerge, mergeKey, onBase, onBranch, openBase, openBranches, openMerge, openNewWorktree, readBranch } from './branches.js';
 import { answerProd, askDefer, changedKey, checkKey, closeChecks, closeChecksPopout, deferAskKey, deferOn, dockChecks, onProgress, openChanged, openCheck, openChecksPopout, openCost, openImpact, openTags, popoutChecks, recheckShowing, removeProxies, requestChanged, runTags, scrollOverlay, toggleChecksTerm, toggleChecksTermZoom, toggleDefer, toggleTag } from './checks.js';
 import { errorsTabKey, errorsTabShown, nextSQLTab, pickSQLTab, readErrors, showErrorsTab, sqlTabOn } from './errors-tab.js';
-import { clearHistory, closeTerm, closeWatch, hasTabs, jobsTableKey, loadTerms, logKey, logTabs, newTerm, nextTab, openKept, openURL, openWatch, setTerms } from './log-tabs.js';
+import { clearHistory, closeTerm, closeWatch, hasTabs, jobsTableKey, loadTerms, logKey, logTabs, newTerm, nextTab, nextTerm, nextTermId, openKept, openURL, openWatch, setTerms, termLabel } from './log-tabs.js';
 import { askRemoveWorktreeHere, closeScratchPicker, cycleProject, nextOpenProject, openByName, openScratchPicker, openScratchWarehouse, pickScratchWarehouse, pickerKey, readOpenWorktrees, setPickerQuery, stopFind, switchProject } from './picker.js';
 import { columnsKey, copySQL, searchSQLFromPalette, sqlKey } from './sql-pane.js';
 import { unsavedIn, noteVimMode, vimOn } from './vim-mode.js';
@@ -2312,6 +2312,11 @@ export function checksCommands() {
     toggle('View: zoom terminal', S.checksTerm && S.checksTermZoomed, onMac ? '⌘z' : 'alt+z', toggleChecksTermZoom);
     add(panelRight() ? 'View: move panel to bottom' : 'View: move panel to right', '', togglePanelPosition);
     add('Terminal: new terminal', 'ctrl+shift+`', newTerm);
+    const next = nextTermId(1);
+    if (next) {
+      add('Terminal: next terminal', '', () => nextTerm(1), termLabel(next));
+      add('Terminal: previous terminal', '', () => nextTerm(-1), termLabel(nextTermId(-1)));
+    }
     if (S.checksTerm) add('Terminal: close terminal', termCloseLabel, () => closeTerm());
   }
   add('View: colour theme', '', () => openThemePicker('theme'), T.choice.theme === 'auto' ? 'auto' : themeName(T.choice.theme));
@@ -2429,6 +2434,11 @@ function commands() {
     toggle('View: terminal', S.showLog && S.logTab === 'term', termKeyLabel, toggleTerm);
     toggle('View: zoom terminal', termZoomed(), onMac ? '⌘z' : 'alt+z', toggleTermZoom);
     add('Terminal: new terminal', 'ctrl+shift+`', newTerm);
+    const next = nextTermId(1);
+    if (next) {
+      add('Terminal: next terminal', '', () => nextTerm(1), termLabel(next));
+      add('Terminal: previous terminal', '', () => nextTerm(-1), termLabel(nextTermId(-1)));
+    }
     if (S.showLog && S.logTab === 'term') add('Terminal: close terminal', termCloseLabel, () => closeTerm());
   }
   if (hooks.toggleTree) toggle('View: file tree', hooks.treeShown() && !hooks.scmShown() && !hooks.projectsShown(), onMac ? '⌘b' : 'ctrl+b', hooks.toggleTree);
@@ -3283,6 +3293,6 @@ export { backToMergeList, canConfirmMerge, cancelWorktreeName, closeBase, closeM
 export { answerDefer, deferGroups, deferOn, toggleDefer } from './checks.js';
 export { answerProd, changedCursorRows, changedListed, changedPreview, checkStale, checksKey, checksTabs, closeChecks, closeChecksPopout, dockChecks, openChanged, openCost, openImpact, openTags, popoutChecks, requestChanged, runTags, scrollOverlay, setTagsQuery, tagsRun, takeChecksTermFocus, toggleChecksTerm, toggleChecksTermZoom, toggleTag } from './checks.js';
 export { actOnErrorRow, errorGroups, errorKinds, errorRows, errorsTabShown, pickSQLTab, runFix, runLogFix, showErrorsTab, sqlTabOn } from './errors-tab.js';
-export { activeTerm, termLabel, clearHistory, closeTerm, closeWatch, JOB_COLS, loadTerms, newTerm, jobsRows, jobsShown, logTabs, nextJobsSort, openURL, scrollLog, setJobsQuery, shownJobs, sortJobsBy, submitWatch } from './log-tabs.js';
+export { activeTerm, termLabel, clearHistory, closeTerm, closeWatch, JOB_COLS, loadTerms, newTerm, nextTerm, nextTermId, jobsRows, jobsShown, logTabs, nextJobsSort, openURL, scrollLog, setJobsQuery, shownJobs, sortJobsBy, submitWatch } from './log-tabs.js';
 export { addFound, closeScratchPicker, leaveFind, openScratchPicker, openScratchWarehouse, pickProject, pickScratchWarehouse, pickerKey, setPickerQuery, toggleFound } from './picker.js';
 export { endSQLSearch, setSQLSearchQuery } from './sql-pane.js';

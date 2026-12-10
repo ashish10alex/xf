@@ -4,8 +4,8 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { S, isNewTermKey, isTermCloseKey, termCloseLabel, termReserved } from '../assets/state.js';
-import { activeTerm, closeTerm, nextTab, setTerms, termLabel } from '../assets/log-tabs.js';
+import { S, checksCommands, isNewTermKey, isTermCloseKey, openPalette, paletteCommands, paletteList, pickFromPalette, termCloseLabel, termReserved } from '../assets/state.js';
+import { activeTerm, closeTerm, nextTab, nextTerm, nextTermId, setTerms, termLabel } from '../assets/log-tabs.js';
 
 // The server answers a close with the shells left.
 let left = [];
@@ -90,4 +90,64 @@ test('tabs that share a name are numbered by their place, which a neighbour\'s c
   assert.deepEqual(S.terms.map(termLabel), ['terminal 1', 'terminal 2']);
   setTerms({ ids: [4, 8], names: ['zsh', 'node'] });
   assert.deepEqual(S.terms.map(termLabel), ['zsh', 'node'], 'no number once the names differ');
+});
+
+test('nextTerm cycles round open shells, shows the terminal and keeps its zoom', () => {
+  Object.assign(S, { mode: 'project', checks: null, overlay: null, showLog: false, logTab: 'log', focus: 'source', zoomed: false, history: { rows: [] }, caps: { history: true, terminal: true }, boot: { defaultBranch: 'main' } });
+  setTerms({ ids: [4], names: ['zsh'] });
+  assert.equal(nextTermId(1), 0);
+  assert.equal(nextTerm(1), false);
+  assert.equal(paletteCommands().some((c) => c.title === 'Terminal: next terminal'), false);
+
+  setTerms({ ids: [4, 6, 8], names: ['zsh', 'dbt', 'zsh'] });
+  S.termId = 4;
+  const cmds = paletteCommands();
+  const nextCmd = cmds.find((c) => c.title === 'Terminal: next terminal');
+  const prevCmd = cmds.find((c) => c.title === 'Terminal: previous terminal');
+  assert.deepEqual({ key: nextCmd?.key, state: nextCmd?.state }, { key: '', state: 'dbt' });
+  assert.deepEqual({ key: prevCmd?.key, state: prevCmd?.state }, { key: '', state: 'zsh 3' });
+
+  nextCmd.run();
+  assert.equal(activeTerm(), 6);
+  assert.equal(S.showLog, true);
+  assert.equal(S.logTab, 'term');
+  assert.equal(S.focus, 'log');
+
+  assert.equal(nextTerm(1), true);
+  assert.equal(activeTerm(), 8);
+  assert.equal(nextTerm(1), true);
+  assert.equal(activeTerm(), 4, 'wraps past the last shell back to the first');
+  assert.equal(nextTerm(-1), true);
+  assert.equal(activeTerm(), 8, 'wraps before the first shell to the last');
+
+  // Picking from the palette while zoomed keeps the terminal zoomed.
+  S.zoomed = true;
+  openPalette('>next terminal');
+  const idx = paletteList().findIndex((c) => c.title === 'Terminal: next terminal');
+  assert.ok(idx >= 0);
+  pickFromPalette(idx);
+  assert.equal(activeTerm(), 4);
+  assert.equal(S.zoomed, true);
+});
+
+test('Checks palette lists next/previous terminal and switches without touching the log pane', () => {
+  Object.assign(S, {
+    mode: 'project', checks: 'cost', checksTerm: false, checksTermFocus: false, checksTermZoomed: false,
+    showLog: false, logTab: 'log', focus: 'source', zoomed: false,
+    caps: { impact: true, cost: true, terminal: true }, boot: { defaultBranch: 'main' },
+  });
+  setTerms({ ids: [2], names: ['zsh'] });
+  assert.equal(checksCommands().some((c) => c.title === 'Terminal: next terminal'), false);
+
+  setTerms({ ids: [2, 5], names: ['zsh', 'dbt'] });
+  S.termId = 2;
+  const nextCmd = checksCommands().find((c) => c.title === 'Terminal: next terminal');
+  assert.deepEqual({ key: nextCmd?.key, state: nextCmd?.state }, { key: '', state: 'dbt' });
+  nextCmd.run();
+  assert.equal(activeTerm(), 5);
+  assert.equal(S.checksTerm, true);
+  assert.equal(S.checksTermFocus, true);
+  assert.equal(S.showLog, false);
+  assert.equal(S.logTab, 'log');
+  assert.equal(S.focus, 'source');
 });
