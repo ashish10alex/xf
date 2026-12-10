@@ -10,7 +10,8 @@
 //   - K (or the mouse) on a ref shows its table's card, or says why it
 //     has no schema
 //   - K (or the mouse) on a column of a table the file refers to shows its
-//     type, table and description, from the cards completion keeps
+//     type, table and description, from the cards completion keeps, and
+//     what the file's own config columns say of that name
 //   - K (or the mouse) on a config key shows what it does (navigate's
 //     config.go), its values and the action types that read it
 //   - K (or the mouse) on an includes name in JavaScript (parameters.X,
@@ -37,7 +38,7 @@ import { S, get, post, redraw, hooks, setFocus, say, onMac, tablesSite } from '.
 import { SRC, sourceEditor, goToPlace, isLibraryFile } from './source.js';
 import { wordMarks } from './diff.js';
 import { jumpWithin } from './editor.js';
-import { tableCard, cardDOM, keyedCard, keyOnFocus, columnsOf, mergeColumns, quoteIdent, words, NOT_ALIAS, blank, inFromList, byParts, partsResult, afterTable, madeColumns, clearModelsCache, columnWordAt, columnMatches, columnCard } from './scratch-complete.js';
+import { tableCard, cardDOM, keyedCard, keyOnFocus, columnsOf, mergeColumns, quoteIdent, words, NOT_ALIAS, blank, inFromList, byParts, partsResult, afterTable, madeColumns, clearModelsCache, columnWordAt, columnMatches, columnCard, ownColumns } from './scratch-complete.js';
 import { loadFunctions, functionOptions, clauseOptions, inPivotAggregate, valueOptions, functionAt, functionCard, functionExtensions } from './scratch-functions.js';
 import { sqlText, inJavaScript } from './sqlx.js';
 import { pathSource, unlessPaths, pathExtensions } from './source-paths.js';
@@ -213,7 +214,8 @@ async function refAt(state, pos) {
 }
 
 // columnAt is the column of a table the file refers to at pos ({from, to,
-// make}), from the cards completion keeps, or null. It reads only the
+// make}), from the cards completion keeps, with what the file's own config
+// says of a column of that name; or null. It reads only the
 // SQL, so nothing in a config { }, ${ }, Jinja, a comment or a string.
 export async function columnAt(state, pos) {
   const sql = sqlOf(state);
@@ -234,7 +236,8 @@ export async function columnAt(state, pos) {
   }
   const shown = await Promise.all([...tables.values()].map(async (t) => ({ ...t, cols: columnsOf(await tableCard(t.ref)) })));
   const m = columnMatches(shown, w.qual, w.name);
-  return m.length ? { from: w.from, to: w.to, make: () => columnCard(m) } : null;
+  const own = ownColumns(res.own, w);
+  return m.length || own.length ? { from: w.from, to: w.to, make: () => columnCard(m, own) } : null;
 }
 
 // refUnder is the ref at the cursor ({project, dataset, table, …}), or

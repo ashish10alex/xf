@@ -1034,12 +1034,20 @@ export function columnMatches(tables, qual, name) {
 }
 
 // columnCard shows a column: its name and type, the table it is in, and
-// its description; a name in several tables, each.
-export function columnCard(matches) {
+// its description; a name in several tables, each. own are the columns of
+// the same name the file's own action documents ({ table, description }),
+// shown first, as the file's.
+export function columnCard(matches, own = []) {
   const root = el('div', 'sc-card sc-fn sc-col');
   const types = [...new Set(matches.map((m) => typeText(m.f)).filter(Boolean))];
-  root.append(el('pre', 'sc-fn-sig', [...matches[0].path, matches[0].f.name].join('.') + (types.length ? ': ' + types.join(' / ') : '')));
+  const name = matches.length ? [...matches[0].path, matches[0].f.name].join('.') : own[0].name;
+  root.append(el('pre', 'sc-fn-sig', name + (types.length ? ': ' + types.join(' / ') : '')));
   let docs = 0;
+  for (const o of own) {
+    root.append(el('div', 'sc-card-line sc-col-where', o.table + ' · this file'));
+    root.append(el('div', 'sc-card-line', o.description));
+    docs++;
+  }
   for (const m of matches) {
     const bits = [m.t.name + (m.t.aliases.length ? ' (' + m.t.aliases.join(', ') + ')' : '')];
     if (types.length > 1 && typeText(m.f)) bits.push(typeText(m.f));
@@ -1051,6 +1059,17 @@ export function columnCard(matches) {
   }
   if (!docs) root.append(el('div', 'sc-card-line sc-col-none', 'no description'));
   return root;
+}
+
+// ownColumns are the columns of own (the file's own action's documented
+// columns, { table, name, description }) that word ({ name, qual }) names:
+// the same name, or a struct's field written with what comes before it.
+export function ownColumns(own, word) {
+  const full = [...word.qual, word.name].join('.').toLowerCase();
+  return (own || []).filter((o) => {
+    const n = o.name.toLowerCase();
+    return full === n || full.endsWith('.' + n);
+  });
 }
 
 // scratchColumnAt is the column the Scratch query names at pos, from the

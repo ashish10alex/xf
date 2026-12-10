@@ -313,6 +313,11 @@ func TestSourceCompleteAndRefs(t *testing.T) {
 	g := testGraph()
 	for _, a := range g.Actions {
 		a.CanonicalTarget = a.Target
+		// The file's own action documents a column; one without a
+		// description says nothing.
+		if a.ID == "p.mart.orders" {
+			a.Columns = []project.ColumnDescription{{Path: []string{"id"}, Description: "The order."}, {Path: []string{"note"}}}
+		}
 	}
 	_, ts, c := newTest(t, frontend.Deps{Root: root, Engine: newFakeEngine(g)})
 	// Unsaved text: what the editor holds, not what is on disk. é makes
@@ -339,10 +344,14 @@ func TestSourceCompleteAndRefs(t *testing.T) {
 	var refs struct {
 		Refs []refView
 		JS   [][2]int
+		Own  []ownColumnView
 	}
 	postJSON(t, c, ts.URL+"/api/source/refs", map[string]any{"file": "definitions/orders.sqlx", "text": text}, &refs)
 	if len(refs.Refs) != 1 {
 		t.Fatalf("refs = %+v", refs.Refs)
+	}
+	if want := []ownColumnView{{Table: "orders", Name: "id", Description: "The order."}}; !slices.Equal(refs.Own, want) {
+		t.Errorf("own columns = %+v, want %+v", refs.Own, want)
 	}
 	r := refs.Refs[0]
 	units := []rune(text) // these are all one unit each

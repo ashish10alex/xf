@@ -10,7 +10,7 @@ import { hooks } from '../assets/state.js';
 import { SRC } from '../assets/source.js';
 import { columnAt } from '../assets/source-smart.js';
 import { languageFor } from '../assets/sqlx.js';
-import { columnWordAt, columnMatches, clearMetaCache, blank } from '../assets/scratch-complete.js';
+import { columnWordAt, columnMatches, ownColumns, clearMetaCache, blank } from '../assets/scratch-complete.js';
 
 const okJSON = (body) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
 
@@ -22,7 +22,7 @@ globalThis.fetch = async (url, opts) => {
     const { text } = JSON.parse(opts.body);
     const refs = [];
     for (const m of text.matchAll(/\$\{ref\("(\w+)"\)\}/g)) refs.push({ from: m.index + 2, to: m.index + m[0].length - 1, project: 'p', dataset: 'd', table: m[1], hasTable: true });
-    return okJSON({ refs, js: [] });
+    return okJSON({ refs, js: [], own: [{ table: 'model', name: 'CAPAC', description: 'Capacity.' }, { table: 'model', name: 'ship_to.city', description: 'The city.' }] });
   }
   if (url.startsWith('/api/scratch/meta/table')) {
     const table = new URL(url, 'http://x').searchParams.get('table');
@@ -121,4 +121,24 @@ test('the source pane looks columns up only in a .sqlx file or a dbt model', asy
   const state = cm.EditorState.create({ doc: 'const order_id = 1;' });
   assert.equal(await columnAt(state, 8), null);
   assert.equal(calls.length, 0);
+});
+
+test('ownColumns matches the file\'s documented columns by name, any case, and struct fields', () => {
+  const own = [{ table: 'm', name: 'CAPAC', description: 'c' }, { table: 'm', name: 'ship_to.city', description: 's' }];
+  const names = (word) => ownColumns(own, word).map((o) => o.name);
+  assert.deepEqual(names({ qual: [], name: 'capac' }), ['CAPAC']);
+  assert.deepEqual(names({ qual: ['ac'], name: 'CAPAC' }), ['CAPAC'], 'through an alias');
+  assert.deepEqual(names({ qual: ['o', 'ship_to'], name: 'city' }), ['ship_to.city']);
+  assert.deepEqual(names({ qual: [], name: 'city' }), [], 'a field is not a top-level column');
+  assert.deepEqual(names({ qual: [], name: 'capacity' }), []);
+  assert.deepEqual(ownColumns(undefined, { qual: [], name: 'capac' }), [], 'an answer without own');
+});
+
+test('the file\'s own documented column shows even when no table it reads has it', async () => {
+  const text = 'select AC.CAPAC, max(o.order_id) as CAPAC\nfrom ${ref("orders")} o, cte AC';
+  const state = cm.EditorState.create({ doc: text, extensions: [languageFor('sqlx')] });
+  assert.ok(await columnAt(state, at(text, 'CAPAC', 0)), 'AC.CAPAC, a CTE\'s column');
+  assert.ok(await columnAt(state, at(text, 'CAPAC', 1)), 'AS CAPAC, the output column');
+  assert.equal(await columnAt(state, at(text, 'cte')), null);
+  assert.equal(count('/api/source/refs'), 1);
 });

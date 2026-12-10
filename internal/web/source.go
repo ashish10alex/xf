@@ -749,10 +749,32 @@ func (p *projectState) sourceRefs(w http.ResponseWriter, r *http.Request) {
 			js = append(js, [2]int{units(s[0]), units(s[1])})
 		}
 	}
+	// The columns the file's own actions document (their config's columns,
+	// as of the last compile), which a column's hover shows beside the
+	// columns of the tables the file reads.
+	own := []ownColumnView{}
+	if g := p.graph(); g != nil {
+		for _, a := range g.ActionsInFile(req.File) {
+			for _, c := range a.Columns {
+				if c.Description != "" {
+					own = append(own, ownColumnView{Table: a.Target.Name, Name: strings.Join(c.Path, "."), Description: c.Description})
+				}
+			}
+		}
+	}
 	writeJSON(w, struct {
-		Refs []refView `json:"refs"`
-		JS   [][2]int  `json:"js"`
-	}{refs, js})
+		Refs []refView       `json:"refs"`
+		JS   [][2]int        `json:"js"`
+		Own  []ownColumnView `json:"own"`
+	}{refs, js, own})
+}
+
+// ownColumnView is a column the file's own action documents: its table's
+// name, the column's (a struct's field dotted) and what the config says.
+type ownColumnView struct {
+	Table       string `json:"table"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
 }
 
 // locationView is where something is defined: line counts from 0, col is
