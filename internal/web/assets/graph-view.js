@@ -201,7 +201,6 @@ function Graph({ g }) {
   const box = useRef(null), layer = useRef(null);
   const p = GR.pan = GR.pan || { x: 0, y: 0, k: 1, fit: '' };
   const geo = geometry(g, gr.rootID());
-  const w = (g.cols - 1) * geo.col + geo.w, ht = Math.max(g.rows - 1, 0) * ROW_H + NODE_H;
   const apply = () => { if (layer.current) layer.current.setAttribute('transform', `translate(${p.x},${p.y}) scale(${p.k})`); };
   const zoomAt = (px, py, k) => {
     k = Math.min(Math.max(k, 0.05), 2.5);
@@ -217,45 +216,7 @@ function Graph({ g }) {
   };
   useEffect(() => {
     if (!box.current) return;
-    const r = box.current.getBoundingClientRect();
-    const sig = gr.fitSig();
-    if (p.fit !== sig && r.width) {
-      // Fit the graph, but never so small its names can't be read; a big
-      // one starts on its root, else its top left.
-      const k = Math.min(1, (r.width - 40) / w, (r.height - 40) / ht);
-      p.k = Math.max(k, 0.35);
-      if (k >= 0.35) {
-        p.x = (r.width - w * p.k) / 2;
-        p.y = (r.height - ht * p.k) / 2;
-      } else {
-        p.x = 20; p.y = 20;
-        const root = g.nodes.find((n) => n.id === gr.rootID());
-        if (root) p.center = root.id;
-      }
-      p.fit = sig;
-    }
-    // An action expanded stays where it was on screen, once the graph
-    // laid out again around it is drawn.
-    if (p.anchor && p.anchor.g !== g) {
-      const a = p.anchor, n = g.nodes.find((x) => x.id === a.id);
-      p.anchor = null;
-      if (n) {
-        p.x = a.sx - n.col * geo.col * p.k; p.y = a.sy - n.row * ROW_H * p.k;
-        showAround(n, g, geo, p, r);
-      }
-    }
-    if (p.center) {
-      const n = g.nodes.find((x) => x.id === p.center);
-      p.center = '';
-      if (n) {
-        const nx = n.col * geo.col * p.k + p.x, ny = n.row * ROW_H * p.k + p.y;
-        const out = nx < 10 || ny < 10 || nx + geo.w * p.k > r.width - 10 || ny + NODE_H * p.k > r.height - 10;
-        if (out) {
-          p.x = r.width / 2 - (n.col * geo.col + geo.w / 2) * p.k;
-          p.y = r.height / 2 - (n.row * ROW_H + NODE_H / 2) * p.k;
-        }
-      }
-    }
+    placeView(p, g, geo, box.current.getBoundingClientRect());
     apply();
   });
   // Scrolling (two fingers on a trackpad) pans, as in a map or a design
@@ -313,6 +274,55 @@ function Graph({ g }) {
         : 'click to select · double-click to focus · drag or scroll to pan · pinch or ⌘ scroll to zoom'}</span>
     </div>
   </div>`;
+}
+
+// placeView fits the pan p to g when the view changed, keeps an expanded
+// action where it was, and brings p.center into view. It acts only on the
+// graph shown now: Preact runs a render's effect late, at the start of
+// the next render, so an effect from a render while the view loaded holds
+// the graph before. Fitting that one would mark the new view fitted with
+// the old one's size and place, and the new view could show nothing.
+export function placeView(p, g, geo, r) {
+  if (g !== GR.g || GR.loading) return;
+  const sig = gr.fitSig();
+  const w = (g.cols - 1) * geo.col + geo.w, ht = Math.max(g.rows - 1, 0) * ROW_H + NODE_H;
+  if (p.fit !== sig && r.width) {
+    // Fit the graph, but never so small its names can't be read; a big
+    // one starts on its root, else its top left.
+    const k = Math.min(1, (r.width - 40) / w, (r.height - 40) / ht);
+    p.k = Math.max(k, 0.35);
+    if (k >= 0.35) {
+      p.x = (r.width - w * p.k) / 2;
+      p.y = (r.height - ht * p.k) / 2;
+    } else {
+      p.x = 20; p.y = 20;
+      const root = g.nodes.find((n) => n.id === gr.rootID());
+      if (root) p.center = root.id;
+    }
+    p.fit = sig;
+  }
+  // An action expanded stays where it was on screen, once the graph
+  // laid out again around it is drawn.
+  if (p.anchor && p.anchor.g !== g) {
+    const a = p.anchor, n = g.nodes.find((x) => x.id === a.id);
+    p.anchor = null;
+    if (n) {
+      p.x = a.sx - n.col * geo.col * p.k; p.y = a.sy - n.row * ROW_H * p.k;
+      showAround(n, g, geo, p, r);
+    }
+  }
+  if (p.center) {
+    const n = g.nodes.find((x) => x.id === p.center);
+    p.center = '';
+    if (n) {
+      const nx = n.col * geo.col * p.k + p.x, ny = n.row * ROW_H * p.k + p.y;
+      const out = nx < 10 || ny < 10 || nx + geo.w * p.k > r.width - 10 || ny + NODE_H * p.k > r.height - 10;
+      if (out) {
+        p.x = r.width / 2 - (n.col * geo.col + geo.w / 2) * p.k;
+        p.y = r.height / 2 - (n.row * ROW_H + NODE_H / 2) * p.k;
+      }
+    }
+  }
 }
 
 // showAround moves the pan p as little as it can so that n and the

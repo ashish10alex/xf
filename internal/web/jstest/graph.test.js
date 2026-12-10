@@ -7,7 +7,7 @@
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { GR, move, findKey, depGraphKey, focusOn, backTo, sameView, expand, lineage } from '../assets/graph.js';
-import { edgePath, viewTitle, crumb, colourOf, geometry, showAround, NODE_W, NODE_H, COL_W, ROW_H, MAX_W, GAP } from '../assets/graph-view.js';
+import { edgePath, viewTitle, crumb, colourOf, geometry, showAround, placeView, NODE_W, NODE_H, COL_W, ROW_H, MAX_W, GAP } from '../assets/graph-view.js';
 
 const n = (name, col, row) => ({ id: 'p.d.' + name, name, label: 'd.' + name, col, row });
 
@@ -183,4 +183,23 @@ test('after an expand, the action and its neighbours are brought into view, movi
   p = { x: 0, y: 0, k: 1 };
   showAround(GR.g.nodes.find((x) => x.id === 'p.d.stg'), GR.g, geo, p, { width: 500, height: 1000 });
   assert.ok(p.k < 1 && p.k >= 0.35, 'zoomed out to ' + p.k);
+});
+
+test('a late effect holding the graph before a new view does not fit, so the new view is fitted to its own size', () => {
+  const geo = { w: NODE_W, col: COL_W };
+  const box = { width: 1000, height: 600 };
+  const old = { nodes: GR.g.nodes, edges: GR.g.edges, cols: 40, rows: 40, assertions: 0 }; // a big whole project
+  const p = { x: 0, y: 0, k: 1, fit: '' };
+  // The view loads: an effect of a render from before still holds old.
+  GR.loading = true;
+  placeView(p, old, geo, box);
+  assert.deepEqual(p, { x: 0, y: 0, k: 1, fit: '' }, 'nothing placed while the view loads');
+  GR.loading = false;
+  placeView(p, old, geo, box);
+  assert.equal(p.fit, '', 'nothing placed from a graph no longer shown');
+  // The new view's own effect fits it: three columns fit at full size.
+  placeView(p, GR.g, geo, box);
+  assert.equal(p.k, 1);
+  assert.equal(p.fit, JSON.stringify(GR.view.base) + ':false');
+  assert.ok(p.x > 0 && p.y > 0, 'centred, not stuck in the corner');
 });
