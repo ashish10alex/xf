@@ -14,7 +14,7 @@
 // opened one after the other are next to each other in it.
 
 import { S, post, redraw, hooks, say } from './state.js';
-import { SRC, save, openBuffer, altFileName } from './source.js';
+import { SRC, save, openBuffer, altFileName, loads } from './source.js';
 
 const maxBuffers = 200; // as the server keeps
 
@@ -32,6 +32,7 @@ function own() {
   if (BUF.root === root) return;
   BUF.root = root;
   shown = [];
+  aim = null;
   const b = S.boot && S.boot.resume && S.boot.resume.buffers;
   BUF.list = b && Array.isArray(b.list) ? b.list.filter((x) => x && x.file).map((x) => ({ n: x.n, file: x.file, action: x.action || '' })) : [];
   BUF.next = Math.max((b && b.next) || 1, ...BUF.list.map((x) => x.n + 1));
@@ -110,30 +111,52 @@ async function filesNow(files) {
   return v.files || [];
 }
 
+// aim is {file, loads} while the pane is on its way to a buffer's file:
+// SRC.file only changes once the action's view has come and the file
+// starts to load, so until then a step counts from where the last one
+// went, not from the file still shown. Any file loading since ends it.
+let aim = null;
+
+// here is the file the pane shows, or the buffer's it is on its way to.
+function here() {
+  if (aim && loads() !== aim.loads) aim = null;
+  return aim ? aim.file : SRC.file;
+}
+
 // goToBuffer shows buffer b, saving the file shown first: 'ok', 'gone'
 // (b is dropped) or 'stay' (a failed save, which says why).
 async function goToBuffer(b, gone = []) {
   const prefix = gone.length ? gone.join(', ') + (gone.length > 1 ? ' are' : ' is') + ' gone · ' : '';
-  if (b.file === SRC.file) { say(prefix + label(b)); return 'ok'; }
+  if (b.file === here()) { say(prefix + label(b)); return 'ok'; }
   let f;
   try { [f] = await filesNow([b.file]); } catch (e) { say(e.message); return 'stay'; }
   if (!f || f.gone) { drop(b); return 'gone'; }
   if (SRC.dirty && !(await save())) return 'stay';
   const ids = f.actions.map((a) => a.id);
   BP.actions[b.file] = f.actions;
+  const n = loads();
   if (!openBuffer(b.file, ids.includes(b.action) ? b.action : ids[0] || '')) return 'stay';
+  aim = loads() === n && b.file !== SRC.file ? { file: b.file, loads: n } : null;
   say(prefix + label(b));
   return 'ok';
 }
 
 // stepBuffer is :bn (dir 1) and :bp (dir -1), wrapping at the ends; the
 // file shown when it isn't a buffer (:bd took it out) is before the first.
-export async function stepBuffer(dir) {
+// Steps run one after another, each from where the one before went, so
+// keys pressed faster than files load still move one buffer each.
+let stepping = Promise.resolve();
+export function stepBuffer(dir) {
+  stepping = stepping.then(() => step(dir)).catch((e) => say(e.message));
+  return stepping;
+}
+
+async function step(dir) {
   own();
   const gone = [];
   while (BUF.list.length) {
     const l = BUF.list;
-    const i = l.findIndex((x) => x.file === SRC.file);
+    const i = l.findIndex((x) => x.file === here());
     if (i >= 0 && l.length === 1) { say((gone.length ? gone.join(', ') + ' gone · ' : '') + 'only one buffer: ' + l[0].file); return; }
     const b = l[i < 0 ? (dir > 0 ? 0 : l.length - 1) : (i + dir + l.length) % l.length];
     if ((await goToBuffer(b, gone)) !== 'gone') return;

@@ -96,6 +96,8 @@ export function toggleImageSource() {
 
 let ed = null; // the editor while the pane shows: see source-editor.js
 let loadSeq = 0;
+// loads counts the files the pane has started to load (buffers.js).
+export const loads = () => loadSeq;
 // cursorAfterLoad is the place (see the jump list) to put the cursor at
 // once its file has loaded: gd or ctrl+o to another action's file.
 let cursorAfterLoad = null;
