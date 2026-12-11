@@ -55,13 +55,28 @@ export function geometry(g, root, cw = charWidths()) {
 }
 const DEFAULT_GEO = { w: NODE_W, col: COL_W };
 
-// Each dataset's colour, the same in every view: its name picks one.
-const COLOURS = ['var(--blue)', 'var(--green)', 'var(--amber)', 'var(--purple)', 'var(--pink)', 'var(--red)',
+// Each dataset's colour, the same in every view: its place in the
+// project's sorted datasets (g.schemas) picks one without hash
+// collisions, falling back to a hash when no list is given.
+const COLOURS = [
+  'var(--blue)', 'var(--amber)', 'var(--purple)', 'var(--green)', 'var(--pink)', 'var(--red)',
   'color-mix(in srgb, var(--blue) 50%, var(--green))', 'color-mix(in srgb, var(--amber) 50%, var(--red))',
-  'color-mix(in srgb, var(--purple) 50%, var(--blue))', 'color-mix(in srgb, var(--green) 50%, var(--amber))'];
-export function colourOf(schema) {
+  'color-mix(in srgb, var(--purple) 50%, var(--pink))', 'color-mix(in srgb, var(--green) 50%, var(--amber))',
+  'color-mix(in srgb, var(--purple) 50%, var(--blue))', 'color-mix(in srgb, var(--pink) 50%, var(--amber))',
+];
+export function schemasOf(g) {
+  if (g && Array.isArray(g.schemas) && g.schemas.length) return g.schemas;
+  if (!g || !Array.isArray(g.nodes)) return [];
+  return [...new Set(g.nodes.map((n) => n.schema).filter(Boolean))].sort();
+}
+export function colourOf(schema, schemas) {
+  if (!schema) return 'var(--dim)';
+  if (schemas && schemas.length) {
+    const i = schemas.indexOf(schema);
+    if (i >= 0) return COLOURS[i % COLOURS.length];
+  }
   let x = 0;
-  for (const ch of schema || '') x = (x * 31 + ch.charCodeAt(0)) >>> 0;
+  for (const ch of schema) x = (x * 31 + ch.charCodeAt(0)) >>> 0;
   return COLOURS[x % COLOURS.length];
 }
 
@@ -375,16 +390,19 @@ class Layer extends Component {
       return html`<path class=${cls} d=${edgePath(u, d, e.bends, geo)}
         marker-end=${lv === 2 ? 'url(#dg-arrow-on)' : 'url(#dg-arrow)'}>${e.via && html`<title>${'via ' + e.via.join(', ')}</title>`}</path>`;
     });
+    const schemas = schemasOf(g);
+    const colourMap = new Map(schemas.map((s, i) => [s, COLOURS[i % COLOURS.length]]));
+    const colour = (s) => (s ? (colourMap.get(s) || colourOf(s, schemas)) : 'var(--dim)');
     const expandable = gr.GR.view && gr.GR.view.base.kind !== 'full';
     return html`${edges}${g.nodes.map((n) => html`<${Node} n=${n} geo=${geo} sel=${n.id === sel} root=${n.id === root} legend=${legend}
-      faded=${!inLin(n.id)} more=${expandable} />`)}`;
+      colour=${colour(n.schema)} faded=${!inLin(n.id)} more=${expandable} />`)}`;
   }
 }
 
 // Node is an action's box. A badge on its top corner counts what it reads
 // (left) or what reads it (right) that the view leaves out; clicking one,
 // or double-clicking the box, adds them.
-function Node({ n, geo, sel, root, legend, faded, more }) {
+function Node({ n, geo, sel, root, legend, colour, faded, more }) {
   const cls = 'dg-node' + (sel ? ' sel' : '') + (root ? ' root' : '') + (n.external ? ' ext' : '') + (n.unknown ? ' unknown' : '')
     + (n.assertion ? ' asrt' : '') + (n.disabled ? ' off' : '') + (legend ? '' : ' plain') + (faded ? ' faded' : '');
   const dragged = () => GR.pan && GR.pan.dragged;
@@ -395,7 +413,7 @@ function Node({ n, geo, sel, root, legend, faded, more }) {
     <rect x=${-badgeW(count) / 2} y="-8" width=${badgeW(count)} height="16" rx="8" />
     <text y="4" text-anchor="middle">${side === 'up' ? '‹' : ''}+${count}${side === 'down' ? '›' : ''}</text>
   </g>`;
-  return html`<g class=${cls} style=${'--ds:' + colourOf(n.schema)} transform=${`translate(${n.col * geo.col},${n.row * ROW_H})`}
+  return html`<g class=${cls} style=${'--ds:' + colour} transform=${`translate(${n.col * geo.col},${n.row * ROW_H})`}
     onClick=${() => { if (!dragged()) gr.select(n.id); }} onDblClick=${() => gr.expand(n.id)}>
     <title>${n.id}${n.file ? '\n' + n.file : ''}${n.tags && n.tags.length ? '\ntags: ' + n.tags.join(', ') : ''}${n.disabled ? '\ndisabled' : ''}\n\nclick: select it and light up its lineage\n${hint}</title>
     <rect class="dg-box" width=${geo.w} height=${NODE_H} rx="6" />
@@ -414,8 +432,9 @@ const badgeW = (count) => 22 + String(count).length * 7;
 function Legend({ g }) {
   const ds = [...new Set(g.nodes.map((n) => n.schema).filter(Boolean))].sort();
   if (ds.length < 2) return null;
+  const schemas = schemasOf(g);
   return html`<div class="dg-legend">
-    ${ds.slice(0, 24).map((d) => html`<span class="dg-ds"><i style=${'background:' + colourOf(d)}></i>${d}</span>`)}
+    ${ds.slice(0, 24).map((d) => html`<span class="dg-ds"><i style=${'background:' + colourOf(d, schemas)}></i>${d}</span>`)}
     ${ds.length > 24 && html`<span class="dim">+${ds.length - 24} more</span>`}
   </div>`;
 }
@@ -428,7 +447,7 @@ function Details() {
   const hidden = (n.moreUp || 0) + (n.moreDown || 0);
   const btn = (label, key, title, f, off) => html`<button class="run-btn" disabled=${off} title=${title + (key ? ' (' + key + ')' : '')} onClick=${f}>${label}${key && html` <span class="dim">${key}</span>`}</button>`;
   return html`<div class="dg-details">
-    <span class="dg-ds-dot" style=${'background:' + colourOf(n.schema)}></span>
+    <span class="dg-ds-dot" style=${'background:' + colourOf(n.schema, schemasOf(GR.g))}></span>
     <b class="mono">${n.label}</b> <span class="dim">${n.kind}${n.file ? ' · ' + n.file : ''}${n.tags && n.tags.length ? ' · tags: ' + n.tags.join(', ') : ''}</span>
     <span class="spacer"></span>
     ${!full && btn(hidden ? `expand +${hidden}` : 'expand', 'space', hidden ? 'Add what it reads and what reads it that the view leaves out (or double-click it)' : 'Everything it reads and that reads it is shown', () => gr.expand(n.id), !hidden)}

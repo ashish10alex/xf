@@ -7,7 +7,7 @@
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { GR, move, findKey, depGraphKey, focusOn, backTo, sameView, expand, lineage } from '../assets/graph.js';
-import { edgePath, viewTitle, crumb, colourOf, geometry, showAround, placeView, NODE_W, NODE_H, COL_W, ROW_H, MAX_W, GAP } from '../assets/graph-view.js';
+import { edgePath, viewTitle, crumb, colourOf, schemasOf, geometry, showAround, placeView, NODE_W, NODE_H, COL_W, ROW_H, MAX_W, GAP } from '../assets/graph-view.js';
 
 const n = (name, col, row) => ({ id: 'p.d.' + name, name, label: 'd.' + name, col, row });
 
@@ -103,9 +103,21 @@ test('the columns panel filters as pane 2\'s columns tab does: name or descripti
   assert.equal(filterColumns(fields, '  ', '').length, 3);
 });
 
-test('a dataset keeps its colour', () => {
+test('each dataset gets a distinct colour and keeps it across views', () => {
   assert.equal(colourOf('mart'), colourOf('mart'));
   assert.match(colourOf(''), /var\(--/);
+  // Names whose 31-multiplier hashes collide mod 10 still get distinct colours.
+  const all = ['JLR_DL_EDW_PLO_RAW_ACCESS', 'JLR_DL_EDW_VISTA_RAW_ACCESS', 'z_aalex'];
+  const full = { schemas: all, nodes: all.map((schema, i) => ({ id: 'p.' + schema + '.t' + i, schema })) };
+  const picked = all.map((s) => colourOf(s, schemasOf(full)));
+  assert.equal(new Set(picked).size, 3, 'all three datasets have distinct colours: ' + picked.join(', '));
+  // A smaller view carrying the project's full schemas list keeps each dataset's colour.
+  const sub = { schemas: all, nodes: [{ id: 'p.z_aalex.t', schema: 'z_aalex' }] };
+  assert.equal(colourOf('z_aalex', schemasOf(sub)), picked[2]);
+  // Without g.schemas, schemasOf derives the sorted datasets from g.nodes.
+  const fallback = { nodes: all.map((schema, i) => ({ id: 'p.' + schema + '.t' + i, schema })) };
+  assert.deepEqual(schemasOf(fallback), all);
+  assert.equal(new Set(all.map((s) => colourOf(s, schemasOf(fallback)))).size, 3);
 });
 
 test('boxes widen to the longest name, all alike, up to a cap', () => {

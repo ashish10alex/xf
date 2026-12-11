@@ -32,13 +32,16 @@ type graphNode struct {
 
 // graphResponse is a view of the graph laid out, or why there is none.
 type graphResponse struct {
-	View       frontend.GraphView `json:"view"`
-	Nodes      []graphNode        `json:"nodes"`
-	Edges      []frontend.DepEdge `json:"edges"`
-	Cols       int                `json:"cols"`
-	Rows       float64            `json:"rows"`
-	Assertions int                `json:"assertions"`
-	Error      string             `json:"error,omitempty"`
+	View  frontend.GraphView `json:"view"`
+	Nodes []graphNode        `json:"nodes"`
+	Edges []frontend.DepEdge `json:"edges"`
+	// Schemas lists every dataset in the project, sorted, so each keeps
+	// the same distinct colour across every view.
+	Schemas    []string `json:"schemas,omitempty"`
+	Cols       int      `json:"cols"`
+	Rows       float64  `json:"rows"`
+	Assertions int      `json:"assertions"`
+	Error      string   `json:"error,omitempty"`
 }
 
 // graphView answers POST /api/graph with the view asked for.
@@ -53,7 +56,18 @@ func (p *projectState) graphView(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d := frontend.BuildDepGraph(g, v)
-	out := graphResponse{View: d.View, Nodes: make([]graphNode, len(d.Nodes)), Edges: nonNil(d.Edges), Cols: d.Cols, Rows: d.Rows, Assertions: d.Assertions}
+	seen := make(map[string]struct{})
+	for _, a := range g.Actions {
+		if a.Target.Schema != "" {
+			seen[a.Target.Schema] = struct{}{}
+		}
+	}
+	schemas := make([]string, 0, len(seen))
+	for s := range seen {
+		schemas = append(schemas, s)
+	}
+	slices.Sort(schemas)
+	out := graphResponse{View: d.View, Nodes: make([]graphNode, len(d.Nodes)), Edges: nonNil(d.Edges), Schemas: schemas, Cols: d.Cols, Rows: d.Rows, Assertions: d.Assertions}
 	for i, n := range d.Nodes {
 		a := g.Actions[n.ID]
 		out.Nodes[i] = graphNode{actionRef: p.refOf(a), Col: n.Col, Row: n.Row, Schema: a.Target.Schema, Tags: a.Tags, Assertion: frontend.IsAssertion(a), MoreUp: n.MoreUp, MoreDown: n.MoreDown}

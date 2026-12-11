@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"slices"
 	"testing"
 
 	"github.com/ashish10alex/xf/internal/frontend"
@@ -32,6 +33,17 @@ func TestGraphView(t *testing.T) {
 	}
 	if v.View.Base.Root != "p.mart.orders" || v.View.Clicked == nil {
 		t.Errorf("view = %+v", v.View)
+	}
+	if !slices.Equal(v.Schemas, []string{"mart", "raw"}) {
+		t.Errorf("schemas = %v, want [mart raw]", v.Schemas)
+	}
+
+	// A view showing only one dataset still receives every dataset of the
+	// project so colours stay the same across views.
+	var one graphResponse
+	postJSON(t, c, ts.URL+"/api/graph", frontend.GraphView{Base: frontend.GraphBase{Kind: frontend.GraphTable, Root: "p.mart.customers"}}, &one)
+	if !slices.Equal(one.Schemas, []string{"mart", "raw"}) {
+		t.Errorf("single-dataset view schemas = %v, want [mart raw]", one.Schemas)
 	}
 
 	var idx struct {
