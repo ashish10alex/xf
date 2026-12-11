@@ -130,11 +130,13 @@ async function itemsFor(view, range, wasInsert) {
   ];
 
   // A library file gd showed is named by its path already.
+  const remote = hooks.remoteSite && hooks.remoteSite();
   const paths = isLibraryFile(file)
     ? [{ label: 'Copy Path', run: () => copy(file, 'copied ' + file), stay: true }]
     : [
       { label: 'Copy Path', run: () => { const abs = absPath(file); copy(abs, 'copied ' + abs); }, stay: true },
       { label: 'Copy Relative Path', key: 'Y', run: () => copy(file, 'copied ' + file), stay: true },
+      ...(remote && hooks.openFileInRemote ? [{ label: 'Open on ' + remote, run: () => hooks.openFileInRemote(file, hooks.sourceLines ? hooks.sourceLines() : null), stay: true }] : []),
     ];
 
   const clip = [

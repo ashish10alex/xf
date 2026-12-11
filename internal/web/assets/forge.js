@@ -38,6 +38,8 @@ export function check(soft) {
 export const on = () => !!(F.v && F.v.state && F.v.state !== 'off');
 
 const github = () => !!(F.v && F.v.kind === 'github');
+// site is the host's product name when known, '' otherwise.
+export const site = () => (on() ? (github() ? 'GitHub' : 'GitLab') : '');
 // word is what the host calls a merge request, short and long.
 export const word = () => (github() ? 'PR' : 'MR');
 export const longWord = () => (github() ? 'pull request' : 'merge request');
@@ -145,6 +147,35 @@ export function refresh() {
   if (!on()) { say('no merge request here: the branch\'s remote isn\'t on a host xf knows (Settings › Git)'); load(); return; }
   check(false);
   say('asking ' + hostName() + ' again');
+}
+
+const isLibrary = (file) => /^\/|^[A-Za-z]:[\\/]/.test(file || '');
+
+function activeFile() {
+  const f = (hooks.sourceFile && hooks.sourceFile()) || (S.view && S.view.file) || '';
+  return f && !isLibrary(f) ? f : '';
+}
+
+// openFileInRemote opens file (default: the open file, at the editor's
+// cursor or selected lines) on the repository's GitHub or GitLab host.
+export async function openFileInRemote(file, lines) {
+  const target = file !== undefined ? file : activeFile();
+  if (!target) { say('no file to open'); return; }
+  if (isLibrary(target)) { say('file is outside the project'); return; }
+  const q = new URLSearchParams({ file: target });
+  const range = lines !== undefined ? lines : (file === undefined && hooks.sourceLines ? hooks.sourceLines() : null);
+  if (range && range.line > 0) {
+    q.set('line', String(range.line));
+    if (range.endLine > range.line) q.set('endLine', String(range.endLine));
+  }
+  let r;
+  try { r = await get('/api/forge/file?' + q.toString()); } catch (e) { say(e.message); return; }
+  if (r.url) {
+    openURL(r.url, target);
+    if (r.message) say(r.message);
+    return;
+  }
+  say(r.message || 'no remote host configured for this repository');
 }
 
 // create is Create MR: the host's page for a new merge request, once the
@@ -304,18 +335,23 @@ export function key(k, r) {
 // ---- the palette ----
 
 function commands() {
-  if (!on()) return [];
-  const w = word();
   const out = [];
-  const v = F.v;
-  if (v.state === 'connect' || v.state === 'token') out.push(['Git: connect ' + v.host + ' (Settings › Git)', '', openHosts]);
-  if (!openOne() && !onBase()) out.push(['Git: create ' + w, '', () => create(false)]);
-  if (mr()) {
-    out.push(['Git: open ' + w, '', openMR]);
-    out.push(['Git: copy ' + w + ' link', '', copyLink]);
+  const file = activeFile();
+  if (on()) {
+    const w = word();
+    const v = F.v;
+    if (v.state === 'connect' || v.state === 'token') out.push(['Git: connect ' + v.host + ' (Settings › Git)', '', openHosts]);
+    if (!openOne() && !onBase()) out.push(['Git: create ' + w, '', () => create(false)]);
+    if (mr()) {
+      out.push(['Git: open ' + w, '', openMR]);
+      out.push(['Git: copy ' + w + ' link', '', copyLink]);
+    }
+    if (file) out.push(['Git: open file on remote (' + site() + ')', '', () => openFileInRemote(), v.host]);
+    out.push(['Git: open last pipeline', '', openPipeline]);
+    out.push(['Git: refresh ' + w, '', refresh]);
+  } else if (file && S.caps && S.caps.branches) {
+    out.push(['Git: open file on remote', '', () => openFileInRemote()]);
   }
-  out.push(['Git: open last pipeline', '', openPipeline]);
-  out.push(['Git: refresh ' + w, '', refresh]);
   return out;
 }
 
@@ -385,4 +421,6 @@ export async function testHost(h, typed) {
 hooks.forgeEvent = (v) => { F.v = v; redraw(); };
 hooks.forgeStart = () => { F.v = null; F.ask = null; load(); };
 hooks.forgeCommands = commands;
+hooks.openFileInRemote = openFileInRemote;
+hooks.remoteSite = () => site() || (S.caps && S.caps.branches ? 'Remote' : '');
 window.addEventListener('focus', () => check(true));

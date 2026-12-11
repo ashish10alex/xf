@@ -536,6 +536,18 @@ func (r *Repo) HeadMessage(ctx context.Context) (string, error) {
 	return strings.TrimRight(out, "\n"), err
 }
 
+// HeadSHA is HEAD's full commit SHA.
+func (r *Repo) HeadSHA(ctx context.Context) (string, error) {
+	out, err := r.read(ctx, "rev-parse", "--verify", "HEAD")
+	return strings.TrimSpace(out), err
+}
+
+// HasRef says ref resolves to an object in the repository.
+func (r *Repo) HasRef(ctx context.Context, ref string) bool {
+	_, err := r.read(ctx, "rev-parse", "--verify", "--quiet", ref)
+	return err == nil
+}
+
 // Pushed says whether HEAD is in its upstream, as git knew it at the last
 // fetch: amending it then would need a forced push.
 func (r *Repo) Pushed(ctx context.Context) bool {

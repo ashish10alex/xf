@@ -1204,9 +1204,11 @@ export function rowMenu(r, xy, scrollEl) {
   }
   if (r && !r.dir) items.push({ label: 'Open', key: 'enter', run: () => openFile(r.path) });
   if (r) {
+    const remote = hooks.remoteSite && hooks.remoteSite();
     items.push('-',
       { label: 'Copy Path', key: 'y', run: () => copyPath(r, true) },
       { label: 'Copy Relative Path', key: 'Y', run: () => copyPath(r, false) },
+      ...(remote && hooks.openFileInRemote ? [{ label: 'Open on ' + remote, run: () => hooks.openFileInRemote(r.path, null) }] : []),
       '-');
     const busy = holdsDirty(r.path) ? 'unsaved changes in ' + SRC.file : '';
     items.push({ label: 'Rename…', key: 'r', off: busy, run: () => askRename() });

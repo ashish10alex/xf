@@ -2516,7 +2516,7 @@ function commands() {
   if (me && me.worktree) add('Worktree: remove this worktree', '', () => askRemoveWorktreeHere({ ...me, path: me.root }), me.worktree);
   if (S.caps.branches && S.caps.changed) add('Git: compare with branch (R, I and C)', '', openBase, 'now ' + S.boot.defaultBranch);
   if (hooks.scmCommands) for (const [label, key, f] of hooks.scmCommands()) add(label, key, f);
-  if (hooks.forgeCommands) for (const [label, key, f] of hooks.forgeCommands()) add(label, key, f);
+  if (hooks.forgeCommands) for (const [label, key, f, state] of hooks.forgeCommands()) add(label, key, f, state);
   if (hooks.pythonCommands) for (const [label, key, f, state] of hooks.pythonCommands()) add(label, key, f, state);
   if (hooks.formatCommands) for (const [label, key, f] of hooks.formatCommands()) add(label, key, f);
   if (hooks.sourceCommands) for (const [label, key, f, state] of hooks.sourceCommands()) add(label, key, f, state);

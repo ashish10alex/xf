@@ -45,6 +45,21 @@ func RemoteURL(ctx context.Context, dir, remote string) (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
+// Remotes are the names of the remotes configured in dir.
+func Remotes(ctx context.Context, dir string) []string {
+	out, err := cmdrun.Git(ctx, dir, "remote").Output()
+	if err != nil {
+		return nil
+	}
+	var names []string
+	for line := range strings.SplitSeq(string(out), "\n") {
+		if name := strings.TrimSpace(line); name != "" {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
 // Remote is a remote's URL in parts: its host, the project's path on it,
 // and whether it goes over SSH, where the host may be an alias of
 // ~/.ssh/config.

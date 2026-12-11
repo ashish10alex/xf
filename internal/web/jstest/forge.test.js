@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { F, rows, pill, key, shownTitle, hostsMatching } from '../assets/forge.js';
+import { F, rows, pill, key, shownTitle, hostsMatching, openFileInRemote } from '../assets/forge.js';
 
 const view = (pipeline, mr) => ({ state: 'ok', kind: 'gitlab', host: 'gitlab.example.com', path: 'g/p', branch: 'feat', base: 'develop',
   mr: mr || { number: 42, title: 'Feat', state: 'open', source: 'feat', target: 'develop', approvals: 0, required: 1, unresolved: 0, blockers: null },
@@ -152,5 +152,108 @@ test('openHosts scrolls to set-git-hosts (or falls back to set-sec-git)', async 
     assert.equal(scrolled, 'set-sec-git');
   } finally {
     document.getElementById = orig;
+  }
+});
+
+test('palette lists open file on remote for GitHub, GitLab (even without token), and detached git repos', async () => {
+  const { S, hooks } = await import('../assets/state.js');
+  const prevCaps = S.caps;
+  const prevView = S.view;
+  const prevSourceFile = hooks.sourceFile;
+  try {
+    S.caps = { ...(S.caps || {}), branches: true };
+    S.view = null;
+    hooks.sourceFile = () => 'definitions/orders.sqlx';
+
+    // GitLab with no token (state: 'connect') still shows the command.
+    F.v = { state: 'connect', kind: 'gitlab', host: 'gitlab.example.com', path: 'g/p', branch: 'feat', base: 'main' };
+    let cmds = hooks.forgeCommands();
+    let entry = cmds.find(([t]) => t.startsWith('Git: open file on remote'));
+    assert.ok(entry);
+    assert.equal(entry[0], 'Git: open file on remote (GitLab)');
+    assert.equal(entry[3], 'gitlab.example.com');
+    assert.equal(hooks.remoteSite(), 'GitLab');
+
+    // GitHub configured.
+    F.v = { state: 'ok', kind: 'github', host: 'github.com', path: 'o/r', branch: 'main', base: 'main' };
+    cmds = hooks.forgeCommands();
+    entry = cmds.find(([t]) => t.startsWith('Git: open file on remote'));
+    assert.equal(entry[0], 'Git: open file on remote (GitHub)');
+    assert.equal(entry[3], 'github.com');
+    assert.equal(hooks.remoteSite(), 'GitHub');
+
+    // Detached HEAD / forge off in a git repo still offers generic command.
+    F.v = { state: 'off' };
+    cmds = hooks.forgeCommands();
+    entry = cmds.find(([t]) => t.startsWith('Git: open file on remote'));
+    assert.equal(entry[0], 'Git: open file on remote');
+    assert.equal(hooks.remoteSite(), 'Remote');
+
+    // Library file outside the project is omitted.
+    hooks.sourceFile = () => '/usr/lib/python3/os.py';
+    assert.equal(hooks.forgeCommands().some(([t]) => t.startsWith('Git: open file on remote')), false);
+
+    // Non-git project without forge shows nothing.
+    hooks.sourceFile = () => 'definitions/orders.sqlx';
+    S.caps = { ...(S.caps || {}), branches: false };
+    assert.deepEqual(hooks.forgeCommands(), []);
+    assert.equal(hooks.remoteSite(), '');
+  } finally {
+    F.v = null;
+    S.caps = prevCaps;
+    S.view = prevView;
+    hooks.sourceFile = prevSourceFile;
+  }
+});
+
+test('openFileInRemote requests /api/forge/file with cursor/selection lines and opens the URL', async () => {
+  const { S, hooks } = await import('../assets/state.js');
+  const origFetch = globalThis.fetch;
+  const origOpen = window.open;
+  const prevSourceFile = hooks.sourceFile;
+  const prevSourceLines = hooks.sourceLines;
+  const requests = [];
+  const opened = [];
+  try {
+    hooks.sourceFile = () => 'definitions/orders.sqlx';
+    hooks.sourceLines = () => ({ line: 10, endLine: 25 });
+    window.open = (u) => { opened.push(u); };
+    globalThis.fetch = async (url) => {
+      requests.push(url);
+      return {
+        ok: true,
+        async text() {
+          return JSON.stringify({
+            url: 'https://github.com/o/r/blob/main/definitions/orders.sqlx#L10-L25',
+            message: 'opening definitions/orders.sqlx on github.com',
+          });
+        },
+      };
+    };
+
+    await openFileInRemote();
+    assert.equal(requests.length, 1);
+    assert.match(requests[0], /\/api\/forge\/file\?file=definitions%2Forders\.sqlx&line=10&endLine=25$/);
+    assert.deepEqual(opened, ['https://github.com/o/r/blob/main/definitions/orders.sqlx#L10-L25']);
+    assert.equal(S.flash, 'opening definitions/orders.sqlx on github.com');
+
+    // Explicit file with null lines (e.g. from file tree) omits line params.
+    await openFileInRemote('README.md', null);
+    assert.match(requests[1], /\/api\/forge\/file\?file=README\.md$/);
+
+    // Error message from server flashes without opening a tab.
+    globalThis.fetch = async () => ({
+      ok: true,
+      async text() { return JSON.stringify({ message: "git.corp isn't a host xf knows: add it in Settings › Git" }); },
+    });
+    const before = opened.length;
+    await openFileInRemote('README.md', null);
+    assert.equal(opened.length, before);
+    assert.equal(S.flash, "git.corp isn't a host xf knows: add it in Settings › Git");
+  } finally {
+    globalThis.fetch = origFetch;
+    window.open = origOpen;
+    hooks.sourceFile = prevSourceFile;
+    hooks.sourceLines = prevSourceLines;
   }
 });

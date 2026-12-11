@@ -260,6 +260,7 @@ func forgeRoutes(route routeFunc) {
 	route("POST /api/forge/check", (*projectState).forgePost)
 	route("POST /api/forge/create", (*projectState).forgeCreate)
 	route("GET /api/forge/commit", (*projectState).forgeCommit)
+	route("GET /api/forge/file", (*projectState).forgeFile)
 }
 
 // forgeGet answers with what is known, and asks the host when nothing
