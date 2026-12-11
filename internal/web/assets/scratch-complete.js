@@ -734,7 +734,7 @@ export function cardDOM(card) {
   // The one filled button, after the kind: the card's table in a new Scratch.
   if (S.caps.scratch) {
     const queryBtn = el('button', 'sc-card-link sc-card-query', '▷\u00a0query');
-    queryBtn.title = 'New Scratch query: SELECT * FROM ' + ref + ' LIMIT 100, not run (s, on a card K showed or you clicked in)';
+    queryBtn.title = 'New Scratch query: SELECT * FROM ' + ref + ' LIMIT 100, not run (q, on a card K showed or you clicked in)';
     queryBtn.addEventListener('click', () => queryTable(card));
     bar.append(queryBtn);
   }
@@ -911,8 +911,8 @@ export function cardDOM(card) {
 
 // keyedCard gives the keys to a card K showed, as a language server's
 // hover window has them after a second K: f filters its columns, u opens
-// its table in BigQuery, s starts a Scratch query of it, y copies its name (as ⧉ name does), j/k (and the arrows, ctrl+d/ctrl+u, g/G) scroll
-// it, and esc, q or K close it, the keys going back to the editor. In the filter, esc or enter comes back to
+// its table in BigQuery, q (or s) starts a Scratch query of it, y copies its name (as ⧉ name does), j/k (and the arrows, ctrl+d/ctrl+u, g/G) scroll
+// it, and esc or K close it (q too when there is no query button), the keys going back to the editor. In the filter, esc or enter comes back to
 // the card, the filter kept. close takes the card away.
 export function keyedCard(dom, view, close) {
   dom.tabIndex = -1;
@@ -928,8 +928,16 @@ export function keyedCard(dom, view, close) {
     }
     if (e.metaKey || e.altKey) return; // from the card, or a button of it a click focused
     const half = Math.max(40, box.clientHeight / 2), line = 20;
+    const query = () => {
+      const btn = dom.querySelector('.sc-card-query');
+      if (!btn) return false;
+      back();
+      btn.click();
+      return true;
+    };
     const keys = {
-      Escape: back, q: back, K: back,
+      Escape: back, K: back,
+      q: () => { if (!query()) back(); },
       f: () => {
         const input = dom.querySelector('.sc-card-find');
         if (!input) return;
@@ -938,7 +946,7 @@ export function keyedCard(dom, view, close) {
         input.select();
       },
       u: () => { const open = dom.querySelector('.sc-card-open'); if (open) open.click(); },
-      s: () => { const q = dom.querySelector('.sc-card-query'); if (q) { back(); q.click(); } },
+      s: () => { query(); },
       y: () => { const name = dom.querySelector('.sc-card-copyname'); if (name) name.click(); },
       j: () => scroll(line), ArrowDown: () => scroll(line),
       k: () => scroll(-line), ArrowUp: () => scroll(-line),
@@ -962,7 +970,7 @@ export function keyedCard(dom, view, close) {
 
 // keyOnFocus lets a card the mouse showed have the keys too: a click in
 // it hands it to keep, which puts it in K's place (the same DOM), keyed,
-// kept until esc, q, K or a click elsewhere. That waits for the click to
+// kept until esc, K or a click elsewhere. That waits for the click to
 // end, as the card moving under the mouse would lose it (⌕ filter's), and
 // the focus goes back where the click put it.
 export function keyOnFocus(dom, keep) {
