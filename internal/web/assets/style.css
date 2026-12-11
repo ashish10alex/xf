@@ -941,7 +941,7 @@ mark.cur { background: var(--amber); color: var(--bg); }
 .base-link { color: inherit; white-space: nowrap; }
 .base-link:hover, .base-ind:hover { color: var(--focus); }
 .pick-branch { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); }
-/* The branch, tool and path are grid cells of their own, but on a phone
+/* The branch and tool are grid cells of their own, but on a phone
    they share a second line under the name. */
 .pick-meta { display: contents; }
 @media (max-width: 560px) {
@@ -951,7 +951,6 @@ mark.cur { background: var(--amber); color: var(--bg); }
   .pick-row:not(.path-row):not(.find-row) > .pick-when { grid-area: when; }
   .pick-meta { grid-area: meta; display: flex; gap: 10px; min-width: 0; font-size: 0.9em; }
   .pick-meta .pick-branch { flex: none; max-width: 40%; }
-  .pick-meta .pick-root { flex: 1; min-width: 0; }
   .pick-meta .pick-branch:empty { display: none; }
 }
 
@@ -1097,6 +1096,10 @@ mark.cur { background: var(--amber); color: var(--bg); }
 .picker-list .query { display: flex; align-items: center; gap: 6px; padding: 8px 12px; margin-bottom: 4px; border-bottom: 1px solid var(--rule);
   position: sticky; top: 0; background: var(--panel); z-index: 1; }
 .picker-list .query input { flex: 1; font: inherit; color: var(--fg); background: transparent; border: 0; outline: none; }
+/* The selected project's path, a second line in the sticky search box,
+   lined up with what is typed and wrapping rather than cut. */
+.picker-list .query:has(.pick-detail) { flex-wrap: wrap; row-gap: 2px; }
+.pick-detail { flex-basis: 100%; padding-left: calc(1ch + 6px); font-size: 12px; overflow-wrap: anywhere; }
 .pick-row u { text-decoration-color: var(--amber); text-underline-offset: 3px; text-decoration-thickness: 1.5px; }
 .pick-row { display: grid; grid-template-columns: 2ch minmax(14ch, auto) 8ch 1fr auto; gap: 10px; padding: 1px 10px; cursor: pointer; }
 .pick-row.sel { background: var(--sel); font-weight: 600; }

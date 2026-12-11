@@ -2650,6 +2650,13 @@ function Project() {
   </div>`;
 }
 
+// PickDetail is the selected project's path, under the search and never
+// cut: its folder steps back, its own name does not.
+function PickDetail({ p, words }) {
+  const cut = Math.max(p.path.lastIndexOf('/'), p.path.lastIndexOf('\\')) + 1;
+  return html`<div class="pick-detail" title=${p.root}><span class="dim">${underline(p.path.slice(0, cut), words)}</span>${underline(p.path.slice(cut), words)}</div>`;
+}
+
 // Picker is the projects xf has opened: the page with none open, or with
 // overlay the list over a project's page that opens another (ADR 0008).
 function Picker({ overlay }) {
@@ -2661,7 +2668,9 @@ function Picker({ overlay }) {
   // A worktree's project under its main checkout's goes by its folder.
   const nameOf = (p) => (p.child ? '└ @' + p.worktree : p.name);
   const branchW = Math.min(28, Math.max(1, ...S.picker.map((p) => branchOf(p).length))) + 1;
-  const cols = `grid-template-columns:2ch ${nameW}ch ${branchW}ch 9ch minmax(0,1fr) auto`;
+  // No path column: the selected project's path is the line under the
+  // search, whole, rather than a column too narrow to tell projects apart.
+  const cols = `grid-template-columns:2ch ${nameW}ch ${branchW}ch minmax(9ch,1fr) auto`;
   const words = S.pickerQuery.toLowerCase().split(/\s+/).filter(Boolean);
   // Where enter opens, and shift+enter: over a project as
   // webOpenProjectIn says, on this page here.
@@ -2684,6 +2693,7 @@ function Picker({ overlay }) {
               if (st.pickerKey(k)) { e.preventDefault(); redraw(); }
             }} />
           ${!S.paths && html`<span class="dim count">${S.picker.length}/${S.pickerTotal}</span>`}
+          ${!S.paths && S.picker[S.pickerCursor] && html`<${PickDetail} p=${S.picker[S.pickerCursor]} words=${words} />`}
         </div>
         ${S.paths ? html`<${PathRows} />` : html`
         ${!S.picker.length && (S.pickerTotal || !S.canFind
@@ -2694,8 +2704,7 @@ function Picker({ overlay }) {
           onMouseMove=${() => { if (S.pickerCursor !== i) { S.pickerCursor = i; redraw(); } }}
           onClick=${(e) => st.pickProject(i, false, e.shiftKey)}>
         <span class="lead">${i === S.pickerCursor ? '▸' : ''}</span>
-        <span class=${'pick-name' + (p.child ? ' pick-child' : '') + (p.found ? ' dim' : '')} title=${p.name}>${underline(nameOf(p), words)}</span><span class="pick-meta"><span class="pick-branch" title=${branchOf(p)}>${branchOf(p)}</span><span class=${'kind-word ' + (p.backend === 'dbt' ? 'k-inc' : 'k-tbl')}>${underline(p.backend, words)}</span>
-        <span class="dim pick-root" title=${p.root}>${underline(p.path, words)}</span></span><span class="dim pick-when"><${Badges} p=${p} />${p.when}</span></div>`)}`}
+        <span class=${'pick-name' + (p.child ? ' pick-child' : '') + (p.found ? ' dim' : '')} title=${p.name}>${underline(nameOf(p), words)}</span><span class="pick-meta"><span class="pick-branch" title=${branchOf(p)}>${branchOf(p)}</span><span class=${'kind-word ' + (p.backend === 'dbt' ? 'k-inc' : 'k-tbl')}>${underline(p.backend, words)}</span></span><span class="dim pick-when"><${Badges} p=${p} />${p.when}</span></div>`)}`}
       </div>`;
   const f = S.find;
   const sp = S.scratchPick;
