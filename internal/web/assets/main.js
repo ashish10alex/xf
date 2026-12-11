@@ -362,8 +362,8 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   // ⌘z, ctrl+z or alt+z zooms the log pane on any tab while it has the
-  // keys (state.js zoomLogKey), and ⌘z or ctrl+z zooms pane 2 while it has
-  // them (state.js zoomPane2Key).
+  // keys (state.js zoomLogKey), and ⌘z or ctrl+z zooms the whole preview
+  // panel while one of its sections has them (state.js zoomPane2Key).
   if (!SET.open && !SC.open && (zoomLogKey(e) || zoomPane2Key(e))) {
     e.preventDefault();
     keyUsed(e, true);

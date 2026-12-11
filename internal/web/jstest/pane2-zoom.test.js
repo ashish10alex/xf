@@ -1,5 +1,6 @@
-// ⌘z and ctrl+z zoom pane 2's focused section while pane 2 has the keys,
-// and put it back: off a Mac ctrl+z, on a Mac either ⌘z or ctrl+z.
+// ⌘z and ctrl+z zoom the whole preview panel (pane 2), not the section
+// with the keys, and put it back: off a Mac ctrl+z, on a Mac either ⌘z or
+// ctrl+z.
 
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
@@ -17,15 +18,21 @@ beforeEach(() => {
   });
 });
 
-test('ctrl+z toggles zoom on every section in pane 2', () => {
+test('ctrl+z zooms the whole panel from every section in pane 2', () => {
   for (const pane of ['actions', 'lineage', 'run', 'defer', 'sql']) {
     S.focus = pane;
     S.zoomed = false;
     assert.equal(zoomPane2Key(z({ ctrlKey: true })), true, pane);
-    assert.equal(S.zoomed, true, pane);
+    assert.equal(S.zoomed, 'pane2', pane);
     assert.equal(zoomPane2Key(z({ ctrlKey: true })), true, pane);
     assert.equal(S.zoomed, false, pane);
   }
+});
+
+test('ctrl+z over a section zoomed with z zooms the whole panel', () => {
+  S.zoomed = true;
+  assert.equal(zoomPane2Key(z({ ctrlKey: true })), true);
+  assert.equal(S.zoomed, 'pane2');
 });
 
 test('off a Mac, only plain ctrl+z zooms pane 2', () => {
@@ -66,7 +73,7 @@ test('inputs, textareas, editors and terminals keep ctrl+z for themselves', () =
     }
     assert.equal(S.zoomed, false);
     assert.equal(zoomPane2Key(z({ ctrlKey: true, target: new FakeElement('div') })), true);
-    assert.equal(S.zoomed, true);
+    assert.equal(S.zoomed, 'pane2');
   } finally {
     if (prev === undefined) delete globalThis.Element;
     else globalThis.Element = prev;
@@ -87,7 +94,7 @@ test('on a Mac, both ⌘z and ctrl+z toggle zoom in pane 2', async () => {
       focus: 'sql',
     });
     assert.equal(mac.zoomPane2Key(z({ metaKey: true })), true);
-    assert.equal(mac.S.zoomed, true);
+    assert.equal(mac.S.zoomed, 'pane2');
     assert.equal(mac.zoomPane2Key(z({ ctrlKey: true })), true);
     assert.equal(mac.S.zoomed, false);
     assert.equal(mac.zoomPane2Key(z({ metaKey: true, shiftKey: true })), false);

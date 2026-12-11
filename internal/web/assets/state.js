@@ -571,7 +571,7 @@ function takeRestoring(st) {
 // restoreFocus gives back the pane that had the keys, and the zoom.
 function restoreFocus(v) {
   const panes = ['source', 'tree', 'sql', 'actions', 'lineage', 'run', 'defer', 'log'];
-  if (!panes.includes(v.focus) || v.focus === S.focus) { S.zoomed = !!v.zoomed; return; }
+  if (!panes.includes(v.focus) || v.focus === S.focus) { S.zoomed = zoomOf(v); return; }
   if (v.focus === 'source' && !sourceShown()) return;
   if (v.focus === 'log' && !S.showLog) return;
   if (v.focus === 'run' && !S.caps.run) return;
@@ -579,8 +579,12 @@ function restoreFocus(v) {
   if (rightPanes.includes(v.focus) && !rightShown()) return;
   if (v.focus === 'tree') { if (hooks.treeShown && hooks.treeShown()) S.focus = 'tree'; return; }
   setFocus(v.focus);
-  if (S.focus === v.focus) S.zoomed = !!v.zoomed;
+  if (S.focus === v.focus) S.zoomed = zoomOf(v);
 }
+
+// zoomOf is a kept view's zoom: 'pane2' for the whole preview panel, else
+// whether its pane was zoomed.
+const zoomOf = (v) => (v.zoomed === 'pane2' ? 'pane2' : !!v.zoomed);
 
 // The workspace is kept as the page goes, a switch or a reload; not
 // once xf web has quit.
@@ -1562,7 +1566,7 @@ function toggleLineage() {
     S.focus = 'sql';
     return;
   }
-  if (S.zoomed && S.focus !== 'sql' && S.focus !== 'lineage') S.zoomed = false;
+  if (S.zoomed === true && S.focus !== 'sql' && S.focus !== 'lineage') S.zoomed = false;
   setFocus('lineage');
 }
 
@@ -1733,17 +1737,18 @@ export function zoomLogKey(e) {
   return true;
 }
 
-// zoomPane2Key zooms pane 2's focused section, or puts it back, on ⌘z or
-// ctrl+z while pane 2 has the keys (actions, lineage, run, defer, sql,
-// columns, errors, preview), as z zooms a pane. A box, an editor and the
-// shell keep the key: there it undoes or is the shell's. It says whether
-// it took the key.
+// zoomPane2Key zooms the whole preview panel (pane 2), or puts it back, on
+// ⌘z or ctrl+z while one of its sections has the keys (actions, lineage,
+// run, defer, sql, columns, errors, preview); z zooms the section alone,
+// and ⌘z over a zoomed section zooms the panel. S.zoomed is then 'pane2'.
+// A box, an editor and the shell keep the key: there it undoes or is the
+// shell's. It says whether it took the key.
 export function zoomPane2Key(e) {
   if (!isPreviewZoomKey(e)) return false;
   if (S.mode !== 'project' || !rightPanes.includes(S.focus) || !rightShown() || S.overlay || S.checks || S.depGraph || S.inspector) return false;
   const t = e.target;
   if (typeof Element !== 'undefined' && t instanceof Element && t.closest('input, textarea, .xterm, .cm-editor')) return false;
-  S.zoomed = !S.zoomed;
+  S.zoomed = S.zoomed === 'pane2' ? false : 'pane2';
   return true;
 }
 
@@ -1816,7 +1821,7 @@ function toggleColumns() {
 // z zooms it (ADR 0017). From the errors tab it goes to the columns.
 function columnsOrSQL() {
   if (!rightShown()) { sayRightHidden(); return; }
-  if (S.zoomed && S.focus !== 'sql' && S.focus !== 'lineage') S.zoomed = false;
+  if (S.zoomed === true && S.focus !== 'sql' && S.focus !== 'lineage') S.zoomed = false;
   const on = sqlTabOn();
   const next = on === 'columns' ? 'lineage' : on === 'lineage' ? 'sql' : 'columns';
   pickSQLTab(next);

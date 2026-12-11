@@ -539,7 +539,7 @@ function SQLPane() {
     onKeyDown=${(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); doCopySQL(); } }}>${copiedSQL ? '✓ copied' : 'copy sql'}</span>`;
   return html`<${Pane} id="sql" focused=${S.focus === 'sql' || S.focus === 'lineage'} cls="sql-pane"
       busy=${compilingOver() && !errs ? '' : null} old=${errs ? '' : oldness()}
-      title=${html`${title}${bits.length ? html`<span class="dim"> · ${bits.join(' · ')}</span>` : ''}${lin ? null : inc}${S.zoomed ? html`<span class="dim"> · zoom (esc)</span>` : ''}`}
+      title=${html`${title}${bits.length ? html`<span class="dim"> · ${bits.join(' · ')}</span>` : ''}${lin ? null : inc}${S.zoomed === true ? html`<span class="dim"> · zoom (esc)</span>` : ''}`}
       tabs=${copyBtn}
       note=${lin && st.lineageRows().length ? 'double-click jumps · ⌫ back' : ''}>
     ${errs ? html`<${ErrorsBody} />` : lin ? html`<${LineageBody} />` : S.cols.shown ? html`<${ColumnsBody} />` : html`<${SQLBody} />`}
@@ -1380,7 +1380,7 @@ function helpSections() {
   if (c.run) run.push(['d', 'deps'], ['D', 'dependents'], ['f', 'full refresh']);
   if (c.api) run.push(['a', 'run via Dataform API']);
   const panes = [[st.onMac ? '⌘b' : 'ctrl+b', 'show/hide the file tree'], ['ctrl+g', 'show/hide source control'], [st.projectsKey, 'show/hide open projects'], [st.revealKey, 'show the open file in the file tree'], [search.searchKey + (st.onMac ? '/ctrl+shift+f' : ''), 'search in files'], ['F4/shift+F4', 'next/prev search match'], ['ctrl+0', 'file tree / source control / search'], ['ctrl+1', 'source (left)'], ['ctrl+2', 'inspector / sql (right)'], ['ctrl+3', st.panelRight() ? 'panel (right)' : 'log (bottom)'], [st.rightKey(), 'show/hide the preview panel (right)'],
-    ['z', 'zoom pane (' + (st.onMac ? '⌘z/ctrl+z' : 'ctrl+z') + ' in the preview panel)'], ['esc', 'unzoom'], ['O', 'lineage tab (again: the sql)'], ['M', 'dependency graph of the action (a page)'], ...(c.terminal ? [['ctrl+j/⌘j', 'show/hide the panel (bottom or right), on its last tab'], [st.termKeyLabel, 'show/hide terminal'], ['ctrl+shift+`', 'new terminal, in a tab of its own'], [st.termCloseLabel + ' in it', 'close that terminal'], [st.onMac ? '⌘z/⌥z in it' : 'alt+z in it', 'zoom terminal'], ['L', 'show/hide log']] : [['ctrl+j/⌘j', 'show/hide log']])];
+    ['z', 'zoom pane'], [st.onMac ? '⌘z/ctrl+z' : 'ctrl+z', 'zoom the whole preview panel, from any of its sections'], ['esc', 'unzoom'], ['O', 'lineage tab (again: the sql)'], ['M', 'dependency graph of the action (a page)'], ...(c.terminal ? [['ctrl+j/⌘j', 'show/hide the panel (bottom or right), on its last tab'], [st.termKeyLabel, 'show/hide terminal'], ['ctrl+shift+`', 'new terminal, in a tab of its own'], [st.termCloseLabel + ' in it', 'close that terminal'], [st.onMac ? '⌘z/⌥z in it' : 'alt+z in it', 'zoom terminal'], ['L', 'show/hide log']] : [['ctrl+j/⌘j', 'show/hide log']])];
   const target = [['u', 'open in ' + st.tablesSite()], ['y', 'copy `table` name'], ['Y', 'copy file path (again: absolute)']];
   const log = [['g', 'top'], ['G', 'bottom'], ['u', 'open run in browser (or its title\'s workflow ↗)'], ['z, ' + (st.onMac ? '⌘z/ctrl+z' : 'ctrl+z/alt+z'), 'zoom the log pane, on any tab'], ['y', 'copy the run\'s command for a terminal']];
   if (c.history || c.terminal) log.push([(st.onMac ? '⌥⌘→/t' : 'ctrl+alt+→/t'), 'next tab: ' + [...(c.history ? ['log', 'jobs', 'history'] : ['log']), ...(c.terminal ? ['each terminal'] : [])].join(', ') + (st.onMac ? ' (⌥⌘← back; from the terminal too)' : ' (ctrl+alt+← back; from the terminal too)')]);
@@ -2555,7 +2555,7 @@ function PanelVSplitter({ id = 'logRight', paneSelector = '[data-pane="log"]', c
 // (markdown.js, ADR 0027).
 function PreviewPane() {
   const Body = st.hooks.markdownBody;
-  return html`<${Pane} id="sql" focused=${S.focus === 'sql'} cls="sql-pane md-pane" title=${html`preview${S.zoomed ? html`<span class="dim"> · zoom (esc)</span>` : ''}`}>
+  return html`<${Pane} id="sql" focused=${S.focus === 'sql'} cls="sql-pane md-pane" title=${html`preview${S.zoomed === true ? html`<span class="dim"> · zoom (esc)</span>` : ''}`}>
     ${Body ? html`<${Body} />` : html`<div class="dim pad">…</div>`}
   <//>`;
 }
@@ -2586,7 +2586,7 @@ function DeferSection() {
   // A click gives it the keys, so z zooms it.
   return html`<section class=${'pane defer-pane' + (S.focus === 'defer' ? ' focused' : '')} data-pane="defer"
       onMouseDown=${() => { st.setFocus('defer'); redraw(); }}>
-    <header class="pane-title"><span class="pane-name">defer to prod${n ? html`<span class="dim"> · ${n} read from prod</span>` : ''}${d.stale ? html`<span class="warn"> · changed on this branch</span>` : ''}${S.zoomed && S.focus === 'defer' ? html`<span class="dim"> · zoom (esc)</span>` : ''}</span></header>
+    <header class="pane-title"><span class="pane-name">defer to prod${n ? html`<span class="dim"> · ${n} read from prod</span>` : ''}${d.stale ? html`<span class="warn"> · changed on this branch</span>` : ''}${S.zoomed === true && S.focus === 'defer' ? html`<span class="dim"> · zoom (esc)</span>` : ''}</span></header>
     <div class="pane-body defer-body">${body}</div>
   </section>`;
 }
@@ -2596,7 +2596,7 @@ function RightPane({ children }) {
   return html`<section class=${'pane right-pane' + (rightFocused ? ' right-focused' : '')} data-pane="right"
       onMouseDown=${(e) => { if (e.target === e.currentTarget) { st.setFocus('sql'); redraw(); } }}>
     <header class="pane-title">
-      <span class="pane-num">2</span>
+      <span class="pane-num">2</span>${S.zoomed === 'pane2' && html`<span class="pane-name dim">zoom (esc)</span>`}
     </header>
     <div class="right-col">${children}</div>
   </section>`;
@@ -2607,7 +2607,7 @@ function RightPane({ children }) {
 // sit inside the right-hand pane (2); the log spans the full width across the bottom.
 function Project() {
   const panes = {
-    actions: html`<${ActionsPane} fill=${S.zoomed} />`, lineage: html`<${SQLPane} />`, run: html`<${RunPane} />`,
+    actions: html`<${ActionsPane} fill=${S.zoomed === true} />`, lineage: html`<${SQLPane} />`, run: html`<${RunPane} />`,
     sql: html`<${SQLPane} />`, log: html`<${LogPane} />`, source: html`<${SourcePane} />`, defer: html`<${DeferSection} />`,
   };
   const preview = st.previewShown();
@@ -2622,7 +2622,11 @@ function Project() {
   <//>`;
   const logRight = st.panelRight();
   let body;
-  if (S.zoomed && panes[S.focus]) {
+  // ⌘z zooms the whole preview panel (S.zoomed 'pane2'), z the section
+  // with the keys.
+  if (S.zoomed === 'pane2' && ['actions', 'lineage', 'run', 'defer', 'sql'].includes(S.focus) && st.rightShown()) {
+    body = html`<div class="body zoomed">${rightPane}</div>`;
+  } else if (S.zoomed && panes[S.focus]) {
     body = html`<div class="body zoomed">${panes[S.focus]}</div>`;
   } else {
     body = html`<div class=${'body' + (logRight ? ' panel-right' : '')}>

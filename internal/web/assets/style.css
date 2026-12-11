@@ -287,7 +287,7 @@ body.resizing { cursor: row-resize; user-select: none; }
 /* rows keep their height (pane-body is a flex column, and a row with overflow
    hidden would shrink to fit), so a long list scrolls: about 6 rows show */
 .defer-body { padding: 2px 10px 6px; max-height: calc(6.5 * var(--lh)); overflow-y: auto; }
-.body.zoomed .defer-body { max-height: none; }
+.body.zoomed > .defer-pane .defer-body { max-height: none; }
 /* a line per label and dataset: label | dataset | its tables, which wrap */
 .defer-grid { flex: 0 0 auto; display: grid; grid-template-columns: max-content minmax(0, max-content) minmax(16ch, 1fr); column-gap: 1.5ch; line-height: var(--lh); align-items: baseline; }
 .defer-ds { color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
