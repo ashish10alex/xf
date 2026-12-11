@@ -156,18 +156,13 @@ function activeFile() {
   return f && !isLibrary(f) ? f : '';
 }
 
-// openFileInRemote opens file (default: the open file, at the editor's
-// cursor or selected lines) on the repository's GitHub or GitLab host.
-export async function openFileInRemote(file, lines) {
+// openFileInRemote opens file (default: the open file) on the repository's
+// GitHub or GitLab host.
+export async function openFileInRemote(file) {
   const target = file !== undefined ? file : activeFile();
   if (!target) { say('no file to open'); return; }
   if (isLibrary(target)) { say('file is outside the project'); return; }
   const q = new URLSearchParams({ file: target });
-  const range = lines !== undefined ? lines : (file === undefined && hooks.sourceLines ? hooks.sourceLines() : null);
-  if (range && range.line > 0) {
-    q.set('line', String(range.line));
-    if (range.endLine > range.line) q.set('endLine', String(range.endLine));
-  }
   let r;
   try { r = await get('/api/forge/file?' + q.toString()); } catch (e) { say(e.message); return; }
   if (r.url) {

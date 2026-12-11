@@ -882,16 +882,6 @@ hooks.sourceBlocks = blocks;
 hooks.sourceHolds = () => SRC.dirty;
 hooks.sourceSave = () => save();
 hooks.sourceFile = () => (SRC.shown ? SRC.file : '');
-hooks.sourceLines = () => {
-  if (!SRC.shown || !SRC.file || !ed || !SRC.view || SRC.view.file !== SRC.file || showingImage()) return null;
-  const { doc, selection } = ed.view.state;
-  const sel = selection.main;
-  if (sel.empty) return { line: doc.lineAt(sel.head).number, endLine: 0 };
-  const start = doc.lineAt(sel.from).number;
-  const toPos = sel.to > sel.from && doc.lineAt(sel.to).from === sel.to ? sel.to - 1 : sel.to;
-  const end = doc.lineAt(toPos).number;
-  return { line: start, endLine: end > start ? end : 0 };
-};
 hooks.sourceView = syncFile;
 hooks.placeAction = placeAction;
 hooks.goToLine = goToLine;

@@ -12,14 +12,14 @@ import (
 func TestForgeFile(t *testing.T) {
 	_, ts, c, _, store, git := forgeTest(t)
 
-	// GitLab (self-hosted, configured in Settings › Git): file + line + range,
-	// including monorepo subdir prefix from scmRepo ("df/").
+	// GitLab (self-hosted, configured in Settings › Git), including monorepo
+	// subdir prefix from scmRepo ("df/").
 	var v fileURLView
-	getJSON(t, c, ts.URL+"/api/forge/file?file=a.sqlx&line=12&endLine=18", &v)
+	getJSON(t, c, ts.URL+"/api/forge/file?file=a.sqlx", &v)
 	if v.Kind != forge.GitLab || v.Host != "gitlab.example.com" || v.Ref != "feat" || v.Path != "df/a.sqlx" {
 		t.Fatalf("gitlab file view = %+v", v)
 	}
-	want := "https://gitlab.example.com/group/proj/-/blob/feat/df/a.sqlx#L12-18"
+	want := "https://gitlab.example.com/group/proj/-/blob/feat/df/a.sqlx"
 	if v.URL != want {
 		t.Errorf("gitlab url = %q, want %q", v.URL, want)
 	}
@@ -29,22 +29,22 @@ func TestForgeFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	v = fileURLView{}
-	getJSON(t, c, ts.URL+"/api/forge/file?file=a.sqlx&line=5", &v)
-	if v.URL != "https://gitlab.example.com/group/proj/-/blob/feat/df/a.sqlx#L5" {
+	getJSON(t, c, ts.URL+"/api/forge/file?file=a.sqlx", &v)
+	if v.URL != "https://gitlab.example.com/group/proj/-/blob/feat/df/a.sqlx" {
 		t.Errorf("without token url = %q (view %+v)", v.URL, v)
 	}
 
-	// Switch origin to GitHub (builtin, no token needed): line range uses #L10-L20.
+	// Switch origin to GitHub (builtin, no token needed).
 	git("remote", "set-url", "origin", "git@github.com:octo/data.git")
 	v = fileURLView{}
-	getJSON(t, c, ts.URL+"/api/forge/file?file=a.sqlx&line=10&endLine=20", &v)
-	if v.Kind != forge.GitHub || v.Host != "github.com" || v.URL != "https://github.com/octo/data/blob/feat/df/a.sqlx#L10-L20" {
+	getJSON(t, c, ts.URL+"/api/forge/file?file=a.sqlx", &v)
+	if v.Kind != forge.GitHub || v.Host != "github.com" || v.URL != "https://github.com/octo/data/blob/feat/df/a.sqlx" {
 		t.Errorf("github view = %+v", v)
 	}
 
-	// Directory opens /tree/ and ignores line anchors.
+	// Directory opens /tree/.
 	v = fileURLView{}
-	getJSON(t, c, ts.URL+"/api/forge/file?file=&line=3", &v)
+	getJSON(t, c, ts.URL+"/api/forge/file?file=", &v)
 	if v.URL != "https://github.com/octo/data/tree/feat/df" {
 		t.Errorf("dir url = %q", v.URL)
 	}
@@ -69,8 +69,8 @@ func TestForgeFile(t *testing.T) {
 	// Detached HEAD uses the full commit SHA.
 	git("checkout", "-q", "--detach", "HEAD")
 	v = fileURLView{}
-	getJSON(t, c, ts.URL+"/api/forge/file?file=a.sqlx&line=4", &v)
-	if v.Ref != headSHA || v.URL != "https://github.com/octo/data/blob/"+headSHA+"/df/a.sqlx#L4" {
+	getJSON(t, c, ts.URL+"/api/forge/file?file=a.sqlx", &v)
+	if v.Ref != headSHA || v.URL != "https://github.com/octo/data/blob/"+headSHA+"/df/a.sqlx" {
 		t.Errorf("detached = %+v", v)
 	}
 

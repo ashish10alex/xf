@@ -206,17 +206,15 @@ test('palette lists open file on remote for GitHub, GitLab (even without token),
   }
 });
 
-test('openFileInRemote requests /api/forge/file with cursor/selection lines and opens the URL', async () => {
+test('openFileInRemote requests /api/forge/file and opens the URL', async () => {
   const { S, hooks } = await import('../assets/state.js');
   const origFetch = globalThis.fetch;
   const origOpen = window.open;
   const prevSourceFile = hooks.sourceFile;
-  const prevSourceLines = hooks.sourceLines;
   const requests = [];
   const opened = [];
   try {
     hooks.sourceFile = () => 'definitions/orders.sqlx';
-    hooks.sourceLines = () => ({ line: 10, endLine: 25 });
     window.open = (u) => { opened.push(u); };
     globalThis.fetch = async (url) => {
       requests.push(url);
@@ -224,7 +222,7 @@ test('openFileInRemote requests /api/forge/file with cursor/selection lines and 
         ok: true,
         async text() {
           return JSON.stringify({
-            url: 'https://github.com/o/r/blob/main/definitions/orders.sqlx#L10-L25',
+            url: 'https://github.com/o/r/blob/main/definitions/orders.sqlx',
             message: 'opening definitions/orders.sqlx on github.com',
           });
         },
@@ -233,12 +231,12 @@ test('openFileInRemote requests /api/forge/file with cursor/selection lines and 
 
     await openFileInRemote();
     assert.equal(requests.length, 1);
-    assert.match(requests[0], /\/api\/forge\/file\?file=definitions%2Forders\.sqlx&line=10&endLine=25$/);
-    assert.deepEqual(opened, ['https://github.com/o/r/blob/main/definitions/orders.sqlx#L10-L25']);
+    assert.match(requests[0], /\/api\/forge\/file\?file=definitions%2Forders\.sqlx$/);
+    assert.deepEqual(opened, ['https://github.com/o/r/blob/main/definitions/orders.sqlx']);
     assert.equal(S.flash, 'opening definitions/orders.sqlx on github.com');
 
-    // Explicit file with null lines (e.g. from file tree) omits line params.
-    await openFileInRemote('README.md', null);
+    // Explicit file (e.g. from file tree).
+    await openFileInRemote('README.md');
     assert.match(requests[1], /\/api\/forge\/file\?file=README\.md$/);
 
     // Error message from server flashes without opening a tab.
@@ -247,13 +245,12 @@ test('openFileInRemote requests /api/forge/file with cursor/selection lines and 
       async text() { return JSON.stringify({ message: "git.corp isn't a host xf knows: add it in Settings › Git" }); },
     });
     const before = opened.length;
-    await openFileInRemote('README.md', null);
+    await openFileInRemote('README.md');
     assert.equal(opened.length, before);
     assert.equal(S.flash, "git.corp isn't a host xf knows: add it in Settings › Git");
   } finally {
     globalThis.fetch = origFetch;
     window.open = origOpen;
     hooks.sourceFile = prevSourceFile;
-    hooks.sourceLines = prevSourceLines;
   }
 });

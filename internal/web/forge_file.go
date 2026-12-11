@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 
 	"github.com/ashish10alex/xf/internal/forge"
@@ -24,8 +23,7 @@ type fileURLView struct {
 }
 
 // forgeFile answers with ?file's page on the repository's configured
-// GitHub or GitLab host (including ?line / ?endLine anchors when given).
-// Opening a file in the browser needs no API token.
+// GitHub or GitLab host. Opening a file in the browser needs no API token.
 func (p *projectState) forgeFile(w http.ResponseWriter, r *http.Request) {
 	if p.forgeCfg == nil || p.forgeCfg.Hosts == nil {
 		writeJSON(w, fileURLView{Message: "Git hosting isn't available here"})
@@ -36,11 +34,6 @@ func (p *projectState) forgeFile(w http.ResponseWriter, r *http.Request) {
 	if !ok || rel == ".git" || strings.HasPrefix(rel, ".git/") {
 		writeJSON(w, fileURLView{Message: "not a file in the project"})
 		return
-	}
-	line := parsePositiveInt(r.URL.Query().Get("line"))
-	endLine := parsePositiveInt(r.URL.Query().Get("endLine"))
-	if endLine <= line {
-		endLine = 0
 	}
 	isDir := rel == ""
 	if rel != "" {
@@ -93,7 +86,7 @@ func (p *projectState) forgeFile(w http.ResponseWriter, r *http.Request) {
 	}
 	repoPath := strings.Trim(g.Prefix+rel, "/")
 	repo := forge.RepoAt(a.Kind, a.Name, rm.Path)
-	u := forge.FileURL(repo, ref, repoPath, line, endLine, isDir)
+	u := forge.FileURL(repo, ref, repoPath, isDir)
 	label := rel
 	if label == "" {
 		label = repo.Path
@@ -127,12 +120,4 @@ func (p *projectState) remoteFileRef(ctx context.Context, g *gitscm.Repo, st git
 		return base, st.Branch + " isn't pushed", ""
 	}
 	return st.Branch, "", ""
-}
-
-func parsePositiveInt(s string) int {
-	n, err := strconv.Atoi(s)
-	if err != nil || n <= 0 {
-		return 0
-	}
-	return n
 }
