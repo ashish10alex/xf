@@ -3,7 +3,7 @@
 import { h, render } from './vendor/preact.mjs';
 import { App, LostNotice } from './view.js';
 import { runScratch, toggleResults, toggleList, flushAllSaves, nextScratchTab, newDraft, closeTab, SC } from './scratch.js';
-import { S, start, onRedraw, handleKey, keyName, redraw, togglePanel, toggleTerm, isTermKey, isNewTermKey, newTerm, nextTerm, isTermCloseKey, closeTerm, toggleTermZoom, termHasKey, termFocused, toggleChecksTerm, toggleChecksTermZoom, isTermZoomKey, logTabKey, nextTab, toggleRight, openSymbols, isPaletteKey, isCommandsKey, isProjectsKey, isRevealKey, openScratchPalette, setPaletteQuery, isSaveKey, saveAndCompile, onMac, appWindow, newTab, hooks, leaveOverlay, lostShown, openLink, previewShown, isPreviewZoomKey, togglePreviewZoom, zoomLogKey } from './state.js';
+import { S, start, onRedraw, handleKey, keyName, redraw, togglePanel, toggleTerm, isTermKey, isNewTermKey, newTerm, nextTerm, isTermCloseKey, closeTerm, toggleTermZoom, termHasKey, termFocused, toggleChecksTerm, toggleChecksTermZoom, isTermZoomKey, logTabKey, nextTab, toggleRight, openSymbols, isPaletteKey, isCommandsKey, isProjectsKey, isRevealKey, openScratchPalette, setPaletteQuery, isSaveKey, saveAndCompile, onMac, appWindow, newTab, hooks, leaveOverlay, lostShown, openLink, previewShown, isPreviewZoomKey, togglePreviewZoom, zoomLogKey, zoomPane2Key } from './state.js';
 import { SET, reopenAfterReload, openSettings, closeSettings } from './settings.js';
 import { T, closeThemePicker } from './theme.js';
 import { track } from './windows.js';
@@ -362,8 +362,9 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   // ⌘z, ctrl+z or alt+z zooms the log pane on any tab while it has the
-  // keys (state.js zoomLogKey).
-  if (!SET.open && !SC.open && zoomLogKey(e)) {
+  // keys (state.js zoomLogKey), and ⌘z or ctrl+z zooms pane 2 while it has
+  // them (state.js zoomPane2Key).
+  if (!SET.open && !SC.open && (zoomLogKey(e) || zoomPane2Key(e))) {
     e.preventDefault();
     keyUsed(e, true);
     redraw();

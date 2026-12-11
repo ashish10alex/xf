@@ -1733,6 +1733,20 @@ export function zoomLogKey(e) {
   return true;
 }
 
+// zoomPane2Key zooms pane 2's focused section, or puts it back, on ⌘z or
+// ctrl+z while pane 2 has the keys (actions, lineage, run, defer, sql,
+// columns, errors, preview), as z zooms a pane. A box, an editor and the
+// shell keep the key: there it undoes or is the shell's. It says whether
+// it took the key.
+export function zoomPane2Key(e) {
+  if (!isPreviewZoomKey(e)) return false;
+  if (S.mode !== 'project' || !rightPanes.includes(S.focus) || !rightShown() || S.overlay || S.checks || S.depGraph || S.inspector) return false;
+  const t = e.target;
+  if (typeof Element !== 'undefined' && t instanceof Element && t.closest('input, textarea, .xterm, .cm-editor')) return false;
+  S.zoomed = !S.zoomed;
+  return true;
+}
+
 // isPreviewZoomKey is ⌘z or ctrl+z (ctrl+z alone off a Mac): the
 // Markdown preview's zoom. Read by code, as the terminal's zoom is.
 export const isPreviewZoomKey = (e) => e.code === 'KeyZ' && !e.altKey && !e.shiftKey &&
