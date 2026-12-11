@@ -1459,12 +1459,16 @@ body.sc-dragging { user-select: none; cursor: grabbing !important; }
 .cm-tooltip-lint { max-width: 70ch; }
 .cm-tooltip-lint:has(.cm-dcard) { max-width: min(64ch, 86vw); }
 .cm-line.cm-lens-line, .cm-line.cm-lens-line.cm-activeLine { background: color-mix(in srgb, var(--red) 7%, transparent); }
+/* Reserve a dedicated left slot in the line-number gutter for the error/warning
+   dot (6px margin + 5px dot + 6px gap = 17px) so the dot never collides with
+   the digits or the pane border, and room on the right before the hunk gutter. */
+.cm-editor .cm-gutters .cm-lineNumbers .cm-gutterElement { padding: 0 5px 0 17px; min-width: 32px; }
 .cm-lineNumbers .cm-gutterElement.cm-lens-gutter-err,
 .cm-lineNumbers .cm-gutterElement.cm-lens-gutter-warn { position: relative; font-weight: 600; }
 .cm-lineNumbers .cm-gutterElement.cm-lens-gutter-err { color: var(--red); }
 .cm-lineNumbers .cm-gutterElement.cm-lens-gutter-warn { color: var(--amber); }
 .cm-lineNumbers .cm-gutterElement.cm-lens-gutter-err::before,
-.cm-lineNumbers .cm-gutterElement.cm-lens-gutter-warn::before { content: ""; position: absolute; left: 2px; top: 50%; width: 5px; height: 5px; border-radius: 50%; transform: translateY(-50%); background: currentColor; }
+.cm-lineNumbers .cm-gutterElement.cm-lens-gutter-warn::before { content: ""; position: absolute; left: 6px; top: 50%; width: 5px; height: 5px; border-radius: 50%; transform: translateY(-50%); background: currentColor; }
 .cm-lens { --lens-c: var(--red); display: inline-flex; align-items: center; gap: 6px; vertical-align: middle; margin-left: 2.2ch; padding: 0 7px; height: 18px; line-height: 18px; border-radius: 4px; max-width: min(56ch, 52vw); font: 11.5px/18px var(--mono); font-style: normal; white-space: nowrap; color: color-mix(in srgb, var(--lens-c) 82%, var(--fg)); background: color-mix(in srgb, var(--lens-c) 12%, transparent); border: 1px solid color-mix(in srgb, var(--lens-c) 28%, transparent); cursor: pointer; user-select: none; transition: background 120ms ease, border-color 120ms ease; }
 .cm-lens:hover { background: color-mix(in srgb, var(--lens-c) 20%, transparent); border-color: color-mix(in srgb, var(--lens-c) 45%, transparent); }
 .cm-lens-dot { width: 5px; height: 5px; border-radius: 50%; flex: none; background: var(--lens-c); }
@@ -1496,12 +1500,12 @@ body.sc-dragging { user-select: none; cursor: grabbing !important; }
 
 /* The source pane's git changes since the index, as gitsigns marks them:
    a bar beside added and changed lines, a notch where lines were taken out. */
-.cm-hunk-gutter { width: 5px; }
+.cm-hunk-gutter { width: 7px; }
 .cm-hunk-gutter .cm-gutterElement { position: relative; padding: 0; }
-.cm-hunk { position: absolute; left: 1px; top: 0; bottom: 0; width: 3px; border-radius: 1px; }
+.cm-hunk { position: absolute; left: 2px; top: 0; bottom: 0; width: 3px; border-radius: 1px; }
 .cm-hunk-add { background: var(--green); }
 .cm-hunk-change { background: var(--blue); }
-.cm-hunk-delete, .cm-hunk-topdelete { width: 0; height: 0; top: auto; border-left: 5px solid var(--red); border-top: 4px solid transparent; border-bottom: 4px solid transparent; border-radius: 0; }
+.cm-hunk-delete, .cm-hunk-topdelete { left: 1px; width: 0; height: 0; top: auto; border-left: 5px solid var(--red); border-top: 4px solid transparent; border-bottom: 4px solid transparent; border-radius: 0; }
 .cm-hunk-delete { bottom: -4px; }
 .cm-hunk-topdelete { top: -4px; }
 /* A change's peek (]g, a click on its mark): the lines it took out in a

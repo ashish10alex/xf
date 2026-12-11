@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as cm from '../assets/vendor/codemirror.mjs';
@@ -62,4 +63,31 @@ test('diagnosticHint spots a missing trailing comma on the line above', () => {
 
   // Unrelated messages don't produce a missing-comma hint.
   assert.equal(diagnosticHint(doc, pos, 'Could not resolve "foo"'), '');
+});
+
+test('gutter CSS reserves enough room for the error dot and git hunk markers', () => {
+  const css = readFileSync(new URL('../assets/style.css', import.meta.url), 'utf8');
+
+  // Must have >= 4 classes so it beats CodeMirror's 3-class adoptedStyleSheets baseTheme rule.
+  const lineNum = css.match(/((?:\.[\w-]+\s+)*\.cm-lineNumbers\s+\.cm-gutterElement)\s*\{([^}]+)\}/);
+  assert.ok(lineNum, 'expected a line-number gutterElement padding rule in style.css');
+  const classCount = (lineNum[1].match(/\.[\w-]+/g) || []).length;
+  assert.ok(classCount >= 4, `line-number selector needs >=4 classes to beat CodeMirror baseTheme, got ${classCount}: ${lineNum[1]}`);
+  const pad = lineNum[2].match(/padding:\s*0\s+(\d+)px\s+0\s+(\d+)px/);
+  assert.ok(pad, `expected 4-value padding on lineNumbers gutterElement, got: ${lineNum[2]}`);
+  const padLeft = Number(pad[2]);
+
+  const dot = css.match(/\.cm-lens-gutter-err::before,\s*\.cm-lineNumbers\s+\.cm-gutterElement\.cm-lens-gutter-warn::before\s*\{([^}]+)\}/);
+  assert.ok(dot, 'expected diagnostic gutter dot rule in style.css');
+  const dotLeft = Number(dot[1].match(/left:\s*(\d+)px/)[1]);
+  const dotWidth = Number(dot[1].match(/width:\s*(\d+)px/)[1]);
+  assert.ok(padLeft >= dotLeft + dotWidth + 4, `padding-left (${padLeft}px) must clear dot (${dotLeft}+${dotWidth}px) with breathing room`);
+
+  const hunkGutter = css.match(/\.cm-hunk-gutter\s*\{[^}]*width:\s*(\d+)px/);
+  const hunkDel = css.match(/\.cm-hunk-delete,\s*\.cm-hunk-topdelete\s*\{([^}]+)\}/);
+  assert.ok(hunkGutter && hunkDel, 'expected git hunk gutter rules in style.css');
+  const gutterW = Number(hunkGutter[1]);
+  const delLeft = Number((hunkDel[1].match(/left:\s*(\d+)px/) || [0, 1])[1]);
+  const delW = Number(hunkDel[1].match(/border-left:\s*(\d+)px/)[1]);
+  assert.ok(gutterW >= delLeft + delW, `hunk gutter width (${gutterW}px) must fit delete triangle (${delLeft}+${delW}px) without clipping`);
 });
