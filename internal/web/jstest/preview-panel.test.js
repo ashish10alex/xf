@@ -1,10 +1,11 @@
 // Pane 2 is called the preview panel wherever a user reads its name: the
-// palette's command shows and hides it, as ⌥⌘b and the source pane's dock
-// button do.
+// palette's command shows and hides it, as ctrl+alt+b and the dock handle
+// (a chevron on the seam, a slim strip at the edge while hidden) do.
 
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { S, hooks, paletteCommands, rightShown } from '../assets/state.js';
+import { dockHandle } from '../assets/view.js';
 
 beforeEach(() => {
   hooks.sourceShownNow = () => true;
@@ -28,5 +29,20 @@ test('View: preview panel hides and shows it', () => {
   command().run();
   assert.equal(rightShown(), false);
   command().run();
+  assert.equal(rightShown(), true);
+});
+
+test('the dock handle hides the panel from the seam and shows it from the edge', () => {
+  const press = (vnode) => vnode.props.onMouseDown({ button: 0, stopPropagation() {}, preventDefault() {} });
+  const seam = dockHandle(true);
+  assert.equal(seam.props.class, 'dock-handle');
+  assert.equal(seam.props.title, 'Hide preview panel (ctrl+alt+b)');
+  press(seam);
+  assert.equal(rightShown(), false);
+
+  const edge = dockHandle(false);
+  assert.equal(edge.props.class, 'dock-edge');
+  assert.equal(edge.props.title, 'Show preview panel (ctrl+alt+b)');
+  press(edge);
   assert.equal(rightShown(), true);
 });

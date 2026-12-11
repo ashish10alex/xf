@@ -668,7 +668,7 @@ function SourcePane() {
   // The source is the file itself, never old; only its diagnostics wait
   // for the compile.
   return html`<${Pane} id="source" num="1" focused=${S.focus === 'source'} cls=${'source-pane' + (SRC.editing ? ' editing' : '') + (d ? ' diffing' : '') + (SRC.deleted ? ' deleted' : '')} style=${style} title=${title}
-      tabs=${dockBtn()} busy=${compilingOver() ? '' : null}>
+      busy=${compilingOver() ? '' : null}>
     ${SRC.deleted && !d && html`<div class="src-deleted-bar" role="status">
       <span class="src-deleted-msg"><span class="error">⚠</span> Deleted from disk — no longer in the file system</span>
       <span class="spacer"></span>
@@ -911,21 +911,18 @@ function panelPosBtn(hidden) {
     </svg></span>`;
 }
 
-// dockBtn is the source pane's button that hides and shows the preview
-// panel (pane 2), as rightKey does, so a mouse finds it and its title
-// teaches the key. Its icon is a window with the right column filled while
-// the panel shows.
-function dockBtn() {
-  if (S.zoomed) return null;
-  const on = st.rightShown();
+// dockHandle hides and shows the preview panel (pane 2), as rightKey
+// does, so a mouse finds it: a chevron on the seam between the source pane
+// and the panel while it shows, and a slim strip at the right edge while
+// it is hidden. Its title names the panel and the key; it says nothing
+// itself, to keep the hidden panel's strip narrow.
+export function dockHandle(on) {
   const tip = (on ? 'Hide' : 'Show') + ' preview panel (' + st.rightKey() + ')';
-  return html`<span class=${'tab-btn dock-btn' + (on ? ' on' : '')} role="button" title=${tip} aria-label=${tip} aria-pressed=${on ? 'true' : 'false'}
-    onMouseDown=${(e) => { e.stopPropagation(); e.preventDefault(); if (e.button === 0) { st.toggleRight(); redraw(); } }}>
-    <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
-      <rect x="1.5" y="2.5" width="13" height="11" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.3" />
-      <line x1="10" y1="3" x2="10" y2="13" stroke="currentColor" stroke-width="1.3" />
-      ${on && html`<rect x="10" y="3" width="4" height="10" fill="currentColor" opacity="0.8" />`}
-    </svg></span>`;
+  const chevron = html`<svg viewBox="0 0 16 16" width="10" height="10" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <path d=${on ? 'm6 3 5 5-5 5' : 'm10 3-5 5 5 5'} /></svg>`;
+  return html`<button class=${on ? 'dock-handle' : 'dock-edge'} title=${tip} aria-label=${tip}
+    onDblClick=${(e) => e.stopPropagation()}
+    onMouseDown=${(e) => { e.stopPropagation(); e.preventDefault(); if (e.button === 0) { st.toggleRight(); redraw(); } }}>${chevron}</button>`;
 }
 
 function LogPane() {
@@ -2520,7 +2517,7 @@ function VSplitter() {
       };
       window.addEventListener('mousemove', move);
       window.addEventListener('mouseup', up);
-    }}><span></span></div>`;
+    }}><span></span>${dockHandle(true)}</div>`;
 }
 
 // PanelVSplitter is the vertical handle beside the panel when panelPosition
@@ -2630,7 +2627,7 @@ function Project() {
   } else {
     body = html`<div class=${'body' + (logRight ? ' panel-right' : '')}>
       ${!SRC.shown ? rightPane : st.rightShown() ? html`<div class="workspace">${panes.source}<${VSplitter} />${rightPane}</div>`
-        : html`<div class="workspace right-hidden">${panes.source}</div>`}
+        : html`<div class="workspace right-hidden">${panes.source}${dockHandle(false)}</div>`}
       ${S.showLog && (logRight ? html`<${PanelVSplitter} />` : html`<${Splitter} id="log" below=${true} />`)}
       ${S.showLog && panes.log}
     </div>`;

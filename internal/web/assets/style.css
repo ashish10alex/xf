@@ -458,7 +458,19 @@ body.resizing { cursor: row-resize; user-select: none; }
 }
 .v-splitter span { width: 3px; height: 36px; border-radius: 2px; background: transparent; transition: background 0.15s; }
 .v-splitter:hover span, body.v-resizing .v-splitter span { background: var(--focus); }
+/* Longer than the dock handle on it, so the grip still shows past it. */
+.v-splitter:has(.dock-handle) span { height: 80px; }
 body.v-resizing { cursor: col-resize; user-select: none; }
+/* The preview panel's dock (view.js dockHandle): a chevron on the seam
+   while it shows, a slim strip at the right edge while it is hidden. */
+.dock-handle, .dock-edge {
+  padding: 0; border: 1px solid var(--rule); background: var(--bg-2); color: var(--dim);
+  display: grid; place-items: center; cursor: pointer; opacity: 0.7;
+  transition: opacity 0.15s, color 0.15s, border-color 0.15s;
+}
+.dock-handle:hover, .dock-edge:hover { opacity: 1; color: var(--focus); border-color: var(--focus); }
+.dock-handle { position: absolute; top: 50%; left: 50%; width: 14px; height: 32px; margin: -16px 0 0 -7px; border-radius: 7px; }
+.dock-edge { flex: none; width: 12px; margin: 9px 0 0 4px; border-radius: 6px; }
 .right-pane {
   flex: 1 1 0; min-width: 0; min-height: 0; margin: 9px 0 0;
   background: transparent; padding: 4px 8px 8px;
@@ -534,7 +546,7 @@ body.v-resizing { cursor: col-resize; user-select: none; }
 @media (max-width: 760px) {
   .workspace { flex-direction: column; overflow: auto; }
   .workspace > .source-pane { flex: 1 1 50% !important; max-width: none; min-width: 0; }
-  .v-splitter { display: none; }
+  .v-splitter, .dock-edge { display: none; }
   .right-col { flex: 1 1 50%; overflow: visible; }
   .body.panel-right { flex-direction: column; }
   .body.panel-right > .log-pane { flex: 0 1 30% !important; min-width: 0; min-height: 110px; }
@@ -547,7 +559,6 @@ body.v-resizing { cursor: col-resize; user-select: none; }
 .panel-pos-btn { margin-left: auto; display: inline-flex; align-items: center; flex: none; }
 .run-link { margin-left: auto; flex: none; }
 .run-link + .panel-pos-btn { margin-left: 0; }
-.dock-btn { margin-left: auto; display: inline-flex; align-items: center; flex: none; }
 /* The preview tab: Scratch's result panel, filling the log pane. */
 .pv-body { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: auto; margin: -6px 0 -4px; }
 .pv-body.sc-result { overflow: hidden; }
