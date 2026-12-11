@@ -10,7 +10,7 @@ import { hooks } from '../assets/state.js';
 import { SRC } from '../assets/source.js';
 import { columnAt } from '../assets/source-smart.js';
 import { languageFor } from '../assets/sqlx.js';
-import { columnWordAt, columnMatches, ownColumns, clearMetaCache, blank } from '../assets/scratch-complete.js';
+import { columnWordAt, columnMatches, columnSummary, ownColumns, clearMetaCache, blank } from '../assets/scratch-complete.js';
 
 const okJSON = (body) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
 
@@ -141,4 +141,18 @@ test('the file\'s own documented column shows even when no table it reads has it
   assert.ok(await columnAt(state, at(text, 'CAPAC', 1)), 'AS CAPAC, the output column');
   assert.equal(await columnAt(state, at(text, 'cte')), null);
   assert.equal(count('/api/source/refs'), 1);
+});
+
+test('columnSummary shows one type and description, and each source only where they differ', () => {
+  const t = (name, aliases = []) => ({ name, aliases });
+  const m = (table, type, description) => ({ t: table, f: { name: 'id', type, description }, path: [] });
+  const a = t('a', ['x']), b = t('b');
+  assert.deepEqual(columnSummary([m(a, 'INT64', 'The id.'), m(b, 'INT64', 'The id.')]),
+    { name: 'id', type: 'INT64', desc: 'The id.', sources: [] }, 'agreeing tables: no list');
+  assert.deepEqual(columnSummary([m(a, 'INT64', 'The id.'), m(b, 'INT64', '')], [{ table: 'me', name: 'id', description: 'The id.' }]),
+    { name: 'id', type: 'INT64', desc: 'The id.', sources: [] }, 'a missing description is no disagreement');
+  assert.deepEqual(columnSummary([m(a, 'INT64', 'The id.'), m(b, 'STRING', 'The id.')]),
+    { name: 'id', type: '', desc: 'The id.', sources: [{ where: ['a (x)'], type: 'INT64', desc: '' }, { where: ['b'], type: 'STRING', desc: '' }] }, 'types differ');
+  assert.deepEqual(columnSummary([m(a, 'INT64', 'One.'), m(b, 'INT64', 'Two.')], [{ table: 'me', name: 'id', description: 'One.' }]),
+    { name: 'id', type: 'INT64', desc: '', sources: [{ where: ['me · this file', 'a (x)'], type: '', desc: 'One.' }, { where: ['b'], type: '', desc: 'Two.' }] }, 'descriptions differ: alike ones share a line');
 });

@@ -1041,31 +1041,44 @@ export function columnMatches(tables, qual, name) {
   return out;
 }
 
-// columnCard shows a column: its name and type, the table it is in, and
-// its description; a name in several tables, each. own are the columns of
-// the same name the file's own action documents ({ table, description }),
-// shown first, as the file's.
-export function columnCard(matches, own = []) {
-  const root = el('div', 'sc-card sc-fn sc-col');
-  const types = [...new Set(matches.map((m) => typeText(m.f)).filter(Boolean))];
+// columnSummary is what a column's card says: its name, type and
+// description when the places it comes from agree, and each place's own
+// type or description only where they differ. own are the columns of the
+// same name the file's own actions document ({ table, description }).
+export function columnSummary(matches, own = []) {
   const name = matches.length ? [...matches[0].path, matches[0].f.name].join('.') : own[0].name;
-  root.append(el('pre', 'sc-fn-sig', name + (types.length ? ': ' + types.join(' / ') : '')));
-  let docs = 0;
-  for (const o of own) {
-    root.append(el('div', 'sc-card-line sc-col-where', o.table + ' · this file'));
-    root.append(el('div', 'sc-card-line', o.description));
-    docs++;
+  const from = [
+    ...own.map((o) => ({ where: o.table + ' · this file', type: '', desc: (o.description || '').trim() })),
+    ...matches.map((m) => ({ where: m.t.name + (m.t.aliases.length ? ' (' + m.t.aliases.join(', ') + ')' : ''), type: typeText(m.f), desc: (m.f.description || '').trim() })),
+  ];
+  const types = [...new Set(from.map((x) => x.type).filter(Boolean))];
+  const descs = [...new Set(from.map((x) => x.desc).filter(Boolean))];
+  const byType = types.length > 1, byDesc = descs.length > 1;
+  const sources = [];
+  if (byType || byDesc) {
+    for (const x of from) {
+      const type = byType ? x.type : '', desc = byDesc ? x.desc : '';
+      if (!type && !desc) continue;
+      const same = sources.find((s) => s.type === type && s.desc === desc);
+      if (same) { if (!same.where.includes(x.where)) same.where.push(x.where); } else sources.push({ where: [x.where], type, desc });
+    }
   }
-  for (const m of matches) {
-    const bits = [m.t.name + (m.t.aliases.length ? ' (' + m.t.aliases.join(', ') + ')' : '')];
-    if (types.length > 1 && typeText(m.f)) bits.push(typeText(m.f));
-    if (m.f.mode === 'REQUIRED') bits.push('not null');
-    if (m.f.fields) bits.push(m.f.fields.length + ' fields');
-    root.append(el('div', 'sc-card-line sc-col-where', bits.join(' · ')));
-    const prev = matches[matches.indexOf(m) - 1];
-    if (m.f.description && !(prev && prev.f.description === m.f.description)) { root.append(el('div', 'sc-card-line', m.f.description)); docs++; }
+  return { name, type: byType ? '' : types[0] || '', desc: byDesc ? '' : descs[0] || '', sources };
+}
+
+// columnCard shows a column's name, type and description, and, where the
+// tables it is in (or the file's own docs) differ on them, each one's.
+export function columnCard(matches, own = []) {
+  const s = columnSummary(matches, own);
+  const root = el('div', 'sc-card sc-fn sc-col');
+  root.append(el('pre', 'sc-fn-sig', s.name + (s.type ? ': ' + s.type : '')));
+  if (s.desc) root.append(el('div', 'sc-card-line', s.desc));
+  for (const src of s.sources) {
+    const item = el('div', 'sc-col-src');
+    item.append(el('div', 'sc-card-line sc-col-where', src.where.join(', ') + (src.type ? ' · ' + src.type : '')));
+    if (src.desc) item.append(el('div', 'sc-card-line', src.desc));
+    root.append(item);
   }
-  if (!docs) root.append(el('div', 'sc-card-line sc-col-none', 'no description'));
   return root;
 }
 
@@ -1094,7 +1107,7 @@ async function scratchColumnAt(state, pos) {
     if (!t) continue;
     const key = (t.project + '.' + t.dataset + '.' + t.table).toLowerCase();
     const e = tables.get(key) || { name: r.parts[r.parts.length - 1], aliases: [], t };
-    if (r.alias && !e.aliases.includes(r.alias)) e.aliases.push(r.alias);
+    if (r.alias && !e.aliases.some((x) => x.toLowerCase() === r.alias.toLowerCase())) e.aliases.push(r.alias);
     tables.set(key, e);
   }
   const shown = await Promise.all([...tables.values()].map(async (e) => ({ ...e, cols: columnsOf(await tableCard(e.t)) })));

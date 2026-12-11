@@ -228,10 +228,10 @@ export async function columnAt(state, pos) {
   const tables = new Map();
   for (const r of res.refs) {
     if (!r.hasTable) continue;
-    const key = r.project + '.' + r.dataset + '.' + r.table;
+    const key = (r.project + '.' + r.dataset + '.' + r.table).toLowerCase();
     const t = tables.get(key) || { ref: r, name: r.table, aliases: [] };
     const alias = aliasOf(text, r);
-    if (alias && !t.aliases.includes(alias)) t.aliases.push(alias);
+    if (alias && !t.aliases.some((a) => a.toLowerCase() === alias.toLowerCase())) t.aliases.push(alias);
     tables.set(key, t);
   }
   const shown = await Promise.all([...tables.values()].map(async (t) => ({ ...t, cols: columnsOf(await tableCard(t.ref)) })));
