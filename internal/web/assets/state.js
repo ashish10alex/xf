@@ -1601,6 +1601,23 @@ async function toggleShowHiddenFiles() {
   }
 }
 
+// toggleVimMode turns vim mode on or off in the editors, saving it to the
+// user's config so every open tab follows.
+export async function toggleVimMode(flash = say) {
+  const next = !vimOn();
+  if (S.boot) S.boot.vimMode = next;
+  noteVimMode(next);
+  if (hooks.vimMode) hooks.vimMode(next);
+  redraw();
+  const label = next ? 'vim mode on' : 'vim mode off';
+  try {
+    await post('/api/settings', { level: 'user', key: 'vimMode', value: String(next) });
+    flash(label);
+  } catch (e) {
+    flash(label + ' (this tab only: ' + e.message + ')');
+  }
+}
+
 // togglePanel is ⌘j (ctrl+j off a Mac), as VS Code's: it hides the log
 // pane, or shows it again on the tab it showed last, the terminal's too,
 // with the keys.
@@ -2495,6 +2512,7 @@ function commands() {
   toggle('View: lineage', S.lineageOpen, 'O', toggleLineage);
   toggle('View: zoom pane', S.zoomed, 'z', () => { S.zoomed = !S.zoomed; });
   if (S.caps.follow) toggle('View: follow editor', S.following, 'F', toggleFollow);
+  toggle('View: toggle vim mode', vimOn(), '', toggleVimMode);
   add('View: colour theme', '', () => openThemePicker('theme'), T.choice.theme === 'auto' ? 'auto' : themeName(T.choice.theme));
   add('View: settings and project info', 'ctrl+,', () => hooks.openSettings());
   if (hooks.checkUpdates) add('xf: check for updates', '', () => hooks.checkUpdates());

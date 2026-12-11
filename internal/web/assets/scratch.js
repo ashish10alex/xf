@@ -2,7 +2,7 @@
 // dry run of the SQL being edited, and the query job with its pages of
 // rows. The view itself is scratch-view.js; the editor is scratch-editor.js.
 
-import { S, redraw, get, post, copy, hooks, fader, onMac, openLink, openProjects, openWarehousePicker, openProfilePicker, openScratchWarehouse, askQuit, projectURL, scratchPopoutURL, popoutFeatures } from './state.js';
+import { S, redraw, get, post, copy, hooks, fader, onMac, openLink, openProjects, openWarehousePicker, openProfilePicker, openScratchWarehouse, askQuit, projectURL, scratchPopoutURL, popoutFeatures, toggleVimMode } from './state.js';
 
 export { popoutFeatures };
 import { openThemePicker, themeLabel } from './theme.js';
@@ -1803,6 +1803,7 @@ export function scratchCommands() {
   }
   toggle('View: scratch list', SC.listOpen, onMac ? '⌘b' : 'ctrl+b', toggleList);
   if (run) toggle('View: results', !SC.hideResults, onMac ? '⌘j' : 'ctrl+j', toggleResults);
+  toggle('View: toggle vim mode', vimOn(), '', () => toggleVimMode(say));
   add('View: colour theme', '', () => openThemePicker('theme'), themeLabel());
   if (hooks.openSettings) add('View: settings', 'ctrl+,', () => { flushAllSaves().then(() => { hooks.openSettings(); redraw(); }); });
   if (hooks.checkUpdates) add('xf: check for updates', '', () => { flushAllSaves().then(() => { hooks.checkUpdates(); redraw(); }); });
