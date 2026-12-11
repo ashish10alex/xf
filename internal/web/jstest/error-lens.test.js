@@ -91,3 +91,18 @@ test('gutter CSS reserves enough room for the error dot and git hunk markers', (
   const delW = Number(hunkDel[1].match(/border-left:\s*(\d+)px/)[1]);
   assert.ok(gutterW >= delLeft + delW, `hunk gutter width (${gutterW}px) must fit delete triangle (${delLeft}+${delW}px) without clipping`);
 });
+
+test('inline EOL widgets space via wrapper padding-left instead of margin-left', () => {
+  const css = readFileSync(new URL('../assets/style.css', import.meta.url), 'utf8');
+
+  for (const [wrapCls, innerCls] of [['.cm-lens-wrap', '.cm-lens'], ['.cm-blame-wrap', '.cm-blame']]) {
+    const wrap = css.match(new RegExp(`\\${wrapCls}\\s*\\{([^}]+)\\}`));
+    const inner = css.match(new RegExp(`\\${innerCls}\\s*\\{([^}]+)\\}`));
+    assert.ok(wrap, `expected ${wrapCls} rule in style.css`);
+    assert.ok(inner, `expected ${innerCls} rule in style.css`);
+    assert.match(wrap[1], /padding-left:/, `${wrapCls} must space with padding-left so EOL caret stays at the text edge`);
+    assert.match(wrap[1], /pointer-events:\s*none/, `${wrapCls} must let gap clicks fall through to the editor`);
+    assert.doesNotMatch(inner[1], /margin-left:/, `${innerCls} must not use margin-left (shifts CodeMirror EOL caret right)`);
+    assert.match(inner[1], /pointer-events:\s*auto/, `${innerCls} must re-enable pointer events on the widget itself`);
+  }
+});

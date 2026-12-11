@@ -1259,6 +1259,13 @@ class LensWidget extends cm.WidgetType {
     return other.summary === this.summary && other.count === this.count && other.warning === this.warning && other.lineNum === this.lineNum;
   }
   toDOM(view) {
+    // Wrap the pill in an inline span whose padding-left holds the gap instead
+    // of margin-left on the pill: CodeMirror measures an EOL side:1 widget via
+    // dom.getClientRects()[0].left, which sits outside margin-left and would
+    // push the caret across the gap to the pill's border.
+    const wrap = document.createElement('span');
+    wrap.className = 'cm-lens-wrap';
+
     const pill = document.createElement('span');
     pill.className = 'cm-lens' + (this.warning ? ' cm-lens-warn' : '');
     pill.setAttribute('role', 'button');
@@ -1308,7 +1315,19 @@ class LensWidget extends cm.WidgetType {
         }),
       });
     };
-    return pill;
+    wrap.append(pill);
+    return wrap;
+  }
+  coordsAt(dom) {
+    // When line wrapping pushes the pill onto the next visual line, anchor the
+    // caret on CodeMirror's widgetBuffer at the end of the text line above it.
+    const prev = dom.previousSibling;
+    if (prev && prev.className === 'cm-widgetBuffer') {
+      const wr = dom.getClientRects()[0];
+      const br = prev.getBoundingClientRect();
+      if (br.top < br.bottom && (!wr || wr.top >= br.bottom)) return br;
+    }
+    return null;
   }
   ignoreEvent() { return true; }
 }

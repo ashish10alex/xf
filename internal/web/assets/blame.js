@@ -88,14 +88,29 @@ class BlameWidget extends cm.WidgetType {
   constructor(c) { super(); this.c = c; this.text = blameText(c).text; }
   eq(o) { return o.text === this.text && o.c.sha === this.c.sha; }
   toDOM() {
+    // Wrap the annotation so padding-left holds the gap instead of margin-left:
+    // CodeMirror measures an EOL side:1 widget via dom.getClientRects()[0].left,
+    // which sits outside margin-left and pushes the caret across the gap.
+    const wrap = document.createElement('span');
+    wrap.className = 'cm-blame-wrap';
     const s = document.createElement('span');
     s.className = 'cm-blame';
     s.textContent = this.text;
     s.addEventListener('mouseenter', () => showCard(s, this.c));
     s.addEventListener('mouseleave', () => hideSoon());
-    return s;
+    wrap.append(s);
+    return wrap;
   }
-  destroy(dom) { if (card && card.anchor === dom) hideCard(); }
+  coordsAt(dom) {
+    const prev = dom.previousSibling;
+    if (prev && prev.className === 'cm-widgetBuffer') {
+      const wr = dom.getClientRects()[0];
+      const br = prev.getBoundingClientRect();
+      if (br.top < br.bottom && (!wr || wr.top >= br.bottom)) return br;
+    }
+    return null;
+  }
+  destroy(dom) { if (card && (card.anchor === dom || dom.contains(card.anchor))) hideCard(); }
   ignoreEvent() { return false; }
 }
 
