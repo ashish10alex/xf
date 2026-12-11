@@ -487,7 +487,7 @@ function Details() {
     ${btn('all downstream ›', 'L', 'Show everything that reads it, directly or not', () => gr.downstream(n.id))}
     ${btn('copy name', 'y', 'Copy its name', () => gr.copyName(n.id))}
     ${btn('open in ' + tablesSite(), 'u', 'Open its table', () => gr.openInWarehouse(n.id), !n.consoleUrl)}
-    ${btn(GR.schema && GR.schema.id === n.id ? 'hide columns' : 'columns', 'c', 'Its columns at the side, as pane 2 shows them', () => (GR.schema && GR.schema.id === n.id ? gr.closeSchema() : gr.openSchema(n.id)), n.unknown)}
+    ${btn(GR.schema && GR.schema.id === n.id ? 'hide columns' : 'columns', 'c', 'Its columns at the side, as the preview panel shows them', () => (GR.schema && GR.schema.id === n.id ? gr.closeSchema() : gr.openSchema(n.id)), n.unknown)}
   </div>`;
 }
 

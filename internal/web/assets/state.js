@@ -1525,7 +1525,7 @@ export function fitFocus() {
   setFocus('source');
 }
 
-function sayRightHidden() { say('pane 2 hidden: ' + rightKey() + ' shows it'); }
+function sayRightHidden() { say('preview panel hidden: ' + rightKey() + ' shows it'); }
 
 // homeFocus is where the keys go when the pane that had them goes away.
 const homeFocus = () => (rightShown() ? 'sql' : 'source');
@@ -2522,7 +2522,7 @@ function commands() {
   add('View: open projects', '', openProjectList);
   if (hooks.toggleSCM) toggle('View: source control', hooks.scmShown(), 'ctrl+g', hooks.toggleSCM);
   if (hooks.searchCommands) for (const [label, key, f] of hooks.searchCommands()) add(label, key, f);
-  toggle('View: toggle pane 2', rightShown(), rightKey(), toggleRight);
+  toggle('View: preview panel', rightShown(), rightKey(), toggleRight);
   toggle('View: lineage', S.lineageOpen, 'O', toggleLineage);
   toggle('View: zoom pane', S.zoomed, 'z', () => { S.zoomed = !S.zoomed; });
   if (S.caps.follow) toggle('View: follow editor', S.following, 'F', toggleFollow);

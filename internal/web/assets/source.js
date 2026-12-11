@@ -785,7 +785,7 @@ export function conflictKey(k) {
 export function toggleSource() {
   if (SRC.shown && SRC.dirty) { say(unsavedIn(SRC.file)); return; }
   // Pane 1 and pane 2 are never both hidden.
-  if (SRC.shown && S.rightHidden) { say('pane 2 hidden: ' + rightKey() + ' shows it'); return; }
+  if (SRC.shown && S.rightHidden) { say('preview panel hidden: ' + rightKey() + ' shows it'); return; }
   SRC.shown = !SRC.shown;
   try { localStorage.setItem(shownKey, SRC.shown ? '1' : '0'); } catch { /* no storage */ }
   if (SRC.shown) {
