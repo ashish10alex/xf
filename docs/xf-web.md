@@ -233,6 +233,8 @@ Assertions and dbt tests are hidden at first: a path that runs through one is dr
 The selected action's line below opens its file (`enter`, leaving the page), its table in BigQuery (`u`), copies its name (`y`), and shows its columns at the side (`c`) as pane 2's columns tab does: from its dry run with its config's descriptions, so an action not built yet has them, with a box searching names and descriptions and one filtering the type, kept as you select other actions.
 Drag to pan, scroll to zoom, `f` fits, `+` and `-` zoom.
 The page keeps its view after a compile, and a reload opens it again if it was open; `ctrl+q` goes back.
+`cmd+shift+p` (`ctrl+shift+p` elsewhere) opens the command palette on the dependency graph's own commands (pop out, dock back, find an action, expand, focus, upstream/downstream, whole project, assertions, dataset colours, columns, theme, settings, and closing).
+To keep the dependency graph side by side with the project, drag its top bar out of the window (or click `↗ pop out`, or run `>` *Dependency graph: pop out in new window* / *Dependency graph: open this action in new window* / *Dependency graph: open whole project in new window*): the graph moves into a separate browser window while the original window returns to your project. In a popped-out dependency graph window, `enter` (or *open file*) opens the selected action in the project window without leaving the graph, `ctrl+q` closes only that window (never the project in the other window), and `↙ dock` (or *Dependency graph: dock back to project*) moves it back into the project window.
 See [ADR 0047](adr/0047-xf-web-draws-the-dependency-graph.md).
 
 **Settings (xf web only).**

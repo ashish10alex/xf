@@ -10,10 +10,12 @@
 // state.js doesn't import it: M, the palette, or a workspace that kept
 // the page, loads it.
 
-import { S, get, post, redraw, hooks, say, copy, openTable, selectAction } from './state.js';
+import { S, get, post, redraw, hooks, say, copy, openTable, selectAction, projectURL, depGraphPopoutURL, popoutFeatures, openProjects, tablesSite } from './state.js';
+import { T, openThemePicker, themeName } from './theme.js';
 
 export const GR = {
   open: false,
+  popout: false,     // separate Dependency graph window opened beside the project window
   view: null,        // { base: { kind, root, tag }, clicked: [] }, as the server last answered it
   assertions: false, // assertions show
   back: [],          // the views before, for backspace
@@ -52,6 +54,7 @@ export function openDepGraph(id) {
 
 export function closeDepGraph() {
   GR.open = false;
+  GR.popout = false;
   GR.find = null;
   S.depGraph = null;
   redraw();
@@ -63,15 +66,281 @@ export function openWhole() {
   showWhole();
 }
 
+// ---- pop-out windows and docking ----
+
+const depGraphHandoffPrefix = 'xf-depgraph-handoff:';
+const depGraphHandoffTTL = 5 * 60 * 1000;
+
+function pruneDepGraphHandoffs() {
+  try {
+    const now = Date.now();
+    for (let i = localStorage.length - 1; i >= 0; i--) {
+      const k = localStorage.key(i);
+      if (!k || !k.startsWith(depGraphHandoffPrefix)) continue;
+      try {
+        const v = JSON.parse(localStorage.getItem(k) || '');
+        if (!v || !v.at || now - v.at > depGraphHandoffTTL) localStorage.removeItem(k);
+      } catch { localStorage.removeItem(k); }
+    }
+  } catch { /* storage unavailable */ }
+}
+
+function writeDepGraphHandoff(payload, lightPayload) {
+  pruneDepGraphHandoffs();
+  const token = Math.random().toString(36).slice(2) + Date.now().toString(36);
+  const key = depGraphHandoffPrefix + token;
+  try {
+    localStorage.setItem(key, JSON.stringify(payload));
+    return token;
+  } catch {
+    try {
+      localStorage.setItem(key, JSON.stringify(lightPayload));
+      return token;
+    } catch {
+      return '';
+    }
+  }
+}
+
+function takeDepGraphHandoff(token) {
+  if (!token) return null;
+  try {
+    const raw = localStorage.getItem(depGraphHandoffPrefix + token);
+    localStorage.removeItem(depGraphHandoffPrefix + token);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+function snapshotDepGraphForHandoff(light) {
+  return {
+    at: Date.now(),
+    project: S.key,
+    view: GR.view,
+    assertions: !!GR.assertions,
+    back: GR.back.slice(-50),
+    sel: GR.sel || '',
+    legend: GR.legend !== false,
+    index: light ? null : GR.index,
+    g: light || GR.loading || GR.error ? null : GR.g,
+    schema: GR.schema ? {
+      id: GR.schema.id,
+      name: GR.schema.name || '',
+      type: GR.schema.type || '',
+      cols: light || !GR.schema.cols || GR.schema.cols.pending ? null : GR.schema.cols,
+    } : null,
+  };
+}
+
+function applyDepGraphHandoff(data) {
+  if (!data || !data.view) return false;
+  GR.view = data.view;
+  GR.assertions = !!data.assertions;
+  GR.back = Array.isArray(data.back) ? data.back.slice(-50) : [];
+  GR.sel = data.sel || '';
+  GR.legend = data.legend !== false;
+  GR.index = data.index || null;
+  GR.g = data.g || null;
+  GR.loading = false;
+  GR.error = '';
+  GR.find = null;
+  GR.pan = null;
+  GR.schema = data.schema && data.schema.id ? {
+    id: data.schema.id,
+    cols: data.schema.cols || null,
+    name: data.schema.name || '',
+    type: data.schema.type || '',
+  } : null;
+  return true;
+}
+
+// popoutDepGraph moves the Dependency graph page (or opens a fresh window via
+// opts.fresh) into a separate side-by-side browser window. Called synchronously
+// from a click/pointerup/command so window.open keeps browser user activation.
+export function popoutDepGraph(opts = {}) {
+  if (!S.key) return false;
+  if (!S.state || !S.state.hasGraph) { say('the project hasn\'t compiled yet'); redraw(); return false; }
+  if (opts.fresh) {
+    const win = window.open(depGraphPopoutURL(S.key, '', opts), '_blank', popoutFeatures(opts.dropPos));
+    if (!win) { say('the browser blocked the new window: allow pop-ups for xf web'); redraw(); return false; }
+    try { win.opener = null; } catch { /* cross-context */ }
+    return true;
+  }
+  if (GR.popout) return false;
+  const token = writeDepGraphHandoff(snapshotDepGraphForHandoff(false), snapshotDepGraphForHandoff(true));
+  const win = window.open(depGraphPopoutURL(S.key, token), '_blank', popoutFeatures(opts.dropPos));
+  if (!win) {
+    if (token) takeDepGraphHandoff(token);
+    say('the browser blocked the new window: allow pop-ups for xf web');
+    redraw();
+    return false;
+  }
+  try { win.opener = null; } catch { /* cross-context */ }
+  closeDepGraph();
+  return true;
+}
+
+// openDepGraphPopout boots a popped-out Dependency graph window from a
+// one-time handoff token, its own saved workspace on reload, or a fresh view.
+export async function openDepGraphPopout(handoffToken, savedWorkspace, opts = {}) {
+  GR.open = true;
+  GR.popout = true;
+  S.depGraph = GR;
+  S.overlay = null;
+  const data = handoffToken ? takeDepGraphHandoff(handoffToken) : null;
+  if (data && applyDepGraphHandoff(data)) {
+    redraw();
+    if (!GR.g || !GR.index || (GR.schema && !GR.schema.cols)) {
+      for (let i = 0; i < 60 && !(S.state && S.state.hasGraph); i++) await new Promise((ok) => setTimeout(ok, 1000));
+      if (!GR.open) return;
+      if (!GR.index) readIndex();
+      if (!GR.g) await load();
+      if (GR.schema && !GR.schema.cols) await readColumns(GR.schema);
+    }
+    return;
+  }
+  GR.back = [];
+  GR.g = null;
+  GR.loading = false;
+  GR.error = '';
+  GR.find = null;
+  GR.pan = null;
+  GR.schema = null;
+  if (opts.id) {
+    GR.view = on('table', opts.id);
+    GR.sel = opts.id;
+  } else if (opts.whole) {
+    GR.view = full();
+    GR.sel = '';
+  } else if (savedWorkspace && savedWorkspace.view) {
+    GR.view = savedWorkspace.view;
+    GR.assertions = !!savedWorkspace.assertions;
+    GR.sel = savedWorkspace.sel || '';
+    GR.legend = savedWorkspace.legend !== false;
+    GR.back = Array.isArray(savedWorkspace.back) ? savedWorkspace.back.slice(-50) : [];
+  } else {
+    const root = S.sel || '';
+    GR.view = root ? on('table', root) : full();
+    GR.sel = root;
+  }
+  redraw();
+  for (let i = 0; i < 60 && !(S.state && S.state.hasGraph); i++) await new Promise((ok) => setTimeout(ok, 1000));
+  if (GR.open) { readIndex(); await load(); }
+}
+
+// importDockedDepGraph receives Dependency graph state sent back from a
+// popped-out window over BroadcastChannel and opens the page in this window.
+export async function importDockedDepGraph(handoffToken) {
+  const data = takeDepGraphHandoff(handoffToken);
+  if (!data) return;
+  GR.open = true;
+  GR.popout = false;
+  S.depGraph = GR;
+  S.overlay = null;
+  if (!applyDepGraphHandoff(data)) GR.view = S.sel ? on('table', S.sel) : full();
+  redraw();
+  if (!GR.index) readIndex();
+  if (!GR.g) await load();
+  if (GR.schema && !GR.schema.cols) await readColumns(GR.schema);
+}
+
+// dockDepGraph moves a popped-out Dependency graph window back into an open
+// project window and closes the pop-out, or switches this window back to the
+// project view if no other window has the project open.
+export async function dockDepGraph() {
+  if (!GR.popout) return;
+  if (hooks.dockDepGraphToPeer && S.key) {
+    const token = writeDepGraphHandoff(snapshotDepGraphForHandoff(false), snapshotDepGraphForHandoff(true));
+    if (token) {
+      const ok = await hooks.dockDepGraphToPeer(S.key, token);
+      if (ok) {
+        if (typeof window !== 'undefined' && window.close) window.close();
+        if (typeof window === 'undefined' || !window.closed) {
+          if (S.key && typeof history !== 'undefined' && history.replaceState) history.replaceState(null, '', projectURL(S.key));
+          closeDepGraph();
+        }
+        return;
+      }
+      takeDepGraphHandoff(token); // clean up unclaimed handoff
+    }
+  }
+  if (S.key && typeof history !== 'undefined' && history.replaceState) history.replaceState(null, '', projectURL(S.key));
+  closeDepGraph();
+}
+
+// closeDepGraphPopout closes a popped-out Dependency graph window without
+// closing the project in other windows.
+export function closeDepGraphPopout() {
+  if (!GR.popout) { closeDepGraph(); return true; }
+  if (typeof window !== 'undefined' && window.close) window.close();
+  // If the browser refused window.close() (e.g. opened as a normal tab), fall
+  // back to showing the project here so ctrl+q never leaves the page stuck.
+  if (typeof window === 'undefined' || !window.closed) {
+    if (S.key && typeof history !== 'undefined' && history.replaceState) history.replaceState(null, '', projectURL(S.key));
+    closeDepGraph();
+  }
+  return true;
+}
+
+// depGraphCommands are what the palette lists on the Dependency graph page
+// (cmd+shift+p): pop out / dock, view navigation, selected action, theme,
+// settings, and closing the page or window.
+export function depGraphCommands() {
+  const out = [];
+  const add = (title, key, run, state) => out.push({ title, key, run, state });
+  const toggle = (title, onVal, key, f) => add(title, key, f, onVal ? 'on' : 'off');
+  const n = selected();
+  const isFull = GR.view && GR.view.base.kind === 'full';
+  const hidden = n ? (n.moreUp || 0) + (n.moreDown || 0) : 0;
+  if (!GR.popout) {
+    add('Dependency graph: pop out in new window', '', () => popoutDepGraph());
+  } else {
+    add('Dependency graph: dock back to project', '', () => dockDepGraph(), S.boot && S.boot.name);
+  }
+  add('Dependency graph: find an action', '/', openFind);
+  if (n) {
+    if (n.file) add('Dependency graph: open file', 'enter', () => openFile(n.id), n.name);
+    if (!isFull && hidden > 0) add('Dependency graph: expand selected action', 'space', () => expand(n.id), n.name);
+    if (!sameView(GR.view, on('table', n.id))) add('Dependency graph: focus on selected action', '.', () => focusOn(n.id), n.name);
+    if (!n.unknown) toggle('Dependency graph: show columns', !!(GR.schema && GR.schema.id === n.id), 'c', () => (GR.schema && GR.schema.id === n.id ? closeSchema() : openSchema(n.id)));
+    add('Dependency graph: copy action name', 'y', () => copyName(n.id));
+    if (n.consoleUrl) add('Dependency graph: open in ' + tablesSite(), 'u', () => openInWarehouse(n.id));
+  }
+  if (GR.sel || rootID()) {
+    add('Dependency graph: all upstream', 'H', () => upstream());
+    add('Dependency graph: all downstream', 'L', () => downstream());
+  }
+  if (!isFull) add('Dependency graph: whole project', 'W', showWhole);
+  if (GR.back.length) add('Dependency graph: back to previous view', 'backspace', goBack);
+  toggle('Dependency graph: show assertions', GR.assertions, 'a', toggleAssertions);
+  toggle('Dependency graph: show dataset colours', GR.legend, '', () => { GR.legend = !GR.legend; redraw(); });
+  add('Dependency graph: fit to view', 'f', () => zoomActions.fit());
+  add('View: colour theme', '', () => openThemePicker('theme'), T.choice.theme === 'auto' ? 'auto' : themeName(T.choice.theme));
+  if (hooks.openSettings) add('View: settings and project info', 'ctrl+,', () => hooks.openSettings());
+  if (hooks.checkUpdates) add('xf: check for updates', '', () => hooks.checkUpdates());
+  if (hooks.openWindows) add('View: browser windows', '', hooks.openWindows, (hooks.otherWindows() + 1) + ' open');
+  if (GR.popout) {
+    add('Close dependency graph window', 'ctrl+q', () => closeDepGraphPopout());
+  } else {
+    add('Project: switch or add', '', openProjects, S.openIn === 'new-tab' ? 'in a new tab' : 'in this tab');
+    add('Close dependency graph: back to the project', 'ctrl+q', closeDepGraph, S.boot && S.boot.name);
+  }
+  return out;
+}
+
 hooks.closeDepGraph = closeDepGraph;
+hooks.closeDepGraphPopout = closeDepGraphPopout;
+hooks.depGraphCommands = depGraphCommands;
+hooks.popoutDepGraph = popoutDepGraph;
 // Another project's view names actions this one hasn't.
 hooks.depGraphReset = () => {
-  Object.assign(GR, { open: false, view: null, back: [], g: null, loading: false, error: '', sel: '', pan: null, index: null, find: null, schema: null });
+  Object.assign(GR, { open: false, popout: false, view: null, back: [], g: null, loading: false, error: '', sel: '', pan: null, index: null, find: null, schema: null });
   seq++;
   if (S.depGraph) S.depGraph = null;
 };
 hooks.depGraphKey = depGraphKey;
-hooks.depGraphSave = () => (GR.view ? { open: GR.open, view: GR.view, assertions: GR.assertions, sel: GR.sel, legend: GR.legend } : null);
+hooks.depGraphSave = () => (GR.view ? { open: GR.open, view: GR.view, assertions: GR.assertions, sel: GR.sel, legend: GR.legend, back: GR.back.slice(-50) } : null);
 // A compile can change every action: the page asks again, keeping its view.
 hooks.depGraphCompiled = () => {
   GR.index = null;
@@ -88,6 +357,7 @@ export async function restoreDepGraph(w) {
   GR.assertions = !!w.assertions;
   GR.sel = w.sel || '';
   GR.legend = w.legend !== false;
+  GR.back = Array.isArray(w.back) ? w.back.slice(-50) : [];
   if (!w.open) return;
   GR.open = true;
   S.depGraph = GR;
@@ -278,10 +548,17 @@ function ensureShown() {
 
 // ---- the selected action ----
 
-export function openFile(id = GR.sel) {
+export async function openFile(id = GR.sel) {
   const n = nodeOf(id);
   if (!n) return;
   if (!n.file) { say(n.id + ' is not defined in a file of this project'); return; }
+  if (GR.popout && hooks.openActionInPeer && S.key) {
+    const ok = await hooks.openActionInPeer(S.key, n.id);
+    if (ok) { say('opened ' + n.name + ' in the project window'); redraw(); return; }
+  }
+  if (GR.popout && S.key && typeof history !== 'undefined' && history.replaceState) {
+    history.replaceState(null, '', projectURL(S.key));
+  }
   closeDepGraph();
   selectAction(n.id);
 }

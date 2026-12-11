@@ -6,8 +6,9 @@
 import { h, Component } from './vendor/preact.mjs';
 import { useEffect, useRef } from './vendor/hooks.mjs';
 import htm from './vendor/htm.mjs';
-import { S, redraw, keyName, tablesSite, paletteKey, filterColumns } from './state.js';
+import { S, redraw, hooks, keyName, tablesSite, paletteKey, commandsKey, filterColumns } from './state.js';
 import { Modal, ActionRow, Keys } from './view.js';
+import { WindowsPill, startTearDrag, wasDragged } from './windows-view.js';
 import * as gr from './graph.js';
 
 const html = htm.bind(h);
@@ -132,16 +133,33 @@ function Trail() {
 }
 
 export function DepGraphPage() {
-  useEffect(() => { document.title = 'xf · dependency graph'; return () => { document.title = 'xf · ' + S.boot.name; }; }, []);
+  useEffect(() => {
+    document.title = GR.popout
+      ? `xf · ${S.boot.name} · dependency graph`
+      : 'xf · dependency graph';
+    return () => { document.title = 'xf · ' + S.boot.name; };
+  }, [GR.popout, S.boot && S.boot.name]);
   const g = GR.g;
+  const canPopout = !GR.popout;
+  const onBarDrag = canPopout ? (e) => {
+    if (e.target.closest('button, a, input')) return;
+    startTearDrag(e, { label: 'Dependency graph', threshold: 28, onDetach: (dropPos) => gr.popoutDepGraph({ dropPos }) });
+  } : null;
+  const footerKeys = [[commandsKey, 'commands'], ['hjkl', 'move'], ['space', 'expand'], ['enter', 'open file'], ['H/L', 'all up/downstream'], ['.', 'focus'], ['W', 'whole project'], ['a', 'assertions'], ['⌫', 'back'], ['/', 'find'], ['f', 'fit'], ['ctrl+q', GR.popout ? 'close' : 'back to the project']];
   return html`<div class="app ins-page dg-page">
-    <header class="set-top">
+    <header class=${'set-top' + (canPopout ? ' can-drag' : '')} onPointerDown=${onBarDrag} title=${canPopout ? 'Drag out to move Dependency graph into its own window' : ''}>
       <h1><span class="badge">XF</span> Dependency graph</h1>
+      ${GR.popout && html`<span class="dim">${S.boot.name}</span>`}
+      ${GR.popout && html`<button class="link" title="Move Dependency graph back to the project window" onClick=${() => gr.dockDepGraph()}>↙ dock</button>`}
       <${Trail} />
       <span class="spacer"></span>
       ${GR.loading && html`<span class="dim">${spin()} laying out…</span>`}
       ${g && html`<span class="dim">${g.nodes.length} action${g.nodes.length === 1 ? '' : 's'}</span>`}
-      <button class="link set-close" title="Close (ctrl+q)" onClick=${gr.closeDepGraph}>× close</button>
+      ${canPopout && html`<button class="link sc-popout-btn" title="Move Dependency graph into its own window — click or drag out"
+        onPointerDown=${(e) => startTearDrag(e, { label: 'Dependency graph', threshold: 20, onDetach: (dropPos) => gr.popoutDepGraph({ dropPos }) })}
+        onClick=${() => { if (!wasDragged()) gr.popoutDepGraph(); }}>↗ pop out</button>`}
+      <${WindowsPill} />
+      <button class="link set-close" title=${GR.popout ? 'Close window (ctrl+q)' : 'Close (ctrl+q)'} onClick=${() => (GR.popout ? gr.closeDepGraphPopout() : gr.closeDepGraph())}>× close</button>
     </header>
     <${Bar} />
     <div class="dg-main">
@@ -154,9 +172,10 @@ export function DepGraphPage() {
     </div>
     <${Details} />
     ${GR.find && html`<${Finder} f=${GR.find} />`}
+    ${S.overlay === 'palette' && hooks.paletteOverlay && hooks.paletteOverlay()}
+    ${S.overlay === 'projects' && hooks.projectsOverlay && hooks.projectsOverlay()}
     <div class="footer set-footer">
-      <span class="keys">${[['hjkl', 'move'], ['space', 'expand'], ['enter', 'open file'], ['H/L', 'all up/downstream'], ['.', 'focus'], ['W', 'whole project'], ['a', 'assertions'], ['⌫', 'back'], ['/', 'find'], ['f', 'fit'], ['ctrl+q', 'back to the project']]
-        .map(([k, d]) => html`<span class="key"><kbd>${k}</kbd> ${d}</span>`)}</span>
+      <span class="keys">${footerKeys.map(([k, d]) => html`<span class="key"><kbd>${k}</kbd> ${d}</span>`)}</span>
       <span class="spacer"></span>${S.flash && html`<span class="warn">${S.flash}</span>`}
     </div>
   </div>`;
@@ -451,7 +470,7 @@ function Details() {
     <b class="mono">${n.label}</b> <span class="dim">${n.kind}${n.file ? ' · ' + n.file : ''}${n.tags && n.tags.length ? ' · tags: ' + n.tags.join(', ') : ''}</span>
     <span class="spacer"></span>
     ${!full && btn(hidden ? `expand +${hidden}` : 'expand', 'space', hidden ? 'Add what it reads and what reads it that the view leaves out (or double-click it)' : 'Everything it reads and that reads it is shown', () => gr.expand(n.id), !hidden)}
-    ${btn('open file', 'enter', 'Open its file (leaves the page)', () => gr.openFile(), !n.file)}
+    ${btn('open file', 'enter', GR.popout ? 'Open its file in the project window' : 'Open its file (leaves the page)', () => gr.openFile(), !n.file)}
     ${btn('focus', '.', 'Show it with what it reads and what reads it', () => gr.focusOn(n.id), gr.sameView(GR.view, { base: { kind: 'table', root: n.id }, clicked: [] }))}
     ${btn('‹ all upstream', 'H', 'Show everything it reads, directly or not', () => gr.upstream(n.id))}
     ${btn('all downstream ›', 'L', 'Show everything that reads it, directly or not', () => gr.downstream(n.id))}

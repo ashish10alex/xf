@@ -13,9 +13,11 @@ import { exitKey } from './exit.js';
 
 // An app window opens at a size the browser picks, so its first page
 // fills the screen. A reload, another page in the same window, or a
-// popped-out Scratch or Checks window keeps the size and place it was given.
+// popped-out Scratch, Checks or Dependency graph window keeps its size and place.
 const startParams = new URLSearchParams(location.search);
-const isPopoutWindow = startParams.get('scratch') === 'popout' || ['impact', 'cost'].includes(startParams.get('checks'));
+const isPopoutWindow = startParams.get('scratch') === 'popout'
+  || ['impact', 'cost'].includes(startParams.get('checks'))
+  || startParams.get('graph') === 'popout';
 if (appWindow && newTab && !isPopoutWindow) {
   moveTo(screen.availLeft ?? 0, screen.availTop ?? 0);
   resizeTo(screen.availWidth, screen.availHeight);
@@ -109,7 +111,7 @@ const letter = (e) => (e.key.length === 1 ? e.key.toLowerCase() : e.key);
 window.addEventListener('keydown', (e) => {
   if (termHasKey(e)) return; // the terminal's own
   if (!(e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && letter(e) === 'g')) return;
-  if (S.mode !== 'project' || S.overlay || S.checks || SET.open || SC.open || T.pick || !hooks.toggleSCM) return;
+  if (S.mode !== 'project' || S.overlay || S.checks || S.depGraph || SET.open || SC.open || T.pick || !hooks.toggleSCM) return;
   e.preventDefault();
   e.stopPropagation();
   // Showing it gives it the keys, so an editor gives them up.
@@ -126,7 +128,7 @@ window.addEventListener('keydown', (e) => {
   if (termHasKey(e)) return; // the terminal's own
   const f4 = e.key === 'F4' && !e.metaKey && !e.ctrlKey && !e.altKey;
   if (!f4 && !isSearchKey(e)) return;
-  if (S.mode !== 'project' || S.checks || SET.open || SC.open || T.pick || !hooks.openSearch) return;
+  if (S.mode !== 'project' || S.checks || S.depGraph || SET.open || SC.open || T.pick || !hooks.openSearch) return;
   if ((f4 && S.overlay) || S.overlay === 'sourceConflict') return;
   e.preventDefault();
   e.stopPropagation();
@@ -141,7 +143,7 @@ window.addEventListener('keydown', (e) => {
 window.addEventListener('keydown', (e) => {
   if (termHasKey(e)) return; // the terminal's own
   if (!isProjectsKey(e)) return;
-  if (S.mode !== 'project' || (S.overlay && S.overlay !== 'palette') || S.checks || SET.open || SC.open || T.pick || !hooks.toggleProjects) return;
+  if (S.mode !== 'project' || (S.overlay && S.overlay !== 'palette') || S.checks || S.depGraph || SET.open || SC.open || T.pick || !hooks.toggleProjects) return;
   e.preventDefault();
   e.stopPropagation();
   if (S.overlay) leaveOverlay();
@@ -202,7 +204,7 @@ window.addEventListener('keydown', (e) => {
     toggleList();
     return;
   }
-  if (S.mode !== 'project' || S.overlay || S.checks || SET.open || !hooks.toggleColumn) return;
+  if (S.mode !== 'project' || S.overlay || S.checks || S.depGraph || SET.open || !hooks.toggleColumn) return;
   e.preventDefault();
   e.stopPropagation();
   // Showing the tree gives it the keys, so an editor gives them up.
@@ -218,7 +220,7 @@ window.addEventListener('keydown', (e) => {
 window.addEventListener('keydown', (e) => {
   if (termHasKey(e)) return; // the terminal's own
   if (!isRevealKey(e)) return;
-  if (S.mode !== 'project' || S.overlay || S.checks || SET.open || SC.open || T.pick || !hooks.revealActive) return;
+  if (S.mode !== 'project' || S.overlay || S.checks || S.depGraph || SET.open || SC.open || T.pick || !hooks.revealActive) return;
   e.preventDefault();
   e.stopPropagation();
   if (document.activeElement instanceof HTMLElement && document.activeElement.closest('.cm-editor')) document.activeElement.blur();
@@ -297,7 +299,7 @@ window.addEventListener('keydown', (e) => {
   // secondary side bar, from anywhere in the project view, the editors
   // included. Option changes the key a Mac reports, so it is read by code.
   if (e.code === 'KeyB' && e.altKey && !e.shiftKey && (onMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey)) {
-    if (S.mode === 'project' && !S.overlay && !S.checks && !SET.open && !SC.open) {
+    if (S.mode === 'project' && !S.overlay && !S.checks && !S.depGraph && !SET.open && !SC.open) {
       e.preventDefault();
       toggleRight();
       redraw();
@@ -330,7 +332,7 @@ window.addEventListener('keydown', (e) => {
     redraw();
     return;
   }
-  if (logDir && S.mode === 'project' && S.showLog && S.focus === 'log' && !S.overlay && !S.checks && !SET.open && !SC.open) {
+  if (logDir && S.mode === 'project' && S.showLog && S.focus === 'log' && !S.overlay && !S.checks && !S.depGraph && !SET.open && !SC.open) {
     e.preventDefault();
     nextTab(logDir);
     redraw();
@@ -377,7 +379,7 @@ window.addEventListener('keydown', (e) => {
   // ctrl+shift+` opens another shell in the terminal tab, from anywhere
   // in the project view and the Checks page, inside the terminal too.
   if (isNewTermKey(e)) {
-    if (S.mode === 'project' && S.caps.terminal && !S.overlay && !SET.open && !SC.open) {
+    if (S.mode === 'project' && S.caps.terminal && !S.overlay && !S.depGraph && !SET.open && !SC.open) {
       e.preventDefault();
       newTerm();
     }
@@ -387,7 +389,7 @@ window.addEventListener('keydown', (e) => {
   // when the terminal has them, from anywhere in the project view; on the
   // Checks page, its own terminal under the report.
   if (isTermKey(e)) {
-    if (S.mode === 'project' && S.caps.terminal && !S.overlay && !SET.open && !SC.open) {
+    if (S.mode === 'project' && S.caps.terminal && !S.overlay && !S.depGraph && !SET.open && !SC.open) {
       e.preventDefault();
       if (S.checks) toggleChecksTerm(); else toggleTerm();
       redraw();
@@ -403,7 +405,7 @@ window.addEventListener('keydown', (e) => {
       if (letter(e) === 'j') toggleResults(); else toggleList();
       return;
     }
-    if (letter(e) === 'j' && S.mode === 'project' && !S.overlay && !SET.open) {
+    if (letter(e) === 'j' && S.mode === 'project' && !S.overlay && !S.depGraph && !SET.open) {
       e.preventDefault();
       if (S.checks) { if (S.caps.terminal) toggleChecksTerm(true); } else togglePanel();
       redraw();
@@ -414,7 +416,7 @@ window.addEventListener('keydown', (e) => {
   // pane 3 (the log) from anywhere in the project view, including inside
   // CodeMirror or inputs.
   if (e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && (e.key === '0' || e.key === '1' || e.key === '2' || e.key === '3')) {
-    if (S.mode === 'project' && !S.overlay && !S.checks && !SET.open && !SC.open) {
+    if (S.mode === 'project' && !S.overlay && !S.checks && !S.depGraph && !SET.open && !SC.open) {
       e.preventDefault();
       if ((e.key === '2' || e.key === '0' || e.key === '3') && document.activeElement instanceof HTMLElement) {
         document.activeElement.blur();
@@ -428,7 +430,7 @@ window.addEventListener('keydown', (e) => {
   }
   // cmd+shift+o / ctrl+shift+o opens document symbols from anywhere in the project view
   if ((e.metaKey || e.ctrlKey) && !e.altKey && e.shiftKey && (e.key === 'o' || e.key === 'O')) {
-    if (S.mode === 'project' && !S.checks && !SET.open && !SC.open) {
+    if (S.mode === 'project' && !S.checks && !S.depGraph && !SET.open && !SC.open) {
       e.preventDefault();
       openSymbols();
       redraw();
@@ -459,7 +461,7 @@ window.addEventListener('keydown', (e) => {
   // anywhere in the project view, and puts it back. Where the key undoes
   // (⌘z in an editor, ctrl+z in one off a Mac, either in a box) or is the
   // shell's (the terminal), it stays there.
-  if (isPreviewZoomKey(e) && S.mode === 'project' && !S.overlay && !S.checks && !SET.open && !SC.open && previewShown() &&
+  if (isPreviewZoomKey(e) && S.mode === 'project' && !S.overlay && !S.checks && !S.depGraph && !SET.open && !SC.open && previewShown() &&
       !(t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement) && !(t instanceof Element && t.closest('.xterm')) &&
       !(t instanceof Element && t.closest('.cm-editor') && (e.metaKey || !onMac))) {
     e.preventDefault();

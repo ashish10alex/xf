@@ -15,7 +15,7 @@
 // next time this one asks, which it does when it comes back to the front,
 // when the list opens, and every 15 seconds while it is in view.
 
-import { S, redraw, keyName, hooks } from './state.js';
+import { S, redraw, keyName, hooks, selectAction } from './state.js';
 import { importDockedChecks } from './checks.js';
 import { SET } from './settings.js';
 import { SC, scratchSay } from './scratch.js';
@@ -42,7 +42,14 @@ const announce = (t) => send({ t, since: me.since, project, label });
 
 // heard is the windows that answered since this one last asked, while
 // it waits for them.
-let heard = null, askTimer = 0, dockWait = null, checksDockWait = null;
+let heard = null, askTimer = 0;
+const dockWaits = {};
+const resolveDock = (kind, ok) => {
+  const fn = dockWaits[kind];
+  if (!fn) return;
+  dockWaits[kind] = null;
+  fn(!!ok);
+};
 
 if (ch) {
   ch.onmessage = ({ data: m }) => {
@@ -79,11 +86,7 @@ if (ch) {
         }
         return;
       case 'scratch-docked':
-        if (m.to === me.id && dockWait) {
-          const fn = dockWait;
-          dockWait = null;
-          fn(!!m.ok);
-        }
+        if (m.to === me.id) resolveDock('scratch', m.ok);
         return;
       case 'checks-dock':
         if (m.to === me.id && alive) {
@@ -93,11 +96,32 @@ if (ch) {
         }
         return;
       case 'checks-docked':
-        if (m.to === me.id && checksDockWait) {
-          const fn = checksDockWait;
-          checksDockWait = null;
-          fn(!!m.ok);
+        if (m.to === me.id) resolveDock('checks', m.ok);
+        return;
+      case 'depgraph-dock':
+        if (m.to === me.id && alive && !SC.popout && !SC.standalone && !S.checksPopout && !(S.depGraph && S.depGraph.popout)) {
+          import('./graph.js').then((mod) => mod.importDockedDepGraph(m.token));
+          comeForward(m.id);
+          send({ t: 'depgraph-docked', to: m.id, ok: true });
+        } else if (m.to === me.id) {
+          send({ t: 'depgraph-docked', to: m.id, ok: false });
         }
+        return;
+      case 'depgraph-docked':
+        if (m.to === me.id) resolveDock('depgraph', m.ok);
+        return;
+      case 'graph-open-action':
+        if (m.to === me.id && alive && S.mode === 'project' && !SC.open && !S.checks && !S.depGraph && !SET.open) {
+          if (hooks.placeAction) hooks.placeAction(m.actionId);
+          selectAction(m.actionId);
+          comeForward(m.id);
+          send({ t: 'graph-action-opened', to: m.id, ok: true });
+        } else if (m.to === me.id) {
+          send({ t: 'graph-action-opened', to: m.id, ok: false });
+        }
+        return;
+      case 'graph-action-opened':
+        if (m.to === me.id) resolveDock('graphOpen', m.ok);
         return;
     }
   };
@@ -137,6 +161,7 @@ function labelNow() {
   if (SET.open) return and('settings');
   if (SC.open) return and('scratch' + (SC.cur && SC.cur.from ? ' · ' + SC.cur.from : ''));
   if (S.checks) return and(S.checks === 'impact' ? 'column impact' : 'query cost');
+  if (S.depGraph) return and('dependency graph');
   const v = S.view;
   if (v) return and(v.schema ? v.schema + '.' + v.name : v.name || v.file || '');
   return and(S.plainFile);
@@ -304,36 +329,45 @@ export function windowsOn(key) {
   return { self: (all.find((w) => w.self) || {}).n || 0, others: all.filter((w) => !w.self && w.project === key).map((w) => w.n) };
 }
 
-// dockToPeer sends a popped-out Scratch's handoff token to another open
-// window on the same project and resolves true when that window accepts it.
-export function dockToPeer(projectKey, token) {
-  if (!ch) return Promise.resolve(false);
-  const peers = windows().filter((w) => !w.self && w.project === projectKey);
-  if (!peers.length) return Promise.resolve(false);
-  const target = peers.find((w) => !/ · (scratch|column impact|query cost)\b/.test(w.label)) || peers[0];
+const isToolWindow = (w) => / · (scratch|column impact|query cost|dependency graph|settings)\b/.test(w.label);
+
+function askPeer(kind, targetId, msg) {
   return new Promise((resolve) => {
     const timer = setTimeout(() => {
-      if (dockWait) { dockWait = null; resolve(false); }
+      if (dockWaits[kind]) { dockWaits[kind] = null; resolve(false); }
     }, 800);
-    dockWait = (ok) => { clearTimeout(timer); resolve(ok); };
-    send({ t: 'scratch-dock', to: target.id, token });
+    dockWaits[kind] = (ok) => { clearTimeout(timer); resolve(ok); };
+    send({ ...msg, to: targetId });
   });
 }
 
-// dockChecksToPeer sends a popped-out Checks window's handoff token to another
-// open window on the same project and resolves true when that window accepts it.
-export function dockChecksToPeer(projectKey, token) {
+function dockKindToPeer(projectKey, kind, token, projectOnly = false) {
   if (!ch) return Promise.resolve(false);
   const peers = windows().filter((w) => !w.self && w.project === projectKey);
-  if (!peers.length) return Promise.resolve(false);
-  const target = peers.find((w) => !/ · (scratch|column impact|query cost)\b/.test(w.label)) || peers[0];
-  return new Promise((resolve) => {
-    const timer = setTimeout(() => {
-      if (checksDockWait) { checksDockWait = null; resolve(false); }
-    }, 800);
-    checksDockWait = (ok) => { clearTimeout(timer); resolve(ok); };
-    send({ t: 'checks-dock', to: target.id, token });
-  });
+  const target = peers.find((w) => !isToolWindow(w)) || (projectOnly ? null : peers[0]);
+  if (!target) return Promise.resolve(false);
+  return askPeer(kind, target.id, { t: kind + '-dock', token });
+}
+
+// dockToPeer sends a popped-out Scratch's handoff token to another open
+// window on the same project and resolves true when that window accepts it.
+export const dockToPeer = (projectKey, token) => dockKindToPeer(projectKey, 'scratch', token);
+
+// dockChecksToPeer sends a popped-out Checks window's handoff token to another
+// open window on the same project and resolves true when that window accepts it.
+export const dockChecksToPeer = (projectKey, token) => dockKindToPeer(projectKey, 'checks', token);
+
+// dockDepGraphToPeer sends a popped-out Dependency graph window's handoff token
+// to an open project window on the same project and resolves true when accepted.
+export const dockDepGraphToPeer = (projectKey, token) => dockKindToPeer(projectKey, 'depgraph', token, true);
+
+// openActionInPeer opens actionId in an open project window on the same project
+// and resolves true when that window accepts it.
+export function openActionInPeer(projectKey, actionId) {
+  if (!ch || !actionId) return Promise.resolve(false);
+  const target = windows().find((w) => !w.self && w.project === projectKey && !isToolWindow(w));
+  if (!target) return Promise.resolve(false);
+  return askPeer('graphOpen', target.id, { t: 'graph-open-action', actionId });
 }
 
 // The palette's command finds the list from anywhere.
@@ -342,3 +376,5 @@ hooks.windowsOn = windowsOn;
 hooks.openWindows = () => openWindows(document.querySelector('.win-pill'));
 hooks.dockScratchToPeer = dockToPeer;
 hooks.dockChecksToPeer = dockChecksToPeer;
+hooks.dockDepGraphToPeer = dockDepGraphToPeer;
+hooks.openActionInPeer = openActionInPeer;

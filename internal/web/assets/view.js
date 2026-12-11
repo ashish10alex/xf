@@ -1250,7 +1250,7 @@ function Palette() {
   const files = st.fileQuery() !== null;
   const pf = files ? st.paletteFilesState() : null;
   const subject = S.view ? ' · ' + (symbols ? (S.view.file || (S.view.schema + '.' + S.view.name)) : (S.view.schema + '.' + S.view.name)) : '';
-  const title = p.scratch ? 'scratch commands' : p.checks ? 'checks commands' : projects ? 'open projects' : symbols ? 'symbols' + subject : commands ? 'commands' + subject : files ? 'find file' : 'find action';
+  const title = p.scratch ? 'scratch commands' : p.checks ? 'checks commands' : p.depGraph ? 'dependency graph commands' : projects ? 'open projects' : symbols ? 'symbols' + subject : commands ? 'commands' + subject : files ? 'find file' : 'find action';
   const kinds = symbols ? st.symbolKinds() : [];
   const total = projects ? S.open.length : symbols ? (p.symbols ? p.symbols.length : 0) : commands ? p.commands.length : files ? (pf.files || []).length : p.total;
   const count = projects ? list.length : symbols ? list.length : commands ? list.length : files ? st.matchedFiles().length : p.found;
@@ -1334,7 +1334,7 @@ function Palette() {
               onHover=${() => { if (p.cursor !== i) { p.cursor = i; redraw(); } }}
               onPick=${() => { st.pickFromPalette(i); redraw(); }} />`))}
     </div>
-    <div class="overlay-keys"><${Keys} list=${p.scratch || p.checks
+    <div class="overlay-keys"><${Keys} list=${p.scratch || p.checks || p.depGraph
       ? [['enter', 'run'], ['↑/↓', 'move'], ['esc', 'cancel']]
       : projects
       ? [['enter', S.openIn === 'new-tab' ? 'open in a new tab' : 'open here'], ['shift+enter', S.openIn === 'new-tab' ? 'open here' : 'open in a new tab'], ['↑/↓', 'move'], ['esc', 'cancel']]

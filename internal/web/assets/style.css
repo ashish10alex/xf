@@ -2342,6 +2342,8 @@ body.sc-dragging { user-select: none; cursor: grabbing !important; }
    tint; the selected one's edges in the focus colour, its lineage lit and
    the rest faded. */
 .dg-page .set-top { flex-wrap: nowrap; }
+.dg-page .set-top.can-drag { cursor: grab; }
+.dg-page .set-top.can-drag button { cursor: pointer; }
 .dg-page .set-top > * { flex: none; }
 .dg-page .set-top > .dg-trail { flex: 0 1 auto; overflow: hidden; }
 .dg-trail { display: inline-flex; align-items: center; gap: 6px; min-width: 0; font: 12px/1.5 var(--mono); }

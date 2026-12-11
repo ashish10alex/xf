@@ -355,6 +355,13 @@ export const scratchPopoutURL = (key, handoff) => projectURL(key) + '&scratch=po
 // with the active check tab (impact or cost) and an optional one-time handoff token.
 export const checksPopoutURL = (key, which, handoff) => projectURL(key) + '&checks=' + encodeURIComponent(which || 'cost') + (handoff ? '&handoff=' + encodeURIComponent(handoff) : '');
 
+// depGraphPopoutURL is a popped-out Dependency graph window on the project key
+// names, with an optional one-time handoff token or initial action/whole view.
+export const depGraphPopoutURL = (key, handoff, opts = {}) => projectURL(key) + '&graph=popout'
+  + (handoff ? '&handoff=' + encodeURIComponent(handoff) : '')
+  + (!handoff && opts.id ? '&action=' + encodeURIComponent(opts.id) : '')
+  + (!handoff && opts.whole ? '&view=whole' : '');
+
 // popoutFeatures builds the window.open feature string for a popped-out window
 // (Scratch or Checks): placed at dropPos when dragged outside the current window
 // (preserving multi-monitor coordinates), or side-by-side beside the current
@@ -482,6 +489,7 @@ diagSetup({
     S.overlay && 'overlay=' + S.overlay,
     S.checks && 'checks=' + S.checks,
     S.mode === 'project' && 'focus=' + S.focus,
+    S.depGraph && ('depGraph' + (S.depGraph.popout ? ':popout' : '')),
     hooks.settingsOpen && hooks.settingsOpen() && 'settings',
     hooks.scratchOpen && hooks.scratchOpen() && 'scratch',
     T.pick && 'themes',
@@ -596,6 +604,9 @@ export async function start() {
   const isScratchPopout = params.get('scratch') === 'popout';
   const checksParam = params.get('checks') || '';
   const isChecksPopout = checksParam === 'impact' || checksParam === 'cost';
+  const isDepGraphPopout = params.get('graph') === 'popout';
+  const graphAction = params.get('action') || '';
+  const graphView = params.get('view') || '';
   const handoff = params.get('handoff') || '';
   const said = carried();
   try {
@@ -629,6 +640,13 @@ export async function start() {
         setWorkspaceRoot(b.project.root);
         startProject(b.project, null, true);
         openChecksPopout(checksParam, handoff);
+      } else if (isDepGraphPopout) {
+        if (handoff || graphAction || graphView) clearSessionWorkspace();
+        history.replaceState(null, '', depGraphPopoutURL(b.key));
+        setWorkspaceRoot(b.project.root);
+        const ws = workspaceOf(b.project.root);
+        startProject(b.project, null, true);
+        await import('./graph.js').then((m) => { m.openDepGraphPopout(handoff, ws && ws.parts.depGraph, { id: graphAction, whole: graphView === 'whole' }); });
       } else {
         if (b.key !== want) history.replaceState(null, '', projectURL(b.key));
         noteShown(b.key);
@@ -1412,6 +1430,18 @@ function openTable(ref) {
 // first load) on the action id, else as it was left (ADR 0047).
 export function openDepGraph(id) { import('./graph.js').then((m) => m.openDepGraph(id)); }
 
+// popoutDepGraphFresh opens a fresh popped-out Dependency graph window
+// synchronously so window.open keeps browser user activation before
+// graph.js is loaded.
+export function popoutDepGraphFresh(opts = {}) {
+  if (!S.key) return false;
+  if (!S.state || !S.state.hasGraph) { say('the project hasn\'t compiled yet'); redraw(); return false; }
+  const win = window.open(depGraphPopoutURL(S.key, '', opts), '_blank', popoutFeatures(opts.dropPos));
+  if (!win) { say('the browser blocked the new window: allow pop-ups for xf web'); redraw(); return false; }
+  try { win.opener = null; } catch { /* cross-context */ }
+  return true;
+}
+
 // checkModel checks the selected model on the Databricks SQL warehouse,
 // which starts it when it is stopped (ADR 0042); the answer comes in its
 // details and columns. With no warehouse chosen, it asks for one first.
@@ -1890,7 +1920,7 @@ export function openPalette(query = '') {
   const keptZoom = termZoomed();
   if (!keptZoom) S.zoomed = false;
   S.overlay = 'palette';
-  S.palette = { ...S.palette, scratch: false, checks: false, keptZoom, query, cursor: 0, first, firstFiles: firstFiles(), commands: byRecent(commands()), symbols: null, symKind: '', items: [], found: 0, fromEditor: editingSource() };
+  S.palette = { ...S.palette, scratch: false, checks: false, depGraph: false, keptZoom, query, cursor: 0, first, firstFiles: firstFiles(), commands: byRecent(commands()), symbols: null, symKind: '', items: [], found: 0, fromEditor: editingSource() };
   if (actionQuery() !== null) findAsked = findActions(true);
   else if (fileQuery() !== null) { startOnPrevious(); fetchFiles(); }
 }
@@ -1901,7 +1931,7 @@ export function openPalette(query = '') {
 // editor it was opened from.
 export function openScratchPalette() {
   S.overlay = 'palette';
-  S.palette = { ...S.palette, scratch: true, checks: false, keptZoom: false, query: '>', cursor: 0, commands: byRecent(hooks.scratchCommands()), symbols: null, symKind: '', items: [], found: 0, fromEditor: !!(hooks.scratchEditing && hooks.scratchEditing()) };
+  S.palette = { ...S.palette, scratch: true, checks: false, depGraph: false, keptZoom: false, query: '>', cursor: 0, commands: byRecent(hooks.scratchCommands()), symbols: null, symKind: '', items: [], found: 0, fromEditor: !!(hooks.scratchEditing && hooks.scratchEditing()) };
 }
 
 // openChecksPalette opens the palette on the Checks page's own commands
@@ -1909,8 +1939,19 @@ export function openScratchPalette() {
 // compare branch, terminal, theme, settings, and closing the page or window.
 export function openChecksPalette() {
   S.overlay = 'palette';
-  S.palette = { ...S.palette, scratch: false, checks: true, keptZoom: false, query: '>', cursor: 0, commands: byRecent(checksCommands()), symbols: null, symKind: '', items: [], found: 0, fromEditor: false };
+  S.palette = { ...S.palette, scratch: false, checks: true, depGraph: false, keptZoom: false, query: '>', cursor: 0, commands: byRecent(checksCommands()), symbols: null, symKind: '', items: [], found: 0, fromEditor: false };
 }
+
+// openDepGraphPalette opens the palette on the Dependency graph page's own
+// commands (graph.js's depGraphCommands): pop out / dock, navigation, theme,
+// settings, and closing the page or window.
+export function openDepGraphPalette() {
+  if (!hooks.depGraphCommands) return;
+  S.overlay = 'palette';
+  S.palette = { ...S.palette, scratch: false, checks: false, depGraph: true, keptZoom: false, query: '>', cursor: 0, commands: byRecent(hooks.depGraphCommands()), symbols: null, symKind: '', items: [], found: 0, fromEditor: false };
+}
+
+const pagePalette = () => !!(S.palette.scratch || S.palette.checks || S.palette.depGraph);
 
 // editingSource is whether the source editor has the keys.
 const editingSource = () => !!(hooks.sourceEditing && hooks.sourceEditing());
@@ -1925,7 +1966,7 @@ export function cancelPalette() {
 
 // symbolQuery is the query after its "@", or null when it lists actions or commands.
 export function symbolQuery() {
-  if (S.palette.scratch || S.palette.checks) return null;
+  if (pagePalette()) return null;
   const q = S.palette.query.replace(/^ +/, "");
   return q.startsWith("@") ? q.slice(1) : null;
 }
@@ -1953,7 +1994,7 @@ export async function openSymbols() {
   const fromEditor = S.overlay === "palette" ? S.palette.fromEditor : editingSource();
   S.zoomed = false;
   S.overlay = "palette";
-  S.palette = { ...S.palette, scratch: false, checks: false, query: "@", cursor: 0, symbols: null, symKind: "", items: [], found: 0, fromEditor };
+  S.palette = { ...S.palette, scratch: false, checks: false, depGraph: false, query: "@", cursor: 0, symbols: null, symKind: "", items: [], found: 0, fromEditor };
   redraw();
   await fetchSymbols();
 }
@@ -2011,7 +2052,7 @@ async function findActions(opening) {
 // query after its "#", or one that starts with a "$kind"; null when it
 // lists files, symbols or commands.
 export function actionQuery() {
-  if (S.palette.scratch || S.palette.checks) return null;
+  if (pagePalette()) return null;
   const q = S.palette.query.replace(/^ +/, '');
   if (q.startsWith('#')) return q.slice(1);
   return q.startsWith('$') ? q : null;
@@ -2019,7 +2060,7 @@ export function actionQuery() {
 
 // fileQuery is the query when the palette lists files, else null.
 export function fileQuery() {
-  if (S.palette.scratch || S.palette.checks) return null;
+  if (pagePalette()) return null;
   const q = S.palette.query.replace(/^ +/, '');
   return /^[#$>@%]/.test(q) ? null : q;
 }
@@ -2120,7 +2161,7 @@ export function rankFiles(files, query, first = []) {
 // projectQuery is the query after its "%", or null when the palette
 // lists something else: the open projects.
 export function projectQuery() {
-  if (S.palette.scratch || S.palette.checks) return null;
+  if (pagePalette()) return null;
   const q = S.palette.query.replace(/^ +/, '');
   return q.startsWith('%') ? q.slice(1) : null;
 }
@@ -2150,7 +2191,7 @@ export function openProjectList() {
 // actions. Scratch's and Checks' palettes list only commands, with or without it.
 export function commandQuery() {
   const q = S.palette.query.replace(/^ +/, '');
-  if (S.palette.scratch || S.palette.checks) return q.replace(/^>/, '');
+  if (pagePalette()) return q.replace(/^>/, '');
   return q.startsWith('>') ? q.slice(1) : null;
 }
 
@@ -2387,7 +2428,9 @@ function commands() {
     if (v && (!kept || kept.model !== v.id)) add('Dependency inspector: filter and query this model\'s upstream tables', '', () => import('./inspector.js').then((m) => m.openInspector(v.id)));
   }
   if (v) add('Dependency graph: this action, what it reads and what reads it', 'M', () => openDepGraph(v.id));
+  if (v) add('Dependency graph: open this action in new window', '', () => popoutDepGraphFresh({ id: v.id }));
   add('Dependency graph: the whole project', '', () => import('./graph.js').then((m) => m.openWhole()));
+  add('Dependency graph: open whole project in new window', '', () => popoutDepGraphFresh({ whole: true }));
   if ((hooks.depGraphSave && hooks.depGraphSave()) || depGraphKept) add('Dependency graph: go back to it as it was left', '', () => import('./graph.js').then((m) => m.openDepGraph()));
   if (S.caps.check) {
     if (S.caps.warehouse === 'snowflake') {
@@ -2900,8 +2943,22 @@ export function handleKey(k) {
   // the SQL warehouse picker's while that is open.
   if (S.inspector && S.overlay === 'dbxWarehouse') return hooks.dbxKey ? hooks.dbxKey(k) : true;
   if (S.inspector) return k === 'palette' || k === 'commands' || !hooks.inspectorKey ? true : hooks.inspectorKey(k);
-  // The dependency graph has its own keys (graph.js).
-  if (S.depGraph) return hooks.depGraphKey ? hooks.depGraphKey(k) : true;
+  // The dependency graph has its own keys, its command palette, and project switcher (graph.js).
+  if (S.depGraph) {
+    if (S.overlay === 'projects') {
+      if (k === 'ctrl+c') { closeOverlay(); return true; }
+      if (k === 'palette' || k === 'commands') return true;
+      pickerKey(k);
+      return true;
+    }
+    if (k === 'commands') {
+      if (S.overlay === 'palette') setPaletteQuery('>');
+      else if (!S.overlay && !S.depGraph.find) openDepGraphPalette();
+      return true;
+    }
+    if (S.overlay === 'palette') return false; // its input handles keys
+    return hooks.depGraphKey ? hooks.depGraphKey(k) : true;
+  }
   // The Checks page has its own keys, its command palette, and its prompts.
   if (S.checks) {
     if (S.overlay === 'base') return baseKey(k);
