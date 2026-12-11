@@ -2353,7 +2353,7 @@ body.sc-dragging { user-select: none; cursor: grabbing !important; }
 .dg-title { font: 12px/1.5 var(--mono); color: var(--dim); min-width: 0; max-width: 70ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dg-main { flex: 1; min-height: 0; display: flex; }
 .dg-canvas { flex: 1; min-width: 0; position: relative; }
-.dg-graph { position: absolute; inset: 0; overflow: hidden; cursor: grab; user-select: none; touch-action: none; }
+.dg-graph { position: absolute; inset: 0; overflow: hidden; cursor: grab; user-select: none; -webkit-user-select: none; touch-action: none; }
 .dg-graph.panning, .dg-graph.panning .dg-node { cursor: grabbing; }
 .dg-graph svg { display: block; }
 .dg-edge { fill: none; stroke: color-mix(in srgb, var(--dim) 50%, transparent); stroke-width: 1.4; }

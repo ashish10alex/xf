@@ -10,8 +10,9 @@
 // state.js doesn't import it: M, the palette, or a workspace that kept
 // the page, loads it.
 
-import { S, get, post, redraw, hooks, say, copy, openTable, selectAction, projectURL, depGraphPopoutURL, popoutFeatures, openProjects, tablesSite } from './state.js';
+import { S, get, post, redraw, hooks, say, copy, absPath, openTable, selectAction, projectURL, depGraphPopoutURL, popoutFeatures, openProjects, tablesSite } from './state.js';
 import { T, openThemePicker, themeName } from './theme.js';
+import { showMenu, closeMenu } from './ctx-menu.js';
 
 export const GR = {
   open: false,
@@ -53,6 +54,7 @@ export function openDepGraph(id) {
 }
 
 export function closeDepGraph() {
+  closeMenu();
   GR.open = false;
   GR.popout = false;
   GR.find = null;
@@ -305,6 +307,11 @@ export function depGraphCommands() {
     if (!sameView(GR.view, on('table', n.id))) add('Dependency graph: focus on selected action', '.', () => focusOn(n.id), n.name);
     if (!n.unknown) toggle('Dependency graph: show columns', !!(GR.schema && GR.schema.id === n.id), 'c', () => (GR.schema && GR.schema.id === n.id ? closeSchema() : openSchema(n.id)));
     add('Dependency graph: copy action name', 'y', () => copyName(n.id));
+    if (n.name) add('Dependency graph: copy model name', '', () => copyModelName(n.id));
+    if (n.file) {
+      add('Dependency graph: copy relative path', 'Y', () => copyRelPath(n.id));
+      add('Dependency graph: copy path', '', () => copyAbsPath(n.id), 'absolute');
+    }
     if (n.consoleUrl) add('Dependency graph: open in ' + tablesSite(), 'u', () => openInWarehouse(n.id));
   }
   if (GR.sel || rootID()) {
@@ -335,6 +342,8 @@ hooks.depGraphCommands = depGraphCommands;
 hooks.popoutDepGraph = popoutDepGraph;
 // Another project's view names actions this one hasn't.
 hooks.depGraphReset = () => {
+  closeMenu();
+  copiedRel = '';
   Object.assign(GR, { open: false, popout: false, view: null, back: [], g: null, loading: false, error: '', sel: '', pan: null, index: null, find: null, schema: null });
   seq++;
   if (S.depGraph) S.depGraph = null;
@@ -511,6 +520,7 @@ export const sameView = (a, b) => !!a && !!b && JSON.stringify(a.base) === JSON.
 // ---- the selection ----
 
 export function select(id) {
+  if (id !== copiedRel) copiedRel = '';
   GR.sel = id;
   if (GR.schema && GR.schema.id !== id) openSchema(id);
   redraw();
@@ -563,12 +573,95 @@ export async function openFile(id = GR.sel) {
   selectAction(n.id);
 }
 
+let copiedRel = '';
+
 export function copyName(id = GR.sel) {
   const n = nodeOf(id);
   if (n) copy('`' + n.id + '`', 'copied `' + n.id + '`');
 }
 
+export function copyModelName(id = GR.sel) {
+  const n = nodeOf(id);
+  if (n && n.name) copy(n.name, 'copied ' + n.name);
+}
+
+export function copyRelPath(id = GR.sel) {
+  const n = nodeOf(id);
+  if (!n) return;
+  if (!n.file) { say(n.id + ' is not defined in a file of this project'); return; }
+  copiedRel = '';
+  copy(n.file, 'copied ' + n.file);
+}
+
+export function copyAbsPath(id = GR.sel) {
+  const n = nodeOf(id);
+  if (!n) return;
+  if (!n.file) { say(n.id + ' is not defined in a file of this project'); return; }
+  copiedRel = '';
+  const abs = absPath(n.file);
+  copy(abs, 'copied ' + abs);
+}
+
+// copyPath is Y on the selected action: relative path first, and Y again
+// on the same action copies the absolute path (matching state.js).
+export function copyPath(id = GR.sel) {
+  const n = nodeOf(id);
+  if (!n) return;
+  if (!n.file) { say(n.id + ' is not defined in a file of this project'); return; }
+  if (copiedRel === n.id) {
+    copiedRel = '';
+    const abs = absPath(n.file);
+    copy(abs, 'copied ' + abs);
+    return;
+  }
+  copy(n.file, 'copied ' + n.file + ' · Y again copies the absolute path');
+  copiedRel = n.id;
+}
+
 export function openInWarehouse(id = GR.sel) { openTable(nodeOf(id)); }
+
+function noTable(kind) {
+  if (kind === 'operation') return 'operation without output';
+  return kind ? 'no table for ' + kind : 'no table to open';
+}
+
+// nodeMenu opens a right-click context menu for node id at xy (client px),
+// selecting the node first so its lineage and details match the menu.
+export function nodeMenu(id, xy) {
+  const n = nodeOf(id);
+  if (!n) return;
+  select(n.id);
+  const isFull = GR.view && GR.view.base.kind === 'full';
+  const hidden = (n.moreUp || 0) + (n.moreDown || 0);
+  const noFile = n.file ? '' : 'no file in this project';
+  const remote = hooks.remoteSite && hooks.remoteSite();
+  const colsOpen = !!(GR.schema && GR.schema.id === n.id);
+
+  const openItems = [
+    { label: 'Open File', key: 'enter', off: noFile, run: () => openFile(n.id) },
+    { label: colsOpen ? 'Hide Columns' : 'Show Columns', key: 'c', off: n.unknown ? 'not in this project' : '', run: () => (colsOpen ? closeSchema() : openSchema(n.id)) },
+    { label: 'Open in ' + tablesSite(), key: 'u', off: n.consoleUrl ? '' : noTable(n.kind), run: () => openInWarehouse(n.id) },
+    ...(n.file && remote && hooks.openFileInRemote ? [{ label: 'Open on ' + remote, run: () => hooks.openFileInRemote(n.file) }] : []),
+  ];
+
+  const navItems = [
+    ...(!isFull ? [{ label: hidden > 0 ? `Expand (+${hidden})` : 'Expand', key: 'space', off: hidden > 0 ? '' : 'all neighbours shown', run: () => expand(n.id) }] : []),
+    { label: 'Focus on Action', key: '.', off: sameView(GR.view, on('table', n.id)) ? 'already focused' : '', run: () => focusOn(n.id) },
+    { label: 'All Upstream', key: 'H', off: sameView(GR.view, on('up', n.id)) ? 'already shown' : '', run: () => upstream(n.id) },
+    { label: 'All Downstream', key: 'L', off: sameView(GR.view, on('down', n.id)) ? 'already shown' : '', run: () => downstream(n.id) },
+  ];
+
+  const copyItems = [
+    { label: 'Copy Full Name', key: 'y', run: () => copyName(n.id) },
+    ...(n.name ? [{ label: 'Copy Model Name', run: () => copyModelName(n.id) }] : []),
+    { label: 'Copy Relative Path', key: 'Y', off: noFile, run: () => copyRelPath(n.id) },
+    { label: 'Copy Absolute Path', off: noFile, run: () => copyAbsPath(n.id) },
+  ];
+
+  showMenu([...openItems, '-', ...navItems, '-', ...copyItems], xy);
+}
+
+export const closeNodeMenu = () => closeMenu();
 
 // openSchema shows the action's columns at the side, as pane 2's columns
 // tab shows them: from its dry run, with its config's descriptions, so an
@@ -709,6 +802,7 @@ export function depGraphKey(k) {
     case '/': openFind(); return true;
     case 'u': openInWarehouse(); return true;
     case 'y': copyName(); return true;
+    case 'Y': copyPath(); return true;
     case 'c': if (GR.schema) closeSchema(); else openSchema(); return true;
     default: return true;
   }

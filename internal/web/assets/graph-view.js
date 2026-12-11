@@ -257,6 +257,7 @@ function Graph({ g }) {
   // tool; a pinch, or ctrl or ⌘ with the wheel, zooms about the pointer.
   const onWheel = (e) => {
     e.preventDefault();
+    gr.closeNodeMenu();
     const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
     const dx = e.deltaX * unit, dy = e.deltaY * unit;
     if (e.ctrlKey || e.metaKey) {
@@ -304,8 +305,8 @@ function Graph({ g }) {
       <button class="link" title="Zoom in (+)" onClick=${() => gr.zoomActions.zoomBy(1.25)}>+</button>
       <button class="link" title="Zoom out (-)" onClick=${() => gr.zoomActions.zoomBy(0.8)}>−</button>
       <span class="dim">${GR.view && GR.view.base.kind !== 'full'
-        ? 'click to select · double-click or +N to expand · drag or scroll to pan · pinch or ⌘ scroll to zoom'
-        : 'click to select · double-click to focus · drag or scroll to pan · pinch or ⌘ scroll to zoom'}</span>
+        ? 'click to select · double-click or +N to expand · right-click for menu · drag or scroll to pan · pinch or ⌘ scroll to zoom'
+        : 'click to select · double-click to focus · right-click for menu · drag or scroll to pan · pinch or ⌘ scroll to zoom'}</span>
     </div>
   </div>`;
 }
@@ -418,6 +419,15 @@ class Layer extends Component {
   }
 }
 
+// openNodeMenu is a right-click on a graph node. Shift+right-click gives
+// the browser's own menu, as in the source pane, file tree and search.
+function openNodeMenu(e, n) {
+  if (e.shiftKey) return;
+  e.preventDefault();
+  e.stopPropagation();
+  gr.nodeMenu(n.id, { x: e.clientX, y: e.clientY });
+}
+
 // Node is an action's box. A badge on its top corner counts what it reads
 // (left) or what reads it (right) that the view leaves out; clicking one,
 // or double-clicking the box, adds them.
@@ -433,8 +443,9 @@ function Node({ n, geo, sel, root, legend, colour, faded, more }) {
     <text y="4" text-anchor="middle">${side === 'up' ? '‹' : ''}+${count}${side === 'down' ? '›' : ''}</text>
   </g>`;
   return html`<g class=${cls} style=${'--ds:' + colour} transform=${`translate(${n.col * geo.col},${n.row * ROW_H})`}
-    onClick=${() => { if (!dragged()) gr.select(n.id); }} onDblClick=${() => gr.expand(n.id)}>
-    <title>${n.id}${n.file ? '\n' + n.file : ''}${n.tags && n.tags.length ? '\ntags: ' + n.tags.join(', ') : ''}${n.disabled ? '\ndisabled' : ''}\n\nclick: select it and light up its lineage\n${hint}</title>
+    onClick=${() => { if (!dragged()) gr.select(n.id); }} onDblClick=${() => gr.expand(n.id)}
+    onContextMenu=${(e) => openNodeMenu(e, n)}>
+    <title>${n.id}${n.file ? '\n' + n.file : ''}${n.tags && n.tags.length ? '\ntags: ' + n.tags.join(', ') : ''}${n.disabled ? '\ndisabled' : ''}\n\nclick: select it and light up its lineage\n${hint}\nright-click: actions and copy</title>
     <rect class="dg-box" width=${geo.w} height=${NODE_H} rx="6" />
     <rect class="dg-bar" width="4" height=${NODE_H - 8} x="1" y="4" rx="2" />
     ${root && html`<text x=${geo.w - 10} y="20" text-anchor="end" class="dg-root">root</text>`}
