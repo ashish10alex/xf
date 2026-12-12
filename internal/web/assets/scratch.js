@@ -212,7 +212,8 @@ async function loadDefaults() {
 
 // openScratchView shows the Scratch view on a scratch, the one open, or
 // the newest. With draft it opens a new empty tab, whose file is made
-// when it is first typed in.
+// when it is first typed in. A scratch asked for by id, as one just made
+// from a model or a table card is, gets the keys in its editor.
 let openSeq = 0;
 export async function openScratchView(id, opts = {}) {
   if (!S.caps.scratch) { S.flash = 'scratch queries need BigQuery access, which this project lacks'; redraw(); return; }
@@ -233,6 +234,7 @@ export async function openScratchView(id, opts = {}) {
   }
   if (id) {
     await selectScratch(id, true);
+    if (seq === openSeq && SC.open) focusEditor();
     redraw();
     return;
   }
@@ -385,7 +387,7 @@ export async function closeOtherTabs(keepKey = SC.activeTab, force = false) {
 // switches to that tab (reading it again from disk only when force says
 // to, keeping its result). Otherwise opens it in a new tab — or reuses an
 // untouched empty draft, or replaces the current tab when opts.replace is
-// true (j/k list browsing) and the current tab is not running a query.
+// true (↑/↓ list browsing) and the current tab is not running a query.
 export async function selectScratch(id, force, show, opts = {}) {
   const existing = SC.tabs.find((t) => t.cur && t.cur.id === id);
   if (existing) {
@@ -1017,7 +1019,6 @@ export async function createScratch(form) {
     S.overlay = null;
     SC.newForm = null;
     await openScratchView(f.id);
-    focusEditor();
   } catch (e) {
     n.busy = false;
     n.error = e.message;
@@ -1733,8 +1734,8 @@ export function scratchKey(k) {
     case 'ctrl+c': if (isRunning()) cancelRun(); return true;
     case 'i': case 'enter': focusEditor(); return true;
     case 'r': runScratch(); return true;
-    case 'j': case 'down': moveScratch(1); return true;
-    case 'k': case 'up': moveScratch(-1); return true;
+    case 'down': moveScratch(1); return true;
+    case 'up': moveScratch(-1); return true;
     case 't': newDraft(); return true;
     case 'x': closeTab(); return true;
     case '[': nextScratchTab(-1); return true;

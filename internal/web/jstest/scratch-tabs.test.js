@@ -332,28 +332,47 @@ test('keyboard shortcuts cycle, jump, open, and close tabs', async () => {
   assert.equal(SC.cur.id, 'scratch_c');
 });
 
-test('j/k browses scratches in the current tab unless running, when it opens a new tab', async () => {
+test('↑/↓ browses scratches in the current tab unless running, when it opens a new tab', async () => {
   await openScratchView('scratch_a');
   assert.equal(SC.tabs.length, 1);
   assert.equal(SC.cur.id, 'scratch_a');
 
-  // j replaces the idle tab with scratch_b.
-  scratchKey('j');
+  // ↓ replaces the idle tab with scratch_b.
+  scratchKey('down');
   await tick();
   assert.equal(SC.tabs.length, 1);
   assert.equal(SC.cur.id, 'scratch_b');
 
-  // Start a run in scratch_b; j then opens scratch_c in a new tab so the run stays alive.
+  // Start a run in scratch_b; ↓ then opens scratch_c in a new tab so the run stays alive.
   let resolveB;
   jobHandlers.job_scratch_b = () => new Promise((r) => { resolveB = r; });
   await runScratch(true);
-  scratchKey('j');
+  scratchKey('down');
   await tick();
   assert.equal(SC.tabs.length, 2);
   assert.equal(SC.cur.id, 'scratch_c');
   assert.equal(isRunning(SC.tabs[0]), true);
   resolveB({ state: 'DONE', statementType: 'SELECT' });
   await tick();
+});
+
+test('a scratch opened by id gets the keys in its editor', async () => {
+  await openScratchView('scratch_b');
+  await tick();
+  assert.equal(SC.cur.id, 'scratch_b');
+  assert.equal(SC.focus, 'editor');
+  assert.equal(ed.isFocused(), true);
+});
+
+test('j and k leave the open scratch alone', async () => {
+  await openScratchView('scratch_b');
+  SC.focus = 'results';
+  for (const k of ['j', 'k']) {
+    scratchKey(k);
+    await tick();
+    assert.equal(SC.tabs.length, 1);
+    assert.equal(SC.cur.id, 'scratch_b');
+  }
 });
 
 test('deleting a scratch closes its open tab without disturbing other tabs', async () => {
