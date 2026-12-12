@@ -120,13 +120,14 @@ async function itemsFor(view, range, wasInsert) {
   }
 
   // The table items take the ref under the cursor, else this file's action
-  // (as y and u do).
+  // (as y and u do in the actions pane). No key is shown for those: in the
+  // editor they type, or are vim's.
   const ref = python ? null : await refUnder(view).catch(() => null);
   const name = ref ? '`' + [ref.project, ref.dataset, ref.table].filter(Boolean).join('.') + '`' : action ? '`' + action.id + '`' : '';
   const url = ref ? ref.consoleUrl : action ? action.consoleUrl : '';
   const table = [
-    { label: 'Copy Table Name', key: ref ? '' : 'y', off: name ? '' : 'no ref or action here', run: () => copy(name, 'copied ' + name), stay: true },
-    { label: 'Open in BigQuery', key: ref ? '' : 'u', off: url ? '' : name ? noTable(ref ? ref.kind : action.kind) : 'no ref or action here', run: () => { openLink(url); say('opening ' + name + ' in BigQuery'); }, stay: true },
+    { label: 'Copy Table Name', off: name ? '' : 'no ref or action here', run: () => copy(name, 'copied ' + name), stay: true },
+    { label: 'Open in BigQuery', off: url ? '' : name ? noTable(ref ? ref.kind : action.kind) : 'no ref or action here', run: () => { openLink(url); say('opening ' + name + ' in BigQuery'); }, stay: true },
   ];
 
   // A library file gd showed is named by its path already.
@@ -135,7 +136,7 @@ async function itemsFor(view, range, wasInsert) {
     ? [{ label: 'Copy Path', run: () => copy(file, 'copied ' + file), stay: true }]
     : [
       { label: 'Copy Path', run: () => { const abs = absPath(file); copy(abs, 'copied ' + abs); }, stay: true },
-      { label: 'Copy Relative Path', key: 'Y', run: () => copy(file, 'copied ' + file), stay: true },
+      { label: 'Copy Relative Path', run: () => copy(file, 'copied ' + file), stay: true },
       ...(remote && hooks.openFileInRemote ? [{ label: 'Open on ' + remote, run: () => hooks.openFileInRemote(file), stay: true }] : []),
     ];
 

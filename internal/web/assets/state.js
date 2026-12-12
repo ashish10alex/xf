@@ -2332,6 +2332,10 @@ export function paletteList() {
   return fileQuery() !== null ? matchedFiles().slice(0, maxFileRows) : S.palette.items;
 }
 
+// paletteKeyHint is the key shown beside a command. Opened from an editor,
+// a single letter is left out: there it types, or is one of vim's keys.
+export const paletteKeyHint = (it) => (S.palette.fromEditor && it.key && it.key.length === 1 ? '' : it.key);
+
 export function pickFromPalette(i, flip) {
   pickPaletteItem(i, flip);
   // A pick that takes the keys from a zoomed terminal unzooms it, rather

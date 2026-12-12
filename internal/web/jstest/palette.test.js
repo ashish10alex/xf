@@ -113,3 +113,37 @@ test('pane-local and overlay-local commands show no key badge in the command pal
   BUF.list = [];
   setVimMode(false);
 });
+
+test('opened from an editor, it shows no single-letter keys: they type there', async () => {
+  const { openPalette, openScratchPalette, paletteList, paletteKeyHint, cancelPalette, hooks } = await import('../assets/state.js');
+  const { SC } = await import('../assets/scratch.js');
+  const was = { editing: hooks.sourceEditing, file: hooks.sourceFile, view: S.view };
+  S.view = { id: 'p.d.orders', file: 'definitions/orders.sqlx', pane: [{ id: 'p.d.orders', file: 'definitions/orders.sqlx' }] };
+  hooks.sourceFile = () => 'definitions/orders.sqlx';
+  const hints = () => Object.fromEntries(paletteList().map((c) => [c.title, paletteKeyHint(c)]));
+
+  hooks.sourceEditing = () => false;
+  openPalette('>');
+  assert.equal(hints()['Copy: `table` name'], 'y');
+  assert.equal(hints()['Copy: relative path'], 'Y');
+
+  hooks.sourceEditing = () => true;
+  openPalette('>');
+  assert.equal(hints()['Copy: `table` name'], '');
+  assert.equal(hints()['Copy: relative path'], '');
+  assert.equal(hints()['View: settings and project info'], 'ctrl+,', 'a key that works in the editor stays');
+  assert.deepEqual(Object.values(hints()).filter((k) => k && k.length === 1), []);
+  hooks.sourceEditing = was.editing;
+  cancelPalette();
+
+  Object.assign(SC, { open: true, focus: 'results', cur: { id: 'scratch_1', project: 'p', location: 'EU', sql: 'SELECT 1' } });
+  openScratchPalette();
+  assert.equal(hints()['Scratch: delete this scratch'], 'd');
+  SC.focus = 'editor';
+  openScratchPalette();
+  assert.equal(hints()['Scratch: delete this scratch'], '');
+  S.overlay = null;
+  Object.assign(SC, { open: false, cur: null });
+  hooks.sourceFile = was.file;
+  S.view = was.view;
+});
