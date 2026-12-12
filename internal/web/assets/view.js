@@ -2547,9 +2547,6 @@ function PanelVSplitter({ id = 'logRight', paneSelector = '[data-pane="log"]', c
     }}><span></span></div>`;
 }
 
-// RightPane wraps the right-hand side (actions, lineage, run, compiled SQL)
-// as pane 2 when the source pane is on the left. Its title is the number
-// alone: the actions pane inside says which action and file it shows.
 // PreviewPane is pane 2 beside a Markdown file: the file rendered
 // (markdown.js, ADR 0027).
 function PreviewPane() {
@@ -2590,12 +2587,17 @@ function DeferSection() {
   </section>`;
 }
 
+// RightPane wraps the right-hand side (actions, lineage, run, compiled SQL)
+// as pane 2 when the source pane is on the left. Its title is the number
+// alone: the actions pane inside says which action and file it shows.
+// Zoomed, the way out is at the right end of its top border, clear of the
+// title of the pane inside (the body clips a note in the bottom border).
 function RightPane({ children }) {
   const rightFocused = ['actions', 'lineage', 'run', 'defer', 'sql'].includes(S.focus);
   return html`<section class=${'pane right-pane' + (rightFocused ? ' right-focused' : '')} data-pane="right"
       onMouseDown=${(e) => { if (e.target === e.currentTarget) { st.setFocus('sql'); redraw(); } }}>
     <header class="pane-title">
-      <span class="pane-num">2</span>${S.zoomed === 'pane2' && html`<span class="pane-name dim">zoom (esc)</span>`}
+      <span class="pane-num">2</span>${S.zoomed === 'pane2' && html`<span class="zoom-hint">zoom (esc)</span>`}
     </header>
     <div class="right-col">${children}</div>
   </section>`;

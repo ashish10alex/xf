@@ -478,6 +478,8 @@ body.v-resizing { cursor: col-resize; user-select: none; }
 .right-pane.right-focused { border-color: var(--focus); }
 .right-pane.right-focused > .pane-title { color: var(--focus); font-weight: 700; }
 .right-pane.right-focused > .pane-title .pane-num { background: var(--focus) !important; }
+/* Not .dim, which is transparent in a title: the border would strike it through. */
+.right-pane > .pane-title .zoom-hint { margin-left: auto; color: var(--dim); font-weight: 500; }
 .right-col { flex: 1 1 0; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 0; overflow: hidden; }
 .right-col > .pane { margin: 9px 0 0; }
 .source-pane .pane-body { padding: 4px 0 0; position: relative; }
