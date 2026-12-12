@@ -143,21 +143,19 @@ test('the file\'s own documented column shows even when no table it reads has it
   assert.equal(count('/api/source/refs'), 1);
 });
 
-test('columnSummary is one description, type and place, and each place\'s own only where they differ', () => {
+test('columnSummary is one type and description, and each place\'s own only where they differ', () => {
   const t = (name, aliases = []) => ({ name, aliases });
   const m = (table, type, description) => ({ t: table, f: { name: 'id', type, description }, path: [] });
   const a = t('a', ['x']), b = t('b');
   const me = (description) => [{ table: 'me', name: 'id', description }];
-  assert.deepEqual(columnSummary([m(a, 'INT64', 'The id.')]),
-    [{ desc: 'The id.', from: [{ type: 'INT64', where: ['a'] }] }], 'one table: no alias');
-  assert.deepEqual(columnSummary([m(a, 'INT64', '')]),
-    [{ desc: '', from: [{ type: 'INT64', where: ['a'] }] }], 'no description');
+  assert.deepEqual(columnSummary([m(a, 'INT64', 'The id.'), m(b, 'INT64', 'The id.')]),
+    { type: 'INT64', desc: 'The id.', sources: [] }, 'agreeing tables: no list');
   assert.deepEqual(columnSummary([m(a, 'INT64', 'The id.'), m(b, 'INT64', '')], me('The id.')),
-    [{ desc: 'The id.', from: [{ type: 'INT64', where: ['me (this file)', 'a', 'b'] }] }], 'a missing description is no disagreement');
+    { type: 'INT64', desc: 'The id.', sources: [] }, 'a missing description is no disagreement');
   assert.deepEqual(columnSummary([m(a, 'INT64', 'The id.'), m(b, 'STRING', 'The id.')]),
-    [{ desc: 'The id.', from: [{ type: 'INT64', where: ['a (x)'] }, { type: 'STRING', where: ['b'] }] }], 'types differ: a line each');
+    { type: '', desc: 'The id.', sources: [{ where: ['a (x)'], type: 'INT64', desc: '' }, { where: ['b'], type: 'STRING', desc: '' }] }, 'types differ');
   assert.deepEqual(columnSummary([m(a, 'INT64', 'One.'), m(b, 'INT64', 'Two.')], me('One.')),
-    [{ desc: 'One.', from: [{ type: 'INT64', where: ['me (this file)', 'a (x)'] }] }, { desc: 'Two.', from: [{ type: 'INT64', where: ['b'] }] }], 'descriptions differ: alike ones share a block');
+    { type: 'INT64', desc: '', sources: [{ where: ['me (this file)', 'a (x)'], type: '', desc: 'One.' }, { where: ['b'], type: '', desc: 'Two.' }] }, 'descriptions differ: alike ones share a line');
   assert.deepEqual(columnSummary([], me('The id.')),
-    [{ desc: 'The id.', from: [{ type: '', where: ['me (this file)'] }] }], 'only the file\'s own docs: no type');
+    { type: '', desc: 'The id.', sources: [] }, 'only the file\'s own docs: no type');
 });

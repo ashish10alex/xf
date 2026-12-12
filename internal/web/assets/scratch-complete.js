@@ -1041,50 +1041,46 @@ export function columnMatches(tables, qual, name) {
   return out;
 }
 
-// columnSummary is what a column's card says, as blocks of a description
-// and the places it comes from ({ type, where }): one block when the places
-// agree, and one for each description, or a line for each type, where they
-// differ. own are the columns of the same name the file's own actions
-// document ({ table, description }).
+// columnSummary is what a column's card says: its type and description when
+// the places it comes from agree, and each place's own type or description
+// only where they differ. own are the columns of the same name the file's
+// own actions document ({ table, description }).
 export function columnSummary(matches, own = []) {
   const from = [
-    ...own.map((o) => ({ name: o.table, note: 'this file', type: '', desc: (o.description || '').trim() })),
-    ...matches.map((m) => ({ name: m.t.name, note: m.t.aliases.join(', '), type: typeText(m.f), desc: (m.f.description || '').trim() })),
+    ...own.map((o) => ({ where: o.table + ' (this file)', type: '', desc: (o.description || '').trim() })),
+    ...matches.map((m) => ({ where: m.t.name + (m.t.aliases.length ? ' (' + m.t.aliases.join(', ') + ')' : ''), type: typeText(m.f), desc: (m.f.description || '').trim() })),
   ];
   const types = [...new Set(from.map((x) => x.type).filter(Boolean))];
   const descs = [...new Set(from.map((x) => x.desc).filter(Boolean))];
-  const byType = types.length > 1, byDesc = descs.length > 1, differ = byType || byDesc;
-  const blocks = [];
-  for (const x of from) {
-    // A place with nothing of its own to say is no side of a difference.
-    if (differ && !(byType && x.type) && !(byDesc && x.desc)) continue;
-    const type = byType ? x.type : types[0] || '', desc = byDesc ? x.desc : descs[0] || '';
-    // Aliases tell the places apart, so only where they differ.
-    const where = x.note && (differ || x.note === 'this file') ? x.name + ' (' + x.note + ')' : x.name;
-    let b = blocks.find((y) => y.desc === desc);
-    if (!b) blocks.push(b = { desc, from: [] });
-    const line = b.from.find((y) => y.type === type);
-    if (!line) b.from.push({ type, where: [where] });
-    else if (!line.where.includes(where)) line.where.push(where);
+  const byType = types.length > 1, byDesc = descs.length > 1;
+  const sources = [];
+  if (byType || byDesc) {
+    for (const x of from) {
+      const type = byType ? x.type : '', desc = byDesc ? x.desc : '';
+      if (!type && !desc) continue;
+      const same = sources.find((s) => s.type === type && s.desc === desc);
+      if (same) { if (!same.where.includes(x.where)) same.where.push(x.where); } else sources.push({ where: [x.where], type, desc });
+    }
   }
-  return blocks;
+  return { type: byType ? '' : types[0] || '', desc: byDesc ? '' : descs[0] || '', sources };
 }
 
-// columnCard shows a column's description, then its type and the tables it
-// is in; not its name, which is what the card points at.
+// columnCard shows a column's type, then its description, and the tables it
+// is in only where they differ on them; not its name, which is what the
+// card points at.
 export function columnCard(matches, own = []) {
+  const s = columnSummary(matches, own);
   const root = el('div', 'sc-card sc-fn sc-col');
-  for (const b of columnSummary(matches, own)) {
-    const item = el('div', 'sc-col-block');
-    if (b.desc) item.append(el('div', 'sc-col-desc', b.desc));
-    for (const f of b.from) {
-      const foot = el('div', 'sc-col-foot');
-      if (f.type) foot.append(el('span', 'sc-card-coltype', f.type), ' · ');
-      foot.append(f.where.join(', '));
-      item.append(foot);
-    }
-    root.append(item);
+  if (s.type) root.append(el('div', 'sc-card-coltype', s.type));
+  for (const src of s.sources) {
+    const where = el('div', 'sc-col-where');
+    if (src.type) where.append(el('span', 'sc-card-coltype', src.type), ' · ');
+    where.append(src.where.join(', '));
+    root.append(where);
+    if (src.desc) root.append(el('div', 'sc-col-desc', src.desc));
   }
+  if (s.desc) root.append(el('div', 'sc-col-desc', s.desc));
+  if (!root.childNodes.length) root.append(el('div', 'sc-col-where', 'no type or description'));
   return root;
 }
 
