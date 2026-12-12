@@ -642,7 +642,7 @@ function SourcePane() {
   const bits = [];
   if (SRC.file) bits.push(SRC.deleted ? html`<span class="src-deleted-name">${SRC.file}</span>` : SRC.file);
   let msg = '';
-  if (!v && !S.plainFile) msg = 'no action selected';
+  if (!v && !S.plainFile && !S.openingFile) msg = 'no action selected';
   else if (v && !v.file) msg = 'this action has no file of its own';
   else if (SRC.error) msg = SRC.error;
   else if (SRC.loading && !SRC.view) msg = 'loading…';
@@ -665,10 +665,9 @@ function SourcePane() {
   const w = st.paneSize('source');
   // With pane 2 hidden, the source pane is all the width there is.
   const style = w && !S.zoomed && st.rightShown() ? `flex:0 0 ${w}%` : '';
-  // The source is the file itself, never old; only its diagnostics wait
-  // for the compile.
-  return html`<${Pane} id="source" num="1" focused=${S.focus === 'source'} cls=${'source-pane' + (SRC.editing ? ' editing' : '') + (d ? ' diffing' : '') + (SRC.deleted ? ' deleted' : '')} style=${style} title=${title}
-      busy=${compilingOver() ? '' : null}>
+  // The source is the file itself, never old, so it has no compile
+  // spinner: the panes that draw the graph do, and the status line.
+  return html`<${Pane} id="source" num="1" focused=${S.focus === 'source'} cls=${'source-pane' + (SRC.editing ? ' editing' : '') + (d ? ' diffing' : '') + (SRC.deleted ? ' deleted' : '')} style=${style} title=${title}>
     ${SRC.deleted && !d && html`<div class="src-deleted-bar" role="status">
       <span class="src-deleted-msg"><span class="error">⚠</span> Deleted from disk — no longer in the file system</span>
       <span class="spacer"></span>

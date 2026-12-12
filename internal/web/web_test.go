@@ -1252,6 +1252,43 @@ func TestOperationWithOutputShowsUpdated(t *testing.T) {
 	}
 }
 
+// The file of the last action is kept with it, so the page can show it
+// before there is a graph, while the file is still there.
+func TestSessionKeepsSelectedFile(t *testing.T) {
+	g := testGraph()
+	file := g.Actions["p.mart.orders"].FileName
+	root := t.TempDir()
+	path := filepath.Join(root, filepath.FromSlash(file))
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("select 1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s, ts, c := newTest(t, frontend.Deps{Engine: newFakeEngine(g), Root: root})
+	resume := func() resumeView {
+		t.Helper()
+		var b bootView
+		getJSON(t, c, ts.URL+"/api/boot?project="+s.startKey, &b)
+		return b.Project.Resume
+	}
+	postJSON(t, c, ts.URL+"/api/session", resumeView{Selected: "p.mart.orders"}, nil)
+	if r := resume(); r.SelectedFile != file {
+		t.Errorf("selectedFile = %q, want %q", r.SelectedFile, file)
+	}
+	postJSON(t, c, ts.URL+"/api/session", resumeView{Selected: "p.mart.unknown"}, nil)
+	if r := resume(); r.SelectedFile != "" {
+		t.Errorf("selectedFile of an action not in the graph = %q, want none", r.SelectedFile)
+	}
+	postJSON(t, c, ts.URL+"/api/session", resumeView{Selected: "p.mart.orders"}, nil)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if r := resume(); r.SelectedFile != "" || r.Selected != "p.mart.orders" {
+		t.Errorf("resume once the file is gone = %+v, want the action alone", r)
+	}
+}
+
 // A file with no action shown last opens again when xf next opens the
 // project, while it is still there, keeping the last selected action too.
 func TestSessionFileWithNoAction(t *testing.T) {

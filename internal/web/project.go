@@ -606,13 +606,20 @@ type resumeView struct {
 	// File is the file with no action shown last (session.Session.File),
 	// sent only while it is still there.
 	File string `json:"file,omitempty"`
+	// SelectedFile is the file Selected was in (session.Session's), sent
+	// only while it is still there: the page shows it while it waits for
+	// a graph. The server keeps it; a page doesn't send it.
+	SelectedFile string `json:"selectedFile,omitempty"`
 	// Buffers are the source pane's, which POST /api/buffers keeps.
 	Buffers *buffersView `json:"buffers,omitempty"`
 }
 
 func (p *projectState) boot() *projectBoot {
 	d := p.deps
-	lastFile := p.lastFileThere()
+	p.mu.Lock()
+	lastFile, selectedFile := p.sess.File, p.sess.SelectedFile
+	p.mu.Unlock()
+	lastFile, selectedFile = p.fileThere(lastFile), p.fileThere(selectedFile)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	d.DefaultBranch = p.base
@@ -622,7 +629,7 @@ func (p *projectState) boot() *projectBoot {
 		Root: d.Root, Name: cmp.Or(p.name, lastElem(d.Root)), Backend: p.tool, Target: d.Target, Sep: string(filepath.Separator),
 		DefaultBranch: d.DefaultBranch, Kinds: frontend.KindWords(p.tool), Notice: d.Notice,
 		Caps: p.capsLocked(),
-		Resume: resumeView{Selected: p.sess.Selected, Recent: append([]project.ActionID{}, p.sess.Recent...), File: lastFile,
+		Resume: resumeView{Selected: p.sess.Selected, Recent: append([]project.ActionID{}, p.sess.Recent...), File: lastFile, SelectedFile: selectedFile,
 			Buffers: &buffersView{List: append([]buffer{}, p.bufs.List...), Next: p.bufs.Next}},
 		State:            p.stateViewLocked(),
 		Run:              p.runViewLocked(true),
@@ -815,12 +822,9 @@ type okView struct {
 	Kind string `json:"kind,omitempty"`
 }
 
-// lastFileThere is the session's file with no action when it is still a
-// file in the project, else "".
-func (p *projectState) lastFileThere() string {
-	p.mu.Lock()
-	file := p.sess.File
-	p.mu.Unlock()
+// fileThere is file, one the session kept, when it is still a file in
+// the project, else "".
+func (p *projectState) fileThere(file string) string {
 	if file == "" {
 		return ""
 	}
@@ -847,6 +851,11 @@ func (p *projectState) session(w http.ResponseWriter, r *http.Request) {
 	}
 	p.mu.Lock()
 	if req.Selected != "" {
+		if g := p.st.Graph; g != nil && g.Actions[req.Selected] != nil {
+			p.sess.SelectedFile = g.Actions[req.Selected].FileName
+		} else if req.Selected != p.sess.Selected {
+			p.sess.SelectedFile = ""
+		}
 		p.sess.Selected = req.Selected
 	}
 	p.sess.File, p.sess.Recent = req.File, req.Recent

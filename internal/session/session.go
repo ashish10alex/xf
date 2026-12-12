@@ -26,6 +26,9 @@ type Session struct {
 	Root string `json:"root"`
 	// Selected is the action that was selected.
 	Selected project.ActionID `json:"selected,omitempty"`
+	// SelectedFile is the file Selected was in, so xf web can show it
+	// before a compile says where the action is; "" when not known.
+	SelectedFile string `json:"selectedFile,omitempty"`
 	// File is the file with no action (an include, a README) xf web
 	// showed last, which it opens again in place of Selected; "" when an
 	// action was last. Selected keeps the last selected action.

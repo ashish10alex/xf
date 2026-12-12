@@ -120,8 +120,9 @@ export const sourceEditor = () => ed;
 // isLibraryFile says file is named by its path, outside the project: a
 // library's file gd showed (python.js), which the tree doesn't list.
 export const isLibraryFile = (file) => /^\/|^[A-Za-z]:[\\/]/.test(file || '');
-// viewFile is the file to show: the selected action's, or a plain file.
-const viewFile = () => (S.view && S.view.file) || S.plainFile || '';
+// viewFile is the file to show: the selected action's, a plain file, or
+// the one shown while the project waits for its first graph.
+const viewFile = () => (S.view && S.view.file) || S.plainFile || S.openingFile || '';
 // viewAction is the action selected, once its view (of file) is here.
 const viewAction = (file) => (S.view && S.view.id === S.sel && S.view.file === file ? S.sel : '');
 
@@ -861,12 +862,13 @@ export function sourceKey(k) {
 }
 
 // blocks says whether selecting id would lose unsaved changes: it is an
-// action of another file. With autosave on, the changes are saved first
-// and id is selected once they are.
+// action of another file (opts.file is the one id was picked by). With
+// autosave on, the changes are saved first and id is selected once they
+// are.
 export function blocks(id, opts) {
   if (!SRC.dirty) return false;
   const same = S.view && [...S.view.pane, ...(S.view.externals || [])].some((a) => a.id === id && a.file === SRC.file);
-  if (same || id === S.sel) return false;
+  if (same || id === S.sel || (opts && opts.file && opts.file === SRC.file)) return false;
   if (canAutosave()) {
     flush().then((ok) => {
       if (ok) selectAction(id, opts);

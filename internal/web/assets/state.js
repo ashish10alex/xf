@@ -41,6 +41,9 @@ export const S = {
   // then, and lastPane is the Actions pane's list it keeps showing,
   // {pane, anchor, file}.
   plainFile: '', lastPane: null,
+  // openingFile is the file of the action the project opens on, which the
+  // source pane shows while there is no graph to select the action in.
+  openingFile: '',
   recent: [],
   // commandUses are how often the palette's commands were done, by title
   // ({count, last}); lists the most recently used first.
@@ -508,7 +511,7 @@ const moved = (id) => (id && movedIDs[id]) || id;
 part('view', () => {
   if (S.mode !== 'project') return null;
   return {
-    sel: moved(S.sel), anchor: moved(S.anchor), plainFile: S.plainFile, lastPane: S.lastPane, back: S.back.slice(-50).map(moved),
+    sel: moved(S.sel), file: S.sel ? selFile(S.sel) : '', anchor: moved(S.anchor), plainFile: S.plainFile, lastPane: S.lastPane, back: S.back.slice(-50).map(moved),
     focus: S.focus, zoomed: S.zoomed, lineageOpen: S.lineageOpen, lineageCursor: S.lineageCursor,
     showLog: S.showLog, logTab: S.logTab, jobsCursor: S.jobsCursor, jobsSort: S.jobsSort, historyCursor: S.historyCursor,
     cols: { shown: S.cols.shown, name: S.cols.name, type: S.cols.type, cursor: S.cols.cursor },
@@ -551,6 +554,23 @@ function restoreView(v) {
   S.errOpen = v.errOpen || {};
 }
 
+// openBeforeGraph shows the file the project opens on while the first
+// compile runs, as any editor would: its action is selected once there is
+// a graph (setState), and the file stays as it is.
+function openBeforeGraph() {
+  const v = S.restoring, r = S.boot.resume;
+  if (v && v.sel) S.openingFile = v.file || '';
+  else if (v && v.plainFile) { takeRestoring(S.state); return; }
+  else if (r.file) { showPlainFile(r.file); return; }
+  else S.openingFile = r.selectedFile || '';
+  if (S.openingFile && hooks.sourceView) hooks.sourceView();
+}
+
+// openedOn is how the action the project opens on is selected: should it
+// be gone, its file already shown stays, else the editor's action is
+// selected instead.
+const openedOn = (st) => (S.openingFile ? { file: S.openingFile } : { fallback: st.focus });
+
 // takeRestoring selects what the workspace had, once there is a graph,
 // and reports whether it did.
 function takeRestoring(st) {
@@ -558,7 +578,7 @@ function takeRestoring(st) {
   S.restoring = null;
   if (v.sel) {
     S.anchor = v.anchor || v.sel;
-    selectAction(v.sel, { fallback: st.focus, keepAnchor: true });
+    selectAction(v.sel, { ...openedOn(st), keepAnchor: true });
     S.lineageCursor = v.lineageCursor || 0;
   } else if (v.plainFile) {
     showPlainFile(v.plainFile);
@@ -758,7 +778,9 @@ export function startProject(p, ws, popout = false) {
   if (hooks.depGraphReset) hooks.depGraphReset();
   if (ws) restoreView(ws);
   else pane2Default(p.pane2Tab);
+  S.openingFile = '';
   setState(p.state, true);
+  if (!popout && !p.state.hasGraph) openBeforeGraph();
   if (sourceShown()) setFocus('source');
   else S.focus = 'sql';
   if (ws) restoreFocus(ws);
@@ -962,18 +984,21 @@ export function setState(st, first) {
   if (S.overlay === 'errors' && !st.errors && prev && (st.dryRunErrors !== prev.dryRunErrors || st.warnings !== prev.warnings)) refreshErrorsOverlay();
   if (!prev || st.compiles !== prev.compiles) {
     if (S.sel) refreshView();
-    else if (prev && S.plainFile) adoptPlainFile();
+    else if (hadGraph && S.plainFile) adoptPlainFile();
     if (hooks.targetCompiled) hooks.targetCompiled();
     if (prev && hooks.sourceCompiled) hooks.sourceCompiled();
     if (prev && hooks.filesChanged) hooks.filesChanged();
     if (prev && hooks.depGraphCompiled) hooks.depGraphCompiled();
   }
   if (st.hasGraph && (first || !hadGraph) && !S.sel) {
+    // A file shown while there was no graph stays, with its action if it
+    // has one.
+    if (S.plainFile) { S.restoring = null; adoptPlainFile(); return; }
     if (S.restoring && takeRestoring(st)) return;
     // The file with no action shown last, when it is still there.
     if (S.boot.resume.file) { showPlainFile(S.boot.resume.file); return; }
     const resume = S.boot.resume.selected;
-    if (resume) { selectAction(resume, { fallback: st.focus }); return; }
+    if (resume) { selectAction(resume, openedOn(st)); return; }
     if (st.focus) { selectAction(st.focus); return; }
     if (S.following && S.pendingEditor) { showEditorFile(S.pendingEditor); return; }
     if (S.overlay !== 'errors' && !scratchShowing()) openPalette();
@@ -1022,6 +1047,7 @@ export function showPlainFile(file) {
   if (S.sel) S.back.push(S.sel);
   if (S.plainFile !== file) S.rightPeek = '';
   S.plainFile = file;
+  S.openingFile = '';
   S.sel = null;
   S.view = null;
   viewSeq++; // a view on its way is the old action's
@@ -1104,6 +1130,7 @@ async function fetchView(reset, fallback) {
     if (v.external && S.focus === 'run') S.focus = 'actions'; // a declaration has no run pane
     if (!v.defer && S.focus === 'defer') { S.focus = 'sql'; S.zoomed = false; } // defer to prod went off
     S.view = v;
+    S.openingFile = '';
     if (S.anchor !== v.anchor) S.anchor = v.anchor;
     vim.setText(S.buf, v.sql.plain, reset || !sameAction);
     if (hooks.sourceView) hooks.sourceView();
@@ -2131,7 +2158,7 @@ async function askFiles() {
 }
 
 // shownFile is the file the source pane is on, or would be.
-const shownFile = () => S.plainFile || (S.view && S.view.file) || '';
+const shownFile = () => S.plainFile || (S.view && S.view.file) || S.openingFile || '';
 
 // firstFiles are the files an empty query lists first: the one shown,
 // then the source pane's buffers, the last shown first.
