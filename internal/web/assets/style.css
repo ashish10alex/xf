@@ -1455,8 +1455,10 @@ body.sc-dragging { user-select: none; cursor: grabbing !important; }
 .sc-fn-compact { padding: 0; max-width: 52ch; white-space: normal; }
 .cm-completionInfo:has(.sc-fn) { max-width: 56ch; }
 .sc-fn-sig { margin: 1px 0 4px; font: 11.5px/1.4 var(--mono); white-space: pre-wrap; color: var(--fg); }
-.sc-col-where { color: var(--dim); }
-.sc-col-src + .sc-col-src { margin-top: 4px; }
+.sc-col-block + .sc-col-block { margin-top: 8px; }
+.sc-col-desc { white-space: pre-wrap; }
+.sc-col-foot { color: var(--dim); font-size: 11px; overflow-wrap: anywhere; }
+.sc-col-desc + .sc-col-foot { margin-top: 4px; }
 .sc-fn-params { margin: 3px 0; }
 .sc-fn-param { margin: 1px 0; }
 .sc-sig { padding: 4px 8px; max-width: min(90ch, 90vw); }
