@@ -1,0 +1,254 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$comment": "Made from @dataform/core 3.2.1: the WorkflowSettings message of protos/configs.proto, protos/extension.proto, core/workflow_settings.ts and core/utils.ts (job labels) in github.com/dataform-co/dataform; https://docs.cloud.google.com/dataform/docs/configure-dataform; and, for defaultLocation, https://docs.cloud.google.com/bigquery/docs/locations. What is accepted was checked with `dataform compile` (CLI 3.1.2 and 3.2.1). No key is required, because core compiles without any of them: a project with a package.json has no dataformCoreVersion. The true/false settings take strings and numbers because core does.",
+  "title": "Dataform workflow_settings.yaml",
+  "description": "The settings of a Dataform project.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "dataformCoreVersion": {
+      "description": "The exact @dataform/core version to compile with, such as 3.2.1 (not a range). The CLI installs it in a temporary copy of the project, so the project can't also have a package.json; leave this out if it has one.",
+      "type": "string",
+      "pattern": "^$|^([3-9]|[1-9][0-9]+)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$",
+      "examples": ["3.2.1"]
+    },
+    "defaultProject": {
+      "description": "The Google Cloud project that actions are created in. An action's own `project` (or `database`) overrides it, and so do `--default-database` on the command line and a release configuration's project.",
+      "type": "string"
+    },
+    "defaultDataset": {
+      "description": "The BigQuery dataset that actions are created in. Without it, an action needs a dataset of its own. An action's own `dataset` (or `schema`) overrides it, and so does `--default-schema` on the command line.",
+      "type": "string"
+    },
+    "defaultLocation": {
+      "description": "The BigQuery location of the project's datasets and jobs: a multi-region such as US or EU, or a region such as europe-west2. `--default-location` on the command line overrides it.",
+      "type": "string",
+      "examples": [
+        "US",
+        "EU",
+        "africa-south1",
+        "asia-east1",
+        "asia-east2",
+        "asia-northeast1",
+        "asia-northeast2",
+        "asia-northeast3",
+        "asia-south1",
+        "asia-south2",
+        "asia-southeast1",
+        "asia-southeast2",
+        "asia-southeast3",
+        "australia-southeast1",
+        "australia-southeast2",
+        "europe-central2",
+        "europe-north1",
+        "europe-north2",
+        "europe-southwest1",
+        "europe-west1",
+        "europe-west2",
+        "europe-west3",
+        "europe-west4",
+        "europe-west6",
+        "europe-west8",
+        "europe-west9",
+        "europe-west10",
+        "europe-west12",
+        "me-central1",
+        "me-central2",
+        "me-west1",
+        "northamerica-northeast1",
+        "northamerica-northeast2",
+        "northamerica-south1",
+        "southamerica-east1",
+        "southamerica-west1",
+        "us-central1",
+        "us-central2",
+        "us-east1",
+        "us-east4",
+        "us-east5",
+        "us-south1",
+        "us-west1",
+        "us-west2",
+        "us-west3",
+        "us-west4",
+        "aws-ap-northeast-2",
+        "aws-ap-southeast-2",
+        "aws-eu-central-1",
+        "aws-eu-west-1",
+        "aws-us-east-1",
+        "aws-us-west-2",
+        "azure-eastus2"
+      ]
+    },
+    "defaultAssertionDataset": {
+      "description": "The BigQuery dataset that assertions are created in. Without it, they go in `defaultDataset`. `--assertion-schema` on the command line overrides it.",
+      "type": "string"
+    },
+    "vars": {
+      "description": "Your own variables, which code reads as `dataform.projectConfig.vars.<name>`. Every value must be a string, so quote numbers, dates, true and false. `--vars` on the command line and a release configuration override them one by one.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "projectSuffix": {
+      "description": "Added to the end of every action's Google Cloud project, after an underscore: `<project>_<projectSuffix>`. `--database-suffix` on the command line overrides it.",
+      "type": "string"
+    },
+    "datasetSuffix": {
+      "description": "Added to the end of every action's dataset, after an underscore: `<dataset>_<datasetSuffix>`. `--schema-suffix` on the command line overrides it, and so does a release configuration's schema suffix.",
+      "type": "string"
+    },
+    "namePrefix": {
+      "description": "Added to the start of every action's name, before an underscore: `<namePrefix>_<name>`. `--table-prefix` on the command line overrides it, and so does a release configuration's table prefix.",
+      "type": "string"
+    },
+    "builtinAssertionNamePrefix": {
+      "description": "Added to the start of the names of the assertions that Dataform makes from a table's `assertions` block, before an underscore. Needs @dataform/core 3.0.19 or newer.",
+      "type": "string"
+    },
+    "disableAssertions": {
+      "description": "Whether to disable every assertion, both those in a table's `assertions` block and those in files of their own. Defaults to false; `--disable-assertions` on the command line turns it on. Write true or false without quotes: any other text, even no or \"false\", counts as true.",
+      "type": ["boolean", "string", "number"],
+      "default": false
+    },
+    "defaultReservation": {
+      "description": "The BigQuery reservation that queries run in: `projects/<project>/locations/<location>/reservations/<name>`, or none. An action's own `reservation` overrides it, and so does `--default-reservation` on the command line. Only the Dataform CLI uses it so far. Needs @dataform/core 3.0.49 or newer.",
+      "type": "string",
+      "examples": ["none"]
+    },
+    "preserveGovernanceControls": {
+      "description": "Whether a table that is recreated keeps its columns' governance controls, such as data policies. Defaults to false; an action's own `preserveGovernanceControls` overrides it. Write true or false without quotes: any other text counts as true. Needs @dataform/core 3.0.62 or newer.",
+      "type": ["boolean", "string", "number"],
+      "default": false
+    },
+    "includeTestsInCompiledGraph": {
+      "description": "Whether the compiled graph also lists the project's unit tests (`type: \"test\"`). Defaults to false. Write true or false without quotes: any other text counts as true. Needs @dataform/core 3.0.55 or newer.",
+      "type": ["boolean", "string", "number"],
+      "default": false
+    },
+    "lineage": {
+      "description": "Whether runs report data lineage to Knowledge Catalog. Needs @dataform/core 3.0.64 or newer.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "description": "true reports the lineage of each action that runs, false opts the project out. `dataform run --emit-lineage` and `--no-emit-lineage` override it. Write true or false without quotes: any other text counts as true.",
+          "type": ["boolean", "string", "number"]
+        }
+      }
+    },
+    "defaultJobLabels": {
+      "description": "Labels for the BigQuery jobs of every action, at most 32. An action's own `jobLabels` override those with the same key, and so does `dataform run --job-labels`. Needs @dataform/core 3.1.3 or newer: 3.1.0 to 3.1.2 accept the key but ignore it.",
+      "type": "object",
+      "additionalProperties": false,
+      "patternProperties": {
+        "^(bigquery-workflow|bq-dea|data-preparation-file-loader|origin|single-file-asset-type)$|^(dataform[_-]|dataprep-|gcp-|goog-)": false,
+        "^[a-z][a-z0-9_-]{0,62}$": {
+          "description": "A job label. Its key and value can have lowercase letters, numbers, underscores and hyphens, up to 63 each, and the key starts with a letter. Keys that start with dataform_, dataform-, dataprep-, gcp- or goog- are reserved.",
+          "type": ["string", "integer", "boolean"],
+          "pattern": "^[a-z0-9_-]{0,63}$"
+        }
+      }
+    },
+    "defaultIcebergConfig": {
+      "description": "Defaults for the project's Apache Iceberg tables, those with an `iceberg` block. A table's data goes in `gs://<bucketName>/<tableFolderRoot>/<tableFolderSubpath>`. Needs @dataform/core 3.0.33 or newer.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "bucketName": {
+          "description": "The Cloud Storage bucket for Iceberg tables. A table's own `iceberg.bucketName` overrides it; a table with neither doesn't compile.",
+          "type": "string"
+        },
+        "tableFolderRoot": {
+          "description": "The top folder in the bucket. Defaults to _dataform; a table's own `iceberg.tableFolderRoot` overrides it.",
+          "type": "string"
+        },
+        "tableFolderSubpath": {
+          "description": "The folder under `tableFolderRoot`. Defaults to `<dataset>/<table>`, and a table's own `iceberg.tableFolderSubpath` overrides it.",
+          "type": "string"
+        },
+        "connection": {
+          "description": "The BigQuery connection that reads and writes the bucket. Defaults to DEFAULT; a table's own `iceberg.connection` overrides it. Needs @dataform/core 3.0.35 or newer.",
+          "type": "string",
+          "examples": ["DEFAULT"]
+        }
+      }
+    },
+    "defaultLakehouseConfig": {
+      "description": "The default catalog and namespace of actions with a `lakehouse` block, whose tables have four-part names. Needs @dataform/core 3.1.1 or newer.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "catalog": {
+          "description": "The default Lakehouse catalog. An action's own `lakehouse.catalog` overrides it.",
+          "type": "string"
+        },
+        "namespace": {
+          "description": "The default Lakehouse namespace. An action's own `lakehouse.namespace` overrides it.",
+          "type": "string"
+        }
+      }
+    },
+    "defaultNotebookRuntimeOptions": {
+      "description": "Defaults for running the project's notebooks.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "outputBucket": {
+          "description": "The Cloud Storage bucket that notebooks are written to after they run.",
+          "type": "string"
+        },
+        "runtimeTemplateName": {
+          "description": "The Colab runtime template that a notebook's runtime is created from. Needs @dataform/core 3.0.10 or newer.",
+          "type": "string"
+        },
+        "repositorySnapshotDestination": {
+          "description": "Where to upload a snapshot of the repository's files, which notebooks can then read. Needs @dataform/core 3.0.45 or newer.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "repositorySnapshotUri": {
+              "description": "The Cloud Storage URI to upload the snapshot to. Defaults to `outputBucket`, so one of the two must be set.",
+              "type": "string"
+            }
+          }
+        }
+      },
+      "anyOf": [
+        {
+          "properties": {
+            "repositorySnapshotDestination": {
+              "required": ["repositorySnapshotUri"]
+            }
+          }
+        },
+        {
+          "required": ["outputBucket"]
+        }
+      ]
+    },
+    "extension": {
+      "description": "A package that takes part in compiling the project. Needs @dataform/core 3.0.49 or newer.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "description": "The JavaScript module to load the extension from.",
+          "type": "string"
+        },
+        "compilationMode": {
+          "description": "When the extension runs: 1 is before Dataform compiles the project, 2 is in place of it. Use the number: the CLI ignores the names PROLOGUE and APPLICATION_CODE, and without a mode the extension doesn't run.",
+          "type": ["integer", "string"],
+          "examples": [1, 2]
+        },
+        "options": {
+          "description": "Options for the extension, whose values must be strings.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

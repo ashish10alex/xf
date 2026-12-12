@@ -1089,6 +1089,7 @@ export function splitDiagnostic(message, source, severity) {
   if (s.includes('bigquery')) return { badge: 'BigQuery', body: clean };
   if (s === 'pyrefly') return { badge: 'Python', body: clean };
   if (s === 'xf config') return { badge: 'Config', body: clean };
+  if (s === 'dbt yaml' || s === 'workflow_settings') return { badge: 'YAML', body: clean };
   if (s.includes('compile')) return { badge: 'Compile', body: clean };
   return { badge: severity === 'warning' ? 'Warning' : 'Error', body: clean };
 }
@@ -1353,11 +1354,12 @@ const lensField = cm.StateField.define({
 });
 
 // lensOf builds the line tint, gutter dot, and single-line EOL pill for each
-// line that has an error (or warning when warnings is true). Multiple
+// line that has an error (or warning when warnings is true, or the
+// diagnostic's lens is). Multiple
 // diagnostics on the same line collapse into one pill with a +N counter.
 function lensOf(doc, diags, warnings) {
   const byLine = new Map();
-  const shown = diags.filter((d) => d.severity === 'error' || (warnings && d.severity === 'warning'));
+  const shown = diags.filter((d) => d.severity === 'error' || ((warnings || d.lens) && d.severity === 'warning'));
   shown.sort((a, b) => (a.severity === 'error' ? 0 : 1) - (b.severity === 'error' ? 0 : 1));
   for (const d of shown) {
     const line = doc.lineAt(Math.min(Math.max(d.from, 0), doc.length));

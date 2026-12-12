@@ -1,0 +1,44 @@
+# Every key, as `dataform compile` (core 3.2.1) accepts it.
+dataformCoreVersion: 3.2.1
+defaultProject: example-project
+defaultDataset: example
+defaultLocation: EU
+defaultAssertionDataset: example_assertions
+vars:
+  start_date: "2024-01-01"
+  max_rows: "100"
+  empty: ""
+  1: one
+projectSuffix: dev
+datasetSuffix: dev
+namePrefix: dev
+builtinAssertionNamePrefix: check
+disableAssertions: false
+defaultReservation: projects/example-project/locations/EU/reservations/etl
+preserveGovernanceControls: true
+includeTestsInCompiledGraph: true
+lineage:
+  enabled: true
+defaultJobLabels:
+  team: data
+  cost_center: 1234
+  nightly: true
+  unset: ""
+defaultIcebergConfig:
+  bucketName: example-bucket
+  tableFolderRoot: tables
+  tableFolderSubpath: raw
+  connection: example-project.eu.example-connection
+defaultLakehouseConfig:
+  catalog: example_catalog
+  namespace: example_namespace
+defaultNotebookRuntimeOptions:
+  outputBucket: gs://example-bucket
+  runtimeTemplateName: projects/example-project/locations/europe-west1/notebookRuntimeTemplates/1
+  repositorySnapshotDestination:
+    repositorySnapshotUri: gs://example-bucket/snapshot
+extension:
+  name: example-extension
+  compilationMode: 0
+  options:
+    mode: fast

@@ -204,6 +204,20 @@ spark-functions version="4.3.0":
     go run ./internal/sparkfuncs/gen -version {{version}}
     go test ./internal/sparkfuncs/...
 
+# Copy dbt's YAML schemas from dbt-labs/dbt-jsonschema at a commit (change the default to the one you take)
+[unix]
+dbt-schemas commit="6a401244651d3b5e0fd2f7cfcfb120187118edb4":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    from=https://raw.githubusercontent.com/dbt-labs/dbt-jsonschema/{{commit}}
+    to=internal/yamlschema/schemas/dbt
+    for f in dbt_project dbt_yml_files packages dependencies selectors; do
+        curl -fsSL "$from/schemas/latest/$f-latest.json" -o "$to/$f-latest.json"
+        curl -fsSL "$from/schemas/latest_fusion/$f-latest-fusion.json" -o "$to/$f-latest-fusion.json"
+    done
+    curl -fsSL "$from/License.md" -o "$to/LICENSE.md"
+    go test ./internal/yamlschema/
+
 # Verify GCP projects, Dataplex lineage, and BI query history for the xf impact benchmark
 [unix]
 bench-verify:

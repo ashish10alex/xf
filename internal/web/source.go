@@ -634,6 +634,11 @@ func (p *projectState) readSourceRequest(w http.ResponseWriter, r *http.Request,
 	if !readSourceJSON(w, r, req) {
 		return "", false
 	}
+	return p.actionRequest(w, req)
+}
+
+// actionRequest is readSourceRequest for a request already decoded.
+func (p *projectState) actionRequest(w http.ResponseWriter, req *sourceRequest) (string, bool) {
 	if _, err := p.actionSourcePath(req.File); err != nil {
 		sourceError(w, err)
 		return "", false
@@ -646,6 +651,7 @@ func (p *projectState) readSourceRequest(w http.ResponseWriter, r *http.Request,
 type completionView struct {
 	Label  string `json:"label"`
 	Detail string `json:"detail,omitempty"`
+	Doc    string `json:"doc,omitempty"`
 	Insert string `json:"insert"`
 	Filter string `json:"filter,omitempty"`
 	From   int    `json:"from"`
@@ -655,10 +661,26 @@ type completionView struct {
 // sourceComplete answers with what can be typed at offset in the text:
 // navigate's completions, as xf lsp offers them (a ${ref()} after a $,
 // names in a config's dependencies and tags, the config's keys and the
-// values some take; dbt's refs, sources and macros).
+// values some take; dbt's refs, sources and macros), or in a YAML file
+// with a schema, that one's (sourceyaml.go).
 func (p *projectState) sourceComplete(w http.ResponseWriter, r *http.Request) {
 	var req sourceRequest
-	abs, ok := p.readSourceRequest(w, r, &req)
+	if !readSourceJSON(w, r, &req) {
+		return
+	}
+	answer := func(items []completionView) {
+		writeJSON(w, struct {
+			Items []completionView `json:"items"`
+		}{items})
+	}
+	if set, err := p.yamlSet(req.File); err != nil {
+		sourceError(w, err)
+		return
+	} else if set != nil {
+		answer(p.yamlCompletions(set, req.Text, byteAt(req.Text, req.Offset)))
+		return
+	}
+	abs, ok := p.actionRequest(w, &req)
 	if !ok {
 		return
 	}
@@ -682,9 +704,7 @@ func (p *projectState) sourceComplete(w http.ResponseWriter, r *http.Request) {
 		out = append(out, completionView{Label: c.Label, Detail: c.Detail, Insert: c.InsertText, Filter: c.FilterText,
 			From: units(c.Start), Kind: kind})
 	}
-	writeJSON(w, struct {
-		Items []completionView `json:"items"`
-	}{out})
+	answer(out)
 }
 
 // refView is a table the text refers to, where it does.
@@ -882,11 +902,26 @@ type configKeyView struct {
 	Unread     bool     `json:"unread,omitempty"`
 }
 
-// sourceConfigKey answers with the config key at offset in a sqlx file,
-// or null. It needs no compile.
+// sourceConfigKey answers with the config key at offset in a sqlx file, or
+// the key in a YAML file with a schema, or null. It needs no compile.
 func (p *projectState) sourceConfigKey(w http.ResponseWriter, r *http.Request) {
 	var req sourceRequest
-	abs, ok := p.readSourceRequest(w, r, &req)
+	if !readSourceJSON(w, r, &req) {
+		return
+	}
+	answer := func(v *configKeyView) {
+		writeJSON(w, struct {
+			Key *configKeyView `json:"key"`
+		}{v})
+	}
+	if set, err := p.yamlSet(req.File); err != nil {
+		sourceError(w, err)
+		return
+	} else if set != nil {
+		answer(yamlKey(set, req.Text, req.Offset))
+		return
+	}
+	abs, ok := p.actionRequest(w, &req)
 	if !ok {
 		return
 	}
@@ -895,9 +930,7 @@ func (p *projectState) sourceConfigKey(w http.ResponseWriter, r *http.Request) {
 		v = &configKeyView{From: unitsAt(req.Text, k.Start), To: unitsAt(req.Text, k.End), Path: k.Path, Kind: k.Kind, Doc: k.Doc,
 			Values: k.Values, For: k.For, ConfigType: k.ConfigType, Unread: k.Unread()}
 	}
-	writeJSON(w, struct {
-		Key *configKeyView `json:"key"`
-	}{v})
+	answer(v)
 }
 
 // lineColAt returns the 0-based line number and 0-based UTF-16 column of the

@@ -14,6 +14,10 @@
 //     what the file's own config columns say of that name
 //   - K (or the mouse) on a config key shows what it does (navigate's
 //     config.go), its values and the action types that read it
+//   - in a YAML file with a schema (workflow_settings.yaml, a dbt project's
+//     and its properties files), completion of its keys and values, marks
+//     on what the schema refuses as you type, and K (or the mouse) on a
+//     key says what it does (internal/yamlschema, ADR 0051)
 //   - K (or the mouse) on an includes name in JavaScript (parameters.X,
 //     X declared in includes/parameters.js) shows its declaration as
 //     written, and the comment above it; the server reads that one file
@@ -119,6 +123,7 @@ export function inTemplate(state, pos) {
 }
 
 // isPy says the pane shows a Python file, which pyrefly knows of.
+const isYAML = () => !!(SRC.view && SRC.view.lang === 'yaml');
 const isPy = () => !!(SRC.view && SRC.view.lang === 'python');
 
 // ---- Python ----
@@ -316,13 +321,19 @@ function includeCard(inc) {
 // ---- config keys ----
 
 // configKeyWord is where the key starts when pos is on one in a .sqlx
-// file's JavaScript: a word, quoted or not, before a colon on its line;
-// else -1. It reads the line only, so a hover anywhere else asks the
+// file's JavaScript: a word, quoted or not, before a colon on its line, or
+// on one in a YAML file; else -1. It reads the line only, so a hover anywhere else asks the
 // server nothing; the server says whether it is a config's key.
 function configKeyWord(state, pos) {
-  if (!SRC.view || SRC.view.lang !== 'sqlx') return -1;
+  if (!SRC.view || (SRC.view.lang !== 'sqlx' && !isYAML())) return -1;
   const line = state.doc.lineAt(pos);
   const t = line.text;
+  if (isYAML()) {
+    // A key may hold a dash (model-paths) or start with a + (+materialized).
+    const m = /^(\s*(?:-\s+)*["']?)([\w.+-]+)["']?\s*:(?:\s|$)/.exec(t);
+    const a = m ? line.from + m[1].length : -1;
+    return m && pos >= a && pos <= a + m[2].length ? a : -1;
+  }
   let a = pos - line.from, b = a;
   while (a > 0 && /\w/.test(t[a - 1])) a--;
   while (b < t.length && /\w/.test(t[b])) b++;
@@ -357,7 +368,7 @@ function configKeyCard(k) {
   root.className = 'sc-card sc-fn sc-cfg';
   const sig = document.createElement('pre');
   sig.className = 'sc-fn-sig';
-  sig.textContent = k.path + ': ' + k.kind;
+  sig.textContent = k.path + (k.kind ? ': ' + k.kind : '');
   root.append(sig);
   const line = (text, cls) => {
     const d = document.createElement('div');
@@ -365,7 +376,7 @@ function configKeyCard(k) {
     d.textContent = text;
     root.append(d);
   };
-  line(k.doc);
+  if (k.doc) line(k.doc);
   if (k.values) line('values: ' + k.values.join(' · '));
   if (k.for) line('for: ' + k.for.join(' · '));
   if (k.unread) line('a ' + k.configType + ' doesn\'t read it', 'sc-card-warn');
@@ -461,6 +472,16 @@ async function goToDefinition(view) {
 const mayComplete = (before, state, pos) => /\$\w*$/.test(before) || /["'][\w.\- ]*$/.test(before) || /\{\{-?\s*\w*$/.test(before)
   || (SRC.view.lang === 'sqlx' && /(^|[{,\n])[ \t]*[A-Za-z_]\w*$/.test(before) && inJavaScript(state, pos));
 
+// mayCompleteYAML says whether the cursor is where a YAML key or value may
+// be typed: in a word that starts the line (after its dashes), or that
+// follows a key's colon or a list's [ or comma, and not in a comment.
+export function mayCompleteYAML(state, pos) {
+  const line = state.doc.lineAt(pos);
+  const before = line.text.slice(0, pos - line.from);
+  return /^\s*(?:-\s+)*["']?[\w.+-]+$/.test(before) || /^\s*-\s+$/.test(before)
+    || /:\s+(?:["']?[\w.+-]*|\[(?:[^\]#]*,)?\s*["']?[\w.+-]*)$/.test(before) || /\bref\(\s*["'][\w.]*$/.test(before);
+}
+
 // KIND_TYPES is the completion type (its class in the list) of each kind
 // of server item; a ref or dependency is a class.
 const KIND_TYPES = { macro: 'function', tag: 'keyword', configKey: 'property', configValue: 'enum' };
@@ -469,7 +490,7 @@ async function serverSource(context) {
   const { state, pos } = context;
   if (!SRC.view || isPy()) return null;
   const before = state.doc.sliceString(Math.max(0, pos - 200), pos);
-  if (!context.explicit && !mayComplete(before, state, pos)) return null;
+  if (!context.explicit && !(isYAML() ? mayCompleteYAML(state, pos) : mayComplete(before, state, pos))) return null;
   let res;
   try { res = await post('/api/source/complete', { file: SRC.file, text: state.doc.toString(), offset: pos }); } catch { return null; }
   if (!res || !res.items.length) return null;
@@ -479,9 +500,12 @@ async function serverSource(context) {
   // filtered here.
   const all = res.items.map((i) => ({
     label: i.label, detail: i.detail, apply: i.insert,
-    type: KIND_TYPES[i.kind] || 'class', boost: 3,
+    type: KIND_TYPES[i.kind] || 'class', boost: 3, info: i.doc || undefined,
   }));
   const typed = state.doc.sliceString(from, pos);
+  // A YAML value typed whole has nothing to complete, and enter after it
+  // is a new line.
+  if (isYAML() && res.items.some((i) => i.kind !== 'configKey' && i.label === typed)) return null;
   const stripDollar = (t) => t.replace(/^\$/, '');
   // After a $ the server's refs are the same whatever is typed after it,
   // so the page filters them at each key until the next compile, which
@@ -651,7 +675,7 @@ async function diagnose() {
   let at = 0;
   for (const l of lines) { starts.push(at); at += l.length + 1; }
   const doc = ed.view.state.doc;
-  const diags = keptMarks(ed, true);
+  const diags = keptMarks(ed, (d) => d.source === 'pyrefly' || d.lens);
   for (const d of res.diagnostics) {
     if (d.line >= lines.length) continue;
     const a = starts[d.line] + Math.min(d.start, lines[d.line].length);
@@ -663,20 +687,57 @@ async function diagnose() {
   ed.setMarks(diags);
 }
 
-// keptMarks are the marks shown now, where they are now: pyrefly's (py),
-// or the others. Setting one kind keeps the other.
-function keptMarks(ed, py) {
+// keptMarks are the marks shown now that keep says to keep, where they are
+// now. There are three kinds, the compile's and dry runs', pyrefly's and a
+// YAML file's schema's (lens), and setting one keeps the others.
+function keptMarks(ed, keep) {
   const out = [];
   cm.forEachDiagnostic(ed.view.state, (d, from, to) => {
-    if ((d.source === 'pyrefly') === py) out.push({ ...d, from, to });
+    if (keep(d)) out.push({ ...d, from, to });
   });
   return out;
 }
 
 hooks.sourcePythonMarks = (marks) => {
   const ed = sourceEditor();
-  if (ed) ed.setMarks([...keptMarks(ed, false), ...marks]);
+  if (ed) ed.setMarks([...keptMarks(ed, (d) => d.source !== 'pyrefly'), ...marks]);
 };
+
+// ---- a YAML file's schema ----
+
+// checkYAML marks what the file's schema refuses in the text as it is now.
+// unschemaed is the last file found to have none, so typing in it asks
+// nothing.
+let yamlTimer = 0;
+let yamlSeq = 0;
+let unschemaed = null;
+
+async function checkYAML() {
+  clearTimeout(yamlTimer);
+  const seq = ++yamlSeq;
+  const ed = sourceEditor();
+  if (!ed || !isYAML() || !SRC.file || SRC.file === unschemaed || isLibraryFile(SRC.file)) return;
+  // With the list of completions open a key is half typed, which isn't YAML.
+  if (cm.completionStatus(ed.view.state) === 'active') { yamlTimer = setTimeout(checkYAML, yamlCheckMs); return; }
+  const file = SRC.file;
+  const doc = ed.view.state.doc;
+  let res;
+  try { res = await post('/api/source/yaml', { file, text: doc.toString() }); } catch { return; }
+  // An edit since has its own check coming.
+  if (seq !== yamlSeq || file !== SRC.file || ed.view.state.doc !== doc) return;
+  if (!res.schema) { unschemaed = file; return; }
+  const marks = keptMarks(ed, (d) => !d.lens);
+  for (const d of res.diagnostics) {
+    if (d.line >= doc.lines) continue;
+    const line = doc.line(d.line + 1);
+    const from = Math.min(line.from + d.start, line.to);
+    marks.push({ from, to: Math.min(Math.max(line.from + d.end, from), line.to), severity: d.severity, message: d.message, source: d.source, lens: true });
+  }
+  ed.setMarks(marks);
+}
+
+// yamlCheckMs is how long typing pauses before the text is checked.
+const yamlCheckMs = 400;
 
 // ---- defer to prod's labels (ADR 0031) ----
 
@@ -907,7 +968,11 @@ hooks.sourceExtensions = () => (loadFunctions(), [
 ]);
 hooks.sourceHover = (view) => { cardAtCursor(view); };
 hooks.sourceDefinition = (view) => { goToDefinition(view); };
-hooks.sourceUpdate = (u) => { if (u.docChanged && sinceSave) sinceSave = sinceSave.compose(u.changes); };
+hooks.sourceUpdate = (u) => {
+  if (!u.docChanged) return;
+  if (sinceSave) sinceSave = sinceSave.compose(u.changes);
+  if (isYAML()) { clearTimeout(yamlTimer); yamlTimer = setTimeout(checkYAML, yamlCheckMs); }
+};
 function clearLookups() {
   lastRefs = { file: null, text: null, p: null };
   lastInclude = { file: null, text: null, at: -1, p: null };
@@ -920,6 +985,8 @@ hooks.sourceLoaded = () => {
   if (ed) ed.setMarks([]);
   resetSinceSave();
   diagnose();
+  unschemaed = null;
+  checkYAML();
   refLabels();
   pythonShown(SRC.view);
 };

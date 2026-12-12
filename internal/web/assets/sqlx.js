@@ -493,9 +493,26 @@ const dbtLanguage = streamOf('dbt', false, true);
 const sqlLanguage = streamOf('sql', false, false);
 const jsLanguage = cm.StreamLanguage.define(js);
 const plainLanguage = [];
+
+// yamlIndent is the column a new YAML line starts at: under the key after a
+// list item's dash, and two in from a key left open (key: or key: |); null,
+// as the line before, for anything else. CodeMirror's mode has none.
+export function yamlIndent(state, after, context) {
+  const at = context.options.simulateBreak;
+  if (at == null) return null; // indenting lines already there would be a guess
+  const line = context.state.doc.lineAt(at);
+  const before = line.text.slice(0, at - line.from).replace(/(^|\s)#.*$/, '').trimEnd();
+  const [start, space] = /^(\s*)(?:-\s+)*/.exec(before);
+  if (state.literal && space.length > state.keyCol) return null; // a block of text
+  if ((before.match(/[[{]/g) || []).length > (before.match(/[\]}]/g) || []).length) return null;
+  if (/:(\s+[|>][+-]?\d*)?$/.test(before)) return start.length + context.unit;
+  return start !== space && /^(["']?)[\w.+-]+\1\s*:\s/.test(before.slice(start.length)) ? start.length : null;
+}
+const yamlMode = { ...cm.yamlMode, indent: yamlIndent };
+
 // The other files the source pane opens from the file tree: a project's
 // settings and schema files, a dbt Python model, scripts, Terraform.
-const otherModes = { json: cm.jsonMode, yaml: cm.yamlMode, toml: cm.tomlMode, python: cm.pythonMode, shell: cm.shellMode, hcl: hclMode, markdown: mdMode };
+const otherModes = { json: cm.jsonMode, yaml: yamlMode, toml: cm.tomlMode, python: cm.pythonMode, shell: cm.shellMode, hcl: hclMode, markdown: mdMode };
 const otherLanguages = {};
 
 // languageFor is the language of a file the server calls lang ("sqlx",
