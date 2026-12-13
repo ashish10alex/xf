@@ -5,7 +5,7 @@
 import { S, redraw, get, post, copy, hooks, fader, onMac, openLink, openProjects, openWarehousePicker, openProfilePicker, openScratchWarehouse, askQuit, projectURL, scratchPopoutURL, popoutFeatures, toggleVimMode } from './state.js';
 
 export { popoutFeatures };
-import { openThemePicker, themeLabel } from './theme.js';
+import { T, openThemePicker, themeLabel } from './theme.js';
 import { part } from './workspace.js';
 import { vimOn } from './vim-mode.js';
 
@@ -1836,9 +1836,10 @@ function downloadCSV() {
 }
 
 // scratchReturn gives the keys back to the editor the palette was opened
-// from, unless what the palette ran took them, or asks something.
+// from, unless what the palette ran took them, or asks something. The theme
+// picker gives them back as it closes.
 function scratchReturn() {
-  if (!SC.open || SC.focus !== 'editor' || S.overlay || SC.delAsk || SC.confirm || SC.recentOpen || (hooks.settingsOpen && hooks.settingsOpen())) return;
+  if (!SC.open || SC.focus !== 'editor' || S.overlay || T.pick || SC.delAsk || SC.confirm || SC.recentOpen || (hooks.settingsOpen && hooks.settingsOpen())) return;
   focusEditor();
 }
 

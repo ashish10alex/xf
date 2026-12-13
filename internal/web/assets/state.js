@@ -211,18 +211,23 @@ function firstReady() {
 }
 
 // keysLayer names what has the keys over the project's panes: an overlay,
-// or the Scratch, Settings or Checks page; '' while the panes have them.
-const keysLayer = () => S.overlay || (S.checks ? 'checks' : '') || (S.inspector ? 'inspector' : '') || (S.depGraph ? 'depGraph' : '')
+// the theme picker, or the Scratch, Settings or Checks page; '' while the
+// panes have them.
+const keysLayer = () => S.overlay || (T.pick ? 'themes' : '') || (S.checks ? 'checks' : '') || (S.inspector ? 'inspector' : '') || (S.depGraph ? 'depGraph' : '')
   || (hooks.scratchOpen && hooks.scratchOpen() ? 'scratch' : '')
   || (hooks.settingsOpen && hooks.settingsOpen() ? 'settings' : '');
-let layerWas = '', focusWas = '';
+let layerWas = '', focusWas = '', pickWas = false;
 
 // returnAfterLayer gives the keys to the source editor, in vim's normal
 // mode, when an overlay or page closes, whether what was picked there ran
 // or not: the focus return rule. What ran there may have given them to the
 // file tree, Search or the log, which keep them. The editor may have just
-// been drawn again, so it gets them after this draw.
+// been drawn again, so it gets them after this draw. Over the Scratch view
+// the theme picker gives them back to Scratch's editor, if it had them.
 function returnAfterLayer() {
+  const picked = pickWas && !T.pick;
+  pickWas = !!T.pick;
+  if (picked && hooks.scratchReturn) hooks.scratchReturn();
   if (S.mode !== 'project') { layerWas = ''; return; }
   const layer = keysLayer();
   if (layer && !layerWas) focusWas = S.focus;
