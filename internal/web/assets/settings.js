@@ -727,6 +727,8 @@ function scheduleSave() {
   autoTimer = setTimeout(() => {
     const j = fileState(level);
     if (j.draft === null) return;
+    // With the list of completions open a word is half typed.
+    if (level === levelName() && jsonEditor && jsonEditor.completing()) { scheduleSave(); return; }
     const bad = syntaxMarks(j.draft);
     if (bad.length) { setMarks(level, bad, 'not saved: line ' + bad[0].line + ': ' + bad[0].message); return; }
     if (ms > 0 && !j.conflict) saveFile(level);

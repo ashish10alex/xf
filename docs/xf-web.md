@@ -252,6 +252,7 @@ The CLI and `xf lsp` read the same files, so a change there applies to them the 
 Each setting shows its field on the right and, under it, where its value comes from; a field set in no file shows the value in use, dimmed.
 A green bar marks a setting the file sets, with its default and **reset**.
 **Changed** in the sidebar (`c`) shows only those.
+The **JSON** view edits the scope's file as text and completes it as you type (`ctrl+space` asks): the keys the file doesn't set yet, each with what it does and its default, and the values of a key that takes a fixed set or has a default. `.xf/config.json` in the source pane completes the same way.
 On the list of projects the gear's Settings edit the Global file alone.
 See [ADR 0019](adr/0019-xf-web-settings-page-has-an-overview.md).
 

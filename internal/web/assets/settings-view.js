@@ -657,6 +657,13 @@ function Sidebar({ sections, counts, cls }) {
 
 let made = null; // the editor, made the first time the view shows
 
+// jsonSource completes the file's keys and values (settings-complete.js).
+async function jsonSource(context) {
+  const { optionsAt } = await import('./settings-complete.js');
+  if (context.aborted || !SET.data) return null;
+  return optionsAt(context.state.doc.toString(), context.pos, SET.data.keys, SET.tab === 'project', context.explicit);
+}
+
 function jsonEditorDOM() {
   if (made) return made;
   const box = document.createElement('div');
@@ -666,6 +673,7 @@ function jsonEditorDOM() {
     save: () => se.saveFile(),
     leave: () => redraw(),
     lensWarnings: true,
+    extensions: [cm.autocompletion({ override: [jsonSource], activateOnTyping: true, icons: false, maxRenderedOptions: 60, selectOnOpen: true, filterStrict: true })],
     say: (msg) => { S.flash = msg || ''; redraw(); },
     onUpdate: (u) => { if (u.docChanged) se.onJSONEdit(ed.doc()); },
   });
@@ -675,6 +683,7 @@ function jsonEditorDOM() {
     doc: ed.doc,
     set: ed.set,
     focus: ed.focus,
+    completing: () => cm.completionStatus(ed.view.state) === 'active',
     // mark shows the server's marks ({line, key, severity, message}): the
     // key's name underlined, else the line, and the message after it.
     mark(marks) {

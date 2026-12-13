@@ -18,6 +18,8 @@
 //     and its properties files), completion of its keys and values, marks
 //     on what the schema refuses as you type, and K (or the mouse) on a
 //     key says what it does (internal/yamlschema, ADR 0051)
+//   - in .xf/config.json, completion of xf's settings and their values
+//     (settings-complete.js)
 //   - K (or the mouse) on an includes name in JavaScript (parameters.X,
 //     X declared in includes/parameters.js) shows its declaration as
 //     written, and the comment above it; the server reads that one file
@@ -125,6 +127,7 @@ export function inTemplate(state, pos) {
 // isPy says the pane shows a Python file, which pyrefly knows of.
 const isYAML = () => !!(SRC.view && SRC.view.lang === 'yaml');
 const isPy = () => !!(SRC.view && SRC.view.lang === 'python');
+const isConfig = () => SRC.file === '.xf/config.json';
 
 // ---- Python ----
 
@@ -488,7 +491,7 @@ const KIND_TYPES = { macro: 'function', tag: 'keyword', configKey: 'property', c
 
 async function serverSource(context) {
   const { state, pos } = context;
-  if (!SRC.view || isPy()) return null;
+  if (!SRC.view || isPy() || isConfig()) return null;
   const before = state.doc.sliceString(Math.max(0, pos - 200), pos);
   if (!context.explicit && !(isYAML() ? mayCompleteYAML(state, pos) : mayComplete(before, state, pos))) return null;
   let res;
@@ -518,6 +521,17 @@ async function serverSource(context) {
   const options = byParts(all, stripDollar(typed));
   if (!options.length) return null;
   return { from, options, filter: false, getMatch: (o) => o.ranges };
+}
+
+// configSource completes .xf/config.json, from the settings as the server
+// lists them, asked for once a file shown.
+let settingKeys = null;
+async function configSource(context) {
+  if (!isConfig()) return null;
+  if (!settingKeys) settingKeys = get('/api/settings').then((a) => a.keys, () => { settingKeys = null; return null; });
+  const [{ optionsAt }, keys] = await Promise.all([import('./settings-complete.js'), settingKeys]);
+  if (context.aborted || !keys) return null;
+  return optionsAt(context.state.doc.toString(), context.pos, keys, true, context.explicit);
 }
 
 // compileGen counts the compiles finished, after which a $'s refs are
@@ -940,7 +954,7 @@ function jumpToSymbol(sym) {
 // The functions are asked for with the editor, so hover and K know them
 // before any completion.
 hooks.sourceExtensions = () => (loadFunctions(), [
-  cm.autocompletion({ override: [pathSource, ...[serverSource, columnSource, functionSource, (c) => (isPy() && hooks.pythonComplete ? hooks.pythonComplete(c) : null)].map(unlessPaths)], activateOnTyping: true, icons: false, maxRenderedOptions: 60, selectOnOpen: true, filterStrict: true }),
+  cm.autocompletion({ override: [pathSource, ...[serverSource, configSource, columnSource, functionSource, (c) => (isPy() && hooks.pythonComplete ? hooks.pythonComplete(c) : null)].map(unlessPaths)], activateOnTyping: true, icons: false, maxRenderedOptions: 60, selectOnOpen: true, filterStrict: true }),
   hover,
   cardField,
   refLabelField,
@@ -981,6 +995,7 @@ function clearLookups() {
 
 hooks.sourceLoaded = () => {
   clearLookups();
+  settingKeys = null;
   const ed = sourceEditor();
   if (ed) ed.setMarks([]);
   resetSinceSave();
