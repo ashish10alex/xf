@@ -30,7 +30,7 @@ install:
         "$bin" app refresh
     fi
     if [ "$(uname)" = Darwin ] && launchctl print "gui/$(id -u)/dev.xf.web" >/dev/null 2>&1; then
-        launchctl kickstart -k "gui/$(id -u)/dev.xf.web"
+        bash scripts/launchd/xf-web-agent.sh restart
         echo "restarted xf web (dev.xf.web) on the new xf"
     fi
 

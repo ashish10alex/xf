@@ -6,6 +6,7 @@
 # Mac app" in docs/xf-web.md.
 #
 #   xf-web-agent.sh install [port]   write and start the agent (default port 7777)
+#   xf-web-agent.sh restart          start it again, on the xf now installed
 #   xf-web-agent.sh uninstall        stop and remove it
 #   xf-web-agent.sh print [port]     show the plist without installing it
 
@@ -51,6 +52,25 @@ make_plist() {
 PLIST
 }
 
+# load starts the agent afresh from its plist, stopping an earlier copy
+# first. launchd pins an agent to the signature of the binary it was loaded
+# with, so after a new build `launchctl kickstart -k` has macOS kill the
+# first launch, and the next waits ThrottleInterval: loading it again pins
+# the new binary. An agent just stopped takes a moment to unload, and
+# can't be loaded until it has.
+load() {
+  local domain err i
+  domain="gui/$(id -u)"
+  launchctl bootout "$domain/$label" 2>/dev/null || true
+  for ((i = 0; i < 50; i++)); do
+    err=$(launchctl bootstrap "$domain" "$plist" 2>&1) && return 0
+    sleep 0.2
+  done
+  echo "couldn't start $label: $err" >&2
+  echo "start it with: launchctl bootstrap $domain $plist" >&2
+  return 1
+}
+
 need_xf() {
   [ -n "$xf_bin" ] || { echo "xf isn't on PATH: install it first (README, 'Install')" >&2; exit 1; }
 }
@@ -59,12 +79,14 @@ case "$cmd" in
   install)
     need_xf
     mkdir -p ~/Library/LaunchAgents ~/Library/Logs
-    # Stop an earlier copy first, so a changed port or path takes effect.
-    launchctl bootout "gui/$(id -u)/$label" 2>/dev/null || true
     make_plist > "$plist"
     plutil -lint "$plist" >/dev/null
-    launchctl bootstrap "gui/$(id -u)" "$plist"
+    load # afresh, so a changed port or path takes effect
     echo "xf web runs on http://127.0.0.1:$port (log: $log)"
+    ;;
+  restart)
+    [ -f "$plist" ] || { echo "$label isn't installed: $(basename "$0") install" >&2; exit 1; }
+    load
     ;;
   uninstall)
     launchctl bootout "gui/$(id -u)/$label" 2>/dev/null || true
@@ -76,7 +98,7 @@ case "$cmd" in
     make_plist
     ;;
   *)
-    echo "usage: $(basename "$0") install [port] | uninstall | print [port]" >&2
+    echo "usage: $(basename "$0") install [port] | restart | uninstall | print [port]" >&2
     exit 2
     ;;
 esac

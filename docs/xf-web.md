@@ -108,7 +108,7 @@ Then open `http://127.0.0.1:7777` in Chrome and install the page.
 From then on, opening `xf` anywhere starts at once, with nothing to launch first.
 The agent turns the 45s auto-exit off (`--web-auto-exit-seconds 0`), takes your login shell's `PATH` so xf web finds `dataform`, `gcloud` and `dbt`, starts in your home folder (so it opens on the list of projects), and logs to `~/Library/Logs/xf-web.log`.
 `print` shows the plist without installing it and `uninstall` stops and removes the agent.
-`just install` restarts the agent on the new binary (by hand: `launchctl kickstart -k gui/$(id -u)/dev.xf.web`); re-run `install` if the path of `xf` changed.
+`just install` restarts the agent on the new binary (by hand: `scripts/launchd/xf-web-agent.sh restart`; after a new build `launchctl kickstart` has macOS kill the first launch, as launchd pins the agent to the binary it loaded); re-run `install` if the path of `xf` changed.
 With the agent installed, a Raycast `xf` script command and the installed app both show up as `xf`; keep one of them (the app brings its own window forward, the script finds a Chrome `--app` window).
 
 **Browser windows (xf web only).**
