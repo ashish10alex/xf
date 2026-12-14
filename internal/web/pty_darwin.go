@@ -3,6 +3,8 @@ package web
 import (
 	"bytes"
 	"os"
+	"path/filepath"
+	"regexp"
 	"syscall"
 	"unsafe"
 
@@ -42,18 +44,35 @@ func openPTY() (*os.File, string, error) {
 	return m, name, nil
 }
 
-// procName is pid's command name, "" when it is gone.
+// procName is pid's command name, "" when it is gone. macOS names a
+// process after its file with links resolved, which for a command kept as
+// a link to its version's file (claude) is the version: what it was
+// started as names that one.
 func procName(pid int) string {
 	kp, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
 	if err != nil {
 		return ""
 	}
-	b := make([]byte, 0, len(kp.Proc.P_comm))
-	for _, c := range kp.Proc.P_comm {
-		if c == 0 {
-			break
+	name := unix.ByteSliceToString(kp.Proc.P_comm[:])
+	if versionName.MatchString(name) {
+		if a := procArg0(pid); a != "" {
+			return filepath.Base(a)
 		}
-		b = append(b, byte(c))
 	}
-	return string(b)
+	return name
+}
+
+// versionName matches a file named after a version: 2.1.333.
+var versionName = regexp.MustCompile(`^v?\d+(\.\d+)+`)
+
+// procArg0 is what pid was started as, "" when it can't be read:
+// kern.procargs2 is argc, the path, NULs to pad it, then the arguments.
+func procArg0(pid int) string {
+	buf, err := unix.SysctlRaw("kern.procargs2", pid)
+	if err != nil || len(buf) < 4 {
+		return ""
+	}
+	_, rest, _ := bytes.Cut(buf[4:], []byte{0})
+	arg0, _, _ := bytes.Cut(bytes.TrimLeft(rest, "\x00"), []byte{0})
+	return string(arg0)
 }
