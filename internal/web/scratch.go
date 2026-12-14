@@ -131,10 +131,13 @@ func newScratchID() string {
 
 // scratchView is one scratch as the page lists it.
 type scratchView struct {
-	ID       string    `json:"id"`
-	From     string    `json:"from,omitempty"`
-	Modified time.Time `json:"modified"`
-	Preview  string    `json:"preview"`
+	ID          string    `json:"id"`
+	From        string    `json:"from,omitempty"`
+	Modified    time.Time `json:"modified"`
+	Preview     string    `json:"preview"`
+	Description string    `json:"description,omitempty"`
+	Tag         string    `json:"tag,omitempty"`
+	Protected   bool      `json:"protected,omitempty"`
 }
 
 // scratchFile is a scratch with its text.
@@ -164,6 +167,10 @@ func shortenText(s string, n int) string {
 }
 
 func (p *projectState) readScratch(id string) (*scratchFile, error) {
+	return p.readScratchWithProps(id, p.scratchPropsOf(id))
+}
+
+func (p *projectState) readScratchWithProps(id string, props scratchProps) (*scratchFile, error) {
 	path, ok := p.scratchPath(id)
 	if !ok {
 		return nil, errors.New("not a scratch: " + id)
@@ -178,8 +185,16 @@ func (p *projectState) readScratch(id string) (*scratchFile, error) {
 	}
 	meta, sql := parseScratch(string(data))
 	return &scratchFile{
-		scratchView: scratchView{ID: id, From: meta.From, Modified: info.ModTime(), Preview: firstCodeLine(sql)},
-		Project:     meta.Project, Location: meta.Location, SQL: sql,
+		scratchView: scratchView{
+			ID:          id,
+			From:        meta.From,
+			Modified:    info.ModTime(),
+			Preview:     firstCodeLine(sql),
+			Description: props.Description,
+			Tag:         props.Tag,
+			Protected:   props.Protected,
+		},
+		Project: meta.Project, Location: meta.Location, SQL: sql,
 	}, nil
 }
 
@@ -190,12 +205,13 @@ func (p *projectState) scratchList(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
+	props := p.allScratchProps()
 	for _, e := range entries {
 		id, ok := strings.CutSuffix(e.Name(), ".sql")
 		if !ok || e.IsDir() || !scratchIDRe.MatchString(id) {
 			continue
 		}
-		if f, err := p.readScratch(id); err == nil {
+		if f, err := p.readScratchWithProps(id, props[id]); err == nil {
 			out = append(out, f.scratchView)
 		}
 	}
@@ -269,7 +285,7 @@ func (p *projectState) scratchDelete(w http.ResponseWriter, r *http.Request) {
 		writeError(w, errors.New("not a scratch: "+req.ID))
 		return
 	}
-	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := p.deleteScratchFile(req.ID, path); err != nil {
 		writeError(w, err)
 		return
 	}

@@ -61,6 +61,9 @@ export const SC = {
   delAsk: '',        // the scratch d asked to delete
   focus: 'results',  // list, editor, results
   newForm: null,     // { busy, error } while the New scratch box is up
+  editMeta: null,    // { id, tabKey, description, tag, protected, busy, error } while Edit details modal is up
+  tagFilter: '',     // '', UNTAGGED, or a group tag string
+  protectedOnly: false,
   flash: '',
   listOpen: false,     // the scratch selector, cmd+b
   defaults: null,      // the project and location a scratch with no model runs in
@@ -109,6 +112,8 @@ export function resetTabs() {
   }
   SC.tabs = [];
   SC.activeTab = '';
+  SC.editMeta = null;
+  navTargetId = '';
 }
 
 // setSize keeps a panel's dragged size, 0 to give it its own again.
@@ -128,9 +133,20 @@ function isEmptyDraft(tab) {
   return !sql.trim() && !tab.run;
 }
 
+export const UNTAGGED = Symbol('untagged');
+
+let navTargetId = '';
+let selectSeq = 0;
+
+export function scratchLabel(s) {
+  if (!s) return 'scratch';
+  return s.description || s.from || 'scratch';
+}
+
 function rawTabLabel(tab) {
   const cur = tab && tab.cur;
   if (!cur) return 'scratch';
+  if (cur.description) return cur.description.length > 28 ? cur.description.slice(0, 28) + '…' : cur.description;
   if (cur.from) return cur.from;
   const sql = (tab === activeTab() && ed && ed.doc ? ed.doc() : cur.sql) || '';
   const line = firstLine(sql);
@@ -202,8 +218,263 @@ export { say as scratchSay };
 export async function loadList() {
   try {
     SC.list = await get('/api/scratch');
+    const byId = new Map(SC.list.map((s) => [s.id, s]));
+    for (const t of SC.tabs) {
+      const row = t.cur && t.cur.id ? byId.get(t.cur.id) : null;
+      if (row) {
+        t.cur.description = row.description || '';
+        t.cur.tag = row.tag || '';
+        t.cur.protected = !!row.protected;
+      }
+    }
+    reconcileFilters();
   } catch (e) { say(e.message); }
   redraw();
+}
+
+export function scratchTags() {
+  const seen = new Set();
+  for (const s of SC.list) {
+    if (s.tag) seen.add(s.tag);
+  }
+  return Array.from(seen).sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+}
+
+export function hasProtected() {
+  return SC.list.some((s) => !!s.protected);
+}
+
+export function hasUntagged() {
+  return SC.list.some((s) => !s.tag);
+}
+
+export function hasMetaFilters() {
+  return !!(SC.tagFilter || SC.protectedOnly || scratchTags().length > 0 || hasProtected());
+}
+
+export function filteredList() {
+  return SC.list.filter((s) => {
+    if (SC.protectedOnly && !s.protected) return false;
+    if (SC.tagFilter === UNTAGGED) return !s.tag;
+    if (SC.tagFilter) return s.tag === SC.tagFilter;
+    return true;
+  });
+}
+
+function reconcileFilters() {
+  if (SC.tagFilter && SC.tagFilter !== UNTAGGED && !SC.list.some((s) => s.tag === SC.tagFilter)) {
+    SC.tagFilter = '';
+  }
+  if (SC.tagFilter === UNTAGGED && (!hasUntagged() || scratchTags().length === 0)) {
+    SC.tagFilter = '';
+  }
+  if (SC.protectedOnly && !hasProtected()) {
+    SC.protectedOnly = false;
+  }
+}
+
+export function setTagFilter(tag) {
+  SC.tagFilter = SC.tagFilter === tag ? '' : tag;
+  SC.listCursor = 0;
+  navTargetId = '';
+  redraw();
+}
+
+export function toggleProtectedFilter() {
+  SC.protectedOnly = !SC.protectedOnly;
+  SC.listCursor = 0;
+  navTargetId = '';
+  redraw();
+}
+
+function isProtected(id) {
+  if (!id) return false;
+  const row = SC.list.find((s) => s.id === id);
+  if (row) return !!row.protected;
+  const tab = SC.tabs.find((t) => t.cur && t.cur.id === id);
+  return !!(tab && tab.cur && tab.cur.protected);
+}
+
+function applyMetaToState(id, meta) {
+  const patch = (o) => {
+    if (!o) return;
+    o.description = meta.description || '';
+    o.tag = meta.tag || '';
+    o.protected = !!meta.protected;
+  };
+  patch(SC.list.find((s) => s.id === id));
+  for (const t of SC.tabs) {
+    if (t.cur && t.cur.id === id) patch(t.cur);
+  }
+  if (meta.protected && SC.delAsk === id) SC.delAsk = '';
+  reconcileFilters();
+}
+
+async function materializeDraft(tab) {
+  if (!tab || !tab.cur || !tab.cur.draft) return tab && tab.cur;
+  if (tab === activeTab()) captureEditor(tab);
+  await ensureFile(tab);
+  if (tab.cur.sql && tab.cur.sql.trim()) await flushSave(tab);
+  return tab.cur;
+}
+
+function cleanMetaField(s) {
+  return String(s || '').trim().replace(/\s+/g, ' ');
+}
+
+function finishModal(m) {
+  if (SC.editMeta !== m) return;
+  const ret = m.returnFocus;
+  SC.editMeta = null;
+  if (ret === 'editor') focusEditor();
+  else { SC.focus = 'results'; redraw(); }
+}
+
+export function openEditMeta({ id = '', tabKey = '' } = {}) {
+  const tab = (tabKey && SC.tabs.find((t) => t.key === tabKey)) || (id && SC.tabs.find((t) => t.cur && t.cur.id === id)) || null;
+  const resolvedId = id || (tab && tab.cur && tab.cur.id) || '';
+  const row = resolvedId ? SC.list.find((s) => s.id === resolvedId) : null;
+  const src = row || (tab && tab.cur);
+  if (!src) return;
+  const returnFocus = SC.focus === 'editor' ? 'editor' : 'results';
+  SC.delAsk = '';
+  SC.recentOpen = '';
+  SC.whOpen = false;
+  if (ed) ed.blur();
+  SC.focus = 'results';
+  const desc = src.description || '';
+  const tag = src.tag || '';
+  const prot = !!src.protected;
+  SC.editMeta = {
+    id: resolvedId,
+    tabKey: tab ? tab.key : '',
+    description: desc,
+    tag,
+    protected: prot,
+    initDescription: desc,
+    initTag: tag,
+    initProtected: prot,
+    returnFocus,
+    busy: false,
+    error: '',
+  };
+  redraw();
+}
+
+export function closeEditMeta() {
+  if (!SC.editMeta) return;
+  finishModal(SC.editMeta);
+}
+
+export async function saveEditMeta({ description = '', tag = '', protected: prot = false } = {}) {
+  const m = SC.editMeta;
+  if (!m || m.busy) return false;
+  const patch = {};
+  if (cleanMetaField(description) !== cleanMetaField(m.initDescription)) patch.description = description;
+  if (cleanMetaField(tag) !== cleanMetaField(m.initTag)) patch.tag = tag;
+  if (!!prot !== !!m.initProtected) patch.protected = !!prot;
+  if (!Object.keys(patch).length) {
+    finishModal(m);
+    return true;
+  }
+  m.busy = true;
+  m.error = '';
+  redraw();
+  try {
+    let id = m.id;
+    if (!id && m.tabKey) {
+      const tab = SC.tabs.find((t) => t.key === m.tabKey);
+      const cur = await materializeDraft(tab);
+      id = cur && cur.id;
+    }
+    if (!id) throw new Error('could not save scratch');
+    const updated = await post('/api/scratch/meta', { id, ...patch });
+    applyMetaToState(id, updated);
+    finishModal(m);
+    redraw();
+    return true;
+  } catch (e) {
+    if (SC.editMeta === m) {
+      m.busy = false;
+      m.error = e.message;
+      redraw();
+    } else {
+      say('could not save details: ' + e.message);
+    }
+    return false;
+  }
+}
+
+export async function setProtected({ id = '', tabKey = '' } = {}, want) {
+  try {
+    let targetId = id;
+    let curProt = false;
+    if (targetId) {
+      curProt = isProtected(targetId);
+    } else if (tabKey) {
+      const tab = SC.tabs.find((t) => t.key === tabKey);
+      if (!tab || !tab.cur) return false;
+      curProt = !!tab.cur.protected;
+      const cur = await materializeDraft(tab);
+      targetId = cur && cur.id;
+    }
+    if (!targetId) return false;
+    const nextProt = want === undefined ? !curProt : !!want;
+    const updated = await post('/api/scratch/meta', { id: targetId, protected: nextProt });
+    applyMetaToState(targetId, updated);
+    say(updated.protected ? 'scratch protected' : 'scratch unprotected');
+    return true;
+  } catch (e) {
+    say(e.message);
+    return false;
+  }
+}
+
+export function toggleProtect(target = {}) {
+  return setProtected(target);
+}
+
+export function tabMenuItems(t) {
+  const cur = t && t.cur;
+  if (!cur) return [];
+  const isDraft = !!cur.draft;
+  const isProt = !!cur.protected;
+  return [
+    { label: 'Edit details…', run: () => openEditMeta({ id: cur.id || '', tabKey: t.key }) },
+    { label: isProt ? 'Unprotect' : 'Protect', run: () => setProtected({ id: cur.id || '', tabKey: t.key }, !isProt) },
+    '-',
+    { label: 'Close', off: canCloseTab(t) ? '' : 'only empty tab', run: () => closeTab(t.key) },
+    { label: 'Close Others', off: SC.tabs.length > 1 ? '' : 'no other tabs', run: () => closeOtherTabs(t.key) },
+    '-',
+    { label: 'Delete Scratch', off: isDraft ? 'not saved yet' : isProt ? 'protected' : '', run: () => deleteScratch(cur.id) },
+  ];
+}
+
+export function listMenuItems(s) {
+  if (!s) return [];
+  const isProt = !!s.protected;
+  return [
+    { label: 'Edit details…', run: () => openEditMeta({ id: s.id }) },
+    { label: isProt ? 'Unprotect' : 'Protect', run: () => setProtected({ id: s.id }, !isProt) },
+    '-',
+    { label: 'Delete', off: isProt ? 'protected' : '', run: () => deleteScratch(s.id) },
+  ];
+}
+
+export function askDeleteScratch(id) {
+  if (!id) return false;
+  if (isProtected(id)) {
+    say('protected — unprotect before deleting');
+    return false;
+  }
+  if (!SC.listOpen) SC.listOpen = true;
+  if (!filteredList().some((s) => s.id === id)) {
+    SC.tagFilter = '';
+    SC.protectedOnly = false;
+  }
+  SC.delAsk = id;
+  redraw();
+  return true;
 }
 
 async function loadDefaults() {
@@ -281,7 +552,8 @@ export function switchTab(key) {
   flushSave(prev);
   SC.activeTab = next.key;
   if (next.cur && next.cur.id) {
-    SC.listCursor = Math.max(0, SC.list.findIndex((s) => s.id === next.cur.id));
+    navTargetId = next.cur.id;
+    SC.listCursor = Math.max(0, filteredList().findIndex((s) => s.id === next.cur.id));
   }
   applyEditor(next);
   if (!next.dry || next.dry.stale) scheduleDry(0, next);
@@ -354,6 +626,8 @@ export async function closeTab(key = SC.activeTab, force = false) {
 // closeOtherTabs closes every tab except keepKey, asking first if any of
 // them has a running query.
 export async function closeOtherTabs(keepKey = SC.activeTab, force = false) {
+  const keep = SC.tabs.find((t) => t.key === keepKey);
+  if (!keep) return false;
   const others = SC.tabs.filter((t) => t.key !== keepKey);
   if (!others.length) return false;
   const runningOthers = others.filter((t) => isRunning(t));
@@ -370,15 +644,27 @@ export async function closeOtherTabs(keepKey = SC.activeTab, force = false) {
     redraw();
     return false;
   }
+  const prevActive = activeTab();
+  const wasActive = prevActive === keep;
+  if (prevActive) captureEditor(prevActive);
+  await Promise.all(others.map((t) => flushSave(t)));
   for (const t of others) {
     if (isRunning(t)) cancelRun(t);
     clearTimeout(t.dryTimer);
     clearTimeout(t.saveTimer);
     t.closed = true;
   }
-  const keep = SC.tabs.find((t) => t.key === keepKey) || SC.tabs[0];
-  SC.tabs = keep ? [keep] : [];
-  if (keep) SC.activeTab = keep.key;
+  keep.confirm = null;
+  SC.tabs = [keep];
+  SC.activeTab = keep.key;
+  if (!wasActive) {
+    if (keep.cur && keep.cur.id) {
+      navTargetId = keep.cur.id;
+      SC.listCursor = Math.max(0, filteredList().findIndex((s) => s.id === keep.cur.id));
+    }
+    applyEditor(keep);
+    if (!keep.dry || keep.dry.stale) scheduleDry(0, keep);
+  }
   redraw();
   return true;
 }
@@ -389,6 +675,8 @@ export async function closeOtherTabs(keepKey = SC.activeTab, force = false) {
 // untouched empty draft, or replaces the current tab when opts.replace is
 // true (↑/↓ list browsing) and the current tab is not running a query.
 export async function selectScratch(id, force, show, opts = {}) {
+  navTargetId = id || '';
+  const seq = ++selectSeq;
   const existing = SC.tabs.find((t) => t.cur && t.cur.id === id);
   if (existing) {
     const wasActive = existing === activeTab();
@@ -398,8 +686,10 @@ export async function selectScratch(id, force, show, opts = {}) {
     }
     if (!force) { redraw(); return; }
     await flushSave(existing);
+    if (seq !== selectSeq) return;
     try {
       const f = await get('/api/scratch/file?id=' + encodeURIComponent(id));
+      if (seq !== selectSeq) return;
       const changed = !existing.cur || existing.cur.sql !== f.sql;
       existing.cur = f;
       existing.savedSql = f.sql;
@@ -424,8 +714,10 @@ export async function selectScratch(id, force, show, opts = {}) {
     captureEditor(prev);
     await flushSave(prev);
   }
+  if (seq !== selectSeq) return;
   try {
     const f = await get('/api/scratch/file?id=' + encodeURIComponent(id));
+    if (seq !== selectSeq) return;
     let target;
     const reuse = prev && (!prev.cur || isEmptyDraft(prev) || (opts.replace && !isRunning(prev)));
     if (reuse) {
@@ -465,6 +757,7 @@ export async function closeScratchView() {
   if (tab) captureEditor(tab);
   await flushAllSaves();
   SC.open = false;
+  SC.editMeta = null;
   if (tab) tab.confirm = null;
   if (ed) ed.blur();
   redraw();
@@ -523,6 +816,9 @@ function serializeTabForHandoff(t, light = false) {
     id: cur.id || '',
     draft: !!cur.draft,
     from: cur.from || '',
+    description: cur.description || '',
+    tag: cur.tag || '',
+    protected: !!cur.protected,
     project: cur.project || '',
     location: cur.location || '',
     sql: cur.sql || '',
@@ -596,6 +892,9 @@ function hydrateTab(st) {
     id: st.id || '',
     draft: !!st.draft,
     from: st.from || '',
+    description: st.description || '',
+    tag: st.tag || '',
+    protected: !!st.protected,
     project: st.project || (SC.defaults && SC.defaults.project) || '',
     location: st.location || (SC.defaults && SC.defaults.location) || '',
     sql: st.sql || '',
@@ -693,6 +992,7 @@ export function popoutScratch(opts = {}) {
     SC.tabs = [];
     SC.activeTab = '';
     SC.open = false;
+    SC.editMeta = null;
     if (ed) ed.blur();
     redraw();
     return true;
@@ -773,6 +1073,7 @@ export async function importDockedTabs(handoffToken) {
   const wasOpen = SC.open;
   SC.open = true;
   if (!wasOpen) await Promise.all([loadList(), loadDefaults(), loadRecent()]);
+  else await loadList();
   const incoming = data.tabs.map(hydrateTab);
   // Drop a lone empty placeholder slot before merging docked tabs.
   if (SC.tabs.length === 1 && (!SC.tabs[0].cur || isEmptyDraft(SC.tabs[0]))) {
@@ -829,6 +1130,7 @@ export async function dockScratch() {
         for (const t of SC.tabs) { clearTimeout(t.dryTimer); clearTimeout(t.saveTimer); t.closed = true; }
         SC.tabs = [];
         SC.activeTab = '';
+        SC.editMeta = null;
         window.close();
         return;
       }
@@ -881,7 +1183,7 @@ export async function closePopout(force = false) {
 // command.
 export function focusEditor() {
   SC.focus = 'editor';
-  setTimeout(() => { if (ed) ed.focus(); }, 0);
+  setTimeout(() => { if (ed && SC.focus === 'editor') ed.focus(); }, 0);
 }
 
 export function toggleList() { SC.listOpen = !SC.listOpen; redraw(); }
@@ -1055,11 +1357,16 @@ export async function deleteScratch(id) {
         tab.cur = null; tab.savedSql = ''; tab.dry = null; tab.run = null;
         tab.sel = null; tab.filters = {}; tab.sort = null; tab.editor = null;
         if (ed) ed.set('');
-        if (SC.list[0]) await selectScratch(SC.list[0].id);
+        const next = filteredList()[0] || SC.list[0];
+        if (next) await selectScratch(next.id);
         else await newDraft();
       }
     }
-  } catch (e) { say(e.message); }
+  } catch (e) {
+    SC.delAsk = '';
+    say(e.message);
+    await loadList();
+  }
   redraw();
 }
 
@@ -1717,6 +2024,10 @@ export function copyRow(r, ctx = SC) {
 // ---- keys ----
 
 export function scratchKey(k) {
+  if (SC.editMeta) {
+    if (k === 'esc') closeEditMeta();
+    return true;
+  }
   if (SC.confirm) {
     if (k === 'y' || k === 'enter') confirmRun();
     else dismissConfirm();
@@ -1743,7 +2054,7 @@ export function scratchKey(k) {
     case 'n': askNew(); return true;
     case 'b': toggleList(); return true;
     case 'h': toggleRecent(); return true;
-    case 'd': if (SC.cur && !SC.cur.draft) { SC.delAsk = SC.cur.id; } return true;
+    case 'd': if (SC.cur && !SC.cur.draft) askDeleteScratch(SC.cur.id); return true;
     case 'y': if (SC.sel) copyCell(SC.sel.r, SC.sel.c); return true;
     case 'Y': if (SC.sel) copyRow(SC.sel.r); return true;
   }
@@ -1777,7 +2088,11 @@ export function scratchCommands() {
   if (!SC.standalone && !SC.popout) add('Scratch: pop out in new window', '', () => popoutScratch());
   if (SC.tabs.length > 1 || (!SC.standalone && !SC.popout)) add('Scratch: move tab to new window', '', () => popoutScratch({ tabKey: SC.activeTab }));
   if (SC.popout) add('Scratch: dock back to project', '', () => dockScratch(), S.boot && S.boot.name);
-  if (cur && !cur.draft) add('Scratch: delete this scratch', 'd', () => { toResults(); SC.delAsk = cur.id; }, cur.id);
+  if (cur) {
+    add('Scratch: edit info (name, tag, protection)', '', () => openEditMeta({ id: cur.id || '', tabKey: SC.activeTab }), cur.tag ? '#' + cur.tag : cur.description || '');
+    add(cur.protected ? 'Scratch: unprotect this scratch' : 'Scratch: protect this scratch', '', () => setProtected({ id: cur.id || '', tabKey: SC.activeTab }, !cur.protected), cur.protected ? 'protected' : '');
+  }
+  if (cur && !cur.draft) add('Scratch: delete this scratch', 'd', () => { toResults(); askDeleteScratch(cur.id); }, cur.protected ? 'protected' : cur.id);
   if (cur) add(onDbx() ? 'Scratch: change its catalog' : onSf() ? 'Scratch: change its database' : 'Scratch: change its project or location', '', () => {
     toResults();
     setTimeout(() => { const el = document.querySelector('.sc-target-in'); if (el) { el.focus(); el.select(); } }, 0);
@@ -1839,15 +2154,21 @@ function downloadCSV() {
 // from, unless what the palette ran took them, or asks something. The theme
 // picker gives them back as it closes.
 function scratchReturn() {
-  if (!SC.open || SC.focus !== 'editor' || S.overlay || T.pick || SC.delAsk || SC.confirm || SC.recentOpen || (hooks.settingsOpen && hooks.settingsOpen())) return;
+  if (!SC.open || SC.focus !== 'editor' || S.overlay || T.pick || SC.delAsk || SC.confirm || SC.recentOpen || SC.editMeta || (hooks.settingsOpen && hooks.settingsOpen())) return;
   focusEditor();
 }
 
 function moveScratch(d) {
-  if (!SC.list.length) return;
-  const i = Math.min(Math.max(SC.listCursor + d, 0), SC.list.length - 1);
+  const vis = filteredList();
+  if (!vis.length) return;
+  const curId = (navTargetId && vis.some((s) => s.id === navTargetId)) ? navTargetId : (SC.cur && SC.cur.id) || '';
+  const idx = curId ? vis.findIndex((s) => s.id === curId) : -1;
+  const i = idx < 0
+    ? (d > 0 ? 0 : vis.length - 1)
+    : Math.min(Math.max(idx + d, 0), vis.length - 1);
+  navTargetId = vis[i].id;
   SC.listCursor = i;
-  selectScratch(SC.list[i].id, false, null, { replace: true });
+  selectScratch(vis[i].id, false, null, { replace: true });
 }
 
 export function scratchNewKey(k) {

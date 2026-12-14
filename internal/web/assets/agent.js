@@ -57,7 +57,7 @@ export function snapshot() {
       focus: SC.focus, cur: SC.cur && SC.cur.id,
       tabs: SC.tabs.map((t) => ({ key: t.key, id: t.cur && t.cur.id, active: t.key === SC.activeTab, running: !!(t.run && ['starting', 'running'].includes(t.run.phase)) })),
       running: SC.tabs.some((t) => t.run && ['starting', 'running'].includes(t.run.phase)),
-      confirm: !!SC.confirm, delAsk: SC.delAsk, standalone: SC.standalone, popout: SC.popout, flash: SC.flash,
+      confirm: !!SC.confirm, delAsk: SC.delAsk, editMeta: !!SC.editMeta, standalone: SC.standalone, popout: SC.popout, flash: SC.flash,
     } : null,
     theme: { choice: THEME.choice.theme, picking: !!THEME.pick },
     tree: { cursor: TREE.cursor, filter: TREE.filter, prompt: TREE.prompt ? TREE.prompt.kind : '' },

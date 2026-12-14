@@ -10,6 +10,7 @@ import { WindowsPill, startTearDrag, wasDragged } from './windows-view.js';
 import * as sc from './scratch.js';
 import { mountEditor, mountRunSQL } from './scratch-editor.js';
 import { savesWith } from './vim-mode.js';
+import { showMenu, menuOpen, closeMenu } from './ctx-menu.js';
 
 const html = htm.bind(h);
 const { SC, ROW_H } = sc;
@@ -48,6 +49,33 @@ const startScratchTearDrag = (e, { tabKey = '', label = 'Scratch', threshold = 3
     onDetach: (dropPos) => sc.popoutScratch({ tabKey: tabKey || undefined, dropPos }),
   });
 
+function LockIcon() {
+  return html`<svg class="sc-lock-svg" width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <rect x="2.2" y="5.5" width="7.6" height="5.2" rx="1.2" />
+    <path d="M4 5.5V3.8a2 2 0 0 1 4 0v1.7" />
+  </svg>`;
+}
+
+function openTabMenu(e, t) {
+  if (e.shiftKey) return;
+  if (menuOpen()) { closeMenu(); return; }
+  e.preventDefault();
+  e.stopPropagation();
+  const items = sc.tabMenuItems(t);
+  if (!items.length) return;
+  showMenu(items, { x: e.clientX, y: e.clientY }, { scrollEl: e.currentTarget.closest('.sc-tabbar') });
+}
+
+function openListMenu(e, s) {
+  if (e.shiftKey) return;
+  if (menuOpen()) { closeMenu(); return; }
+  e.preventDefault();
+  e.stopPropagation();
+  const items = sc.listMenuItems(s);
+  if (!items.length) return;
+  showMenu(items, { x: e.clientX, y: e.clientY }, { scrollEl: e.currentTarget.closest('.sc-list-body') });
+}
+
 // ---- the tab bar ----
 
 function TabBar() {
@@ -74,12 +102,14 @@ function TabBar() {
         : null;
       const label = sc.tabLabel(t);
       const cur = t.cur;
-      const tip = [cur.id ? cur.id + '.sql' : 'new scratch', cur.from ? 'from ' + cur.from : '', cur.project ? [cur.project, cur.location].filter(Boolean).join(' · ') : '', canDragTab ? 'drag out for new window' : ''].filter(Boolean).join(' · ');
+      const tip = [cur.description || '', cur.tag ? '#' + cur.tag : '', cur.protected ? 'protected' : '', cur.id ? cur.id + '.sql' : 'new scratch', cur.from ? 'from ' + cur.from : '', cur.project ? [cur.project, cur.location].filter(Boolean).join(' · ') : '', canDragTab ? 'drag out for new window' : ''].filter(Boolean).join(' · ');
       return html`<div key=${t.key} ref=${on ? activeRef : null} class=${'sc-tab' + (on ? ' on' : '')} role="tab" aria-selected=${on} title=${tip}
         onPointerDown=${canDragTab ? (e) => { if (!e.target.closest('.sc-tab-close')) startScratchTearDrag(e, { tabKey: t.key, label: `"${label}"`, threshold: 36 }); } : null}
         onClick=${() => { if (!wasDragged()) sc.switchTab(t.key); }}
+        onContextMenu=${(e) => openTabMenu(e, t)}
         onAuxClick=${(e) => { if (e.button === 1) { e.preventDefault(); sc.closeTab(t.key); } }}>
         ${state}
+        ${cur.protected && html`<span class="sc-tab-lock" title="Protected from deletion"><${LockIcon} /></span>`}
         <span class="sc-tab-name">${label}</span>
         ${sc.canCloseTab(t) && html`<button class="sc-tab-close" title=${closeTip} onClick=${(e) => { e.stopPropagation(); sc.closeTab(t.key); }}>×</button>`}
       </div>`;
@@ -96,17 +126,37 @@ function List() {
     return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) + ' ' + d.toTimeString().slice(0, 5);
   };
   const openIds = new Set(SC.tabs.map((t) => t.cur && t.cur.id).filter(Boolean));
+  const tags = sc.scratchTags();
+  const showFilters = sc.hasMetaFilters();
+  const showUntagged = tags.length > 0 && sc.hasUntagged();
+  const showProt = sc.hasProtected() || SC.protectedOnly;
+  const items = sc.filteredList();
   return html`<aside class="sc-list">
     <${Sash} which="list" axis="x" dir=${1} min=${140} max=${(el) => el.parentElement.getBoundingClientRect().width - 300} />
     <div class="sc-list-head"><span>scratches</span><span><button class="link" title="A new empty scratch" onClick=${() => sc.newDraft()}>+ empty</button></span></div>
+    ${showFilters && html`<div class="sc-tag-bar" role="group" aria-label="Filter scratches">
+      ${tags.length > 0 && html`<button class=${'sc-fchip' + (!SC.tagFilter ? ' on' : '')} onClick=${() => sc.setTagFilter('')}>all</button>`}
+      ${tags.map((tag) => html`<button key=${tag} class=${'sc-fchip' + (SC.tagFilter === tag ? ' on' : '')} title=${'Filter by tag: ' + tag} onClick=${() => sc.setTagFilter(tag)}>${tag}</button>`)}
+      ${showUntagged && html`<button class=${'sc-fchip' + (SC.tagFilter === sc.UNTAGGED ? ' on' : '')} onClick=${() => sc.setTagFilter(sc.UNTAGGED)}>untagged</button>`}
+      ${showProt && html`<button class=${'sc-fchip sc-fchip-prot' + (SC.protectedOnly ? ' on' : '')} title="Show protected scratches only" onClick=${() => sc.toggleProtectedFilter()}><${LockIcon} /><span>protected</span></button>`}
+    </div>`}
     <div class="sc-list-body">
-      ${SC.list.map((s, i) => html`<div class=${'sc-item' + (SC.cur && SC.cur.id === s.id ? ' sel' : openIds.has(s.id) ? ' open' : '')} onClick=${() => { SC.listCursor = i; sc.selectScratch(s.id); }}>
-        <div class="sc-item-top"><span class="sc-from" title=${s.preview}>${s.from || 'scratch'}</span>${SC.delAsk !== s.id && html`<span class="dim sc-when">${when(s)}</span>`}
-          ${SC.delAsk === s.id
-            ? html`<span class="sc-del warn">delete? <button class="link error" onClick=${(e) => { e.stopPropagation(); sc.deleteScratch(s.id); }}>y</button> <button class="link" onClick=${(e) => { e.stopPropagation(); SC.delAsk = ''; redraw(); }}>n</button></span>`
-            : html`<button class="link sc-del-btn" title="Delete this scratch (d)" onClick=${(e) => { e.stopPropagation(); SC.delAsk = s.id; redraw(); }}>✕</button>`}
-        </div>
-      </div>`)}
+      ${items.map((s, i) => {
+        const tip = [s.description || '', s.description && s.from ? 'from ' + s.from : '', s.tag ? '#' + s.tag : '', s.protected ? 'protected' : '', s.preview || ''].filter(Boolean).join('\n');
+        return html`<div key=${s.id} class=${'sc-item' + (SC.cur && SC.cur.id === s.id ? ' sel' : openIds.has(s.id) ? ' open' : '')}
+          onClick=${() => { SC.listCursor = i; sc.selectScratch(s.id); }}
+          onContextMenu=${(e) => openListMenu(e, s)}>
+          <div class="sc-item-top">
+            <span class="sc-from" title=${tip}>${s.protected && html`<span class="sc-lock" title="Protected from deletion"><${LockIcon} /></span>`}${sc.scratchLabel(s)}</span>
+            ${SC.delAsk !== s.id && html`<span class="dim sc-when">${when(s)}</span>`}
+            ${!s.protected && (SC.delAsk === s.id
+              ? html`<span class="sc-del warn">delete? <button class="link error" onClick=${(e) => { e.stopPropagation(); sc.deleteScratch(s.id); }}>y</button> <button class="link" onClick=${(e) => { e.stopPropagation(); SC.delAsk = ''; redraw(); }}>n</button></span>`
+              : html`<button class="link sc-del-btn" title="Delete this scratch (d)" onClick=${(e) => { e.stopPropagation(); sc.askDeleteScratch(s.id); }}>✕</button>`)}
+          </div>
+          ${s.tag && html`<div class="sc-item-meta"><span class="sc-tag">${s.tag}</span></div>`}
+        </div>`;
+      })}
+      ${items.length === 0 && SC.list.length > 0 && html`<div class="dim pad sc-list-empty">no matching scratches</div>`}
     </div>
   </aside>`;
 }
@@ -560,7 +610,7 @@ export function ResultGrid({ ctx }) {
 // scratch on that result (h, then j/k and enter, or its number).
 function RecentMenu() {
   if (!SC.recentOpen) return null;
-  const name = (id) => (SC.list.find((s) => s.id === id) || {}).from || 'scratch';
+  const name = (id) => sc.scratchLabel(SC.list.find((s) => s.id === id));
   return html`<div class="overlay-back win-back" onMouseDown=${(e) => { if (e.target === e.currentTarget) sc.closeRecent(); }}>
     <div class="ctx-menu sc-recent" role="menu">
       <div class="sc-recent-head dim">recent results · ${sc.onDbx() ? 'kept by Databricks a short while' : sc.onSf() ? 'kept by Snowflake about 24 hours' : 'kept by BigQuery about 24 hours'}</div>
@@ -602,6 +652,76 @@ export function NewBox() {
         ${n.busy && html`<p class="warn">making it…</p>`}
         ${n.error && html`<p class="error">${n.error}</p>`}
       </div>
+    </div>
+  </div>`;
+}
+
+function EditMetaBox() {
+  const m = SC.editMeta;
+  const [desc, setDesc] = useState('');
+  const [tag, setTag] = useState('');
+  const [prot, setProt] = useState(false);
+  const descRef = useRef(null);
+  const modalRef = useRef(null);
+  useEffect(() => {
+    if (!m) return;
+    setDesc(m.description || '');
+    setTag(m.tag || '');
+    setProt(!!m.protected);
+    setTimeout(() => {
+      if (descRef.current) { descRef.current.focus(); descRef.current.select(); }
+    }, 0);
+  }, [m]);
+  if (!m) return null;
+  const tags = sc.scratchTags();
+  const submit = (e) => {
+    e.preventDefault();
+    sc.saveEditMeta({ description: desc, tag, protected: prot });
+  };
+  const onKey = (e) => {
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); sc.closeEditMeta(); return; }
+    if (e.key === 'Tab' && modalRef.current) {
+      const focusable = Array.from(modalRef.current.querySelectorAll('input:not(:disabled), button:not(:disabled)'));
+      if (!focusable.length) return;
+      const first = focusable[0], last = focusable[focusable.length - 1];
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    }
+  };
+  return html`<div class="overlay-back" onMouseDown=${(e) => { if (e.target === e.currentTarget) sc.closeEditMeta(); }} onKeyDown=${onKey}>
+    <div ref=${modalRef} class="overlay pane focused sc-meta-modal" role="dialog" aria-modal="true" aria-label="Scratch details">
+      <header class="pane-title"><span class="pane-name">scratch details<span class="dim"> · enter saves · esc cancels</span></span></header>
+      <form class="pane-body sc-meta-form" onSubmit=${submit}>
+        <label class="sc-meta-field">
+          <span class="sc-meta-label">Description</span>
+          <input ref=${descRef} type="text" class="sc-meta-in" value=${desc} placeholder="Optional label for list & tab" maxlength="500"
+            autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
+            disabled=${m.busy} onInput=${(e) => setDesc(e.currentTarget.value)} />
+        </label>
+        <label class="sc-meta-field">
+          <span class="sc-meta-label">Group tag</span>
+          <div class="sc-meta-tag-row">
+            <input type="text" class="sc-meta-in" value=${tag} placeholder="Optional group tag (e.g. billing, debug)" maxlength="80"
+              autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
+              disabled=${m.busy} onInput=${(e) => setTag(e.currentTarget.value)} />
+            ${tag && html`<button type="button" class="plain sc-meta-clear" disabled=${m.busy} onClick=${() => setTag('')}>clear</button>`}
+          </div>
+        </label>
+        ${tags.length > 0 && html`<div class="sc-meta-suggest">
+          <span class="dim">existing:</span>
+          ${tags.map((t) => html`<button key=${t} type="button" class=${'sc-fchip' + (tag.trim() === t ? ' on' : '')} disabled=${m.busy}
+            onClick=${() => setTag(tag.trim() === t ? '' : t)}>${t}</button>`)}
+        </div>`}
+        <label class="sc-meta-check">
+          <input type="checkbox" checked=${prot} disabled=${m.busy} onChange=${(e) => setProt(e.currentTarget.checked)} />
+          <span>Protect from accidental deletion</span>
+        </label>
+        ${m.error && html`<p class="error">${m.error}</p>`}
+        <div class="buttons">
+          <button type="submit" class="run-btn" disabled=${m.busy}>${m.busy ? 'saving…' : 'save'}</button>
+          <button type="button" class="plain" disabled=${m.busy} onClick=${() => sc.closeEditMeta()}>cancel</button>
+        </div>
+      </form>
     </div>
   </div>`;
 }
@@ -677,6 +797,8 @@ export function ScratchPage() {
           : html`<button class="link" onClick=${() => sc.closeScratchView()} title="Back to the project (ctrl+q)">← ${S.boot.name}</button><span class="dim"> · </span><button class="link" onClick=${() => { openProjects(); redraw(); }} title="Switch or add a project">⇄ projects</button><span class="dim"> · </span>`}<button class="link" onClick=${() => sc.toggleList()} title="Show or hide the scratch list (cmd+b)">☰ scratches</button>
       <span class="dim"> · </span><span title="The scratch file">${SC.cur && SC.cur.id ? SC.cur.id + '.sql' : SC.cur ? 'new scratch' : 'scratch'}</span>
       ${SC.cur && SC.cur.from && html`<span class="dim"> · from ${SC.cur.from}</span>`}
+      ${SC.cur && SC.cur.protected && html`<span class="sc-status-lock" title="Protected from deletion"><${LockIcon} /></span>`}
+      ${SC.cur && SC.cur.tag && html`<span class="sc-tag sc-status-tag">${SC.cur.tag}</span>`}
       <span class="spacer"></span>
       ${canPopout && html`<button class="link sc-popout-btn" title="Move Scratch into its own window — click or drag out"
         onPointerDown=${(e) => startScratchTearDrag(e, { label: 'Scratch', threshold: 20 })}
@@ -727,6 +849,7 @@ export function ScratchPage() {
         ? k([[commandsKey, 'commands'], ['ctrl+w', 'leave editor'], ['⌘↵', 'run selection or file'], [savesWith(), 'save'], [/Mac|iPhone|iPad/.test(navigator.userAgent) ? '⌥t/⌥w' : 'alt+t/w', 'new/close tab'], [/Mac|iPhone|iPad/.test(navigator.userAgent) ? '⌥⌘←/→' : 'ctrl+alt+←/→', 'tabs'], ['⌘J', 'results'], ['⌘B', 'scratches'], ['ctrl+q', SC.standalone || SC.popout ? 'close' : 'back']])
         : k([[commandsKey, 'commands'], ['i', 'edit'], ['⌘↵/r', 'run'], ['ctrl+c', 'cancel run'], ['t/x', 'new/close tab'], ['[/]', 'tabs'], ['↑/↓', 'switch scratch'], ['h', 'recent results'], ['⌘J', 'results'], ['⌘B/b', 'scratches'], ['n', 'new'], ['d', 'delete'], ['y/Y', 'copy cell/row'], ['ctrl+q', SC.standalone || SC.popout ? 'close' : 'back']])}</div>`}
     <${NewBox} />
+    <${EditMetaBox} />
     <${ConfirmBox} />
     <${RecentMenu} />
     <${WarehouseMenu} />

@@ -8,7 +8,7 @@
 
 import { S, redraw, hooks, leaveOverlay, askQuit, closeProject } from './state.js';
 import { SET, closeSettings } from './settings.js';
-import { SC, closeScratchView, closeWarehouseMenu, closePopout } from './scratch.js';
+import { SC, closeScratchView, closeWarehouseMenu, closePopout, closeEditMeta } from './scratch.js';
 import { closeChecks, closeChecksPopout } from './checks.js';
 import { T, closeThemePicker } from './theme.js';
 
@@ -23,7 +23,7 @@ export function exitLevel() {
   if (S.mode === 'picker' && S.scratchPick) return 'scratchPick';
   if (S.mode === 'picker' && S.leftPick !== null) return 'leftPick';
   if (S.mode !== 'project') return '';
-  if (SC.open) return SC.whOpen ? 'warehouse' : SC.standalone ? 'project' : SC.popout ? 'popout' : 'scratch';
+  if (SC.open) return SC.editMeta ? 'editMeta' : SC.whOpen ? 'warehouse' : SC.standalone ? 'project' : SC.popout ? 'popout' : 'scratch';
   if (S.checks) return S.checksPopout ? 'checksPopout' : 'checks';
   if (S.inspector && hooks.closeInspector) return 'inspector';
   if (S.depGraph && hooks.closeDepGraph) return S.depGraph.popout ? 'depGraphPopout' : 'depGraph';
@@ -42,6 +42,7 @@ export function exitKey() {
       return true;
     case 'scratchPick': S.scratchPick = null; redraw(); return true;
     case 'leftPick': S.leftPick = null; redraw(); return true;
+    case 'editMeta': closeEditMeta(); return true;
     case 'warehouse': closeWarehouseMenu(); return true;
     case 'popout':
       closePopout(!!(SC.confirm && SC.confirm.action === 'closePopout'));

@@ -1273,13 +1273,25 @@ html.win-pulse body { animation: win-pulse 1.2s ease-out 1; }
 .sc-body.no-list { grid-template-columns: minmax(0, 1fr); }
 .sc-list { border-right: 1px solid var(--rule); display: flex; flex-direction: column; min-height: 0; background: var(--panel); }
 .sc-list-head { display: flex; justify-content: space-between; align-items: center; padding: 4px 10px; border-bottom: 1px solid var(--rule); color: var(--dim); text-transform: uppercase; font: 600 11px/var(--lh) var(--chrome); letter-spacing: 0.04em; }
+.sc-tag-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 5px 8px; border-bottom: 1px solid var(--rule); background: var(--bg-2); }
+.sc-fchip { display: inline-flex; align-items: center; gap: 3px; border: 1px solid var(--rule); background: transparent; color: var(--dim); border-radius: 3px; padding: 1px 6px; font: 11px/1.35 var(--chrome); cursor: pointer; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sc-fchip:hover { color: var(--fg); border-color: var(--dim); background: var(--panel); }
+.sc-fchip.on { color: var(--fg); border-color: var(--focus); background: var(--focus-glow); }
+.sc-fchip-prot.on { border-color: var(--amber); color: var(--amber); background: color-mix(in srgb, var(--amber) 14%, transparent); }
 .sc-list-body { overflow: auto; flex: 1; }
+.sc-list-empty { font-size: 12px; }
 .sc-item { position: relative; padding: 4px 10px; border-bottom: 1px solid var(--rule); cursor: pointer; }
 .sc-item:hover { background: var(--bg-2); }
 .sc-item.sel { background: var(--sel); }
 .sc-item.open::before { content: ''; position: absolute; left: 3px; top: 50%; width: 4px; height: 4px; margin-top: -2px; border-radius: 50%; background: var(--focus); opacity: 0.7; }
 .sc-item-top { display: flex; align-items: baseline; gap: 8px; }
 .sc-from { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.sc-lock { display: inline-flex; align-items: center; vertical-align: -1px; margin-right: 4px; color: var(--amber); opacity: 0.9; }
+.sc-lock-svg { display: block; flex: none; }
+.sc-item-meta { display: flex; align-items: center; gap: 4px; margin-top: 2px; }
+.sc-tag { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 5px; border-radius: 3px; border: 1px solid var(--rule); background: var(--bg-2); color: var(--dim); font: 10px/1.5 var(--chrome); }
+.sc-status-lock { display: inline-flex; align-items: center; margin-left: 6px; color: var(--amber); }
+.sc-status-tag { margin-left: 6px; }
 .sc-when { white-space: nowrap; font-size: 12px; }
 .sc-del-btn { text-decoration: none; color: var(--dim); opacity: 0.5; }
 .sc-item:hover .sc-del-btn, .sc-del-btn:focus-visible { opacity: 1; }
@@ -1291,7 +1303,19 @@ html.win-pulse body { animation: win-pulse 1.2s ease-out 1; }
 .sc-tab:hover { color: var(--fg); background: color-mix(in srgb, var(--panel) 60%, transparent); }
 .sc-tab.on { color: var(--fg); background: var(--panel); box-shadow: inset 0 -2px 0 var(--focus); }
 .sc-tab-state { flex: none; font-size: 11px; line-height: 1; }
+.sc-tab-lock { flex: none; display: inline-flex; align-items: center; color: var(--amber); opacity: 0.9; }
 .sc-tab-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sc-meta-modal { width: min(440px, 92vw); }
+.sc-meta-form { display: flex; flex-direction: column; gap: 10px; }
+.sc-meta-field { display: flex; flex-direction: column; gap: 4px; }
+.sc-meta-label { color: var(--dim); font: 600 11px/1.2 var(--chrome); text-transform: uppercase; letter-spacing: 0.04em; }
+.sc-meta-tag-row { display: flex; gap: 6px; align-items: center; }
+.sc-meta-in { flex: 1; min-width: 0; width: 100%; box-sizing: border-box; padding: 5px 8px; border: 1px solid var(--rule); border-radius: 4px; background: var(--bg); color: var(--fg); font: 12px/1.4 var(--mono); outline: none; }
+.sc-meta-in:focus { border-color: var(--focus); box-shadow: 0 0 0 2px var(--focus-glow); }
+.sc-meta-clear { flex: none; font-size: 11px; padding: 4px 8px; }
+.sc-meta-suggest { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: 11px; }
+.sc-meta-check { display: flex; align-items: center; gap: 8px; cursor: pointer; font: 12px/1.4 var(--chrome); color: var(--fg); user-select: none; }
+.sc-meta-check input { accent-color: var(--amber); cursor: pointer; }
 .sc-tab-close { flex: none; border: 0; background: none; color: var(--dim); font: 13px/1 var(--chrome); padding: 1px 4px; border-radius: 3px; cursor: pointer; opacity: 0; }
 .sc-tab:hover .sc-tab-close, .sc-tab.on .sc-tab-close, .sc-tab-close:focus-visible { opacity: 0.75; }
 .sc-tab-close:hover { opacity: 1; color: var(--fg); background: var(--focus-glow); }

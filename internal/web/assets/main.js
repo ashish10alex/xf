@@ -326,7 +326,7 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   // In Scratch they go round the open scratch tabs, from inside the editor too.
-  if (logDir && S.mode === 'project' && SC.open && !S.overlay && !SET.open) {
+  if (logDir && S.mode === 'project' && SC.open && !S.overlay && !SET.open && !SC.editMeta && !SC.confirm && !SC.delAsk && !SC.recentOpen && !SC.whOpen) {
     e.preventDefault();
     nextScratchTab(logDir);
     redraw();
@@ -340,7 +340,7 @@ window.addEventListener('keydown', (e) => {
   }
   // alt+t (⌥t on a Mac) opens a new scratch tab, and alt+w (⌥w) closes the
   // active scratch tab, from anywhere in Scratch including inside the editor.
-  if (S.mode === 'project' && SC.open && !S.overlay && !SET.open && !SC.confirm && !SC.delAsk && !SC.recentOpen && !SC.whOpen) {
+  if (S.mode === 'project' && SC.open && !S.overlay && !SET.open && !SC.confirm && !SC.delAsk && !SC.recentOpen && !SC.whOpen && !SC.editMeta) {
     if (e.code === 'KeyT' && e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
       e.preventDefault();
       newDraft();
@@ -402,6 +402,7 @@ window.addEventListener('keydown', (e) => {
   // showed last, even while editing in CodeMirror.
   if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && (letter(e) === 'j' || letter(e) === 'b')) {
     if (SC.open) {
+      if (SC.editMeta) return;
       e.preventDefault();
       if (letter(e) === 'j') toggleResults(); else toggleList();
       return;
@@ -444,7 +445,7 @@ window.addEventListener('keydown', (e) => {
   if (isCommandsKey(e) && S.mode === 'project' && SC.open && !SET.open) {
     e.preventDefault();
     if (S.overlay === 'palette') setPaletteQuery('>');
-    else if (!S.overlay && !SC.confirm && !SC.delAsk && !SC.recentOpen && !T.pick) {
+    else if (!S.overlay && !SC.confirm && !SC.delAsk && !SC.recentOpen && !SC.editMeta && !T.pick) {
       openScratchPalette();
     }
     redraw();
@@ -472,9 +473,9 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   // The Scratch editor handles its own keys, vim's included.
-  if (t instanceof Element && t.closest('.cm-editor')) return;
+  if (t instanceof Element && (t.closest('.cm-editor') || t.closest('.sc-meta-modal'))) return;
   // cmd+enter (ctrl+enter) runs the scratch query from anywhere in the view.
-  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && SC.open && !S.overlay) {
+  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && SC.open && !S.overlay && !SC.editMeta) {
     e.preventDefault();
     runScratch();
     return;

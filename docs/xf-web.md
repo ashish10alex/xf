@@ -153,6 +153,9 @@ See [ADR 0015](adr/0015-xf-web-lists-a-files-declarations-in-a-table.md).
 **Scratch queries (xf web only).**
 `s` on a model makes a scratch query from it: its compiled SQL, or a `SELECT` of the columns of the table it built (one to a line; the table must exist).
 The scratch is a file, `.xf/tmp/scratch_<id>.sql`, whose first line says the model, project and location it runs in; `.xf/tmp/` ignores itself in git.
+Right-click any scratch in the sidebar list or any scratch tab to edit its optional description and group tag (*Edit details…*), toggle deletion protection (*Protect* / *Unprotect*), or delete it (tabs also offer *Close* and *Close Others*; `>` has *Scratch: edit details* and *Scratch: protect/unprotect*).
+Scratches have no description, tag, or protection by default; user-set metadata is kept in `meta.json` beside the scratches (`.xf/tmp/meta.json`, or in xf's user config folder for standalone `xf scratch`) and removed when cleared or when the scratch is deleted.
+A description replaces the scratch's label in the sidebar and tab bar, a protected scratch shows a lock icon and refuses deletion (while staying editable) until unprotected, and once any scratch is tagged or protected a compact filter bar appears at the top of the sidebar to filter by group tag, untagged, or protected scratches.
 `>` *Scratch: go to last query* goes back to the scratch you last had open (else the one edited last), with the keys in its editor.
 The Scratch view lists your scratches beside a vim-keyed SQL editor (`ctrl+w` leaves it; `:w` saves, and it saves as you type).
 A new scratch opens with the keys in its editor; outside the editor `↑`/`↓` go through the list.
