@@ -191,6 +191,7 @@ To try it without a project of your own, use an example: `xf web --dir examples/
 - [neovim](docs/neovim.md): the plugin and the language server (`xf lsp`).
 - [Windows](docs/windows.md): installing, upgrading and what differs on Windows.
 - [Troubleshooting](docs/troubleshooting.md).
+- [Privacy policy](PRIVACY.md): credentials, cloud calls, local persistence and deletion.
 
 ## Development
 

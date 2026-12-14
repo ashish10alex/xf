@@ -115,6 +115,7 @@ winget:
     homepage: https://github.com/ashish10alex/xf
     license: MIT
     license_url: https://github.com/ashish10alex/xf/blob/main/LICENSE
+    privacy_url: https://github.com/ashish10alex/xf/blob/main/PRIVACY.md
     tags: [dataform, dbt, bigquery, tui, lsp]
     installation_notes: >-
       xf keeps a background engine running per project. Before upgrading,
