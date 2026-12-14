@@ -17,15 +17,17 @@ const maxStaticDAGHops = 6
 //
 // Rules (designed for high precision):
 //   - At hop 1 (direct dependents):
-//     1. Any table/view/incremental model whose OUTERMOST SELECT list projects
-//   - or alias.* (ignoring dbt import CTEs, COUNT(*), and arithmetic a * b):
-//   - If EXCEPT(column) / EXCLUDE(column) does NOT exclude column, emit
-//     ExactCopy and continue walking downstream.
-//   - If EXCEPT(column) / EXCLUDE(column) DOES exclude column, emit Other
-//     (BigQuery/Snowflake fail EXCEPT/EXCLUDE on a dropped column) and do
-//     NOT propagate downstream.
-//     2. Any view whose SQL explicitly mentions column emits Other (views don't
-//     run materialization jobs, so Dataplex often has no links for them).
+//     1. A model whose outermost SELECT * hands column on, followed through
+//     its CTEs and subqueries (see readStar), emits ExactCopy, and the walk
+//     goes on downstream of it.
+//     2. One whose outermost SELECT * EXCEPT(column) / EXCLUDE(column) drops
+//     it emits Other (BigQuery/Snowflake fail EXCEPT/EXCLUDE on a dropped
+//     column), and the walk stops.
+//     3. A view whose SQL mentions column emits TableOnly (views don't run
+//     materialization jobs, so Dataplex often has no links for them), as
+//     does any model with an outermost SELECT * that doesn't hand column on
+//     but whose SQL mentions it or has a UNION it reaches. The mention may be
+//     of another table's column, so verifyReaders dry runs these.
 //   - At hops 2..maxStaticDAGHops (downstream of a SELECT * pass-through):
 //     1. Another outermost SELECT * (not excluding column) emits ExactCopy and
 //     keeps walking.
@@ -41,8 +43,16 @@ func StaticDAGReaders(g *project.Graph, table, column string) []lineage.ColumnLi
 	}
 	queue := []hop{{id: project.ActionID(table), depth: 0}}
 	visited := map[project.ActionID]bool{project.ActionID(table): true}
-	emitted := map[string]bool{}
 	var out []lineage.ColumnLink
+	emitted := map[string]int{} // where each model's link is in out
+	emit := func(l lineage.ColumnLink) {
+		if i, ok := emitted[l.Table]; ok {
+			out[i] = l // a surer one, further down
+			return
+		}
+		emitted[l.Table] = len(out)
+		out = append(out, l)
+	}
 
 	leaf := column
 	if dot := strings.LastIndexByte(column, '.'); dot >= 0 {
@@ -69,47 +79,33 @@ func StaticDAGReaders(g *project.Graph, table, column string) []lineage.ColumnLi
 				continue
 			}
 			mentionsCol := Mentions(sql, column) || (leaf != column && Mentions(sql, leaf))
-			propagates, excluded := outerSelectStar(sql, leaf)
-			if propagates {
+			star := readStar(sql, leaf, otherTables(g, dep, cur.id))
+			switch {
+			case star.Forwards:
 				visited[dep.ID] = true
-				if !emitted[string(dep.ID)] {
-					emitted[string(dep.ID)] = true
-					out = append(out, lineage.ColumnLink{
-						Table:          string(dep.ID),
-						Column:         column,
-						DependencyType: lineage.ExactCopy,
-						PassThrough:    !mentionsCol,
-						Via:            slices.Clone(cur.via),
-					})
-				}
+				emit(lineage.ColumnLink{
+					Table:          string(dep.ID),
+					Column:         column,
+					DependencyType: lineage.ExactCopy,
+					PassThrough:    !mentionsCol,
+					Via:            slices.Clone(cur.via),
+				})
 				nextVia := append(slices.Clone(cur.via), string(dep.ID))
 				queue = append(queue, hop{id: dep.ID, depth: cur.depth + 1, via: nextVia})
-				continue
-			}
-			if excluded {
+			case star.Excludes, cur.depth > 0 && (mentionsCol || star.Star && star.IntoUnion):
 				visited[dep.ID] = true
-				if !emitted[string(dep.ID)] {
-					emitted[string(dep.ID)] = true
-					out = append(out, lineage.ColumnLink{
-						Table:          string(dep.ID),
-						Column:         "",
-						DependencyType: lineage.Other,
-						Via:            slices.Clone(cur.via),
-					})
-				}
-				continue
-			}
-			if (cur.depth > 0 || dep.Kind == project.KindView) && mentionsCol {
-				visited[dep.ID] = true
-				if !emitted[string(dep.ID)] {
-					emitted[string(dep.ID)] = true
-					out = append(out, lineage.ColumnLink{
-						Table:          string(dep.ID),
-						Column:         "",
-						DependencyType: lineage.Other,
-						Via:            slices.Clone(cur.via),
-					})
-				}
+				emit(lineage.ColumnLink{
+					Table:          string(dep.ID),
+					DependencyType: lineage.Other,
+					Via:            slices.Clone(cur.via),
+				})
+			case cur.depth == 0 && (mentionsCol && (star.Star || dep.Kind == project.KindView) || star.Star && star.IntoUnion):
+				// Not visited: it may also read the column through another
+				// model, which a dry run of this one wouldn't show.
+				emit(lineage.ColumnLink{
+					Table:          string(dep.ID),
+					DependencyType: lineage.TableOnly,
+				})
 			}
 		}
 	}
@@ -207,78 +203,23 @@ var selectListEndKeywords = map[string]bool{
 	"window": true, ";": true,
 }
 
-// outerSelectStar inspects ONLY top-level (depth-0) SELECT projection lists
-// (skipping CTE bodies in WITH (...) and subqueries). For each comma-separated
-// projection item, a wildcard matches only `*` or `<ident>.*` (never arithmetic
-// like `a * b` or `COUNT(*)`). Returns:
-//   - propagates: true if any outermost wildcard projects column without
-//     excluding it via EXCEPT(...) or EXCLUDE(...).
-//   - excluded: true if an outermost wildcard explicitly names column inside
-//     EXCEPT(...) or EXCLUDE(...) (so dropping column breaks the query, but
-//     column is not propagated downstream).
-func outerSelectStar(sql, column string) (propagates, excluded bool) {
-	stripped := project.StripSQL(sql, project.StripOptions{BlankSingleStrings: true, BlankDoubleStrings: true})
-	toks := tokenizeDAGSQL(stripped)
-	for i := 0; i < len(toks); i++ {
-		if toks[i].depth != 0 || toks[i].text != "select" {
-			continue
-		}
-		j := i + 1
-		if j < len(toks) && toks[j].depth == 0 && (toks[j].text == "distinct" || toks[j].text == "all") {
-			j++
-		}
-		// Walk comma-separated projection items at depth 0 until FROM/WHERE/etc.
-		itemStart := j
-		for k := j; k <= len(toks); k++ {
-			atEnd := k == len(toks)
-			isSep := false
-			isClauseEnd := false
-			if !atEnd && toks[k].depth == 0 {
-				if toks[k].text == "," {
-					isSep = true
-				} else if selectListEndKeywords[toks[k].text] {
-					// EXCEPT right after * is SELECT * EXCEPT (...), not set-op EXCEPT.
-					if toks[k].text == "except" && k > itemStart && toks[k-1].text == "*" {
-						continue
-					}
-					isClauseEnd = true
-				}
-			}
-			if atEnd || isSep || isClauseEnd {
-				p, ex := inspectProjectionItem(toks[itemStart:k], stripped, column)
-				if p {
-					propagates = true
-				}
-				if ex {
-					excluded = true
-				}
-				if atEnd || isClauseEnd {
-					i = k
-					break
-				}
-				itemStart = k + 1
-			}
-		}
-	}
-	if propagates {
-		return true, false
-	}
-	return false, excluded
-}
-
+// inspectProjectionItem says whether a projection item is a wildcard (`*` or
+// `<alias>.*`, never arithmetic like `a * b` or COUNT(*)) that keeps column,
+// or one that names it in EXCEPT(...) or EXCLUDE(...).
 func inspectProjectionItem(item []dagToken, stripped, column string) (propagates, excluded bool) {
 	if len(item) == 0 {
 		return false, false
 	}
+	depth := item[0].depth
 	// Wildcard projection item must start with `*` or `<alias>.*` (or `<a>.<b>.*`).
 	starIdx := -1
-	if item[0].text == "*" && item[0].depth == 0 {
+	if item[0].text == "*" && item[0].depth == depth {
 		starIdx = 0
 	} else {
 		// Check <ident> (`.` <ident>)* `.` `*`
 		k := 0
-		for k+2 < len(item) && item[k].depth == 0 && item[k+1].text == "." && item[k+1].depth == 0 {
-			if item[k+2].text == "*" && item[k+2].depth == 0 {
+		for k+2 < len(item) && item[k].depth == depth && item[k+1].text == "." && item[k+1].depth == depth {
+			if item[k+2].text == "*" && item[k+2].depth == depth {
 				starIdx = k + 2
 				break
 			}
@@ -291,7 +232,7 @@ func inspectProjectionItem(item []dagToken, stripped, column string) (propagates
 	// Must not be followed by an arithmetic expression before EXCEPT/EXCLUDE/REPLACE.
 	// Check for EXCEPT (...) or EXCLUDE (...) immediately after `*`.
 	for k := starIdx + 1; k < len(item); k++ {
-		if item[k].depth != 0 {
+		if item[k].depth != depth {
 			continue
 		}
 		if item[k].text == "except" || item[k].text == "exclude" {
@@ -300,7 +241,7 @@ func inspectProjectionItem(item []dagToken, stripped, column string) (propagates
 				pStart := item[k+1].end
 				pEnd := len(stripped)
 				for m := k + 2; m < len(item); m++ {
-					if item[m].text == ")" && item[m].depth == 0 {
+					if item[m].text == ")" && item[m].depth == depth {
 						pEnd = item[m].start
 						break
 					}

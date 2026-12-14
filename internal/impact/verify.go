@@ -270,6 +270,9 @@ func verifyReaders(ctx context.Context, tables []Table, g *project.Graph, branch
 			r := &tables[c.ti].Columns[c.ci].Readers[ri]
 			r.Checked = out.checked
 			r.Propagates = out.propagates
+			if c.tableOnly && out.checked == CheckedReads {
+				r.DependencyType = lineage.Other // no longer "may read"
+			}
 			if out.checked == CheckedClear && r.StillNamed {
 				r.StillNamed, r.ProbablyUpdated = false, true
 			}
@@ -420,7 +423,7 @@ func checkDroppedReader(ctx context.Context, c verifyTask, g *project.Graph, bra
 			if dot := strings.LastIndexByte(c.column, '.'); dot >= 0 {
 				leaf = c.column[dot+1:]
 			}
-			if prop, _ := outerSelectStar(actionSQL(a), leaf); prop {
+			if readStar(actionSQL(a), leaf, otherTables(g, a, c.table.ID)).Forwards {
 				return ""
 			}
 			// Guard 2: incremental models may reference the column only in
