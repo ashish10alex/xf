@@ -13,7 +13,8 @@ const maxStaticDAGHops = 6
 // StaticDAGReaders walks g's compiled dependency graph downstream of table to
 // find project models that read column even when warehouse lineage (Dataplex,
 // Unity Catalog, Snowflake) has not recorded them yet, and propagates column
-// reads across multi-hop SELECT * views/models.
+// reads across multi-hop SELECT * views/models. dbt's ephemeral models are
+// looked through (see throughEphemeral).
 //
 // Rules (designed for high precision):
 //   - At hop 1 (direct dependents):
@@ -65,7 +66,7 @@ func StaticDAGReaders(g *project.Graph, table, column string) []lineage.ColumnLi
 		if cur.depth >= maxStaticDAGHops {
 			continue
 		}
-		for _, dep := range g.Dependents(cur.id) {
+		for _, dep := range throughEphemeral(g.Dependents(cur.id), g.Dependents) {
 			if dep == nil || visited[dep.ID] {
 				continue
 			}
@@ -112,6 +113,28 @@ func StaticDAGReaders(g *project.Graph, table, column string) []lineage.ColumnLi
 	return out
 }
 
+// throughEphemeral is actions with each dbt ephemeral model replaced by its
+// own next (its dependents, or its dependencies), through other ephemeral
+// models too. One is never built: the compiled SQL of what reads it has it
+// inlined, and so reads its tables itself.
+func throughEphemeral(actions []*project.Action, next func(project.ActionID) []*project.Action) []*project.Action {
+	var out []*project.Action
+	seen := map[project.ActionID]bool{}
+	for queue := slices.Clone(actions); len(queue) > 0; queue = queue[1:] {
+		a := queue[0]
+		if a == nil || seen[a.ID] {
+			continue
+		}
+		seen[a.ID] = true
+		if a.Kind == project.KindEphemeral {
+			queue = append(queue, next(a.ID)...)
+			continue
+		}
+		out = append(out, a)
+	}
+	return out
+}
+
 // DirectMentionCandidates returns direct (hop-1) dependents of table in g that
 // produce a table/view/incremental/materialized-view and whose SQL mentions
 // column (or its leaf name for nested STRUCT fields). Unlike StaticDAGReaders,
@@ -127,7 +150,7 @@ func DirectMentionCandidates(g *project.Graph, table, column string) []string {
 	}
 	seen := map[string]bool{}
 	var out []string
-	for _, dep := range g.Dependents(project.ActionID(table)) {
+	for _, dep := range throughEphemeral(g.Dependents(project.ActionID(table)), g.Dependents) {
 		if dep == nil || dep.NoRun || dep.Disabled || string(dep.ID) == table || seen[string(dep.ID)] {
 			continue
 		}

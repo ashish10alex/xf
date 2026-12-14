@@ -42,7 +42,7 @@ func readStar(sql, column string, others map[string]bool) starRead {
 // otherTables are the tables a reads besides table, as readStar takes them.
 func otherTables(g *project.Graph, a *project.Action, table project.ActionID) map[string]bool {
 	out := map[string]bool{}
-	for _, dep := range g.Dependencies(a.ID) {
+	for _, dep := range throughEphemeral(g.Dependencies(a.ID), g.Dependencies) {
 		if dep != nil && !strings.EqualFold(string(dep.ID), string(table)) {
 			out[strings.ToLower(string(dep.ID))] = true
 		}
