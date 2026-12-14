@@ -44,7 +44,12 @@ Started outside any project with none opened yet, xf web starts on that list.
 To reach xf web from another device on your tailnet, proxy to it with `tailscale serve` and pass the Tailscale name to `--allow-host`: the URL xf web prints then carries a token, which every request needs, from this machine too.
 A request a proxy forwarded without `--allow-host` (one with `X-Forwarded-For` or `Forwarded`) is turned away. ctrl+c in the terminal, or in the list of projects, stops xf web.
 So does closing every browser window: once the last one has been closed for 45 seconds, xf web (and `xf scratch`) stops by itself, and opening the URL again before then carries on (a reload is back well within that).
-A run going holds it off; the 45 seconds start when the run ends.
+A run going holds it off, and so does a command running in the terminal tab (an agent such as `claude` at its prompt counts); the 45 seconds start when it ends.
+So an xf web can go on with no window.
+The list of projects shows those under *Still running with no window*, with what each waits for, when its window closed and when its command last printed something: *Open* shows one again, on that terminal, and *Stop…* ends it and what runs in it, once confirmed.
+With the keys, `ctrl+o` goes to them, `enter` opens (`shift+enter` in a new tab) and `del` stops.
+A project's status line counts them (*2 left running*); a click there opens the list ([why](adr/0052-xf-web-lists-the-xf-webs-left-running.md)).
+One started with `--allow-host` isn't listed, nor is one started by an xf from before this list.
 The terminal says when it is counting down and when it stops.
 Set `webAutoExitSeconds` in your user config, or `--web-auto-exit-seconds`, to change the wait; `0` turns it off.
 With `--allow-host` it is off unless one of those sets it, as a phone's browser drops the page's stream when you switch apps.

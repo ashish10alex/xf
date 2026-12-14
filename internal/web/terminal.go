@@ -55,9 +55,11 @@ type terminal struct {
 	started bool // once a shell has started, a new one waits for enter
 	closed  bool
 	ring    []byte
-	subs    map[chan []byte]struct{}
-	rows    uint16
-	cols    uint16
+	// output is when the shell last showed something.
+	output time.Time
+	subs   map[chan []byte]struct{}
+	rows   uint16
+	cols   uint16
 }
 
 func newTerminal(dir string, env func() []string, idle func()) *terminal {
@@ -94,6 +96,7 @@ func (t *terminal) pump(m *os.File, cmd *exec.Cmd) {
 		n, err := m.Read(buf)
 		if n > 0 {
 			t.mu.Lock()
+			t.output = time.Now()
 			t.sendLocked(append([]byte(nil), buf[:n]...))
 			t.mu.Unlock()
 			c := t.command()
@@ -148,6 +151,13 @@ func (t *terminal) title() string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.name
+}
+
+// lastOutput is when the shell last showed something.
+func (t *terminal) lastOutput() time.Time {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.output
 }
 
 // command is the name of the command running in the shell, "" while the

@@ -21,6 +21,7 @@ export function exitLevel() {
   if (T.pick) return 'theme';
   if (SET.open) return 'settings';
   if (S.mode === 'picker' && S.scratchPick) return 'scratchPick';
+  if (S.mode === 'picker' && S.leftPick !== null) return 'leftPick';
   if (S.mode !== 'project') return '';
   if (SC.open) return SC.whOpen ? 'warehouse' : SC.standalone ? 'project' : SC.popout ? 'popout' : 'scratch';
   if (S.checks) return S.checksPopout ? 'checksPopout' : 'checks';
@@ -40,6 +41,7 @@ export function exitKey() {
       redraw();
       return true;
     case 'scratchPick': S.scratchPick = null; redraw(); return true;
+    case 'leftPick': S.leftPick = null; redraw(); return true;
     case 'warehouse': closeWarehouseMenu(); return true;
     case 'popout':
       closePopout(!!(SC.confirm && SC.confirm.action === 'closePopout'));

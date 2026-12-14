@@ -1007,6 +1007,8 @@ function StatusLine() {
     ${r && r.running && html`<span class="dim"> · </span><span class="warn">▶ running ${r.short}${r.api ? ' in GCP' : ''} (ctrl+c cancels)</span>`}
     ${scm.busyShown() && html`<span class="dim"> · </span><span class="warn git-busy" title="Source Control's ✕ (ctrl+g) stops it">${spinner()} git: ${scm.busyShown()}…</span>`}
     <span class="spacer"></span>
+    ${S.leftovers.length > 0 && html`<button class="link warn" title=${'Still running with no window:\n' + S.leftovers.map((l) => st.leftWords(l) + ', closed ' + l.closed).join('\n') + '\nClick to open or stop'}
+      onClick=${() => { st.openProjects(); redraw(); }}>${S.leftovers.length} left running</button>`}
     ${!S.connected && html`<span class="error">● reconnecting to xf web…</span>`}
     ${S.caps.follow && html`<span class=${'follow-ind ' + (!S.following || st.followWaits() ? 'warn' : 'dim')}>${!S.following ? 'follow paused (F)' : st.followWaits() ? 'follow waits: unsaved source' : 'following editor'}</span>`}
     ${S.caps.defer && html`<${DeferIndicator} />`}${st.hooks.pythonIndicator && st.hooks.pythonIndicator()}<${WindowsPill} /><${ThemeButton} />
@@ -2729,15 +2731,19 @@ function Picker({ overlay }) {
     ? (overlay
       ? [['enter', where(newTab)], ['shift+enter', where(!newTab)], ['↑/↓', 'move'], ['esc', 'back']]
       : [['enter', 'open'], ['shift+enter', 'new tab'], ['↑/↓', 'move'], ['esc', 'back']])
+    : S.leftPick !== null
+    ? [['enter', overlay ? 'open in a new tab' : 'open here'], ...(overlay ? [] : [['shift+enter', 'new tab']]), ['del', 'stop'], ['↑/↓', 'move'], ['esc', 'back to the projects']]
     : overlay
     ? (S.paths ? [...pathOpen(where(newTab), where(!newTab)), ['tab', 'complete'], ['ctrl+y', 'copy path'], ...scKey, ['esc', 'close']]
       : [['enter', where(newTab)], ['shift+enter', where(!newTab)], ['↑/↓', 'move'], ['ctrl+y', 'copy path'], ['del', delWord()], ...rm, ...scKey, ['esc', 'close']])
     : S.paths ? [...pathOpen('open', 'new tab'), ['tab', 'complete'], ['↑/↓', 'move'], ['ctrl+y', 'copy path'], ...scKey, ['esc', 'clear'], ['ctrl+c', 'quit']]
       : [['enter', 'open'], ['shift+enter', 'new tab'], ['↑/↓', 'move'], ['ctrl+y', 'copy path'], ['del', delWord()], ...rm, ...scKey, ['esc', 'clear search'], ['ctrl+c', 'quit']];
-  const body = f ? html`<${FindList} />` : sp ? html`<${ScratchPick} />` : list;
+  const body = f ? html`<${FindList} />` : sp ? html`<${ScratchPick} />` : html`<${Leftovers} />${list}`;
   const scratchBtn = canScratch && !sp && html`<button class="tool scratch-pick-btn" onMouseDown=${(e) => { e.preventDefault(); st.openScratchPicker(); redraw(); }} title="Open a standalone scratch query (ctrl+s)">Scratch <kbd>ctrl+s</kbd></button>`;
   const sure = S.pickerConfirm;
-  const footer = sure && sure.remove && sure.dirty
+  const footer = sure && sure.left
+    ? html`<div class="footer warn">stop ${st.leftWords(sure.left)}? that xf stops, and what runs in it ends. <kbd>y</kbd> stops it, any other key keeps it</div>`
+    : sure && sure.remove && sure.dirty
     ? html`<div class="footer warn">the worktree ${sure.name}: ${sure.dirty}. <kbd>y</kbd> removes it anyway, losing them; any other key keeps it</div>`
     : sure && sure.remove
     ? html`<div class="footer warn">remove the worktree ${sure.name}? its folder${sure.folder ? ' ' + sure.folder : ''} goes and xf forgets it; its branch stays.${sure.key && alsoOpenIn(sure.key) ? ' it is open in ' + alsoOpenIn(sure.key) + '.' : ''} <kbd>y</kbd> removes, any other key keeps it</div>`
@@ -2770,6 +2776,24 @@ function Picker({ overlay }) {
       ${body}${footer}
     </div>
   </div>`;
+}
+
+// Leftovers are the xf webs that go on with no window, as a command still
+// runs in their terminal (ADR 0052): a click or ctrl+o then enter opens
+// one again, and Stop ends it.
+function Leftovers() {
+  if (!S.leftovers.length) return null;
+  const act = (f) => (e) => { e.preventDefault(); e.stopPropagation(); f(e); redraw(); };
+  return html`<section class="left-on" aria-label="xf sessions still running">
+    <div class="left-head"><span class="left-title">Still running with no window</span><span class="dim">xf stops once these end</span><span class="spacer"></span><kbd>ctrl+o</kbd></div>
+    ${S.leftovers.map((l, i) => html`<div class=${'left-row' + (i === S.leftPick ? ' sel' : '')} key=${l.id}>
+      <span class="lead">${i === S.leftPick ? '▸' : ''}</span>
+      <div class="left-work">${l.work.map((w) => html`<div title=${w.path}><b>${w.what}</b> in ${w.project}${w.output && html`<span class="dim"> · last output ${w.output}</span>`}</div>`)}</div>
+      <span class="dim left-when">window closed ${l.closed}</span>
+      <button class="run-btn" onMouseDown=${act((e) => st.openLeftover(i, e.shiftKey))}>Open</button>
+      <button class="run-btn" onMouseDown=${act(() => st.askStopLeftover(i))}>Stop…</button>
+    </div>`)}
+  </section>`;
 }
 
 // afterOpen says the picker's row i starts the projects no tab shows,

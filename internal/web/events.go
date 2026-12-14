@@ -203,6 +203,8 @@ type autoExit struct {
 	// first.
 	waiting   bool
 	waitedFor string
+	// closed is when the last page went.
+	closed time.Time
 	// stopped: xf web is stopping, so pages going is no news.
 	stopped bool
 }
@@ -239,6 +241,7 @@ func (a *autoExit) disconnect() {
 	if a.pages > 0 || !a.armed || a.stopped {
 		return
 	}
+	a.closed = time.Now()
 	a.startLocked("all browser windows closed")
 }
 
@@ -262,6 +265,27 @@ func (a *autoExit) stop() {
 	defer a.mu.Unlock()
 	a.cancelLocked()
 	a.stopped = true
+}
+
+// waitingSince is when the last page went, while xf web waits with none
+// for work to end; ok is false otherwise.
+func (a *autoExit) waitingSince() (closed time.Time, ok bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.closed, a.waiting && !a.stopped
+}
+
+// stopWaiting is stop, only while xf web waits with no page; it says
+// whether it did.
+func (a *autoExit) stopWaiting() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if !a.waiting || a.pages > 0 || a.stopped {
+		return false
+	}
+	a.cancelLocked()
+	a.stopped = true
+	return true
 }
 
 func (a *autoExit) cancelLocked() {

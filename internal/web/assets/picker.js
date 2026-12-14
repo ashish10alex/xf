@@ -12,11 +12,12 @@ export function pickerKey(k) {
   if (S.pickerConfirm) {
     const c = S.pickerConfirm;
     S.pickerConfirm = null;
-    if (k === 'y') { if (c.remove) removeListedWorktree(c); else closeListed(c); }
+    if (k === 'y') { if (c.left) stopLeftover(c.left); else if (c.remove) removeListedWorktree(c); else closeListed(c); }
     return true;
   }
   if (S.find) return findKey(k);
   if (S.scratchPick) return scratchPickKey(k);
+  if (S.leftPick !== null) return leftKey(k);
   const n = (S.paths || S.picker).length;
   if (S.paths) {
     S.flash = '';
@@ -27,6 +28,7 @@ export function pickerKey(k) {
     case 'ctrl+s':
       if (S.scratchWarehouses && S.scratchWarehouses.length) { openScratchPicker(); return true; }
       return false;
+    case 'ctrl+o': if (!S.leftovers.length) return false; S.leftPick = 0; return true;
     case 'down': S.pickerCursor = Math.min(S.pickerCursor + 1, Math.max(n - 1, 0)); return true;
     case 'up': S.pickerCursor = Math.max(S.pickerCursor - 1, 0); return true;
     case 'pgdown': S.pickerCursor = Math.min(S.pickerCursor + 10, Math.max(n - 1, 0)); return true;
@@ -416,6 +418,64 @@ export function cycleProject() {
   S.flash = 'opening ' + o.name + '…';
   redraw();
   goToProject(o.key);
+}
+
+// ---- xf webs left running with no window (ADR 0052) ----
+
+// readLeftovers asks for them. The projects page lists them, and a
+// project's status line counts them.
+export async function readLeftovers() {
+  try { S.leftovers = (await get('/api/leftovers')) || []; } catch { return; }
+  const n = S.leftovers.length;
+  S.leftPick = n && S.leftPick !== null ? Math.min(S.leftPick, n - 1) : null;
+  redraw();
+}
+
+// leftWords is what one of them goes on with: claude in shop.
+export const leftWords = (l) => l.work.map((w) => w.what + ' in ' + w.project).join(', ');
+
+// leftKey is their keys, once ctrl+o gave them the cursor.
+function leftKey(k) {
+  const n = S.leftovers.length;
+  switch (k) {
+    case 'down': S.leftPick = Math.min(S.leftPick + 1, n - 1); break;
+    case 'up': S.leftPick = Math.max(S.leftPick - 1, 0); break;
+    case 'enter': openLeftover(S.leftPick); break;
+    case 'shift+enter': openLeftover(S.leftPick, true); break;
+    case 'Delete': askStopLeftover(S.leftPick); break;
+    case 'esc': case 'ctrl+o': S.leftPick = null; break;
+    case 'ctrl+c': S.leftPick = null; if (S.overlay === 'projects') S.overlay = null; else quit(); break;
+  }
+  return true;
+}
+
+// openLeftover shows the one at i again, on the terminal its command runs
+// in. Over a project it always opens in a new tab: that xf web is another
+// one, and this one would stop with the project's unsaved text.
+export async function openLeftover(i, flip) {
+  const l = S.leftovers[i];
+  if (!l) return;
+  const tab = S.mode === 'project' || flip ? window.open('', '_blank') : null;
+  if (!tab && (S.mode === 'project' || flip)) { say(blocked); return; }
+  await readLeftovers();
+  if (!S.leftovers.some((x) => x.id === l.id)) {
+    if (tab) tab.close();
+    say(leftWords(l) + ' has ended, or a window has it open');
+    return;
+  }
+  if (tab) { tab.opener = null; tab.location.href = l.url; openedInTab(); } else location.href = l.url;
+}
+
+export function askStopLeftover(i) {
+  if (S.leftovers[i]) S.pickerConfirm = { left: S.leftovers[i], unsaved: [] };
+}
+
+async function stopLeftover(l) {
+  try {
+    await post('/api/leftovers/stop', { id: l.id });
+    say('stopped ' + leftWords(l));
+  } catch (e) { say('not stopped: ' + e.message); }
+  readLeftovers();
 }
 
 // ---- standalone scratch warehouse chooser ----

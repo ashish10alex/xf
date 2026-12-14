@@ -1144,6 +1144,20 @@ mark.cur { background: var(--amber); color: var(--bg); }
   .find-row { grid-template-columns: 2ch 3ch minmax(0, 1fr) auto !important; }
   .find-row > .pick-root, .find-row > .pick-when { display: none; }
 }
+/* The xf webs left running with no window, over the projects. */
+.left-on { border: 1px solid var(--rule); border-radius: 6px; margin: 0 0 12px; padding: 6px 0; background: var(--panel); max-height: 34vh; overflow: auto; }
+.left-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 10px; padding: 0 12px 4px; }
+.left-head .spacer { flex: 1; }
+.left-title { color: var(--amber); font-weight: 600; }
+.left-row { display: grid; grid-template-columns: 2ch minmax(0, 1fr) auto auto auto; gap: 10px; align-items: center; padding: 2px 10px; }
+.left-row.sel { background: var(--sel); }
+.left-work { min-width: 0; overflow-wrap: anywhere; }
+.left-when { font-size: 12px; white-space: nowrap; }
+.left-row .run-btn { font: inherit; font-size: 12px; }
+@media (max-width: 560px) {
+  .left-row { grid-template-columns: 2ch minmax(0, 1fr) auto auto; }
+  .left-when { grid-column: 2 / -1; grid-row: 2; }
+}
 .auth-warn { display: flex; align-items: flex-start; gap: 12px; padding: 8px 12px; margin: 0 0 12px; border: 1px solid var(--amber); border-radius: 6px;
   background: color-mix(in srgb, var(--amber) 10%, transparent); }
 .auth-line { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 10px; row-gap: 2px; flex: 1; min-width: 0; }

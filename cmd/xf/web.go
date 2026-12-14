@@ -183,6 +183,7 @@ func startWeb(pf projectFlags, sf *settingFlags, o webStart) error {
 	if dir := sessionDir(); dir != "" {
 		// Beside the sessions: ~/.local/state/xf/web-page.log.
 		cfg.PageLog = filepath.Join(filepath.Dir(dir), "web-page.log")
+		cfg.Instances = filepath.Join(filepath.Dir(dir), "web")
 	}
 	if o.scratch && o.warehouse != "" {
 		p, err := standaloneScratch(sf, o.warehouse, o.project, o.location, true)

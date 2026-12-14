@@ -11,7 +11,7 @@ import { baseKey, branchesKey, closeBase, closeMerge, mergeKey, onBase, onBranch
 import { answerProd, askDefer, changedKey, checkKey, closeChecks, closeChecksPopout, deferAskKey, deferOn, dockChecks, onProgress, openChanged, openCheck, openChecksPopout, openCost, openImpact, openTags, popoutChecks, recheckShowing, removeProxies, requestChanged, runTags, scrollOverlay, toggleChecksTerm, toggleChecksTermZoom, toggleDefer, toggleTag } from './checks.js';
 import { errorsTabKey, errorsTabShown, nextSQLTab, pickSQLTab, readErrors, showErrorsTab, sqlTabOn } from './errors-tab.js';
 import { clearHistory, closeTerm, closeWatch, hasTabs, jobsTableKey, loadTerms, logKey, logTabs, newTerm, nextTab, nextTerm, nextTermId, openKept, openURL, openWatch, setTerms, termLabel } from './log-tabs.js';
-import { askRemoveWorktreeHere, closeScratchPicker, cycleProject, nextOpenProject, openByName, openScratchPicker, openScratchWarehouse, pickScratchWarehouse, pickerKey, readOpenWorktrees, setPickerQuery, stopFind, switchProject } from './picker.js';
+import { askRemoveWorktreeHere, closeScratchPicker, cycleProject, nextOpenProject, openByName, openScratchPicker, readLeftovers, openScratchWarehouse, pickScratchWarehouse, pickerKey, readOpenWorktrees, setPickerQuery, stopFind, switchProject } from './picker.js';
 import { columnsKey, copySQL, searchSQLFromPalette, sqlKey } from './sql-pane.js';
 import { unsavedIn, noteVimMode, vimOn } from './vim-mode.js';
 
@@ -32,6 +32,9 @@ export const S = {
   // pickerNew are the roots the picker just added, marked new until its
   // query changes.
   pickerNew: null,
+  // leftovers are the xf webs that go on with no window (picker.js), and
+  // leftPick the cursor among them, null while the projects have the keys.
+  leftovers: [], leftPick: null,
   boot: null, caps: {}, state: null,
   sel: null,        // the selected action's ID
   anchor: null,     // the action whose siblings the Actions pane lists
@@ -627,6 +630,10 @@ function reportUnsaved() {
 }
 setInterval(reportUnsaved, 1000);
 
+// toTerm is the shell another xf web's list opened this page for, the one
+// its command runs in (picker.js openLeftover); 0 for none.
+let toTerm = 0;
+
 export async function start() {
   const params = new URLSearchParams(location.search);
   const want = params.get('project') || '';
@@ -638,6 +645,7 @@ export async function start() {
   const graphView = params.get('view') || '';
   const handoff = params.get('handoff') || '';
   const said = carried();
+  toTerm = Number(params.get('term')) || 0;
   try {
     const path = bootPath(want);
     const early = typeof window !== 'undefined' ? window.__xfBoot : null;
@@ -683,6 +691,12 @@ export async function start() {
         const ws = workspaceOf(b.project.root);
         startProject(b.project, ws && ws.parts.view);
         restoreParts(ws, ['view']);
+        if (toTerm && S.caps.terminal) {
+          history.replaceState(null, '', projectURL(b.key));
+          S.termId = toTerm;
+          showTerm();
+        }
+        readLeftovers();
       }
       if (said) S.flash = said;
     } else {
@@ -699,6 +713,7 @@ export async function start() {
       get('/api/picker/branches').then((m) => { S.pickerBranches = m; redraw(); }).catch(() => { S.pickerBranches = {}; redraw(); });
       readPickerWorktrees();
       checkPickerAuth();
+      readLeftovers();
     }
   } catch (e) {
     S.mode = 'error';
@@ -726,6 +741,7 @@ window.addEventListener('focus', () => {
     if (S.pickerAuth && S.pickerAuth.length) checkPickerAuth();
   }
   if (S.mode === 'picker' && S.pickerAuth && S.pickerAuth.length) checkPickerAuth();
+  if (S.mode === 'picker' || S.overlay === 'projects' || S.leftovers.length) readLeftovers();
   if (hooks.settingsOpen && hooks.settingsOpen() && hooks.refreshSettingsInfo) hooks.refreshSettingsInfo();
 });
 
@@ -928,6 +944,21 @@ function closeEvents() {
   if (ws) ws.close();
 }
 
+// A page the browser keeps to go back to (its back/forward cache) keeps
+// its socket too, so xf web would never see that its last page has gone:
+// the socket closes as the page goes, and opens again if it comes back.
+let keptEvents = false;
+window.addEventListener('pagehide', (e) => {
+  keptEvents = e.persisted && !!(events || S.lost);
+  if (keptEvents) closeEvents();
+});
+window.addEventListener('pageshow', (e) => {
+  if (!e.persisted || !keptEvents) return;
+  keptEvents = false;
+  openEvents();
+  if (S.mode === 'picker') readLeftovers();
+});
+
 // resync asks again for what may have changed while the stream was down.
 async function resync() {
   try {
@@ -1006,7 +1037,7 @@ export function setState(st, first) {
     if (resume) { selectAction(resume, openedOn(st)); return; }
     if (st.focus) { selectAction(st.focus); return; }
     if (S.following && S.pendingEditor) { showEditorFile(S.pendingEditor); return; }
-    if (S.overlay !== 'errors' && !scratchShowing()) openPalette();
+    if (S.overlay !== 'errors' && !scratchShowing() && !toTerm) openPalette();
   }
   if (st.hasGraph && S.following && S.pendingEditor) showEditorFile(S.pendingEditor);
 }
@@ -2820,6 +2851,8 @@ export async function removeListedWorktree(c) {
 // (shift+enter does the other).
 export function openProjects() {
   S.scratchPick = null;
+  S.leftPick = null;
+  readLeftovers();
   S.overlay = 'projects';
   S.pickerConfirm = null;
   S.paths = null;
@@ -3424,5 +3457,5 @@ export { answerDefer, deferGroups, deferOn, toggleDefer } from './checks.js';
 export { answerProd, changedCursorRows, changedListed, changedPreview, checkStale, checksKey, checksTabs, closeChecks, closeChecksPopout, dockChecks, openChanged, openCost, openImpact, openTags, popoutChecks, requestChanged, runTags, scrollOverlay, setTagsQuery, tagsRun, takeChecksTermFocus, toggleChecksTerm, toggleChecksTermZoom, toggleTag } from './checks.js';
 export { actOnErrorRow, errorGroups, errorKinds, errorRows, errorsTabShown, pickSQLTab, runFix, runLogFix, showErrorsTab, sqlTabOn } from './errors-tab.js';
 export { activeTerm, termLabel, clearHistory, closeTerm, closeWatch, JOB_COLS, loadTerms, newTerm, nextTerm, nextTermId, jobsRows, jobsShown, logTabs, nextJobsSort, openURL, scrollLog, setJobsQuery, shownJobs, sortJobsBy, submitWatch } from './log-tabs.js';
-export { addFound, closeScratchPicker, leaveFind, openScratchPicker, openScratchWarehouse, pickProject, pickScratchWarehouse, pickerKey, setPickerQuery, toggleFound } from './picker.js';
+export { addFound, askStopLeftover, leftWords, openLeftover, closeScratchPicker, leaveFind, openScratchPicker, openScratchWarehouse, pickProject, pickScratchWarehouse, pickerKey, setPickerQuery, toggleFound } from './picker.js';
 export { endSQLSearch, setSQLSearchQuery } from './sql-pane.js';

@@ -152,6 +152,9 @@ type Config struct {
 	// restarts xf app onto the new binary (update.go). Ignored when Hosts
 	// are set (--allow-host) or behind a proxy.
 	Updater *Updater
+	// Instances is the folder where each xf web keeps a file while it
+	// serves, for the others to find it by (leftovers.go); "" keeps none.
+	Instances string
 }
 
 // Project is an open project.
@@ -283,8 +286,10 @@ type EditorChoice struct {
 type Server struct {
 	cfg   Config
 	token string
-	hub   *hub
-	exit  *autoExit
+	// id is this xf web's among those running (leftovers.go).
+	id   string
+	hub  *hub
+	exit *autoExit
 
 	mu sync.Mutex
 	// open are the projects tabs show, by root.
@@ -325,7 +330,11 @@ func New(cfg Config) (*Server, error) {
 		}
 		token = hex.EncodeToString(b[:])
 	}
-	s := &Server{cfg: cfg, token: token, hub: newHub(), open: map[string]*openProject{}, pageLog: pageLog{path: cfg.PageLog}, startScratchPicker: cfg.StartScratchPicker}
+	id, err := newInstanceID()
+	if err != nil {
+		return nil, err
+	}
+	s := &Server{cfg: cfg, token: token, id: id, hub: newHub(), open: map[string]*openProject{}, pageLog: pageLog{path: cfg.PageLog}, startScratchPicker: cfg.StartScratchPicker}
 	s.exit = newAutoExit(cfg.AutoExit, s.busy, cfg.Quit, cfg.Log)
 	if cfg.Credentials != nil {
 		s.credsGen = cfg.Credentials()
@@ -440,6 +449,7 @@ func (s *Server) Serve(ctx context.Context, l net.Listener) error {
 		defer cancel()
 		_ = srv.Shutdown(shut)
 	}()
+	defer s.register(l)()
 	err := srv.Serve(l)
 	if errors.Is(err, http.ErrServerClosed) {
 		return nil
@@ -480,6 +490,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/picker/add", s.addProjects)
 	mux.HandleFunc("POST /api/credentials", s.checkCredentials)
 	mux.HandleFunc("POST /api/quit", s.quit)
+	mux.HandleFunc("GET /api/instance", s.instance)
+	mux.HandleFunc("POST /api/instance/stop", s.stopInstance)
+	mux.HandleFunc("GET /api/leftovers", s.leftovers)
+	mux.HandleFunc("POST /api/leftovers/stop", s.stopLeftover)
 	mux.HandleFunc("POST /api/close", s.closeOpen)
 	mux.HandleFunc("POST /api/unsaved", s.setUnsaved)
 	mux.HandleFunc("GET /api/unsaved", s.unsaved)
