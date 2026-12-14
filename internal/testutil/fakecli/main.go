@@ -151,6 +151,8 @@ func fakeDataform(args []string) int {
 //	                $FAKE_DBT_PARSE_EXIT or $FAKE_DBT_COMPILE_EXIT.
 //	                With $FAKE_DBT_ARGS it writes its arguments beside the
 //	                manifest, as args.
+//	show:           as parse, but prints $FAKE_DBT_SHOW (JSON rows) as the
+//	                ShowNode event dbt show --output json logs.
 //	build:          prints its arguments and working directory, two lines of
 //	                progress (the first in colour), then exits
 //	                $FAKE_DBT_BUILD_EXIT.
@@ -213,6 +215,9 @@ func fakeDBT(args []string) int {
 		manifest, code = os.Getenv("FAKE_DBT_PARSE"), envInt("FAKE_DBT_PARSE_EXIT")
 	case "compile":
 		manifest, code = os.Getenv("FAKE_DBT_COMPILE"), envInt("FAKE_DBT_COMPILE_EXIT")
+	case "show":
+		msg, _ := json.Marshal(os.Getenv("FAKE_DBT_SHOW"))
+		fmt.Printf(`{"info":{"name":"ShowNode","level":"info","msg":%s}}`+"\n", msg)
 	default:
 		fmt.Fprintf(os.Stderr, "fake dbt: unknown command %s\n", command)
 		return 2

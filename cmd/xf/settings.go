@@ -32,6 +32,7 @@ var flagUsage = map[string]string{
 	config.KeyDatabricksSystemTables: "set to true to query Databricks system.query.history on the SQL warehouse for xf cost and external SELECT readers (avoids REST Query History page caps on busy workspaces; wakes the SQL warehouse)",
 	config.KeySnowflakeWarehouse:     "virtual warehouse `name` a Snowflake project's checks run on (default: the dbt target's warehouse, else xf web asks and saves the pick)",
 	config.KeySnowflakeConnection:    "~/.snowflake/connections.toml `connection` xf uses for a Snowflake project, when $SNOWFLAKE_TOKEN and the dbt target set none (default: the connection with the dbt target's account, else default)",
+	config.KeyDbtColumnLineage:       "`true` to have column impact also read the column lineage dbt v2 works out from the project's SQL, with one more dbt compile of the merge-base (experimental; default: false)",
 	config.KeyDbtCompileWithHooks:    "`true` to compile dbt v2 projects that have on-run-start or on-run-end hooks, which dbt v2 runs when it compiles (default: false, parse them)",
 	config.KeyRunMode:                "`mode` r runs in to start with: cli (dataform run) or api (the Dataform API); a toggles it (default: cli)",
 	config.KeyDataformLocation:       "`region` of the Dataform repository for API runs, e.g. europe-west2 (default: defaultLocation)",
@@ -96,6 +97,7 @@ var keyValue = map[string]string{
 	config.KeyDbtTarget:              "target in profiles.yml, e.g. dev",
 	config.KeyDbtProdTarget:          "target in profiles.yml, e.g. prod",
 	config.KeyDbtCompileWithHooks:    "true or false",
+	config.KeyDbtColumnLineage:       "true or false",
 	config.KeyDatabricksWarehouse:    "warehouse ID, e.g. 1a2b3c4d5e6f7a8b",
 	config.KeyDatabricksProfile:      "profile in ~/.databrickscfg",
 	config.KeyDatabricksSystemTables: "true or false",
@@ -217,6 +219,9 @@ func (sf *settingFlags) load(root string) (config.Loaded, error) {
 	}
 	if v := l.DbtCompileWithHooks; v != "" && v != "true" && v != "false" {
 		return l, fmt.Errorf("--dbt-compile-with-hooks must be true or false, not %q", v)
+	}
+	if v := l.DbtColumnLineage; v != "" && v != "true" && v != "false" {
+		return l, fmt.Errorf("--dbt-column-lineage must be true or false, not %q", v)
 	}
 	if v := l.USDPerTiB; v != "" {
 		if err := config.Check(config.KeyUSDPerTiB, v); err != nil {

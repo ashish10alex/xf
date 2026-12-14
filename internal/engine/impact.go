@@ -42,6 +42,9 @@ type ImpactRequest struct {
 	// the changes are compiled with it and compared with the tables it
 	// builds; "" compares with the tables of the target xf compiles with.
 	DbtProdTarget string `json:"dbtProdTarget,omitempty"`
+	// DbtColumnLineage also reads the column lineage dbt v2 works out at the
+	// merge-base (see impact.Deps.Compiled).
+	DbtColumnLineage bool `json:"dbtColumnLineage,omitempty"`
 	// LineageProjects is a comma-separated list of extra GCP projects to
 	// search in Dataplex Data Lineage alongside each table's project.
 	LineageProjects string `json:"lineageProjects,omitempty"`
@@ -63,6 +66,7 @@ type impactKey struct {
 	dev                  string
 	prod                 string
 	dbt                  string
+	dbtLineage           bool
 	lineageProjects      string
 	queryHistoryProjects string
 	queryHistoryDays     string
@@ -93,7 +97,7 @@ func (e *Engine) ColumnImpact(ctx context.Context, req ImpactRequest, progress f
 		return nil, errors.New("the base was not compiled")
 	}
 	sig := checkSignature(res, g)
-	key := impactKey{req.DefaultBranch, req.Head, req.DevCompilerOptions, req.ProdCompilerOptions, req.DbtProdTarget, req.LineageProjects, req.QueryHistoryProjects, req.QueryHistoryDays, req.QueryHistoryMaxGB}
+	key := impactKey{req.DefaultBranch, req.Head, req.DevCompilerOptions, req.ProdCompilerOptions, req.DbtProdTarget, req.DbtColumnLineage, req.LineageProjects, req.QueryHistoryProjects, req.QueryHistoryDays, req.QueryHistoryMaxGB}
 
 	e.mu.Lock()
 	run := e.impacts[key]

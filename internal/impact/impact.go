@@ -185,6 +185,9 @@ type Reader struct {
 	// Via lists one shortest path of intermediate SELECT * hop tables between
 	// the changed table and this downstream reader, in hop order.
 	Via []string `json:"via,omitempty"`
+	// Compiled: found by dbt's column lineage of the merge-base (see
+	// Deps.Compiled), not by the warehouse's.
+	Compiled bool `json:"compiled,omitempty"`
 	// Consumer is set when this reader is an external SELECT-only consumer
 	// (BI tool, reverse ETL, scheduled query or analyst) from query history.
 	Consumer *lineage.Consumer `json:"consumer,omitempty"`
@@ -386,10 +389,12 @@ type WarehouseUse struct {
 type Coverage struct {
 	Lineage        *LineageCoverage        `json:"lineage,omitempty"`
 	ProjectReaders *ProjectReadersCoverage `json:"projectReaders,omitempty"`
-	Views          *ViewsCoverage          `json:"views,omitempty"`
-	QueryHistory   *QueryHistoryCoverage   `json:"queryHistory,omitempty"`
-	NotChecked     []string                `json:"notChecked,omitempty"`
-	Limits         []string                `json:"limits,omitempty"`
+	// CompiledLineage is nil when it wasn't asked for.
+	CompiledLineage *CompiledLineageCoverage `json:"compiledLineage,omitempty"`
+	Views           *ViewsCoverage           `json:"views,omitempty"`
+	QueryHistory    *QueryHistoryCoverage    `json:"queryHistory,omitempty"`
+	NotChecked      []string                 `json:"notChecked,omitempty"`
+	Limits          []string                 `json:"limits,omitempty"`
 }
 
 // ViewsCoverage is the BigQuery INFORMATION_SCHEMA.VIEWS scan coverage,
@@ -406,6 +411,13 @@ type LineageCoverage struct {
 	Source   string   `json:"source"`
 	Projects []string `json:"projects,omitempty"`
 	Status   string   `json:"status"` // "ok", "partial", "failed", "skipped"
+}
+
+// CompiledLineageCoverage is the coverage of the column lineage worked out
+// from the project's SQL.
+type CompiledLineageCoverage struct {
+	Source string `json:"source"` // "dbt"
+	Status string `json:"status"` // "ok", "partial", "failed", "skipped"
 }
 
 // ProjectReadersCoverage is the in-repo compile-graph and dry-run reader
@@ -552,7 +564,7 @@ func AnnotateReader(link lineage.ColumnLink, name string, ctx ReaderContext, als
 	if ctx.ToProd != nil {
 		table = ctx.ToProd(table)
 	}
-	r := Reader{Table: table, Column: link.Column, DependencyType: link.DependencyType, PassThrough: link.PassThrough,
+	r := Reader{Table: table, Column: link.Column, DependencyType: link.DependencyType, PassThrough: link.PassThrough, Compiled: link.Compiled,
 		DisplayName: lineage.SanitizeMeta(link.DisplayName, 160), EntityURL: lineage.SafeJobURL(link.EntityURL)}
 	if len(link.Via) > 0 {
 		via := make([]string, len(link.Via))

@@ -360,6 +360,11 @@ func Build(ctx context.Context, candidates []Candidate, src Readers, rctx Reader
 						// Enrich existing warehouse links with static SELECT *
 						// pass-through and hop-chain metadata without adding duplicates.
 						for _, idx := range idxs {
+							if pl.Compiled && pl.DependencyType != lineage.TableOnly && links[idx].DependencyType == lineage.TableOnly && links[idx].Consumer == nil {
+								// The warehouse knows it reads the table, the
+								// compiled SQL that it reads the column.
+								links[idx].Column, links[idx].DependencyType, links[idx].Compiled = pl.Column, pl.DependencyType, true
+							}
 							if pl.PassThrough && links[idx].DependencyType == lineage.ExactCopy {
 								links[idx].PassThrough = true
 							}
@@ -451,6 +456,12 @@ type Deps struct {
 	// leaves every change the branch's own. It is asked for only when a
 	// changed table drops or retypes a column.
 	Base func(ctx context.Context) (*project.Graph, error)
+	// Compiled is the project's column lineage as dbt works it out from the
+	// SQL at the merge-base, where every reader of a column the branch drops
+	// still compiles. It adds readers to the ones lineage has, and is asked
+	// for only when a changed table drops or retypes a column. nil leaves it
+	// out; an error is a warning in the report.
+	Compiled func(ctx context.Context) (*lineage.Compiled, error)
 	// Now returns the current time; nil means time.Now.
 	Now func() time.Time
 	// OnDemand is set for a warehouse that bills while it runs, a
@@ -556,6 +567,14 @@ func Run(ctx context.Context, res *changes.Result, g *project.Graph, deps Deps, 
 		// Asked for by every table at risk, at once: compiled once.
 		once := sync.OnceValues(func() (*project.Graph, error) { return base(ctx) })
 		deps.Base = func(context.Context) (*project.Graph, error) { return once() }
+	}
+	var compiledAsked atomic.Bool
+	compiled := func() (*lineage.Compiled, error) { return nil, nil }
+	if load := deps.Compiled; load != nil {
+		compiled = sync.OnceValues(func() (*lineage.Compiled, error) {
+			compiledAsked.Store(true)
+			return load(ctx)
+		})
 	}
 	var changed []changes.Changed
 	branchChanged := map[project.ActionID]bool{}
@@ -676,7 +695,11 @@ func Run(ctx context.Context, res *changes.Result, g *project.Graph, deps Deps, 
 		ProjectReaders: func(table, column string) []lineage.ColumnLink {
 			links := GraphReaders(g, table, column)
 			links = append(links, StaticDAGReaders(g, table, column)...)
-			return links
+			if column == "" {
+				return links
+			}
+			lin, _ := compiled() // its error is in the report's warnings
+			return withCompiled(links, lin, table, column, renamed)
 		},
 		ResolveFile: func(table string) string {
 			if a := g.Actions[project.ActionID(table)]; a != nil {
@@ -760,6 +783,25 @@ func Run(ctx context.Context, res *changes.Result, g *project.Graph, deps Deps, 
 		DeniedTables: deniedTables,
 		CheckedAt:    deps.Now(),
 		Signature:    Signature(res, g),
+	}
+	if deps.Compiled != nil {
+		cov := &CompiledLineageCoverage{Source: "dbt", Status: "skipped"}
+		if compiledAsked.Load() {
+			lin, err := compiled()
+			switch {
+			case err != nil:
+				cov.Status = "failed"
+				report.Coverage.NotChecked = append(report.Coverage.NotChecked, "dbt column lineage (failed; see warnings)")
+				report.Warnings = append(slices.Clone(report.Warnings), "dbt's column lineage couldn't be read, so readers come from the other sources alone: "+errorText(err))
+			case lin != nil && lin.Warning != "":
+				cov.Status = "partial"
+				report.Coverage.NotChecked = append(report.Coverage.NotChecked, "dbt column lineage of some models (partial; see warnings)")
+				report.Warnings = append(slices.Clone(report.Warnings), lin.Warning)
+			default:
+				cov.Status = "ok"
+			}
+		}
+		report.Coverage.CompiledLineage = cov
 	}
 	if deps.ProdTarget != nil {
 		toProdTables(report, deps.ProdTarget)

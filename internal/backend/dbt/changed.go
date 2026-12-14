@@ -75,21 +75,8 @@ func (b *Backend) CompiledBase(ctx context.Context, root, dir string) ([]byte, e
 		return nil, err
 	}
 	defer func() { _ = os.RemoveAll(work) }()
-	if major, version := b.version(ctx); major != 1 && !b.CompileWithHooks {
-		inv, err := b.invoke(ctx, root, dir, work, "parse")
-		if err != nil {
-			return nil, err
-		}
-		if inv.failed != nil || inv.manifest == nil {
-			return nil, b.failure(inv, "parse")
-		}
-		m, err := parseManifest(inv.manifest)
-		if err != nil {
-			return nil, err
-		}
-		if n := len(m.hooks()); n > 0 {
-			return nil, fmt.Errorf("%s runs on-run-start and on-run-end hooks when it compiles, and the snapshot has %d: set dbtCompileWithHooks to compile it", cmp.Or(version, "dbt"), n)
-		}
+	if err := b.refuseHooks(ctx, root, dir, work); err != nil {
+		return nil, err
 	}
 	inv, err := b.invoke(ctx, root, dir, work, "compile")
 	if err != nil {
@@ -107,6 +94,31 @@ func (b *Backend) CompiledBase(ctx context.Context, root, dir string) ([]byte, e
 		return nil, err
 	}
 	return g.JSON, nil
+}
+
+// refuseHooks is an error when compiling the snapshot in dir would run
+// on-run hooks: dbt v2 runs them when it compiles, unlike dbt-core. work is
+// where dbt writes.
+func (b *Backend) refuseHooks(ctx context.Context, root, dir, work string) error {
+	major, version := b.version(ctx)
+	if major == 1 || b.CompileWithHooks {
+		return nil
+	}
+	inv, err := b.invoke(ctx, root, dir, work, "parse")
+	if err != nil {
+		return err
+	}
+	if inv.failed != nil || inv.manifest == nil {
+		return b.failure(inv, "parse")
+	}
+	m, err := parseManifest(inv.manifest)
+	if err != nil {
+		return err
+	}
+	if n := len(m.hooks()); n > 0 {
+		return fmt.Errorf("%s runs on-run-start and on-run-end hooks when it compiles, and the snapshot has %d: set dbtCompileWithHooks to compile it", cmp.Or(version, "dbt"), n)
+	}
+	return nil
 }
 
 // Changed lists the nodes of the project at root that dbt calls modified

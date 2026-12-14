@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -31,6 +32,7 @@ type dbtTargets struct {
 	mu       sync.Mutex
 	backends map[string]*dbt.Backend
 	sources  map[string]*changes.Source
+	lineages map[string]*changes.Source
 	wt       map[string]*wtCompile
 	// compileWT overrides working-tree compilation for tests.
 	compileWT func(ctx context.Context, target string) (*project.Graph, error)
@@ -43,6 +45,7 @@ func newDbtTargets(b *dbt.Backend, root string, logger *log.Logger) *dbtTargets 
 		logger:   logger,
 		backends: map[string]*dbt.Backend{},
 		sources:  map[string]*changes.Source{},
+		lineages: map[string]*changes.Source{},
 		wt:       map[string]*wtCompile{},
 	}
 }
@@ -97,6 +100,38 @@ func (t *dbtTargets) commit(ctx context.Context, target, sha string) (*project.G
 		return nil, err
 	}
 	return t.backend(target).Parse(data)
+}
+
+// lineage is the column lineage dbt works out for the project at commit sha
+// with target (see dbt.Backend.ColumnLineage), cached as commit's compiles
+// are.
+func (t *dbtTargets) lineage(ctx context.Context, target, sha string) (*lineage.Compiled, error) {
+	b := t.backend(target)
+	t.mu.Lock()
+	s := t.lineages[target]
+	if s == nil {
+		s = &changes.Source{
+			Root:     t.root,
+			Key:      backend.EngineName(b) + "\ncolumn lineage",
+			CacheDir: costCacheDir(t.logger),
+			Mirror:   dbt.Mirror,
+			Base: func(ctx context.Context, dir string) ([]byte, error) {
+				t.logger.Printf("reading the column lineage of a snapshot in %s with target %q", dir, b.Target)
+				return b.ColumnLineage(ctx, t.root, dir)
+			},
+		}
+		t.lineages[target] = s
+	}
+	t.mu.Unlock()
+	data, err := s.Commit(ctx, sha)
+	if err != nil {
+		return nil, err
+	}
+	out := new(lineage.Compiled)
+	if err := json.Unmarshal(data, out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // worktree compiles the working tree with target, which is another than
@@ -222,6 +257,12 @@ func dbtImpact(pw *projectWarehouse, dryRun dryRunFunc, targets *dbtTargets) eng
 		base := func(ctx context.Context) (*project.Graph, error) {
 			return targets.commit(ctx, target, res.MergeBase)
 		}
+		var compiled func(context.Context) (*lineage.Compiled, error)
+		if req.DbtColumnLineage {
+			compiled = func(ctx context.Context) (*lineage.Compiled, error) {
+				return targets.lineage(ctx, target, res.MergeBase)
+			}
+		}
 		if onDemand {
 			extDays, _ := config.ParseQueryHistoryDays(req.QueryHistoryDays)
 			var deps impact.Deps
@@ -235,7 +276,7 @@ func dbtImpact(pw *projectWarehouse, dryRun dryRunFunc, targets *dbtTargets) eng
 			if err != nil {
 				return nil, err
 			}
-			deps.ToProd, deps.Base = toProd, base
+			deps.ToProd, deps.Base, deps.Compiled = toProd, base, compiled
 			report, err := impact.Run(ctx, res, g, deps, progress)
 			if report != nil {
 				report.Warehouse = used()
@@ -251,11 +292,12 @@ func dbtImpact(pw *projectWarehouse, dryRun dryRunFunc, targets *dbtTargets) eng
 			return billingProject(ctx, bq, devProj)
 		})
 		report, err := impact.Run(ctx, res, g, impact.Deps{
-			Schema:  tables.Schema,
-			DryRun:  dr.run,
-			Readers: readers,
-			ToProd:  toProd,
-			Base:    base,
+			Schema:   tables.Schema,
+			DryRun:   dr.run,
+			Readers:  readers,
+			ToProd:   toProd,
+			Base:     base,
+			Compiled: compiled,
 			AuthAccount: func(ctx context.Context) string {
 				return gcpauth.Lookup{}.ADC(ctx).Account
 			},

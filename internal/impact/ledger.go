@@ -980,6 +980,9 @@ func BuildLedger(r *Report) Ledger {
 	if readsGraphs(r) {
 		l.Notes = append(l.Notes, "Property graphs come from the compile, as lineage doesn't record what one reads.")
 	}
+	if readsCompiled(r) {
+		l.Notes = append(l.Notes, "Some readers come from the column lineage dbt works out from the SQL at the merge-base.")
+	}
 	if readsExternal(r) {
 		l.Notes = append(l.Notes, "External readers come from recent SELECT queries in warehouse query history.")
 	}
@@ -1062,6 +1065,19 @@ func accessDeniedNote(r *Report) string {
 	}
 	b.WriteString(" (`gcloud auth application-default login --impersonate-service-account=...`), or run `xf check` in CI.")
 	return b.String()
+}
+
+// readsCompiled says whether compiled lineage found a reader of something r
+// drops or retypes.
+func readsCompiled(r *Report) bool {
+	for _, t := range r.AtRisk {
+		for _, c := range t.Columns {
+			if slices.ContainsFunc(c.Readers, func(x Reader) bool { return x.Compiled }) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // readsGraphs says whether a property graph reads something r drops,

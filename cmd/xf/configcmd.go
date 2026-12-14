@@ -342,6 +342,8 @@ func defaultSetting(key string, l config.Loaded, root string) (value, from strin
 		return "(dbt's default)", "default: the target profiles.yml names"
 	case config.KeyDbtCompileWithHooks:
 		return "false", "default: dbt v2 projects with hooks are parsed, not compiled"
+	case config.KeyDbtColumnLineage:
+		return "false", "default"
 	case config.KeyRunMode:
 		return "cli", "default"
 	case config.KeyDiffStyle:

@@ -39,7 +39,7 @@ const (
 func runImpact(args []string) int {
 	fs := flag.NewFlagSet("xf impact", flag.ContinueOnError)
 	pf := addProjectFlags(fs)
-	sf := addSettingFlags(fs, config.KeyDataformBin, config.KeyDbtBin, config.KeyDbtTarget, config.KeyDbtProdTarget, config.KeyDbtCompileWithHooks,
+	sf := addSettingFlags(fs, config.KeyDataformBin, config.KeyDbtBin, config.KeyDbtTarget, config.KeyDbtProdTarget, config.KeyDbtCompileWithHooks, config.KeyDbtColumnLineage,
 		config.KeyDatabricksWarehouse, config.KeyDatabricksProfile, config.KeyDatabricksSystemTables, config.KeySnowflakeWarehouse, config.KeySnowflakeConnection,
 		config.KeyDefaultBranch, config.KeyDevCompilerOptions, config.KeyProdCompilerOptions, config.KeyLineageProjects,
 		config.KeyQueryHistoryProjects, config.KeyQueryHistoryDays, config.KeyQueryHistoryMaxGB)
@@ -146,6 +146,7 @@ func checkImpact(pf projectFlags, sf *settingFlags, pushed, gate bool, threshold
 	if name == backend.DBT {
 		req.DevCompilerOptions, req.ProdCompilerOptions = "", ""
 		req.DbtProdTarget, req.Unset = settings.DbtProdTarget, unsetDbtProdTarget(settings, os.Getenv)
+		req.DbtColumnLineage = settings.DbtColumnLineage == "true"
 	}
 	if pushed {
 		req.Head = changes.HeadPushed

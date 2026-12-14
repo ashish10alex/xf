@@ -57,7 +57,7 @@ func runCheck(args []string) int {
 	}
 	fs := flag.NewFlagSet("xf check", flag.ContinueOnError)
 	pf := addProjectFlags(fs)
-	sf := addSettingFlags(fs, config.KeyDataformBin, config.KeyDbtBin, config.KeyDbtTarget, config.KeyDbtProdTarget, config.KeyDbtCompileWithHooks,
+	sf := addSettingFlags(fs, config.KeyDataformBin, config.KeyDbtBin, config.KeyDbtTarget, config.KeyDbtProdTarget, config.KeyDbtCompileWithHooks, config.KeyDbtColumnLineage,
 		config.KeyDatabricksWarehouse, config.KeyDatabricksProfile, config.KeyDatabricksSystemTables, config.KeySnowflakeWarehouse, config.KeySnowflakeConnection,
 		config.KeyDefaultBranch, config.KeyDevCompilerOptions, config.KeyProdCompilerOptions, config.KeyLineageProjects,
 		config.KeyQueryHistoryProjects, config.KeyQueryHistoryDays, config.KeyQueryHistoryMaxGB, config.KeyUSDPerTiB)
@@ -266,6 +266,7 @@ func checkBranch(pf projectFlags, sf *settingFlags, cf checkFlags) (int, error) 
 	if name == backend.DBT {
 		ireq.DevCompilerOptions, ireq.ProdCompilerOptions = "", ""
 		ireq.DbtProdTarget, ireq.Unset = settings.DbtProdTarget, unsetDbtProdTarget(settings, os.Getenv)
+		ireq.DbtColumnLineage = settings.DbtColumnLineage == "true"
 		creq.DbtProdTarget, creq.Unset = settings.DbtProdTarget, unsetDbtProdTarget(settings, os.Getenv)
 	}
 	var impactErr, costErr error

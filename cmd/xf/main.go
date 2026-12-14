@@ -155,6 +155,7 @@ func projectDeps(root, name string, b backend.Backend, settings config.Loaded, c
 		addDeferDeps(&deps, client)
 		deps.DeferWriter = nil // dbt defers itself: no proxy views
 		deps.DbtProdTarget = settings.DbtProdTarget
+		deps.DbtColumnLineage = settings.DbtColumnLineage == "true"
 		deps.LineageProjects = settings.LineageProjects
 		deps.QueryHistoryProjects = settings.QueryHistoryProjects
 		deps.QueryHistoryDays = settings.QueryHistoryDays

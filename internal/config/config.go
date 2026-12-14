@@ -37,6 +37,9 @@ const (
 	// KeyDbtCompileWithHooks compiles dbt v2 projects that have
 	// on-run-start or on-run-end hooks, which dbt v2 runs when it compiles.
 	KeyDbtCompileWithHooks = "dbtCompileWithHooks"
+	// KeyDbtColumnLineage has column impact read dbt v2's own column
+	// lineage too (experimental)
+	KeyDbtColumnLineage = "dbtColumnLineage"
 	// KeyDatabricksWarehouse is the SQL warehouse a Databricks project's
 	// checks run on, by ID or HTTP path, and KeyDatabricksProfile the
 	// ~/.databrickscfg profile its token comes from (ADR 0042).
@@ -262,6 +265,7 @@ var Titles = map[string]string{
 	KeyDbtTarget:              "dbt target",
 	KeyDbtProdTarget:          "dbt prod target",
 	KeyDbtCompileWithHooks:    "Compile dbt v2 projects with hooks",
+	KeyDbtColumnLineage:       "Column impact reads dbt v2's column lineage",
 	KeyDatabricksWarehouse:    "Databricks SQL warehouse",
 	KeyDatabricksProfile:      "Databricks CLI profile",
 	KeyDatabricksSystemTables: "Databricks system.query.history",
@@ -334,6 +338,7 @@ var Defaults = func() map[string]string {
 		KeyDbtTarget:              "the profile's target ($DBT_TARGET first)",
 		KeyDbtProdTarget:          NoDefault + " (dbtTarget's)",
 		KeyDbtCompileWithHooks:    "false",
+		KeyDbtColumnLineage:       "false",
 		KeyDatabricksWarehouse:    "the dbt target's http_path, else asked",
 		KeyDatabricksProfile:      "the profile with the dbt target's host, else DEFAULT",
 		KeyDatabricksSystemTables: "false (uses free REST Query History)",
@@ -385,7 +390,7 @@ var Defaults = func() map[string]string {
 }()
 
 // Keys lists every key in the order they are documented.
-var Keys = []string{KeyDataformBin, KeyDbtBin, KeyDbtTarget, KeyDbtProdTarget, KeyDbtCompileWithHooks, KeyDatabricksWarehouse, KeyDatabricksProfile, KeyDatabricksSystemTables, KeySnowflakeWarehouse, KeySnowflakeConnection, KeyRunMode, KeyDataformLocation, KeyDataformRepo, KeyDefaultBranch, KeyTablePrefix, KeySchemaSuffix, KeyDatabaseSuffix, KeyDevCompilerOptions, KeyProdCompilerOptions, KeyLineageProjects, KeyQueryHistoryProjects, KeyQueryHistoryDays, KeyQueryHistoryMaxGB, KeyDeferToProd, KeyUSDPerTiB, KeyEditor, KeyWebTheme, KeyWebThemeLight, KeyWebThemeDark, KeyScratchWarnGB, KeyScratchConfirmGB, KeySourceAutosaveMs, KeyDiffStyle, KeyPythonLanguageServer, KeySqlfluffBin, KeySqlfluffConfig, KeyAutoHidePane2, KeyPane2Tab, KeyPanelPosition, KeyWrapLines, KeyShowHiddenFiles, KeyWebAutoExitSeconds, KeyWebOpenProjectIn, KeyWebBrowser, KeyWebBrowserProfile, KeyForgePollSeconds,
+var Keys = []string{KeyDataformBin, KeyDbtBin, KeyDbtTarget, KeyDbtProdTarget, KeyDbtCompileWithHooks, KeyDbtColumnLineage, KeyDatabricksWarehouse, KeyDatabricksProfile, KeyDatabricksSystemTables, KeySnowflakeWarehouse, KeySnowflakeConnection, KeyRunMode, KeyDataformLocation, KeyDataformRepo, KeyDefaultBranch, KeyTablePrefix, KeySchemaSuffix, KeyDatabaseSuffix, KeyDevCompilerOptions, KeyProdCompilerOptions, KeyLineageProjects, KeyQueryHistoryProjects, KeyQueryHistoryDays, KeyQueryHistoryMaxGB, KeyDeferToProd, KeyUSDPerTiB, KeyEditor, KeyWebTheme, KeyWebThemeLight, KeyWebThemeDark, KeyScratchWarnGB, KeyScratchConfirmGB, KeySourceAutosaveMs, KeyDiffStyle, KeyPythonLanguageServer, KeySqlfluffBin, KeySqlfluffConfig, KeyAutoHidePane2, KeyPane2Tab, KeyPanelPosition, KeyWrapLines, KeyShowHiddenFiles, KeyWebAutoExitSeconds, KeyWebOpenProjectIn, KeyWebBrowser, KeyWebBrowserProfile, KeyForgePollSeconds,
 	KeyVimMode, KeyVimNextHunk, KeyVimPrevHunk, KeyVimUndoHunk, KeyVimStageHunk, KeyVimNextError, KeyVimPrevError, KeyVimHover, KeyVimDefinition, KeyVimMenu, KeyVimLeader, KeyVimBufferPrev, KeyVimBufferNext, KeyVimBuffers, KeyVimBufferDelete, KeyVimFiles, KeyVimFileTree, KeyVimFormat}
 
 // userKeys are the keys only the user's config file sets.
@@ -400,6 +405,7 @@ var Flags = map[string]string{
 	KeyDbtTarget:              "dbt-target",
 	KeyDbtProdTarget:          "dbt-prod-target",
 	KeyDbtCompileWithHooks:    "dbt-compile-with-hooks",
+	KeyDbtColumnLineage:       "dbt-column-lineage",
 	KeyDatabricksWarehouse:    "databricks-warehouse",
 	KeyDatabricksProfile:      "databricks-profile",
 	KeyDatabricksSystemTables: "databricks-system-tables",
@@ -478,6 +484,9 @@ type Settings struct {
 	DbtProdTarget string
 	// DbtCompileWithHooks is "true" to compile dbt v2 projects with hooks
 	DbtCompileWithHooks string
+	// DbtColumnLineage is "true" to have column impact read dbt v2's column
+	// lineage too
+	DbtColumnLineage string
 	// DatabricksWarehouse is a Databricks project's SQL warehouse
 	DatabricksWarehouse string
 	// DatabricksProfile is its ~/.databrickscfg profile
@@ -633,6 +642,8 @@ func (s *Settings) field(key string) *string {
 		return &s.DbtProdTarget
 	case KeyDbtCompileWithHooks:
 		return &s.DbtCompileWithHooks
+	case KeyDbtColumnLineage:
+		return &s.DbtColumnLineage
 	case KeyDatabricksWarehouse:
 		return &s.DatabricksWarehouse
 	case KeyDatabricksProfile:
@@ -1000,7 +1011,7 @@ func (l *Loaded) parse(data []byte, shown, base, home string) error {
 // base.
 func valueOf(key string, raw json.RawMessage, base, home string) (string, error) {
 	var v string
-	if key == KeyDbtCompileWithHooks || key == KeyDatabricksSystemTables || key == KeyAutoHidePane2 || key == KeyWrapLines || key == KeyShowHiddenFiles || key == KeyVimMode || key == KeyDeferToProd {
+	if key == KeyDbtCompileWithHooks || key == KeyDbtColumnLineage || key == KeyDatabricksSystemTables || key == KeyAutoHidePane2 || key == KeyWrapLines || key == KeyShowHiddenFiles || key == KeyVimMode || key == KeyDeferToProd {
 		var b bool
 		if err := json.Unmarshal(raw, &b); err != nil {
 			return "", fmt.Errorf("%s must be true or false, not %s", key, raw)
@@ -1442,7 +1453,7 @@ func CheckFile(data []byte, user bool) (errs, warns []Problem) {
 // that are one, else a string.
 func rawOf(key, value string) json.RawMessage {
 	switch key {
-	case KeyDbtCompileWithHooks, KeyDatabricksSystemTables, KeyAutoHidePane2, KeyWrapLines, KeyShowHiddenFiles, KeyVimMode, KeyDeferToProd:
+	case KeyDbtCompileWithHooks, KeyDbtColumnLineage, KeyDatabricksSystemTables, KeyAutoHidePane2, KeyWrapLines, KeyShowHiddenFiles, KeyVimMode, KeyDeferToProd:
 		if value == "true" || value == "false" {
 			return json.RawMessage(value)
 		}

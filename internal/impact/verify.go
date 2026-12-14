@@ -49,7 +49,7 @@ type verifyTask struct {
 	kind        string // Dropped or TypeChanged
 	table       *project.Action
 	prodTable   string // existing warehouse table compared against (RenamedFrom's prod target when FromOld)
-	tableOnly   bool   // existing unchanged TableOnly reader on a Dropped column
+	tableOnly   bool   // existing unchanged reader on a Dropped column, TableOnly or from compiled lineage
 	stillNamed  bool   // existing changed StillNamed reader on a Dropped column
 }
 
@@ -63,8 +63,10 @@ type verifyOutcome struct {
 //   - Priority 1: changed in-repo readers that still name a dropped column
 //     (existing StillNamed verification).
 //   - Priority 2: open in-repo readers of non-widening retyped columns, plus
-//     unchanged TableOnly in-repo readers of dropped columns. External readers
-//     are never downgraded by dry runs.
+//     unchanged in-repo readers of dropped columns that are TableOnly, or that
+//     compiled lineage found reading the changed table itself (it counts
+//     TO_JSON_STRING(row) as a read). External readers are never downgraded by
+//     dry runs.
 //   - Priority 3: direct compile-graph dependents whose SQL mentions a dropped
 //     or retyped column and are not yet in col.Readers (covering Dataplex
 //     failures and the ~2h lineage lag on newly created models).
@@ -151,7 +153,7 @@ func verifyReaders(ctx context.Context, tables []Table, g *project.Graph, branch
 					}
 					queued[k] = task
 					p2 = append(p2, task)
-				} else if isDrop && r.DependencyType == lineage.TableOnly && !r.ChangedOnBranch && !hasNonTableOnly[r.Table] {
+				} else if isDrop && !r.ChangedOnBranch && (r.Compiled && len(r.Via) == 0 || r.DependencyType == lineage.TableOnly && !hasNonTableOnly[r.Table]) {
 					task := &verifyTask{
 						ti: ti, ci: ci, ris: []int{ri},
 						readerTable: r.Table, column: col.Column, kind: Dropped,
@@ -270,7 +272,7 @@ func verifyReaders(ctx context.Context, tables []Table, g *project.Graph, branch
 			r := &tables[c.ti].Columns[c.ci].Readers[ri]
 			r.Checked = out.checked
 			r.Propagates = out.propagates
-			if c.tableOnly && out.checked == CheckedReads {
+			if c.tableOnly && out.checked == CheckedReads && r.DependencyType == lineage.TableOnly {
 				r.DependencyType = lineage.Other // no longer "may read"
 			}
 			if out.checked == CheckedClear && r.StillNamed {

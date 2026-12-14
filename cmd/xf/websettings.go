@@ -71,6 +71,7 @@ var settingMetas = map[string]settingMeta{
 	config.KeyDbtTarget:              {"dbt", "text", nil, false},
 	config.KeyDbtProdTarget:          {"dbt", "text", nil, false},
 	config.KeyDbtCompileWithHooks:    {"dbt", "bool", nil, false},
+	config.KeyDbtColumnLineage:       {"dbt", "bool", nil, false},
 	config.KeyLineageProjects:        {"BigQuery", "text", nil, false},
 	config.KeyQueryHistoryProjects:   {"BigQuery", "text", nil, false},
 	config.KeyQueryHistoryDays:       {"Checks", "number", nil, false},
@@ -129,7 +130,7 @@ var settingMetas = map[string]settingMeta{
 var (
 	dataformOnly = []string{config.KeyDataformBin, config.KeyRunMode, config.KeyDataformLocation, config.KeyDataformRepo,
 		config.KeyTablePrefix, config.KeySchemaSuffix, config.KeyDatabaseSuffix, config.KeyDevCompilerOptions, config.KeyProdCompilerOptions}
-	dbtOnly = []string{config.KeyDbtBin, config.KeyDbtTarget, config.KeyDbtProdTarget, config.KeyDbtCompileWithHooks,
+	dbtOnly = []string{config.KeyDbtBin, config.KeyDbtTarget, config.KeyDbtProdTarget, config.KeyDbtCompileWithHooks, config.KeyDbtColumnLineage,
 		config.KeyDatabricksWarehouse, config.KeyDatabricksProfile, config.KeyDatabricksSystemTables, config.KeySnowflakeWarehouse, config.KeySnowflakeConnection}
 )
 

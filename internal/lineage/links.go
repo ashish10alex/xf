@@ -46,6 +46,9 @@ type ColumnLink struct {
 	// Via lists intermediate SELECT * hop tables between the changed table and
 	// this downstream reader, in hop order.
 	Via []string `json:"via,omitempty"`
+	// Compiled is set when the link comes from the project's compiled SQL
+	// (see Compiled), not from the warehouse's lineage.
+	Compiled bool `json:"compiled,omitempty"`
 	// Consumer is set when this reader is an external SELECT-only consumer
 	// (BI tool, reverse ETL, scheduled query or analyst) from query history.
 	Consumer *Consumer `json:"consumer,omitempty"`

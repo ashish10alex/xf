@@ -116,6 +116,8 @@ type Deps struct {
 	// DbtProdTarget is the profile target of a dbt project's prod runs
 	// (dbtProdTarget), which I compares with and C dry runs against.
 	DbtProdTarget string
+	// DbtColumnLineage has column impact read dbt v2's column lineage too
+	DbtColumnLineage bool
 	// LineageProjects is a comma-separated list of extra GCP projects
 	// searched in Dataplex Data Lineage alongside each table's project.
 	LineageProjects string

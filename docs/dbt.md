@@ -52,6 +52,13 @@ Compile errors show against the file dbt names (`e`).
   Without `dbtProdTarget`, it compares with the tables xf's target builds, and when nothing picks that target either (no `dbtTarget`, `--dbt-target` or `$DBT_TARGET`) the report says it compared with the profile's default target.
   It isn't asked for, as `prodCompilerOptions` is.
   A dbt v2 project with hooks is only parsed (see above), so it can't be checked.
+- **Experimental: column impact can read dbt v2's own column lineage too.**
+  Set `"dbtColumnLineage": true` in `.xf/config.json` (or `--dbt-column-lineage=true`), and when the branch drops or retypes a column xf compiles the merge-base once more, with `--static-analysis strict`, and asks dbt's [Information Schema](https://docs.getdbt.com/docs/build/dbt-information-schema) which models read it.
+  It is cached per commit and day, as the merge-base's compile is, and reading it runs no query in BigQuery: dbt only reads the schemas of your sources.
+  It needs no dry run, so it also finds a reader xf can't dry run: one BigQuery can't plan, or on Databricks and Snowflake, where xf doesn't dry run readers.
+  It only adds readers: dbt misses some reads (a column in `PIVOT` or `SELECT * EXCEPT`), so a reader it lacks is still reported when another source has it.
+  A model dbt couldn't analyse, because it can't read a source's schema or strict analysis rejects its SQL, has no lineage, nor have the models after it: the report names them.
+  dbt-core has no column lineage, and the report says so.
 
 ## Databricks
 
