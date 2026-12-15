@@ -242,6 +242,7 @@ function RunLine({ ctx = SC, cancel = sc.cancelRun, csvName = '' }) {
     </span>
     ${bits.map((b, i) => html`${i ? html`<span class="dim"> · </span>` : ''}${b}`)}
     <span class="spacer"></span>
+    ${tab === 'sql' && run.sql && html`<button class="link" title="Copy the SQL this job ran" onClick=${() => copy(run.sql, 'copied SQL')}>copy SQL</button>`}
     ${csv && html`<a class="link" href=${csv} download title=${'Every row of this result, streamed from ' + sc.site()}>⇩ export CSV</a>`}
     ${run.job && sc.jobURL(run.job) && html`<a class="link" href=${sc.jobURL(run.job)} target="_blank" rel="noopener" title="Open the job in the BigQuery console">job ↗</a>`}
   </div>`;

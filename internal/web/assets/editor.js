@@ -82,7 +82,7 @@ const theme = EditorView.theme({
   '.cm-content': { caretColor: 'var(--focus)', padding: '4px 0' },
   // Opaque, so a long line scrolled sideways slides under the line
   // numbers rather than showing through them.
-  '.cm-gutters': { backgroundColor: 'var(--panel)', color: 'var(--dim)', border: 'none' },
+  '.cm-gutters': { backgroundColor: 'var(--panel)', color: 'var(--dim)', border: 'none', userSelect: 'none', WebkitUserSelect: 'none' },
   '.cm-activeLine': { backgroundColor: 'var(--focus-glow)' },
   '.cm-activeLineGutter': { backgroundColor: 'transparent', color: 'var(--fg)' },
   '.cm-selectionBackground, &.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground': { backgroundColor: 'var(--visual) !important' },

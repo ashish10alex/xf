@@ -283,7 +283,7 @@ function marksOf(b, r, focused) {
 
 // codeLine draws a line's tokens with marks over them; a mark past the
 // end draws a blank cell (an empty line's cursor or selection).
-function codeLine(tokens, plainLen, marks) {
+export function codeLine(tokens, plainLen, marks) {
   if (!marks.length) return tokens.map(([c, t]) => html`<span class=${c ? 't-' + c : ''}>${t}</span>`);
   const cuts = new Set([0]);
   for (const [a, b] of marks) { cuts.add(a); cuts.add(b); }
@@ -303,8 +303,23 @@ function codeLine(tokens, plainLen, marks) {
     pos += chars.length;
   }
   const end = marks.filter(([a, b]) => b > plainLen && a <= plainLen);
-  if (end.length) out.push(html`<span class=${end.map((m) => m[2]).join(' ')}> </span>`);
+  if (end.length) out.push(html`<span class=${'code-eol ' + end.map((m) => m[2]).join(' ')} aria-hidden="true"></span>`);
   return out;
+}
+
+// sqlCopyText returns the plain SQL text to put on the clipboard for a copy
+// event when the SQL pane's vim visual selection should supply it (keyboard
+// v/V with no browser selection, or a selection extending past the virtualized
+// rows), or null to let the browser copy its native selection.
+export function sqlCopyText(b, sel, box, first, last) {
+  if (!b || !b.visual || !b.text.length) return null;
+  const collapsed = !sel || sel.isCollapsed;
+  if (collapsed) return vim.visualText(b)[0];
+  const inBox = !!(box && sel.anchorNode && box.contains(sel.anchorNode) && sel.focusNode && box.contains(sel.focusNode));
+  if (!inBox) return null;
+  const [sr, , er] = vim.selection(b);
+  if (sr < first || er >= last) return vim.visualText(b)[0];
+  return null;
 }
 
 // sqlScrollTarget is the pixel scrollTop for a vim buffer offset, clamped to
@@ -368,13 +383,31 @@ function SQLBody() {
     }
   });
 
+  const n = b.text.length;
+  const first = Math.max(b.offset - 10, 0), last = Math.min(b.offset + b.height + 10, n);
+  const winRange = useRef({ first: 0, last: 0 });
+  winRange.current = { first, last };
+
+  useEffect(() => {
+    const onCopy = (e) => {
+      if (S.focus !== 'sql' || st.sqlTabOn() !== 'sql' || S.overlay || S.checks || S.depGraph || S.inspector) return;
+      const t = e.target;
+      if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement) return;
+      const sel = window.getSelection ? window.getSelection() : null;
+      const text = sqlCopyText(S.buf, sel, el.current, winRange.current.first, winRange.current.last);
+      if (text === null || !e.clipboardData) return;
+      e.clipboardData.setData('text/plain', text);
+      e.preventDefault();
+    };
+    document.addEventListener('copy', onCopy);
+    return () => document.removeEventListener('copy', onCopy);
+  }, []);
+
   if (!S.state || !S.state.hasGraph) {
     return S.state && S.state.compiling ? html`<${Waiting} />` : html`<div class="dim pad">no compile result — press <kbd>e</kbd> for details, <kbd>${st.saveKey}</kbd> to retry</div>`;
   }
   if (!v) return S.plainFile ? html`<${PlainNote} />` : html`<div class="dim pad">press <kbd>${st.paletteKey}</kbd> then <kbd>#</kbd> to find an action</div>`;
 
-  const n = b.text.length;
-  const first = Math.max(b.offset - 10, 0), last = Math.min(b.offset + b.height + 10, n);
   const gw = String(n).length;
   const posAt = (e) => {
     const box = el.current;
@@ -390,7 +423,7 @@ function SQLBody() {
     const tokens = v.sql.lines[r] || [];
     const marks = v.sql.empty ? [] : marksOf(b, r, focused);
     rows.push(html`<div class=${'code-line' + (r === b.row && focused ? ' current' : '')} style=${'top:' + r * LH + 'px'} key=${r}>
-      ${!v.sql.empty && html`<span class="gutter" style=${'width:' + (gw + 2) + 'ch'}>${r + 1}</span>`}
+      ${!v.sql.empty && html`<span class="gutter" data-line=${r + 1} aria-hidden="true" style=${'width:' + (gw + 2) + 'ch'}></span>`}
       <span class=${'code' + (v.sql.empty ? ' dim' : '')}>${codeLine(tokens, b.text[r] ? b.text[r].length : 0, marks)}</span>
     </div>`);
   }

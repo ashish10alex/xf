@@ -579,11 +579,14 @@ body.v-resizing { cursor: col-resize; user-select: none; }
   text-align: right; padding-right: 1ch; margin-right: 8px;
   color: var(--dim); background: var(--panel);
   border-right: 1px solid var(--rule);
-  user-select: none; flex: none;
+  user-select: none; -webkit-user-select: none; flex: none;
 }
+.gutter::before { content: attr(data-line); }
 .code-line.current .gutter { color: var(--fg); font-weight: 600; }
 .code { padding-right: 24px; }
-.probe { position: absolute; visibility: hidden; white-space: pre; }
+.code-eol { user-select: none; -webkit-user-select: none; }
+.code-eol::before { content: " "; }
+.probe { position: absolute; visibility: hidden; white-space: pre; user-select: none; -webkit-user-select: none; pointer-events: none; }
 .cursor { background: var(--fg); color: var(--panel) !important; }
 .pane:not(.focused) .cursor { background: transparent; outline: 1px solid var(--dim); color: inherit !important; }
 .visual { background: var(--visual); }
@@ -1521,6 +1524,7 @@ body.sc-dragging { user-select: none; cursor: grabbing !important; }
 /* Reserve a dedicated left slot in the line-number gutter for the error/warning
    dot (6px margin + 5px dot + 6px gap = 17px) so the dot never collides with
    the digits or the pane border, and room on the right before the hunk gutter. */
+.cm-editor .cm-gutters { user-select: none; -webkit-user-select: none; }
 .cm-editor .cm-gutters .cm-lineNumbers .cm-gutterElement { padding: 0 5px 0 17px; min-width: 32px; }
 .cm-lineNumbers .cm-gutterElement.cm-lens-gutter-err,
 .cm-lineNumbers .cm-gutterElement.cm-lens-gutter-warn { position: relative; font-weight: 600; }

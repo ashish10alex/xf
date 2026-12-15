@@ -174,10 +174,9 @@ export function selection(b) {
   return [sr, sc, er, ec];
 }
 
-// yankVisual is the selected text and its line count; it ends visual mode
-// with the cursor at the start of the selection, as vim does.
-export function yankVisual(b) {
-  let [sr, sc, er, ec] = selection(b);
+// visualText is the selected text and its line count without ending visual mode.
+export function visualText(b) {
+  const [sr, sc, er, ec] = selection(b);
   const parts = [];
   for (let r = sr; r <= er; r++) {
     const l = b.text[r];
@@ -188,11 +187,19 @@ export function yankVisual(b) {
     }
     parts.push(l.slice(from, Math.max(to, from)).join(''));
   }
+  return [parts.join('\n'), er - sr + 1];
+}
+
+// yankVisual is the selected text and its line count; it ends visual mode
+// with the cursor at the start of the selection, as vim does.
+export function yankVisual(b) {
+  let [sr, sc] = selection(b);
+  const res = visualText(b);
   if (b.visual === VISUAL_LINE) sc = firstNonBlank(b.text[sr]);
   b.visual = VISUAL_NONE;
   b.row = sr;
   setCol(b, sc);
-  return [parts.join('\n'), er - sr + 1];
+  return res;
 }
 
 export const yankLine = (b) => line(b).join('');

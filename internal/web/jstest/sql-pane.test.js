@@ -2,10 +2,11 @@
 
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { S, copySQL } from '../assets/state.js';
 import { sqlKey } from '../assets/sql-pane.js';
 import * as vim from '../assets/vim.js';
-import { sqlScrollOffset, sqlScrollTarget } from '../assets/view.js';
+import { codeLine, sqlCopyText, sqlScrollOffset, sqlScrollTarget } from '../assets/view.js';
 
 const origClip = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
 const origSecure = window.isSecureContext;
@@ -92,4 +93,75 @@ test('sqlScrollOffset distinguishes second-to-last offset from bottom even when 
   assert.equal(sqlScrollTarget(15, scrollHeight, clientHeight, LH), 281);
   assert.equal(sqlScrollOffset(280, scrollHeight, clientHeight, lineCount, height, LH), 14);
   assert.equal(sqlScrollOffset(281, scrollHeight, clientHeight, lineCount, height, LH), 15);
+});
+
+test('visualText reads selected SQL without ending visual mode', () => {
+  const b = vim.newBuffer();
+  vim.setText(b, ['SELECT a', 'FROM t', 'WHERE x = 1'], true);
+  b.visual = vim.VISUAL_LINE;
+  b.vrow = 0; b.vcol = 0;
+  b.row = 1; b.col = 3;
+
+  const [text, count] = vim.visualText(b);
+  assert.equal(text, 'SELECT a\nFROM t');
+  assert.equal(count, 2);
+  assert.equal(b.visual, vim.VISUAL_LINE);
+  assert.equal(b.row, 1);
+});
+
+test('sqlCopyText supplies clean SQL for keyboard visual selection and virtualized overflow only', () => {
+  const b = vim.newBuffer();
+  const lines = Array.from({ length: 40 }, (_, i) => `SELECT ${i}`);
+  vim.setText(b, lines, true);
+
+  // Without visual selection, let the browser copy its native selection.
+  assert.equal(sqlCopyText(b, { isCollapsed: true }, null, 0, 20), null);
+
+  // Keyboard visual selection (collapsed native selection) copies plain SQL.
+  b.visual = vim.VISUAL_LINE;
+  b.vrow = 1; b.vcol = 0;
+  b.row = 2; b.col = 0;
+  assert.equal(sqlCopyText(b, { isCollapsed: true }, null, 0, 20), 'SELECT 1\nSELECT 2');
+
+  // Native selection outside the SQL box is never hijacked.
+  const inside = {};
+  const outside = {};
+  const box = { contains: (n) => n === inside };
+  assert.equal(sqlCopyText(b, { isCollapsed: false, anchorNode: outside, focusNode: outside }, box, 0, 20), null);
+
+  // Native selection within rendered rows lets the browser keep exact boundaries.
+  assert.equal(sqlCopyText(b, { isCollapsed: false, anchorNode: inside, focusNode: inside }, box, 0, 20), null);
+
+  // Native selection extending past the virtualized window falls back to full buffer text.
+  b.vrow = 0; b.row = 25;
+  assert.equal(
+    sqlCopyText(b, { isCollapsed: false, anchorNode: inside, focusNode: inside }, box, 10, 30),
+    lines.slice(0, 26).join('\n'),
+  );
+});
+
+test('SQL preview gutters and EOL marks keep line numbers out of copied DOM text', () => {
+  // codeLine renders an end-of-line mark without a space text node.
+  const nodes = codeLine([['k', 'SELECT']], 6, [[0, 7, 'visual']]);
+  const eol = nodes[nodes.length - 1];
+  assert.equal(eol.props.class, 'code-eol visual');
+  assert.equal(eol.props['aria-hidden'], 'true');
+  assert.equal(eol.props.children, undefined);
+
+  // SQLBody renders gutter numbers via data-line (CSS ::before), not text children.
+  const viewJS = readFileSync(new URL('../assets/view.js', import.meta.url), 'utf8');
+  assert.match(viewJS, /class="gutter"\s+data-line=\$\{r \+ 1\}\s+aria-hidden="true"[^>]*><\/span>/);
+
+  // CSS renders .gutter via ::before and disables selection in Safari/WebKit too.
+  const css = readFileSync(new URL('../assets/style.css', import.meta.url), 'utf8');
+  const gutter = css.match(/\.gutter\s*\{([^}]+)\}/);
+  assert.ok(gutter, 'expected .gutter rule in style.css');
+  assert.match(gutter[1], /user-select:\s*none/);
+  assert.match(gutter[1], /-webkit-user-select:\s*none/);
+  assert.match(css, /\.gutter::before\s*\{\s*content:\s*attr\(data-line\);\s*\}/);
+
+  const cmGutter = css.match(/\.cm-editor\s+\.cm-gutters\s*\{([^}]+)\}/);
+  assert.ok(cmGutter, 'expected .cm-editor .cm-gutters rule in style.css');
+  assert.match(cmGutter[1], /user-select:\s*none/);
+  assert.match(cmGutter[1], /-webkit-user-select:\s*none/);
 });
