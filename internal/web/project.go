@@ -756,6 +756,7 @@ func (s *Server) projectRoutes(mux *http.ServeMux) {
 	route("POST /api/scratch/create", (*projectState).scratchCreate)
 	route("POST /api/scratch/save", (*projectState).scratchSave)
 	route("POST /api/scratch/meta", (*projectState).scratchUpdateMeta)
+	route("POST /api/scratch/order", (*projectState).scratchReorder)
 	route("POST /api/scratch/delete", (*projectState).scratchDelete)
 	route("POST /api/scratch/dryrun", (*projectState).scratchDryRun)
 	route("POST /api/scratch/run", (*projectState).scratchRun)

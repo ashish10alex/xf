@@ -289,3 +289,122 @@ func TestScratchMetadataStandaloneDir(t *testing.T) {
 		t.Fatal("standalone protected scratch was deleted")
 	}
 }
+
+func TestScratchOrderPersistence(t *testing.T) {
+	bq, _ := fakeScratchBQ(t)
+	root, ts, c := newScratchTest(t, frontend.Deps{}, bq)
+	metaPath := filepath.Join(root, ".xf", "tmp", "meta.json")
+
+	var a, b, d scratchFile
+	postJSON(t, c, ts.URL+"/api/scratch/create", map[string]any{"form": "empty", "project": "p"}, &a)
+	postJSON(t, c, ts.URL+"/api/scratch/create", map[string]any{"form": "empty", "project": "p"}, &b)
+	postJSON(t, c, ts.URL+"/api/scratch/create", map[string]any{"form": "empty", "project": "p"}, &d)
+
+	listIDs := func() []string {
+		var list []scratchView
+		getJSON(t, c, ts.URL+"/api/scratch", &list)
+		ids := make([]string, len(list))
+		for i, s := range list {
+			ids[i] = s.ID
+		}
+		return ids
+	}
+
+	// Arrange scratches into [b, d, a] (with duplicate and missing ID ignored).
+	var resp struct {
+		Order []string `json:"order"`
+	}
+	postJSON(t, c, ts.URL+"/api/scratch/order", map[string]any{
+		"order": []string{b.ID, "scratch_missing1", d.ID, b.ID, a.ID},
+	}, &resp)
+	want := []string{b.ID, d.ID, a.ID}
+	if strings.Join(resp.Order, ",") != strings.Join(want, ",") {
+		t.Fatalf("order response = %v, want %v", resp.Order, want)
+	}
+	if got := listIDs(); strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("list after reorder = %v, want %v", got, want)
+	}
+
+	// Editing and saving a scratch keeps its arranged position (does not jump to top).
+	postJSON(t, c, ts.URL+"/api/scratch/save", map[string]any{"id": a.ID, "sql": "SELECT 99\n"}, nil)
+	if got := listIDs(); strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("list after saving %s = %v, want %v", a.ID, got, want)
+	}
+
+	// Updating metadata preserves order, and reordering preserves metadata.
+	var updated scratchView
+	postJSON(t, c, ts.URL+"/api/scratch/meta", map[string]any{
+		"id": b.ID, "description": "step 0", "tag": "etracker", "protected": true,
+	}, &updated)
+	if got := listIDs(); strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("list after meta update = %v, want %v", got, want)
+	}
+	want2 := []string{a.ID, b.ID, d.ID}
+	postJSON(t, c, ts.URL+"/api/scratch/order", map[string]any{"order": want2}, &resp)
+	var gotB scratchFile
+	getJSON(t, c, ts.URL+"/api/scratch/file?id="+b.ID, &gotB)
+	if gotB.Description != "step 0" || gotB.Tag != "etracker" || !gotB.Protected {
+		t.Fatalf("reorder dropped metadata on b: %+v", gotB.scratchView)
+	}
+	if got := listIDs(); strings.Join(got, ",") != strings.Join(want2, ",") {
+		t.Fatalf("list after second reorder = %v, want %v", got, want2)
+	}
+
+	// A newly created scratch appears at the top ahead of ordered scratches.
+	var newest scratchFile
+	postJSON(t, c, ts.URL+"/api/scratch/create", map[string]any{"form": "empty", "project": "p"}, &newest)
+	wantWithNew := []string{newest.ID, a.ID, b.ID, d.ID}
+	if got := listIDs(); strings.Join(got, ",") != strings.Join(wantWithNew, ",") {
+		t.Fatalf("list with new scratch = %v, want %v", got, wantWithNew)
+	}
+
+	// Deleting a scratch prunes it from order in meta.json.
+	postJSON(t, c, ts.URL+"/api/scratch/delete", map[string]any{"id": d.ID}, nil)
+	data, err := os.ReadFile(metaPath)
+	if err != nil {
+		t.Fatalf("read meta.json: %v", err)
+	}
+	if strings.Contains(string(data), d.ID) {
+		t.Errorf("deleted scratch %s still in meta.json: %s", d.ID, data)
+	}
+	wantAfterDel := []string{newest.ID, a.ID, b.ID}
+	if got := listIDs(); strings.Join(got, ",") != strings.Join(wantAfterDel, ",") {
+		t.Fatalf("list after delete = %v, want %v", got, wantAfterDel)
+	}
+
+	// Reject invalid scratch IDs.
+	res, err := c.Post(ts.URL+"/api/scratch/order", "application/json", strings.NewReader(`{"order":["../escape"]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = res.Body.Close()
+	if res.StatusCode == http.StatusOK {
+		t.Fatal("POST /api/scratch/order accepted invalid ID")
+	}
+
+	// Clearing metadata and order removes meta.json.
+	postJSON(t, c, ts.URL+"/api/scratch/meta", map[string]any{
+		"id": b.ID, "description": "", "tag": "", "protected": false,
+	}, &updated)
+	postJSON(t, c, ts.URL+"/api/scratch/order", map[string]any{"order": []string{}}, &resp)
+	if _, err := os.Stat(metaPath); !os.IsNotExist(err) {
+		t.Errorf("meta.json should be removed when metadata and order are empty, stat err = %v", err)
+	}
+
+	// Corrupt meta.json is not overwritten by reorder.
+	const corrupt = `{"order": [`
+	if err := os.WriteFile(metaPath, []byte(corrupt), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err = c.Post(ts.URL+"/api/scratch/order", "application/json", strings.NewReader(`{"order":["`+a.ID+`"]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = res.Body.Close()
+	if res.StatusCode == http.StatusOK {
+		t.Fatal("order succeeded despite corrupt meta.json")
+	}
+	if raw, err := os.ReadFile(metaPath); err != nil || string(raw) != corrupt {
+		t.Errorf("corrupt meta.json was modified: %q, %v", raw, err)
+	}
+}

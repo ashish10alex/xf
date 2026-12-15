@@ -140,10 +140,56 @@ function List() {
       ${showUntagged && html`<button class=${'sc-fchip' + (SC.tagFilter === sc.UNTAGGED ? ' on' : '')} onClick=${() => sc.setTagFilter(sc.UNTAGGED)}>untagged</button>`}
       ${showProt && html`<button class=${'sc-fchip sc-fchip-prot' + (SC.protectedOnly ? ' on' : '')} title="Show protected scratches only" onClick=${() => sc.toggleProtectedFilter()}><${LockIcon} /><span>protected</span></button>`}
     </div>`}
-    <div class="sc-list-body">
+    <div class="sc-list-body"
+      onDragOver=${(e) => {
+        if (!SC.drag) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'move';
+        if (e.target === e.currentTarget) sc.dragScratchOverEnd();
+      }}
+      onDragLeave=${(e) => {
+        if (!SC.drag) return;
+        if (e.relatedTarget && e.currentTarget.contains(e.relatedTarget)) return;
+        sc.dragScratchLeave();
+      }}
+      onDrop=${(e) => {
+        if (!SC.drag) return;
+        e.preventDefault();
+        sc.dropScratch();
+      }}>
       ${items.map((s, i) => {
         const tip = [s.description || '', s.description && s.from ? 'from ' + s.from : '', s.tag ? '#' + s.tag : '', s.protected ? 'protected' : '', s.preview || ''].filter(Boolean).join('\n');
-        return html`<div key=${s.id} class=${'sc-item' + (SC.cur && SC.cur.id === s.id ? ' sel' : openIds.has(s.id) ? ' open' : '')}
+        const drag = SC.drag;
+        const dragging = !!(drag && drag.from === s.id);
+        const dropBefore = !!(drag && drag.over && drag.over.id === s.id && drag.over.pos === 'before');
+        const dropAfter = !!(drag && drag.over && drag.over.id === s.id && drag.over.pos === 'after');
+        const canDrag = !SC.delAsk && !SC.editMeta && items.length > 1;
+        return html`<div key=${s.id} class=${'sc-item' + (SC.cur && SC.cur.id === s.id ? ' sel' : openIds.has(s.id) ? ' open' : '') + (dragging ? ' dragging' : '') + (dropBefore ? ' drop-before' : '') + (dropAfter ? ' drop-after' : '')}
+          draggable=${canDrag}
+          onDragStart=${(e) => {
+            if ((e.target && e.target.closest && e.target.closest('button')) || !sc.startScratchDrag(s.id)) {
+              e.preventDefault();
+              return;
+            }
+            e.dataTransfer.effectAllowed = 'move';
+            e.dataTransfer.setData('application/x-xf-scratch', s.id);
+          }}
+          onDragOver=${(e) => {
+            if (!SC.drag) return;
+            e.preventDefault();
+            e.stopPropagation();
+            e.dataTransfer.dropEffect = 'move';
+            const rect = e.currentTarget.getBoundingClientRect();
+            const pos = e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+            sc.dragScratchOver(s.id, pos);
+          }}
+          onDrop=${(e) => {
+            if (!SC.drag) return;
+            e.preventDefault();
+            e.stopPropagation();
+            sc.dropScratch();
+          }}
+          onDragEnd=${() => sc.endScratchDrag()}
           onClick=${() => { SC.listCursor = i; sc.selectScratch(s.id); }}
           onContextMenu=${(e) => openListMenu(e, s)}>
           <div class="sc-item-top">

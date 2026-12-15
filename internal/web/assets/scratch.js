@@ -59,6 +59,7 @@ export const SC = {
   activeTab: '',     // key of the active tab in tabs
   listCursor: 0,
   delAsk: '',        // the scratch d asked to delete
+  drag: null,        // { from, over: { id, pos } | null } while dragging a scratch to reorder
   focus: 'results',  // list, editor, results
   newForm: null,     // { busy, error } while the New scratch box is up
   editMeta: null,    // { id, tabKey, description, tag, protected, busy, error } while Edit details modal is up
@@ -113,7 +114,10 @@ export function resetTabs() {
   SC.tabs = [];
   SC.activeTab = '';
   SC.editMeta = null;
+  SC.drag = null;
   navTargetId = '';
+  orderSeq++;
+  orderChain = Promise.resolve();
 }
 
 // setSize keeps a panel's dragged size, 0 to give it its own again.
@@ -137,6 +141,8 @@ export const UNTAGGED = Symbol('untagged');
 
 let navTargetId = '';
 let selectSeq = 0;
+let orderSeq = 0;
+let orderChain = Promise.resolve();
 
 export function scratchLabel(s) {
   if (!s) return 'scratch';
@@ -276,6 +282,7 @@ function reconcileFilters() {
 export function setTagFilter(tag) {
   SC.tagFilter = SC.tagFilter === tag ? '' : tag;
   SC.listCursor = 0;
+  SC.drag = null;
   navTargetId = '';
   redraw();
 }
@@ -283,8 +290,105 @@ export function setTagFilter(tag) {
 export function toggleProtectedFilter() {
   SC.protectedOnly = !SC.protectedOnly;
   SC.listCursor = 0;
+  SC.drag = null;
   navTargetId = '';
   redraw();
+}
+
+// ---- drag-and-drop reordering ----
+
+function reorderTarget(fromId, targetId, pos) {
+  if (!fromId || !targetId || (pos !== 'before' && pos !== 'after')) return null;
+  const vis = filteredList();
+  const fromVis = vis.findIndex((s) => s.id === fromId);
+  const targetVis = vis.findIndex((s) => s.id === targetId);
+  if (fromVis < 0 || targetVis < 0) return null;
+  const insertVis = pos === 'before' ? targetVis : targetVis + 1;
+  if (insertVis === fromVis || insertVis === fromVis + 1) return null;
+  return { id: targetId, pos };
+}
+
+export function startScratchDrag(id) {
+  if (!id || SC.delAsk || SC.editMeta) return false;
+  const vis = filteredList();
+  if (vis.length < 2 || !vis.some((s) => s.id === id)) return false;
+  SC.drag = { from: id, over: null };
+  // Next frame so the browser captures the drag ghost before .dragging dims the row.
+  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => redraw());
+  else redraw();
+  return true;
+}
+
+export function dragScratchOver(targetId, pos) {
+  if (!SC.drag) return false;
+  const next = reorderTarget(SC.drag.from, targetId, pos);
+  const cur = SC.drag.over;
+  if ((cur && cur.id) !== (next && next.id) || (cur && cur.pos) !== (next && next.pos)) {
+    SC.drag.over = next;
+    redraw();
+  }
+  return !!next;
+}
+
+export function dragScratchOverEnd() {
+  if (!SC.drag) return false;
+  const vis = filteredList();
+  if (!vis.length) return false;
+  return dragScratchOver(vis[vis.length - 1].id, 'after');
+}
+
+export function dragScratchLeave() {
+  if (SC.drag && SC.drag.over) {
+    SC.drag.over = null;
+    redraw();
+  }
+}
+
+export function endScratchDrag() {
+  if (SC.drag) {
+    SC.drag = null;
+    redraw();
+  }
+}
+
+export function reorderScratch(fromId, targetId, pos) {
+  const target = reorderTarget(fromId, targetId, pos);
+  if (!target) return Promise.resolve(false);
+  const fromIdx = SC.list.findIndex((s) => s.id === fromId);
+  if (fromIdx < 0) return Promise.resolve(false);
+  const nextList = SC.list.slice();
+  const [moved] = nextList.splice(fromIdx, 1);
+  const targetIdx = nextList.findIndex((s) => s.id === target.id);
+  if (targetIdx < 0) return Promise.resolve(false);
+  nextList.splice(target.pos === 'before' ? targetIdx : targetIdx + 1, 0, moved);
+  SC.list = nextList;
+  if (SC.cur && SC.cur.id) {
+    SC.listCursor = Math.max(0, filteredList().findIndex((s) => s.id === SC.cur.id));
+  }
+  redraw();
+  const seq = ++orderSeq;
+  const ids = SC.list.map((s) => s.id);
+  let ok = true;
+  orderChain = orderChain.then(async () => {
+    if (seq !== orderSeq) return;
+    try {
+      await post('/api/scratch/order', { order: ids });
+    } catch (e) {
+      ok = false;
+      if (seq === orderSeq) {
+        say('could not save order: ' + e.message);
+        await loadList();
+      }
+    }
+  });
+  return orderChain.then(() => ok);
+}
+
+export function dropScratch() {
+  const d = SC.drag;
+  endScratchDrag();
+  if (!d || !d.over) return Promise.resolve(false);
+  return reorderScratch(d.from, d.over.id, d.over.pos);
 }
 
 function isProtected(id) {
@@ -758,6 +862,7 @@ export async function closeScratchView() {
   await flushAllSaves();
   SC.open = false;
   SC.editMeta = null;
+  SC.drag = null;
   if (tab) tab.confirm = null;
   if (ed) ed.blur();
   redraw();

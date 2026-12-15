@@ -1,8 +1,9 @@
 package web
 
-// Scratch query metadata: optional description, group tag, and deletion
-// protection, kept in meta.json beside the scratch SQL files and runs.json.
-// Scratches with none of these set have no entry in meta.json.
+// Scratch query metadata: optional description, group tag, deletion
+// protection, and manual display order, kept in meta.json beside the scratch
+// SQL files and runs.json. Scratches with none of these set have no entry in
+// meta.json.
 
 import (
 	"encoding/json"
@@ -11,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -38,40 +40,45 @@ func (x scratchProps) empty() bool {
 }
 
 type scratchPropsDoc struct {
-	Scratches map[string]scratchProps `json:"scratches"`
+	Scratches map[string]scratchProps `json:"scratches,omitempty"`
+	Order     []string                `json:"order,omitempty"`
+}
+
+func (d scratchPropsDoc) empty() bool {
+	return len(d.Scratches) == 0 && len(d.Order) == 0
 }
 
 func (p *projectState) propsPath() string {
 	return filepath.Join(p.scratchFolder(), scratchPropsFile)
 }
 
-// readPropsLocked reads meta.json. A missing file is an empty map; any read or
-// parse error is returned so callers never silently drop deletion protection or
-// overwrite corrupt metadata.
-func (p *projectState) readPropsLocked() (map[string]scratchProps, error) {
+// readPropsDocLocked reads meta.json. A missing file is an empty document; any
+// read or parse error is returned so callers never silently drop deletion
+// protection or overwrite corrupt metadata.
+func (p *projectState) readPropsDocLocked() (scratchPropsDoc, error) {
 	path := p.propsPath()
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return map[string]scratchProps{}, nil
+			return scratchPropsDoc{Scratches: map[string]scratchProps{}}, nil
 		}
-		return nil, fmt.Errorf("read scratch metadata (%s): %w", path, err)
+		return scratchPropsDoc{}, fmt.Errorf("read scratch metadata (%s): %w", path, err)
 	}
 	var doc scratchPropsDoc
 	if err := json.Unmarshal(data, &doc); err != nil {
-		return nil, fmt.Errorf("parse scratch metadata (%s): %w", path, err)
+		return scratchPropsDoc{}, fmt.Errorf("parse scratch metadata (%s): %w", path, err)
 	}
 	if doc.Scratches == nil {
-		return map[string]scratchProps{}, nil
+		doc.Scratches = map[string]scratchProps{}
 	}
-	return doc.Scratches, nil
+	return doc, nil
 }
 
-// writePropsLocked replaces meta.json atomically with 0644 permissions, or
+// writePropsDocLocked replaces meta.json atomically with 0644 permissions, or
 // removes it when empty.
-func (p *projectState) writePropsLocked(m map[string]scratchProps) error {
+func (p *projectState) writePropsDocLocked(doc scratchPropsDoc) error {
 	path := p.propsPath()
-	if len(m) == 0 {
+	if doc.empty() {
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
@@ -87,7 +94,10 @@ func (p *projectState) writePropsLocked(m map[string]scratchProps) error {
 			_ = os.WriteFile(ignore, []byte("# scratch queries xf web made: not for git\n*\n"), 0o644)
 		}
 	}
-	data, err := json.MarshalIndent(scratchPropsDoc{Scratches: m}, "", "  ")
+	if len(doc.Scratches) == 0 {
+		doc.Scratches = nil
+	}
+	data, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -107,46 +117,58 @@ func (p *projectState) writePropsLocked(m map[string]scratchProps) error {
 	return os.Rename(tmp.Name(), path)
 }
 
-// allScratchProps returns the metadata map for listing; on a corrupt or
+// allScratchMeta returns the metadata document for listing; on a corrupt or
 // unreadable meta.json it falls back to empty so listing still works.
-func (p *projectState) allScratchProps() map[string]scratchProps {
+func (p *projectState) allScratchMeta() scratchPropsDoc {
 	scratchPropsMu.Lock()
 	defer scratchPropsMu.Unlock()
-	m, err := p.readPropsLocked()
+	doc, err := p.readPropsDocLocked()
 	if err != nil {
-		return map[string]scratchProps{}
+		return scratchPropsDoc{Scratches: map[string]scratchProps{}}
 	}
-	return m
+	return doc
 }
 
 func (p *projectState) scratchPropsOf(id string) scratchProps {
 	scratchPropsMu.Lock()
 	defer scratchPropsMu.Unlock()
-	m, err := p.readPropsLocked()
+	doc, err := p.readPropsDocLocked()
 	if err != nil {
 		return scratchProps{}
 	}
-	return m[id]
+	return doc.Scratches[id]
 }
 
 // deleteScratchFile atomically verifies a scratch is not protected, removes
-// its SQL file, and cleans up its metadata entry under scratchPropsMu.
+// its SQL file, and cleans up its metadata and order entries under
+// scratchPropsMu.
 func (p *projectState) deleteScratchFile(id, path string) error {
 	scratchPropsMu.Lock()
 	defer scratchPropsMu.Unlock()
-	m, err := p.readPropsLocked()
+	doc, err := p.readPropsDocLocked()
 	if err != nil {
 		return err
 	}
-	if m[id].Protected {
+	if doc.Scratches[id].Protected {
 		return errors.New("this scratch is protected: unprotect it before deleting")
 	}
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	if _, ok := m[id]; ok {
-		delete(m, id)
-		_ = p.writePropsLocked(m)
+	changed := false
+	if _, ok := doc.Scratches[id]; ok {
+		delete(doc.Scratches, id)
+		changed = true
+	}
+	if len(doc.Order) > 0 {
+		filtered := slices.DeleteFunc(doc.Order, func(x string) bool { return x == id })
+		if len(filtered) != len(doc.Order) {
+			doc.Order = filtered
+			changed = true
+		}
+	}
+	if changed {
+		_ = p.writePropsDocLocked(doc)
 	}
 	return nil
 }
@@ -194,13 +216,13 @@ func (p *projectState) scratchUpdateMeta(w http.ResponseWriter, r *http.Request)
 		writeError(w, err)
 		return
 	}
-	m, err := p.readPropsLocked()
+	doc, err := p.readPropsDocLocked()
 	if err != nil {
 		scratchPropsMu.Unlock()
 		writeError(w, err)
 		return
 	}
-	cur := m[req.ID]
+	cur := doc.Scratches[req.ID]
 	if req.Description != nil {
 		cur.Description = desc
 	}
@@ -211,11 +233,11 @@ func (p *projectState) scratchUpdateMeta(w http.ResponseWriter, r *http.Request)
 		cur.Protected = *req.Protected
 	}
 	if cur.empty() {
-		delete(m, req.ID)
+		delete(doc.Scratches, req.ID)
 	} else {
-		m[req.ID] = cur
+		doc.Scratches[req.ID] = cur
 	}
-	err = p.writePropsLocked(m)
+	err = p.writePropsDocLocked(doc)
 	scratchPropsMu.Unlock()
 	if err != nil {
 		writeError(w, err)
@@ -228,4 +250,57 @@ func (p *projectState) scratchUpdateMeta(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	writeJSON(w, f.scratchView)
+}
+
+// scratchReorder persists the user's arranged display order of scratches in
+// meta.json. Invalid IDs are rejected; nonexistent or duplicate IDs are
+// dropped while preserving existing scratch metadata.
+func (p *projectState) scratchReorder(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Order []string `json:"order"`
+	}
+	if !readJSON(w, r, &req) {
+		return
+	}
+	seen := make(map[string]bool, len(req.Order))
+	candidates := make([]string, 0, len(req.Order))
+	for _, id := range req.Order {
+		if !scratchIDRe.MatchString(id) {
+			writeError(w, errors.New("not a scratch: "+id))
+			return
+		}
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		candidates = append(candidates, id)
+	}
+
+	scratchPropsMu.Lock()
+	doc, err := p.readPropsDocLocked()
+	if err != nil {
+		scratchPropsMu.Unlock()
+		writeError(w, err)
+		return
+	}
+	order := make([]string, 0, len(candidates))
+	for _, id := range candidates {
+		path, ok := p.scratchPath(id)
+		if !ok {
+			continue
+		}
+		if _, err := os.Stat(path); err == nil {
+			order = append(order, id)
+		}
+	}
+	doc.Order = order
+	err = p.writePropsDocLocked(doc)
+	scratchPropsMu.Unlock()
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, struct {
+		Order []string `json:"order"`
+	}{Order: order})
 }

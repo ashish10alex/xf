@@ -205,17 +205,36 @@ func (p *projectState) scratchList(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	props := p.allScratchProps()
+	doc := p.allScratchMeta()
 	for _, e := range entries {
 		id, ok := strings.CutSuffix(e.Name(), ".sql")
 		if !ok || e.IsDir() || !scratchIDRe.MatchString(id) {
 			continue
 		}
-		if f, err := p.readScratchWithProps(id, props[id]); err == nil {
+		if f, err := p.readScratchWithProps(id, doc.Scratches[id]); err == nil {
 			out = append(out, f.scratchView)
 		}
 	}
-	slices.SortFunc(out, func(a, b scratchView) int { return cmp.Or(b.Modified.Compare(a.Modified), strings.Compare(b.ID, a.ID)) })
+	rank := make(map[string]int, len(doc.Order))
+	for i, id := range doc.Order {
+		if _, dup := rank[id]; !dup {
+			rank[id] = i
+		}
+	}
+	slices.SortFunc(out, func(a, b scratchView) int {
+		ra, oka := rank[a.ID]
+		rb, okb := rank[b.ID]
+		if oka && okb {
+			return cmp.Compare(ra, rb)
+		}
+		if oka != okb {
+			if !oka {
+				return -1
+			}
+			return 1
+		}
+		return cmp.Or(b.Modified.Compare(a.Modified), strings.Compare(b.ID, a.ID))
+	})
 	writeJSON(w, out)
 }
 

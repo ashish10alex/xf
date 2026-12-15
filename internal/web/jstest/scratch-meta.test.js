@@ -12,6 +12,7 @@ import {
   scratchTags, hasMetaFilters, filteredList, setTagFilter, toggleProtectedFilter,
   openEditMeta, closeEditMeta, saveEditMeta, setProtected, toggleProtect,
   askDeleteScratch, tabMenuItems, listMenuItems,
+  startScratchDrag, dragScratchOver, dragScratchOverEnd, dragScratchLeave, endScratchDrag, dropScratch, reorderScratch,
   popoutScratch, openScratchPopout, importDockedTabs,
   saveScratchWorkspace, restoreScratchWorkspace,
 } from '../assets/scratch.js';
@@ -51,7 +52,7 @@ function makeMockEditor(initial = '') {
   };
 }
 
-let files, saves, metaPosts, cancels, createdSeq, jobHandlers, metaHandler, fileHandler, ed;
+let files, fileOrder, saves, metaPosts, orderPosts, cancels, createdSeq, jobHandlers, metaHandler, orderHandler, fileHandler, ed;
 
 beforeEach(() => {
   globalThis.localStorage = makeStorage();
@@ -61,12 +62,15 @@ beforeEach(() => {
     scratch_b: { id: 'scratch_b', from: 'shop.orders', project: 'p1', location: 'EU', sql: 'SELECT 2', modified: '2026-12-14T11:52:00Z', preview: 'SELECT 2' },
     scratch_c: { id: 'scratch_c', from: '', project: 'p1', location: 'EU', sql: 'SELECT 3', modified: '2026-12-14T11:50:00Z', preview: 'SELECT 3' },
   };
+  fileOrder = [];
   saves = [];
   metaPosts = [];
+  orderPosts = [];
   cancels = [];
   createdSeq = 0;
   jobHandlers = {};
   metaHandler = null;
+  orderHandler = null;
   fileHandler = null;
   ed = makeMockEditor();
   setEditor(ed);
@@ -85,7 +89,20 @@ beforeEach(() => {
   globalThis.fetch = async (url, opts = {}) => {
     const u = String(url);
     const body = opts.body ? JSON.parse(opts.body) : null;
-    if (u === '/api/scratch') return okJSON(Object.values(files));
+    if (u === '/api/scratch') {
+      const list = Object.values(files);
+      if (fileOrder.length) {
+        const rank = new Map(fileOrder.map((id, i) => [id, i]));
+        list.sort((a, b) => {
+          const ra = rank.has(a.id) ? rank.get(a.id) : -1;
+          const rb = rank.has(b.id) ? rank.get(b.id) : -1;
+          if (ra >= 0 && rb >= 0) return ra - rb;
+          if (ra !== rb) return ra < 0 ? -1 : 1;
+          return 0;
+        });
+      }
+      return okJSON(list);
+    }
     if (u === '/api/scratch/defaults') return okJSON({ project: 'def-p', location: 'EU', standalone: false });
     if (u === '/api/scratch/runs') return okJSON([]);
     if (u.startsWith('/api/scratch/file?')) {
@@ -116,6 +133,12 @@ beforeEach(() => {
         id: f.id, from: f.from, modified: f.modified, preview: f.preview,
         description: f.description || '', tag: f.tag || '', protected: !!f.protected,
       });
+    }
+    if (u === '/api/scratch/order') {
+      orderPosts.push(body);
+      if (orderHandler) return orderHandler(body);
+      fileOrder = (body.order || []).slice();
+      return okJSON({ order: fileOrder });
     }
     if (u === '/api/scratch/delete') {
       if (files[body.id] && files[body.id].protected) return errJSON('this scratch is protected');
@@ -450,4 +473,92 @@ test('pop-out handoff, docking into open view, and workspace restore preserve me
   await importDockedTabs(dockToken);
   assert.equal(SC.list.find((s) => s.id === 'scratch_a').protected, true);
   assert.equal(SC.cur.protected, true);
+});
+
+test('drag-and-drop reorders scratches, ignores no-ops, preserves hidden items under filters, and recovers on error', async () => {
+  files.scratch_d = { id: 'scratch_d', from: '', project: 'p1', location: 'EU', sql: 'SELECT 4', modified: '2026-12-14T11:45:00Z', preview: 'SELECT 4' };
+  files.scratch_a.tag = 'etracker';
+  files.scratch_b.tag = 'dpr';
+  files.scratch_c.tag = 'etracker';
+  files.scratch_d.tag = 'etracker';
+  await openScratchView('scratch_a');
+  assert.deepEqual(SC.list.map((s) => s.id), ['scratch_a', 'scratch_b', 'scratch_c', 'scratch_d']);
+
+  // Drag scratch_c before scratch_a in unfiltered list.
+  assert.equal(startScratchDrag('scratch_c'), true);
+  assert.equal(dragScratchOver('scratch_c', 'before'), false);
+  assert.equal(dragScratchOver('scratch_b', 'after'), false); // already right after scratch_b
+  assert.equal(dragScratchOver('scratch_d', 'before'), false); // already right before scratch_d
+  assert.equal(SC.drag.over, null);
+  assert.equal(dragScratchOver('scratch_a', 'before'), true);
+  assert.deepEqual(SC.drag.over, { id: 'scratch_a', pos: 'before' });
+  assert.equal(await dropScratch(), true);
+  assert.equal(SC.drag, null);
+  assert.deepEqual(SC.list.map((s) => s.id), ['scratch_c', 'scratch_a', 'scratch_b', 'scratch_d']);
+  assert.equal(SC.listCursor, 1); // scratch_a is still active, now at index 1
+  assert.deepEqual(orderPosts, [{ order: ['scratch_c', 'scratch_a', 'scratch_b', 'scratch_d'] }]);
+
+  // Dragging to empty space at bottom moves item to the end.
+  assert.equal(startScratchDrag('scratch_c'), true);
+  assert.equal(dragScratchOverEnd(), true);
+  assert.deepEqual(SC.drag.over, { id: 'scratch_d', pos: 'after' });
+  dragScratchLeave();
+  assert.equal(SC.drag.over, null);
+  assert.equal(await dropScratch(), false); // leaving cleared the target, so no-op
+  assert.equal(orderPosts.length, 1);
+
+  assert.equal(startScratchDrag('scratch_c'), true);
+  assert.equal(dragScratchOverEnd(), true);
+  assert.equal(await dropScratch(), true);
+  assert.deepEqual(SC.list.map((s) => s.id), ['scratch_a', 'scratch_b', 'scratch_d', 'scratch_c']);
+
+  // Filtered view: reorder etracker scratches [a, d, c] -> [a, c, d] while keeping dpr (b) in place.
+  setTagFilter('etracker');
+  assert.deepEqual(filteredList().map((s) => s.id), ['scratch_a', 'scratch_d', 'scratch_c']);
+  assert.equal(startScratchDrag('scratch_d'), true);
+  // In the filtered list, scratch_d is already immediately after scratch_a (even though scratch_b sits between them).
+  assert.equal(dragScratchOver('scratch_a', 'after'), false);
+  endScratchDrag();
+
+  assert.equal(startScratchDrag('scratch_c'), true);
+  assert.equal(dragScratchOver('scratch_d', 'before'), true);
+  assert.equal(await dropScratch(), true);
+  assert.deepEqual(filteredList().map((s) => s.id), ['scratch_a', 'scratch_c', 'scratch_d']);
+  assert.deepEqual(SC.list.map((s) => s.id), ['scratch_a', 'scratch_b', 'scratch_c', 'scratch_d']);
+
+  // Filter with only 1 visible item refuses drag.
+  setTagFilter('dpr');
+  assert.equal(startScratchDrag('scratch_b'), false);
+  setTagFilter('');
+
+  // Rapid sequential reorders skip superseded intermediate POSTs.
+  let releaseFirst;
+  orderPosts = [];
+  let calls = 0;
+  orderHandler = (body) => {
+    calls++;
+    if (calls === 1) {
+      return new Promise((r) => {
+        releaseFirst = () => { fileOrder = body.order.slice(); r(okJSON({ order: fileOrder })); };
+      });
+    }
+    fileOrder = body.order.slice();
+    return okJSON({ order: fileOrder });
+  };
+  const p1 = reorderScratch('scratch_d', 'scratch_a', 'before'); // [d, a, b, c]
+  await tick();
+  const p2 = reorderScratch('scratch_c', 'scratch_a', 'before'); // [d, c, a, b] (superseded)
+  const p3 = reorderScratch('scratch_b', 'scratch_d', 'before'); // [b, d, c, a]
+  releaseFirst();
+  await Promise.all([p1, p2, p3]);
+  assert.equal(orderPosts.length, 2);
+  assert.deepEqual(orderPosts[0], { order: ['scratch_d', 'scratch_a', 'scratch_b', 'scratch_c'] });
+  assert.deepEqual(orderPosts[1], { order: ['scratch_b', 'scratch_d', 'scratch_c', 'scratch_a'] });
+
+  // Server failure flashes error and reloads server order.
+  orderHandler = () => errJSON('disk read-only');
+  const failed = await reorderScratch('scratch_a', 'scratch_b', 'before');
+  assert.equal(failed, false);
+  assert.match(SC.flash, /disk read-only/);
+  assert.deepEqual(SC.list.map((s) => s.id), ['scratch_b', 'scratch_d', 'scratch_c', 'scratch_a']);
 });
