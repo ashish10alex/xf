@@ -183,7 +183,8 @@ func (s *server) dryRun(round context.Context, file string) {
 		}
 		return res, err
 	}
-	ds := diagnose.DryRunFile(ctx, navigate.Project{Root: s.root, Graph: g, Dbt: s.dbt}, file, src, run)
+	opts := project.DryRunOptions{DisablePreOps: !s.dbt && s.cfg.DisableDryRunPreOps != nil && s.cfg.DisableDryRunPreOps(s.root)}
+	ds := diagnose.DryRunFileWith(ctx, navigate.Project{Root: s.root, Graph: g, Dbt: s.dbt}, file, src, opts, run)
 
 	s.diagMu.Lock()
 	if round.Err() != nil || !s.diag.open[file] {

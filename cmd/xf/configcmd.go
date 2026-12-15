@@ -411,6 +411,8 @@ func defaultSetting(key string, l config.Loaded, root string) (value, from strin
 			return "(none)", "default: column impact compares with the default targets, in " + p
 		}
 		return "(none)", "default: column impact compares with the default targets"
+	case config.KeyDisableDryRunPreOps:
+		return "false", "default: Dataform pre_operations are included in dry runs"
 	case config.KeyLineageProjects:
 		return "(none)", "default: Dataplex lineage is searched only in each table's own project"
 	case config.KeyQueryHistoryProjects:

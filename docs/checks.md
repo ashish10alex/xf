@@ -120,6 +120,7 @@ The report lists them with the most bytes first:
 - **DML in pre_operations.** BigQuery checks that you may write to the table a `DELETE`, `INSERT`, `UPDATE`, `MERGE` or `TRUNCATE` writes to even in a dry run, which plans it and writes nothing.
   With `prodCompilerOptions`, that is often a prod table you may read but not write to, such as the `DELETE FROM ${self()}` an incremental table runs before its query.
   When BigQuery refuses that, xf dry runs the action again without those pre_operations, keeping any others (a `DECLARE` its query needs), and notes that the DML was left out and the permission it needs.
+  To omit Dataform `pre_operations` from dry runs altogether (and plan only the main query), set `"disableDryRunPreOps": true` in settings (or `--disable-dry-run-pre-ops true`; default `false`).
   An operation's statements are what it runs, so one refused that way is listed as not estimated, naming the table and permission.
 - **Not estimated** lists the actions BigQuery gave no figure for, with the reason: a query that doesn't compile against the tables as they are, or a script (an operation, or a table with `pre_operations`), which BigQuery rarely estimates.
   They aren't in the total.

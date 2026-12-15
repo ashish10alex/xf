@@ -129,7 +129,7 @@ func (rc *runCtx) dryRun(ctx context.Context, plan *runPlan) (int, error) {
 			continue
 		}
 		out.Builds[i] = plannedRun{ID: string(id), Type: a.Kind.String()}
-		queries := a.DryRunQueries()
+		queries := a.DryRunQueriesWith(project.DryRunOptions{DisablePreOps: rc.tool == backend.Dataform && rc.settings.DisableDryRunPreOps == "true"})
 		out.Builds[i].DryRuns = make([]plannedDryRun, len(queries))
 		for j, q := range queries {
 			wg.Add(1)

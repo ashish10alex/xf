@@ -184,6 +184,9 @@ type Project struct {
 	// USDPerTiB is the BigQuery price in dollars of a TiB scanned; 0 uses
 	// BigQuery's on-demand price.
 	USDPerTiB float64
+	// DisableDryRunPreOps leaves Dataform pre_operations out of dry-run
+	// computations, planning only the main query.
+	DisableDryRunPreOps bool
 	// SourceAutosaveMs is how long the source pane waits after an edit
 	// before saving; 0 is off.
 	SourceAutosaveMs int

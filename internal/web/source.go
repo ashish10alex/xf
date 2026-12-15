@@ -1059,6 +1059,7 @@ func (p *projectState) sourceDiagnostics(w http.ResponseWriter, r *http.Request)
 	}
 	p.mu.Lock()
 	errs, g := p.st.Errors, p.st.Graph
+	disablePreOps := p.disableDryRunPreOps && p.tool == "dataform"
 	p.mu.Unlock()
 	abs := filepath.Join(p.deps.Root, filepath.FromSlash(file))
 	body := f.raw
@@ -1084,7 +1085,7 @@ func (p *projectState) sourceDiagnostics(w http.ResponseWriter, r *http.Request)
 			}
 			return p.deps.DryRun(ctx, project, location, query)
 		}
-		ds = append(ds, diagnose.DryRunFile(ctx, navigate.Project{Root: p.deps.Root, Graph: g, Dbt: p.tool == "dbt"}, abs, body, run)...)
+		ds = append(ds, diagnose.DryRunFileWith(ctx, navigate.Project{Root: p.deps.Root, Graph: g, Dbt: p.tool == "dbt"}, abs, body, project.DryRunOptions{DisablePreOps: disablePreOps}, run)...)
 	}
 	lines := strings.Split(f.text(), "\n")
 	out := []diagnosticView{}

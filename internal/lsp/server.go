@@ -73,6 +73,9 @@ type Config struct {
 	// the file at path, in the project at root, formatted. Nil means the
 	// server doesn't format.
 	Format func(ctx context.Context, root, path string, text []byte) ([]byte, error)
+	// DisableDryRunPreOps reports whether Dataform pre_operations are left
+	// out of dry runs for the project at root. Nil means false.
+	DisableDryRunPreOps func(root string) bool
 }
 
 // TableSource is where hover cards look up the tables of a project that

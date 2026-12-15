@@ -420,6 +420,7 @@ func openWebProject(sf *settingFlags, root, name string) (*web.Project, error) {
 	p.ScratchWarnGB, _ = strconv.ParseFloat(settings.ScratchWarnGB, 64)
 	p.ScratchConfirmGB, _ = strconv.ParseFloat(settings.ScratchConfirmGB, 64)
 	p.USDPerTiB = deps.USDPerTiB
+	p.DisableDryRunPreOps = settings.DisableDryRunPreOps == "true"
 	p.SourceAutosaveMs, _ = strconv.Atoi(settings.SourceAutosaveMs)
 	p.DiffStyle = settings.DiffStyle
 	p.PythonLanguageServer = settings.PythonLanguageServer

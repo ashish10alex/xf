@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -84,6 +85,11 @@ func (s *script) sourceOffset(off int) (int, bool) {
 // Failures that aren't the query's fault (no login, no network) become one
 // hint. It returns nil when ctx is cancelled (not when it times out).
 func DryRunFile(ctx context.Context, p navigate.Project, file string, src []byte, run DryRunFunc) []Diagnostic {
+	return DryRunFileWith(ctx, p, file, src, project.DryRunOptions{}, run)
+}
+
+// DryRunFileWith is DryRunFile adjusted by opts.
+func DryRunFileWith(ctx context.Context, p navigate.Project, file string, src []byte, opts project.DryRunOptions, run DryRunFunc) []Diagnostic {
 	rel, err := filepath.Rel(p.Root, file)
 	if err != nil || p.Graph == nil {
 		return nil
@@ -92,7 +98,7 @@ func DryRunFile(ctx context.Context, p navigate.Project, file string, src []byte
 	var jinja *navigate.Region // a dbt file's, made once
 	for _, a := range p.Graph.ActionsInFile(filepath.ToSlash(rel)) {
 		if !p.Dbt {
-			scripts = append(scripts, scriptsFor(p, a, file, src)...)
+			scripts = append(scripts, scriptsFor(p, a, file, src, opts)...)
 			continue
 		}
 		if jinja == nil {
@@ -184,7 +190,7 @@ type dryRunResult struct {
 // does: the query after its pre_operations (so variables they declare
 // resolve), both variants of an incremental table, pre_operations with
 // post_operations, and an assertion's or operation's statements.
-func scriptsFor(p navigate.Project, a *project.Action, file string, src []byte) []*script {
+func scriptsFor(p navigate.Project, a *project.Action, file string, src []byte, opts project.DryRunOptions) []*script {
 	isSQLX := strings.HasSuffix(file, ".sqlx")
 	anchor := 0
 	if !isSQLX {
@@ -227,13 +233,17 @@ func scriptsFor(p navigate.Project, a *project.Action, file string, src []byte) 
 			out = append(out, s)
 		}
 	}
-	pre := ops(a.PreOps, regions.PreOps)
+	var pre, incPre []part
+	if !opts.DisablePreOps {
+		pre = ops(a.PreOps, regions.PreOps)
+		incPre = ops(a.IncrementalPreOps, regions.PreOps)
+	}
 	switch a.Kind {
 	case project.KindTable, project.KindView:
-		add("", true, append(pre, region(main, a.Query))...)
+		add("", true, append(slices.Clone(pre), region(main, a.Query))...)
 	case project.KindIncremental:
-		add("full", true, append(pre, region(main, a.Query))...)
-		add("incremental", true, append(ops(a.IncrementalPreOps, regions.PreOps), region(main, a.IncrementalQuery))...)
+		add("full", true, append(slices.Clone(pre), region(main, a.Query))...)
+		add("incremental", true, append(incPre, region(main, a.IncrementalQuery))...)
 	case project.KindAssertion:
 		if a.ParentAction != nil {
 			// Generated from the table's config: errors go on its assertions key.
@@ -263,7 +273,7 @@ func scriptsFor(p navigate.Project, a *project.Action, file string, src []byte) 
 		add("", true, parts...)
 	}
 	if len(a.PostOps) > 0 {
-		add("", false, append(pre, ops(a.PostOps, regions.PostOps)...)...)
+		add("", false, append(slices.Clone(pre), ops(a.PostOps, regions.PostOps)...)...)
 	}
 	return out
 }

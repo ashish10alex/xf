@@ -21,6 +21,14 @@ type DryRunQuery struct {
 	Query  string
 }
 
+// DryRunOptions controls what DryRunQueriesWith includes in the scripts it
+// builds for an action.
+type DryRunOptions struct {
+	// DisablePreOps leaves Dataform pre_operations (and incremental
+	// pre_operations) out of dry-run scripts, planning only the main query.
+	DisablePreOps bool
+}
+
 // DryRunQueries returns what to dry-run for the action, following the VS
 // Code extension: a table's or view's query after its pre_operations (so
 // variables they declare resolve), both variants of an incremental table, an
@@ -34,6 +42,11 @@ type DryRunQuery struct {
 // models and unit tests have nothing to dry-run, nor does an action that
 // can't run (NoRun: on-run hooks, disabled nodes).
 func (a *Action) DryRunQueries() []DryRunQuery {
+	return a.DryRunQueriesWith(DryRunOptions{})
+}
+
+// DryRunQueriesWith is DryRunQueries adjusted by opts.
+func (a *Action) DryRunQueriesWith(opts DryRunOptions) []DryRunQuery {
 	if a.NoRun || strings.EqualFold(a.Language, "python") {
 		return nil
 	}
@@ -51,9 +64,9 @@ func (a *Action) DryRunQueries() []DryRunQuery {
 			out[n].PreOps, out[n].Query = slices.Clone(pre), query
 		}
 	}
-	pre := a.PreOps
-	if a.RawOps {
-		pre = nil
+	pre, incPre := a.PreOps, a.IncrementalPreOps
+	if a.RawOps || opts.DisablePreOps {
+		pre, incPre = nil, nil
 	}
 	switch a.Kind {
 	case KindTable, KindView, KindMaterializedView:
@@ -64,7 +77,7 @@ func (a *Action) DryRunQueries() []DryRunQuery {
 			break
 		}
 		addQuery("full", pre, a.Query)
-		addQuery("incremental", a.IncrementalPreOps, a.IncrementalQuery)
+		addQuery("incremental", incPre, a.IncrementalQuery)
 	case KindAssertion, KindSnapshot, KindTest:
 		add("", a.Query)
 	case KindOperation:

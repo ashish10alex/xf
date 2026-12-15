@@ -1312,3 +1312,67 @@ func TestDatabricksMultiModelBranchSwapAndErrorMatchers(t *testing.T) {
 		t.Error("boundary check failed: matched x.main.stg.orders")
 	}
 }
+
+func TestRunDisablePreOps(t *testing.T) {
+	ordersTarget := project.Target{Database: "p", Schema: "marts", Name: "orders"}
+	g := project.NewGraph([]*project.Action{
+		{
+			ID: "p.marts.orders", Kind: project.KindTable, FileName: "definitions/orders.sqlx",
+			Target: ordersTarget,
+			PreOps: []string{"DELETE FROM `p.marts.orders` WHERE TRUE"},
+			Query:  "SELECT order_id FROM raw",
+		},
+		{
+			ID: "p.rpt.summary", Kind: project.KindTable, FileName: "definitions/summary.sqlx",
+			Target:            project.Target{Database: "p", Schema: "rpt", Name: "summary"},
+			DependencyTargets: []project.Target{ordersTarget},
+			PreOps:            []string{"DELETE FROM `p.rpt.summary` WHERE TRUE"},
+			Query:             "SELECT o.order_id, o.discount FROM `p.marts.orders` o",
+		},
+	})
+	g.DefaultDatabase, g.DefaultLocation = "p", "EU"
+	res := &changes.Result{BaseRef: "origin/main", MergeBase: "abc1234", HeadRef: "feat", Head: changes.HeadWorktree,
+		Diff: changes.Diff{Changed: []changes.Changed{
+			{ID: "p.marts.orders", FileName: "definitions/orders.sqlx", Type: "table", Reasons: []changes.Reason{changes.ReasonSQL}},
+		}}}
+	var seen []string
+	var mu sync.Mutex
+	report, err := Run(context.Background(), res, g, Deps{
+		DisablePreOps: true,
+		Schema: func(_ context.Context, table string) ([]warehouse.Column, error) {
+			if table == "p.marts.orders" {
+				return []warehouse.Column{f("order_id", "INT64"), f("discount", "NUMERIC")}, nil
+			}
+			return nil, nil
+		},
+		DryRun: func(_ context.Context, _, _, sql string) (*warehouse.Check, error) {
+			mu.Lock()
+			seen = append(seen, sql)
+			mu.Unlock()
+			if strings.Contains(sql, "DELETE FROM") {
+				return nil, &warehouse.APIError{Status: 400, Message: "unexpected pre_operations in dry run"}
+			}
+			if strings.Contains(sql, "o.discount") {
+				return nil, &warehouse.APIError{Status: 400, Message: "Unrecognized name: discount at [1:20]"}
+			}
+			return &warehouse.Check{Schema: []warehouse.Column{f("order_id", "INT64")}}, nil
+		},
+		Readers: &fakeSource{tableLinks: map[string][]lineage.ColumnLink{
+			"p.marts.orders": {{Table: "p.rpt.summary", DependencyType: lineage.TableOnly}},
+		}},
+	}, func(Progress) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Unchecked) != 0 || len(report.AtRisk) != 1 || report.AtRisk[0].Columns[0].Readers[0].Checked != CheckedReads {
+		t.Fatalf("report = unchecked:%+v atRisk:%+v", report.Unchecked, report.AtRisk)
+	}
+	if len(seen) < 2 {
+		t.Fatalf("expected candidate and reader dry runs, got %q", seen)
+	}
+	for _, sql := range seen {
+		if strings.Contains(sql, "DELETE FROM") {
+			t.Errorf("DisablePreOps dry run unexpectedly sent pre_operations: %q", sql)
+		}
+	}
+}

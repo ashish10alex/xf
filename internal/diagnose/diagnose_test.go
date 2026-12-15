@@ -540,3 +540,46 @@ func TestDryRunSendsActionSQL(t *testing.T) {
 		t.Errorf("only %d queries checked; the fixtures went missing", checked)
 	}
 }
+
+func TestDryRunFileWithDisablePreOps(t *testing.T) {
+	p := testProject(t, "incremental")
+	file := filepath.Join(p.Root, "definitions", "daily_events.sqlx")
+	src := read(t, file)
+
+	// Default includes pre_operations in the full and incremental scripts.
+	def := &fakeDryRun{}
+	DryRunFile(context.Background(), p, file, src, def.run)
+	hasPre := false
+	for _, q := range def.queries {
+		if strings.Contains(q, "DECLARE checkpoint") {
+			hasPre = true
+		}
+	}
+	if !hasPre {
+		t.Fatalf("default DryRunFile queries = %q, want pre_operations included", def.queries)
+	}
+
+	// With DisablePreOps, no script includes pre_operations, while errors in the main query still map to the exact .sqlx line.
+	f := &fakeDryRun{rules: []rule{
+		{when: "SELECT", token: "event_ts", msg: "Unrecognized name: event_ts"},
+	}}
+	ds := DryRunFileWith(context.Background(), p, file, src, project.DryRunOptions{DisablePreOps: true}, f.run)
+	if len(f.queries) == 0 {
+		t.Fatal("expected dry runs with DisablePreOps")
+	}
+	for _, q := range f.queries {
+		if strings.Contains(q, "DECLARE checkpoint") {
+			t.Errorf("DisablePreOps query unexpectedly included pre_operations:\n%s", q)
+		}
+	}
+	wantLine := lineOf(t, src, "event_ts")
+	var found bool
+	for _, d := range ds {
+		if d.Severity == Error && d.Line == wantLine && strings.Contains(d.Message, "event_ts") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("diagnostics = %+v, want error on line %d (event_ts)", ds, wantLine)
+	}
+}

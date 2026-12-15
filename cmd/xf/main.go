@@ -404,7 +404,7 @@ func startServe(root string, b backend.Backend) func() error {
 func serveFlagSet() (*flag.FlagSet, projectFlags, *settingFlags, *bool) {
 	fs := flag.NewFlagSet("xf serve", flag.ContinueOnError)
 	pf := addProjectFlags(fs)
-	sf := addSettingFlags(fs, engineKeys...)
+	sf := addSettingFlags(fs, append(slices.Clone(engineKeys), config.KeyDisableDryRunPreOps)...)
 	onPath := fs.Bool("dataform-on-path", false, "look dataform up on PATH each time it is needed, as xf web does for a Dataform project opened before the CLI is installed")
 	commandUsage(fs, "xf serve [flags]", "Runs the engine (compiles, watches files, dry-runs) that xf web, xf lsp and\nthe CLI share for a project. They start it when they need it; it stops a few\nseconds after the last of them leaves, and logs beside its socket.")
 	return fs, pf, sf, onPath
@@ -695,7 +695,7 @@ func runLSP(args []string) error {
 	// Clients such as VS Code's pass --stdio, the only transport: taken
 	// and ignored, so left out of the help.
 	fs.Bool("stdio", true, "")
-	sf := addSettingFlags(fs, engineKeys...)
+	sf := addSettingFlags(fs, append(slices.Clone(engineKeys), config.KeyDisableDryRunPreOps)...)
 	commandUsage(fs, "xf lsp [flags]", "A language server for editors, speaking LSP on stdin and stdout, in Dataform\nand dbt projects. It reads the same config files as xf (only the binaries\nand the dbt settings matter to it).")
 	if help, err := parseArgs(fs, args); help || err != nil {
 		return err
@@ -776,6 +776,9 @@ func runLSP(args []string) error {
 			l := settingsFor(root)
 			bin, _ := format.FindBin(l.SqlfluffBin, root, nil) // none: the config block still formats
 			return format.SQLX(ctx, text, format.Options{Bin: bin, Dir: filepath.Dir(path), Root: root, Config: l.SqlfluffConfig})
+		},
+		DisableDryRunPreOps: func(root string) bool {
+			return settingsFor(root).DisableDryRunPreOps == "true"
 		},
 	}
 	return lsp.Serve(context.Background(), os.Stdin, os.Stdout, cfg)

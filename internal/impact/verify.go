@@ -307,18 +307,18 @@ func verifyReaders(ctx context.Context, tables []Table, g *project.Graph, branch
 }
 
 // readerBaseSQL returns the dry-run SQL of reader before swapping changed.
-func readerBaseSQL(reader string, changed *project.Action, g *project.Graph) (a *project.Action, proj, location, reads string, ok bool) {
+func readerBaseSQL(reader string, changed *project.Action, g *project.Graph, opts project.DryRunOptions) (a *project.Action, proj, location, reads string, ok bool) {
 	a = g.Actions[project.ActionID(reader)]
 	if a == nil || a.Kind == project.KindOperation || changed.Query == "" {
 		return nil, "", "", "", false
 	}
-	queries := a.DryRunQueries() // the full rebuild: an incremental run reads the same columns and more of itself
+	queries := a.DryRunQueriesWith(opts) // the full rebuild: an incremental run reads the same columns and more of itself
 	proj, location = g.DryRunTarget(a)
 	if len(queries) == 0 || proj == "" {
 		return nil, "", "", "", false
 	}
 	reads = queries[0].SQL
-	if !a.RawOps && callsProcedure(a.PreOps) {
+	if !a.RawOps && !opts.DisablePreOps && callsProcedure(a.PreOps) {
 		// A pass would prove nothing of the query that reads changed: it is
 		// dry run alone
 		reads = a.Query
@@ -332,8 +332,8 @@ func readerBaseSQL(reader string, changed *project.Action, g *project.Graph) (a 
 // prepareReaderSQL builds the dry-run SQL for reader with changed's references
 // (and other changed branch tables) swapped for their branch queries. Returns
 // false when the reader can't be safely dry-run verified.
-func prepareReaderSQL(reader string, changed *project.Action, g *project.Graph, branchChanged map[project.ActionID]bool) (a *project.Action, proj, location, sql string, ok bool) {
-	a, proj, location, reads, ok := readerBaseSQL(reader, changed, g)
+func prepareReaderSQL(reader string, changed *project.Action, g *project.Graph, branchChanged map[project.ActionID]bool, opts project.DryRunOptions) (a *project.Action, proj, location, sql string, ok bool) {
+	a, proj, location, reads, ok := readerBaseSQL(reader, changed, g, opts)
 	if !ok {
 		return nil, "", "", "", false
 	}
@@ -358,7 +358,7 @@ func prepareReaderSQL(reader string, changed *project.Action, g *project.Graph, 
 // control isolates the exact impact of changed's retype without drift, stale
 // dev upstreams, or the reader's own branch edits.
 func prepareControlSQL(reader string, changed *project.Action, g *project.Graph, branchChanged map[project.ActionID]bool, deps Deps) (sql string, ok bool) {
-	a, _, _, reads, ok := readerBaseSQL(reader, changed, g)
+	a, _, _, reads, ok := readerBaseSQL(reader, changed, g, project.DryRunOptions{DisablePreOps: deps.DisablePreOps})
 	if !ok {
 		return "", false
 	}
@@ -406,13 +406,14 @@ func checkReader(ctx context.Context, reader, column string, changed *project.Ac
 }
 
 func checkDroppedReader(ctx context.Context, c verifyTask, g *project.Graph, branchChanged map[project.ActionID]bool, wh string, deps Deps) string {
-	a, proj, location, sql, ok := prepareReaderSQL(c.readerTable, c.table, g, branchChanged)
+	opts := project.DryRunOptions{DisablePreOps: deps.DisablePreOps}
+	a, proj, location, sql, ok := prepareReaderSQL(c.readerTable, c.table, g, branchChanged, opts)
 	if !ok {
 		return ""
 	}
 	_, err := deps.DryRun(ctx, proj, location, sql)
 	if err != nil && isAccessDenied(err) && (wh == "" || wh == project.BigQuery) && !strings.Contains(c.column, ".") {
-		if stubSQL, stubOK := prepareDroppedStubSQL(c.readerTable, c.table, c.column, c.prodTable, g, branchChanged); stubOK {
+		if stubSQL, stubOK := prepareDroppedStubSQL(c.readerTable, c.table, c.column, c.prodTable, g, branchChanged, opts); stubOK {
 			_, err = deps.DryRun(ctx, proj, location, stubSQL)
 		}
 	}
@@ -446,11 +447,11 @@ func checkDroppedReader(ctx context.Context, c verifyTask, g *project.Graph, bra
 // it substitutes changed with `(SELECT * EXCEPT(<column>) FROM `prodTable`)`,
 // isolating the single dropped column being checked without needing access to
 // changed's upstream sources.
-func prepareDroppedStubSQL(reader string, changed *project.Action, column, prodTable string, g *project.Graph, branchChanged map[project.ActionID]bool) (string, bool) {
+func prepareDroppedStubSQL(reader string, changed *project.Action, column, prodTable string, g *project.Graph, branchChanged map[project.ActionID]bool, opts project.DryRunOptions) (string, bool) {
 	if column == "" || prodTable == "" {
 		return "", false
 	}
-	a, _, _, reads, ok := readerBaseSQL(reader, changed, g)
+	a, _, _, reads, ok := readerBaseSQL(reader, changed, g, opts)
 	if !ok {
 		return "", false
 	}
@@ -479,7 +480,7 @@ func prepareDroppedStubSQL(reader string, changed *project.Action, column, prodT
 }
 
 func checkRetypeReader(ctx context.Context, reader string, changed *project.Action, g *project.Graph, branchChanged map[project.ActionID]bool, wh string, deps Deps) (string, []PropagatedType) {
-	a, proj, location, swappedSQL, ok := prepareReaderSQL(reader, changed, g, branchChanged)
+	a, proj, location, swappedSQL, ok := prepareReaderSQL(reader, changed, g, branchChanged, project.DryRunOptions{DisablePreOps: deps.DisablePreOps})
 	if !ok {
 		return "", nil
 	}

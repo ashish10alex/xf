@@ -58,6 +58,8 @@ type ImpactRequest struct {
 	// nowhere, not even to "": the report then says it compared with the
 	// default targets (impact.Report.Unset).
 	Unset string `json:"unset,omitempty"`
+	// DisableDryRunPreOps omits Dataform pre_operations from dry-run scripts.
+	DisableDryRunPreOps bool `json:"disableDryRunPreOps,omitempty"`
 }
 
 type impactKey struct {
@@ -71,6 +73,7 @@ type impactKey struct {
 	queryHistoryProjects string
 	queryHistoryDays     string
 	queryHistoryMaxGB    string
+	disableDryRunPreOps  bool
 }
 
 // impactRun is one column impact check.
@@ -97,7 +100,7 @@ func (e *Engine) ColumnImpact(ctx context.Context, req ImpactRequest, progress f
 		return nil, errors.New("the base was not compiled")
 	}
 	sig := checkSignature(res, g)
-	key := impactKey{req.DefaultBranch, req.Head, req.DevCompilerOptions, req.ProdCompilerOptions, req.DbtProdTarget, req.DbtColumnLineage, req.LineageProjects, req.QueryHistoryProjects, req.QueryHistoryDays, req.QueryHistoryMaxGB}
+	key := impactKey{req.DefaultBranch, req.Head, req.DevCompilerOptions, req.ProdCompilerOptions, req.DbtProdTarget, req.DbtColumnLineage, req.LineageProjects, req.QueryHistoryProjects, req.QueryHistoryDays, req.QueryHistoryMaxGB, req.DisableDryRunPreOps}
 
 	e.mu.Lock()
 	run := e.impacts[key]

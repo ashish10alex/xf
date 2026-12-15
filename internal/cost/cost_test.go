@@ -1557,3 +1557,40 @@ Other reasons (1):
 		t.Errorf("got:\n%s\nwant:\n%s", got, want)
 	}
 }
+
+func TestRunDisablePreOps(t *testing.T) {
+	headAct := action("snap", project.KindIncremental, "SELECT * FROM `acme.raw.events`")
+	headAct.PreOps = []string{"DELETE FROM `acme.marts.snap` WHERE TRUE"}
+	headAct.IncrementalPreOps = []string{"DELETE FROM `acme.marts.snap` WHERE day = CURRENT_DATE()"}
+	headAct.IncrementalQuery = "SELECT * FROM `acme.raw.events` WHERE day = CURRENT_DATE()"
+
+	baseAct := action("snap", project.KindIncremental, "SELECT id FROM `acme.raw.events`")
+	baseAct.PreOps = []string{"DELETE FROM `acme.marts.snap` WHERE TRUE"}
+	baseAct.IncrementalPreOps = []string{"DELETE FROM `acme.marts.snap` WHERE day = CURRENT_DATE()"}
+	baseAct.IncrementalQuery = "SELECT id FROM `acme.raw.events` WHERE day = CURRENT_DATE()"
+
+	bq := &fakeBQ{
+		dryRuns: map[string]*warehouse.Check{
+			headAct.Query:            precise(10 * gib),
+			headAct.IncrementalQuery: precise(2 * gib),
+			baseAct.IncrementalQuery: precise(1 * gib),
+		},
+	}
+	r, err := Run(context.Background(), changed(changes.ReasonSQL, headAct), Head{Graph: graph(headAct)}, Deps{
+		DryRun:        bq.dryRun,
+		Base:          func(context.Context) (*project.Graph, error) { return graph(baseAct), nil },
+		DisablePreOps: true,
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := find(t, r, "snap")
+	if got.Estimate == nil || got.Estimate.Bytes != 2*gib || got.Full == nil || got.Full.Bytes != 10*gib || got.Base == nil || got.Base.Bytes != 1*gib {
+		t.Fatalf("snap = %+v, want inc=2GiB full=10GiB base=1GiB", got)
+	}
+	for _, sql := range bq.asked {
+		if strings.Contains(sql, "DELETE FROM") {
+			t.Errorf("DisablePreOps dry run unexpectedly sent pre_operations: %q", sql)
+		}
+	}
+}

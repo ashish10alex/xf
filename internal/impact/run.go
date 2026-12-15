@@ -481,6 +481,8 @@ type Deps struct {
 	// AuthAccount returns the active warehouse/GCP account email for report
 	// hints when a dry run is denied. Optional; called only on access denial.
 	AuthAccount func(ctx context.Context) string
+	// DisablePreOps leaves Dataform pre_operations out of dry-run scripts.
+	DisablePreOps bool
 }
 
 // checkSQL is what a's dry run plans: its first dry run query, or with
@@ -1122,7 +1124,7 @@ func check(ctx context.Context, c changes.Changed, a *project.Action, g *project
 		cand.UncheckedReason = "python model: a dry run of Python code has no SQL schema"
 		return cand
 	}
-	queries := a.DryRunQueries() // an incremental table's first is its full rebuild, whose schema the table gets
+	queries := a.DryRunQueriesWith(project.DryRunOptions{DisablePreOps: deps.DisablePreOps}) // an incremental table's first is its full rebuild, whose schema the table gets
 	proj, location := g.DryRunTarget(a)
 	switch {
 	case len(queries) == 0:
@@ -1224,7 +1226,7 @@ func baseSchema(ctx context.Context, id project.ActionID, deps Deps) ([]warehous
 	if a == nil || a.Kind == project.KindOperation {
 		return nil, false, false, nil
 	}
-	queries := a.DryRunQueries()
+	queries := a.DryRunQueriesWith(project.DryRunOptions{DisablePreOps: deps.DisablePreOps})
 	proj, location := g.DryRunTarget(a)
 	if len(queries) == 0 || proj == "" {
 		return nil, false, false, nil
@@ -1404,7 +1406,7 @@ func baseStaticSchema(ctx context.Context, id project.ActionID, prod []warehouse
 	if a == nil || a.Kind == project.KindOperation {
 		return nil, false, false, nil
 	}
-	cols, ok := staticColumns(a, a.DryRunQueries(), prod)
+	cols, ok := staticColumns(a, a.DryRunQueriesWith(project.DryRunOptions{DisablePreOps: deps.DisablePreOps}), prod)
 	if !ok {
 		return nil, false, false, nil
 	}

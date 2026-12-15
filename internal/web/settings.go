@@ -118,15 +118,16 @@ type settingsAnswer struct {
 // settingsEvent is what every page is told after a change: what it reads
 // of the settings itself.
 type settingsEvent struct {
-	SourceAutosaveMs int               `json:"sourceAutosaveMs"`
-	VimKeys          map[string]string `json:"vimKeys"`
-	DiffStyle        string            `json:"diffStyle"`
-	AutoHidePane2    bool              `json:"autoHidePane2"`
-	Pane2Tab         string            `json:"pane2Tab"`
-	PanelPosition    string            `json:"panelPosition"`
-	WrapLines        bool              `json:"wrapLines"`
-	ShowHiddenFiles  bool              `json:"showHiddenFiles"`
-	VimMode          bool              `json:"vimMode"`
+	SourceAutosaveMs    int               `json:"sourceAutosaveMs"`
+	VimKeys             map[string]string `json:"vimKeys"`
+	DiffStyle           string            `json:"diffStyle"`
+	AutoHidePane2       bool              `json:"autoHidePane2"`
+	Pane2Tab            string            `json:"pane2Tab"`
+	PanelPosition       string            `json:"panelPosition"`
+	WrapLines           bool              `json:"wrapLines"`
+	ShowHiddenFiles     bool              `json:"showHiddenFiles"`
+	VimMode             bool              `json:"vimMode"`
+	DisableDryRunPreOps bool              `json:"disableDryRunPreOps"`
 	// OpenIn is webOpenProjectIn: same-tab or new-tab.
 	OpenIn string `json:"openIn"`
 }
@@ -487,7 +488,7 @@ func changedKeys(was, now []byte) []string {
 
 func (s *Server) settingsEventOf(v SettingsView) settingsEvent {
 	ms, _ := strconv.Atoi(valueOf(v, config.KeySourceAutosaveMs))
-	return settingsEvent{SourceAutosaveMs: autosaveMs(ms), VimKeys: vimKeysOf(v), DiffStyle: diffStyleOf(valueOf(v, config.KeyDiffStyle)), AutoHidePane2: valueOf(v, config.KeyAutoHidePane2) != "false", Pane2Tab: pane2TabOf(valueOf(v, config.KeyPane2Tab)), PanelPosition: panelPositionOf(valueOf(v, config.KeyPanelPosition)), WrapLines: valueOf(v, config.KeyWrapLines) == "true", ShowHiddenFiles: valueOf(v, config.KeyShowHiddenFiles) != "false", VimMode: valueOf(v, config.KeyVimMode) == "true", OpenIn: s.openIn()}
+	return settingsEvent{SourceAutosaveMs: autosaveMs(ms), VimKeys: vimKeysOf(v), DiffStyle: diffStyleOf(valueOf(v, config.KeyDiffStyle)), AutoHidePane2: valueOf(v, config.KeyAutoHidePane2) != "false", Pane2Tab: pane2TabOf(valueOf(v, config.KeyPane2Tab)), PanelPosition: panelPositionOf(valueOf(v, config.KeyPanelPosition)), WrapLines: valueOf(v, config.KeyWrapLines) == "true", ShowHiddenFiles: valueOf(v, config.KeyShowHiddenFiles) != "false", VimMode: valueOf(v, config.KeyVimMode) == "true", DisableDryRunPreOps: valueOf(v, config.KeyDisableDryRunPreOps) == "true", OpenIn: s.openIn()}
 }
 
 // vimKeysOf are the vim keys in use in v, by key.
@@ -535,6 +536,7 @@ func (p *projectState) applySettings(v SettingsView, changed ...string) {
 	warn, _ := strconv.ParseFloat(valueOf(v, config.KeyScratchWarnGB), 64)
 	confirm, _ := strconv.ParseFloat(valueOf(v, config.KeyScratchConfirmGB), 64)
 	usdPerTiB, _ := strconv.ParseFloat(valueOf(v, config.KeyUSDPerTiB), 64)
+	disableDryRunPreOps := valueOf(v, config.KeyDisableDryRunPreOps) == "true"
 	p.mu.Lock()
 	p.sourceAutosaveMs, p.scratchWarnGB, p.scratchConfirmGB, p.usdPerTiB = ms, warn, confirm, usdPerTiB
 	p.vimKeys = vimKeysOf(v)
@@ -548,7 +550,17 @@ func (p *projectState) applySettings(v SettingsView, changed ...string) {
 	p.wrapLines = valueOf(v, config.KeyWrapLines) == "true"
 	p.showHiddenFiles = valueOf(v, config.KeyShowHiddenFiles) != "false"
 	p.vimMode = valueOf(v, config.KeyVimMode) == "true"
+	dryPreOpsChanged := p.disableDryRunPreOps != disableDryRunPreOps
+	p.disableDryRunPreOps = disableDryRunPreOps
+	var st stateView
+	if dryPreOpsChanged {
+		st = p.stateViewLocked()
+	}
 	p.mu.Unlock()
+	if dryPreOpsChanged {
+		p.hub.send("detail", nil)
+		p.hub.send("state", st)
+	}
 	if off {
 		p.py.stop()
 	}

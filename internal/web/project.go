@@ -118,6 +118,7 @@ type projectState struct {
 	warehouse                             func(ctx context.Context) (warehouse.Warehouse, error)
 	scratchWarnGB, scratchConfirmGB       float64
 	usdPerTiB                             float64
+	disableDryRunPreOps                   bool
 	scratchDirAbs                         string
 	scratchDefProject, scratchDefLocation string
 	standalone, startScratch              bool
@@ -527,6 +528,9 @@ type projectBoot struct {
 	ShowHiddenFiles bool `json:"showHiddenFiles"`
 	// VimMode gives the page's editors vim's keys.
 	VimMode bool `json:"vimMode"`
+	// DisableDryRunPreOps leaves Dataform pre_operations out of dry-run
+	// computations.
+	DisableDryRunPreOps bool `json:"disableDryRunPreOps"`
 	// CommandUses are how often the palette's commands were done, which
 	// it lists most used first.
 	CommandUses map[string]commanduse.Use `json:"commandUses"`
@@ -631,22 +635,23 @@ func (p *projectState) boot() *projectBoot {
 		Caps: p.capsLocked(),
 		Resume: resumeView{Selected: p.sess.Selected, Recent: append([]project.ActionID{}, p.sess.Recent...), File: lastFile, SelectedFile: selectedFile,
 			Buffers: &buffersView{List: append([]buffer{}, p.bufs.List...), Next: p.bufs.Next}},
-		State:            p.stateViewLocked(),
-		Run:              p.runViewLocked(true),
-		History:          p.historyViewLocked(),
-		EditorFile:       p.editorViewLocked(),
-		Scratch:          p.scratchBootLocked(),
-		Check:            p.startCheck,
-		CommandUses:      d.CommandUses.Load(),
-		SourceAutosaveMs: autosaveMs(p.sourceAutosaveMs),
-		VimKeys:          p.vimKeys,
-		DiffStyle:        diffStyleOf(p.diffStyle),
-		AutoHidePane2:    p.autoHidePane2,
-		Pane2Tab:         pane2TabOf(p.pane2Tab),
-		PanelPosition:    panelPositionOf(p.panelPosition),
-		WrapLines:        p.wrapLines,
-		ShowHiddenFiles:  p.showHiddenFiles,
-		VimMode:          p.vimMode,
+		State:               p.stateViewLocked(),
+		Run:                 p.runViewLocked(true),
+		History:             p.historyViewLocked(),
+		EditorFile:          p.editorViewLocked(),
+		Scratch:             p.scratchBootLocked(),
+		Check:               p.startCheck,
+		CommandUses:         d.CommandUses.Load(),
+		SourceAutosaveMs:    autosaveMs(p.sourceAutosaveMs),
+		VimKeys:             p.vimKeys,
+		DiffStyle:           diffStyleOf(p.diffStyle),
+		AutoHidePane2:       p.autoHidePane2,
+		Pane2Tab:            pane2TabOf(p.pane2Tab),
+		PanelPosition:       panelPositionOf(p.panelPosition),
+		WrapLines:           p.wrapLines,
+		ShowHiddenFiles:     p.showHiddenFiles,
+		VimMode:             p.vimMode,
+		DisableDryRunPreOps: p.disableDryRunPreOps,
 	}
 }
 
@@ -1246,6 +1251,12 @@ func (p *projectState) startLookupsLocked(g *project.Graph, actions []*project.A
 	return starts
 }
 
+// dryRunQueriesLocked is a's dry-run queries with the project's
+// disableDryRunPreOps setting applied for Dataform projects.
+func (p *projectState) dryRunQueriesLocked(a *project.Action) []project.DryRunQuery {
+	return a.DryRunQueriesWith(project.DryRunOptions{DisablePreOps: p.disableDryRunPreOps && p.tool == "dataform"})
+}
+
 // startDryRunsLocked starts the dry runs of actions that have no answer
 // yet (or an old one), returning what to run once the lock is let go.
 func (p *projectState) startDryRunsLocked(g *project.Graph, actions []*project.Action) []func() {
@@ -1258,7 +1269,7 @@ func (p *projectState) startDryRunsLocked(g *project.Graph, actions []*project.A
 			if proj == "" || p.sqlNoteLocked(a) != "" {
 				continue
 			}
-			for _, dq := range a.DryRunQueries() {
+			for _, dq := range p.dryRunQueriesLocked(a) {
 				key := dryRunKey(proj, location, dq.SQL)
 				e := p.dry[key]
 				if e == nil {
@@ -1296,7 +1307,7 @@ func (p *projectState) detailsLocked(g *project.Graph, a *project.Action, increm
 	}
 	if p.isOnDemandLocked() {
 		proj, location := g.DryRunTarget(a)
-		for _, q := range a.DryRunQueries() {
+		for _, q := range p.dryRunQueriesLocked(a) {
 			d := detail{Label: q.Label, Dry: true, Tone: "dim"}
 			switch note := p.sqlNoteLocked(a); {
 			case g.Notice != "":
@@ -1314,7 +1325,7 @@ func (p *projectState) detailsLocked(g *project.Graph, a *project.Action, increm
 		}
 	} else if p.deps.DryRun != nil {
 		proj, location := g.DryRunTarget(a)
-		for _, q := range a.DryRunQueries() {
+		for _, q := range p.dryRunQueriesLocked(a) {
 			e := p.dry[dryRunKey(proj, location, q.SQL)]
 			d := detail{Label: cmp.Or(q.Label, "dry run"), Dry: true}
 			dim := q.Label != "" && (q.Label == "incremental") != incremental
@@ -1409,7 +1420,7 @@ func (p *projectState) columnsLocked(g *project.Graph, a *project.Action, increm
 			whName = "Snowflake"
 		}
 		return why("not compiled: "+whName+" can't check this project's SQL", false)
-	case onDemand && len(a.DryRunQueries()) == 0:
+	case onDemand && len(p.dryRunQueriesLocked(a)) == 0:
 		if e := p.tables[tableRefOf(a)]; e != nil && e.done && e.tbl != nil && len(e.tbl.Schema) > 0 {
 			v := p.describedLocked(a, e.tbl.Schema)
 			v.Note = "the built table's, from " + od.catalogName()
@@ -1425,7 +1436,7 @@ func (p *projectState) columnsLocked(g *project.Graph, a *project.Action, increm
 	case g.Notice != "":
 		return why("not compiled: BigQuery can't plan this project's SQL", false)
 	}
-	queries := a.DryRunQueries()
+	queries := p.dryRunQueriesLocked(a)
 	if len(queries) == 0 {
 		if strings.EqualFold(a.Language, "python") {
 			return why("python model: nothing to dry run, so no columns", false)

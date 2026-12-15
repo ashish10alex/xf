@@ -491,3 +491,48 @@ func TestDatabricksOnDemandCheckCommand(t *testing.T) {
 		t.Fatalf("clean diagnostics = %+v, want Hint 'Check: OK (2 columns)'", ds)
 	}
 }
+
+func TestServeDryRunDisablePreOps(t *testing.T) {
+	root := t.TempDir()
+	model := filepath.Join(root, "definitions", "orders.sqlx")
+	if err := os.MkdirAll(filepath.Dir(model), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	src := "config { type: \"table\" }\npre_operations {\n  DELETE FROM `p.d.orders` WHERE TRUE\n}\nSELECT 1 AS id\n"
+	if err := os.WriteFile(model, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	g := project.NewGraph([]*project.Action{{
+		ID:       "p.d.orders",
+		Target:   project.Target{Database: "p", Schema: "d", Name: "orders"},
+		Kind:     project.KindTable,
+		FileName: "definitions/orders.sqlx",
+		PreOps:   []string{"DELETE FROM `p.d.orders` WHERE TRUE"},
+		Query:    "SELECT 1 AS id",
+	}})
+	g.DefaultDatabase = "p"
+
+	var mu sync.Mutex
+	var seen []string
+	c := startServer(t, Config{
+		Compile: func(context.Context, string) (*project.Graph, error) { return g, nil },
+		DryRun: func(_ context.Context, _, _, query string) (*warehouse.Check, error) {
+			mu.Lock()
+			seen = append(seen, query)
+			mu.Unlock()
+			return &warehouse.Check{Bytes: 1024, Accuracy: warehouse.AccuracyPrecise}, nil
+		},
+		DisableDryRunPreOps: func(string) bool { return true },
+	})
+	c.initialize(root, encodingUTF8)
+	c.open(model, src)
+	ds := c.waitDiagnostics(model, func(ds []Diagnostic) bool { return len(ds) > 0 })
+	if len(ds) != 1 || ds[0].Severity != severityHint {
+		t.Fatalf("diagnostics = %+v, want cost hint", ds)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(seen) != 1 || seen[0] != "SELECT 1 AS id" {
+		t.Fatalf("dry-run SQLs = %q, want only [\"SELECT 1 AS id\"]", seen)
+	}
+}

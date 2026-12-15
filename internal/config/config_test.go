@@ -582,3 +582,39 @@ func TestUSDPerTiBConfig(t *testing.T) {
 		t.Errorf("Loaded.USDPerTiB = %q, want 7.5", l.USDPerTiB)
 	}
 }
+
+func TestDisableDryRunPreOpsConfig(t *testing.T) {
+	if Defaults[KeyDisableDryRunPreOps] != "false" {
+		t.Errorf("default = %q, want false", Defaults[KeyDisableDryRunPreOps])
+	}
+	if UserOnly(KeyDisableDryRunPreOps) {
+		t.Error("disableDryRunPreOps should be allowed in project config too")
+	}
+	for _, valid := range []string{"true", "false"} {
+		if err := Check(KeyDisableDryRunPreOps, valid); err != nil {
+			t.Errorf("Check(KeyDisableDryRunPreOps, %q) = %v, want nil", valid, err)
+		}
+	}
+	for _, bad := range []string{"", "yes", "1"} {
+		if err := Check(KeyDisableDryRunPreOps, bad); err == nil {
+			t.Errorf("Check(KeyDisableDryRunPreOps, %q) = nil, want error", bad)
+		}
+	}
+	if errs, _ := CheckFile([]byte(`{"disableDryRunPreOps": true}`), false); len(errs) != 0 {
+		t.Errorf("CheckFile project disableDryRunPreOps: %+v", errs)
+	}
+	if errs, _ := CheckFile([]byte(`{"disableDryRunPreOps": "yes"}`), false); len(errs) == 0 {
+		t.Error("CheckFile disableDryRunPreOps=\"yes\" should fail")
+	}
+	root := t.TempDir()
+	if _, err := SetProjectKey(root, KeyDisableDryRunPreOps, "true"); err != nil {
+		t.Fatalf("SetProjectKey: %v", err)
+	}
+	l, err := Load(Options{Root: root, UserDir: t.TempDir()})
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if l.DisableDryRunPreOps != "true" {
+		t.Errorf("Loaded.DisableDryRunPreOps = %q, want true", l.DisableDryRunPreOps)
+	}
+}

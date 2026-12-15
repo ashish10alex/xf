@@ -43,6 +43,8 @@ type Deps struct {
 	// that doesn't find the table where it looks then reads dev's copy;
 	// nil reads nothing from dev.
 	InDev func(ctx context.Context, id project.ActionID) (dev project.Target, builtAt time.Time, ok bool)
+	// DisablePreOps leaves Dataform pre_operations out of dry-run scripts.
+	DisablePreOps bool
 }
 
 // Head is the compile whose SQL is dry run.
@@ -105,8 +107,8 @@ func estimateOf(d *warehouse.Check) (*Estimate, string) {
 
 // counted is the query of a whose bytes count, an incremental table's
 // incremental run, and the query of its full rebuild when that is another.
-func counted(a *project.Action) (run, full *project.DryRunQuery) {
-	queries := a.DryRunQueries()
+func counted(a *project.Action, opts project.DryRunOptions) (run, full *project.DryRunQuery) {
+	queries := a.DryRunQueriesWith(opts)
 	switch len(queries) {
 	case 0:
 		return nil, nil
@@ -1085,7 +1087,7 @@ func (r *runner) estimate(ctx context.Context, c changes.Changed, a *project.Act
 		out.DryRunAs = string(a.ID)
 	}
 	var meta estimateMeta
-	run, full := counted(a)
+	run, full := counted(a, project.DryRunOptions{DisablePreOps: r.deps.DisablePreOps})
 	q := run
 	var d *warehouse.Check
 	var ranSQL string
@@ -1210,7 +1212,7 @@ func Run(ctx context.Context, res *changes.Result, head Head, deps Deps, progres
 				fileName: c.FileName,
 				re:       targetRefRE(string(a.Target.ID())),
 			}
-			if run, _ := counted(a); run != nil {
+			if run, _ := counted(a, project.DryRunOptions{DisablePreOps: deps.DisablePreOps}); run != nil {
 				items = append(items, item{c, a})
 			}
 		}
@@ -1297,7 +1299,7 @@ func Run(ctx context.Context, res *changes.Result, head Head, deps Deps, progres
 	for i, it := range items {
 		heads[i] = it.a
 	}
-	addedColumns(head.Graph, heads, estimated)
+	addedColumns(head.Graph, heads, estimated, project.DryRunOptions{DisablePreOps: deps.DisablePreOps})
 
 	// Refused every time, the check wasn't made: a report of nothing but
 	// failures would pass any limit.
@@ -1352,7 +1354,7 @@ func Run(ctx context.Context, res *changes.Result, head Head, deps Deps, progres
 			}
 		}
 		if a := b.g.Actions[baseID]; a != nil {
-			if run, _ := counted(a); run != nil {
+			if run, _ := counted(a, project.DryRunOptions{DisablePreOps: deps.DisablePreOps}); run != nil {
 				estimated[i].Base, _, _, _, _, _ = r.dryRun(ctx, b.g, a, run)
 			}
 		}
@@ -1400,7 +1402,7 @@ var unrecognizedRE = regexp.MustCompile("^dry run failed: (?:Unrecognized name: 
 // names it. The search goes on up through the actions whose output isn't
 // known, as a SELECT * passes a column on unnamed: unchanged ones, and
 // changed ones without a schema that don't name it.
-func addedColumns(g *project.Graph, heads []*project.Action, estimated []Action) {
+func addedColumns(g *project.Graph, heads []*project.Action, estimated []Action, opts project.DryRunOptions) {
 	at := map[project.ActionID]int{}
 	for i, a := range heads {
 		at[a.ID] = i
@@ -1427,7 +1429,7 @@ func addedColumns(g *project.Graph, heads []*project.Action, estimated []Action)
 					}
 					continue // its output is known, and hasn't got it
 				}
-				if run, _ := counted(dep); run != nil && impact.Mentions(run.SQL, column) {
+				if run, _ := counted(dep, opts); run != nil && impact.Mentions(run.SQL, column) {
 					return j
 				}
 			}

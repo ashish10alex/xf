@@ -63,6 +63,10 @@ const (
 	// prod runs, e.g. --default-database=acme-prod, so column impact
 	// compares with the tables they build rather than the default targets.
 	KeyProdCompilerOptions = "prodCompilerOptions"
+	// KeyDisableDryRunPreOps omits Dataform pre_operations (and incremental
+	// pre_operations) from dry-run computations, planning only the main
+	// query: "false" (the default) or "true".
+	KeyDisableDryRunPreOps = "disableDryRunPreOps"
 	// KeyLineageProjects is a comma-separated list of additional GCP projects
 	// to search in Dataplex Data Lineage alongside each table's own project,
 	// catching cross-project BigQuery readers (e.g. BI or analytics projects).
@@ -277,6 +281,7 @@ var Titles = map[string]string{
 	KeyDefaultBranch:          "Default branch",
 	KeyDevCompilerOptions:     "Dev compiler options",
 	KeyProdCompilerOptions:    "Prod compiler options",
+	KeyDisableDryRunPreOps:    "Disable pre_operations in dry runs",
 	KeyLineageProjects:        "Extra Dataplex lineage projects",
 	KeyQueryHistoryProjects:   "BigQuery query history projects",
 	KeyQueryHistoryDays:       "Query history lookback (days)",
@@ -350,6 +355,7 @@ var Defaults = func() map[string]string {
 		KeyDefaultBranch:          DefaultBranch,
 		KeyDevCompilerOptions:     NoDefault,
 		KeyProdCompilerOptions:    NoDefault + " (the default targets)",
+		KeyDisableDryRunPreOps:    "false",
 		KeyLineageProjects:        NoDefault + " (the table's own project)",
 		KeyQueryHistoryProjects:   NoDefault + " (off; BigQuery stays free)",
 		KeyQueryHistoryDays:       "14",
@@ -390,7 +396,7 @@ var Defaults = func() map[string]string {
 }()
 
 // Keys lists every key in the order they are documented.
-var Keys = []string{KeyDataformBin, KeyDbtBin, KeyDbtTarget, KeyDbtProdTarget, KeyDbtCompileWithHooks, KeyDbtColumnLineage, KeyDatabricksWarehouse, KeyDatabricksProfile, KeyDatabricksSystemTables, KeySnowflakeWarehouse, KeySnowflakeConnection, KeyRunMode, KeyDataformLocation, KeyDataformRepo, KeyDefaultBranch, KeyTablePrefix, KeySchemaSuffix, KeyDatabaseSuffix, KeyDevCompilerOptions, KeyProdCompilerOptions, KeyLineageProjects, KeyQueryHistoryProjects, KeyQueryHistoryDays, KeyQueryHistoryMaxGB, KeyDeferToProd, KeyUSDPerTiB, KeyEditor, KeyWebTheme, KeyWebThemeLight, KeyWebThemeDark, KeyScratchWarnGB, KeyScratchConfirmGB, KeySourceAutosaveMs, KeyDiffStyle, KeyPythonLanguageServer, KeySqlfluffBin, KeySqlfluffConfig, KeyAutoHidePane2, KeyPane2Tab, KeyPanelPosition, KeyWrapLines, KeyShowHiddenFiles, KeyWebAutoExitSeconds, KeyWebOpenProjectIn, KeyWebBrowser, KeyWebBrowserProfile, KeyForgePollSeconds,
+var Keys = []string{KeyDataformBin, KeyDbtBin, KeyDbtTarget, KeyDbtProdTarget, KeyDbtCompileWithHooks, KeyDbtColumnLineage, KeyDatabricksWarehouse, KeyDatabricksProfile, KeyDatabricksSystemTables, KeySnowflakeWarehouse, KeySnowflakeConnection, KeyRunMode, KeyDataformLocation, KeyDataformRepo, KeyDefaultBranch, KeyTablePrefix, KeySchemaSuffix, KeyDatabaseSuffix, KeyDevCompilerOptions, KeyProdCompilerOptions, KeyDisableDryRunPreOps, KeyLineageProjects, KeyQueryHistoryProjects, KeyQueryHistoryDays, KeyQueryHistoryMaxGB, KeyDeferToProd, KeyUSDPerTiB, KeyEditor, KeyWebTheme, KeyWebThemeLight, KeyWebThemeDark, KeyScratchWarnGB, KeyScratchConfirmGB, KeySourceAutosaveMs, KeyDiffStyle, KeyPythonLanguageServer, KeySqlfluffBin, KeySqlfluffConfig, KeyAutoHidePane2, KeyPane2Tab, KeyPanelPosition, KeyWrapLines, KeyShowHiddenFiles, KeyWebAutoExitSeconds, KeyWebOpenProjectIn, KeyWebBrowser, KeyWebBrowserProfile, KeyForgePollSeconds,
 	KeyVimMode, KeyVimNextHunk, KeyVimPrevHunk, KeyVimUndoHunk, KeyVimStageHunk, KeyVimNextError, KeyVimPrevError, KeyVimHover, KeyVimDefinition, KeyVimMenu, KeyVimLeader, KeyVimBufferPrev, KeyVimBufferNext, KeyVimBuffers, KeyVimBufferDelete, KeyVimFiles, KeyVimFileTree, KeyVimFormat}
 
 // userKeys are the keys only the user's config file sets.
@@ -417,6 +423,7 @@ var Flags = map[string]string{
 	KeyDefaultBranch:          "default-branch",
 	KeyDevCompilerOptions:     "dev-compiler-options",
 	KeyProdCompilerOptions:    "prod-compiler-options",
+	KeyDisableDryRunPreOps:    "disable-dry-run-pre-ops",
 	KeyLineageProjects:        "lineage-projects",
 	KeyQueryHistoryProjects:   "query-history-projects",
 	KeyQueryHistoryDays:       "query-history-days",
@@ -507,6 +514,9 @@ type Settings struct {
 	// ProdCompilerOptions are the compiler options of the project's prod
 	// runs
 	ProdCompilerOptions string
+	// DisableDryRunPreOps is "true" to omit Dataform pre_operations from
+	// dry-run computations.
+	DisableDryRunPreOps string
 	// LineageProjects is a comma-separated list of additional GCP projects
 	// searched in Dataplex Data Lineage alongside each table's project
 	LineageProjects string
@@ -666,6 +676,8 @@ func (s *Settings) field(key string) *string {
 		return &s.DevCompilerOptions
 	case KeyProdCompilerOptions:
 		return &s.ProdCompilerOptions
+	case KeyDisableDryRunPreOps:
+		return &s.DisableDryRunPreOps
 	case KeyLineageProjects:
 		return &s.LineageProjects
 	case KeyQueryHistoryProjects:
@@ -1011,7 +1023,7 @@ func (l *Loaded) parse(data []byte, shown, base, home string) error {
 // base.
 func valueOf(key string, raw json.RawMessage, base, home string) (string, error) {
 	var v string
-	if key == KeyDbtCompileWithHooks || key == KeyDbtColumnLineage || key == KeyDatabricksSystemTables || key == KeyAutoHidePane2 || key == KeyWrapLines || key == KeyShowHiddenFiles || key == KeyVimMode || key == KeyDeferToProd {
+	if key == KeyDbtCompileWithHooks || key == KeyDbtColumnLineage || key == KeyDatabricksSystemTables || key == KeyDisableDryRunPreOps || key == KeyAutoHidePane2 || key == KeyWrapLines || key == KeyShowHiddenFiles || key == KeyVimMode || key == KeyDeferToProd {
 		var b bool
 		if err := json.Unmarshal(raw, &b); err != nil {
 			return "", fmt.Errorf("%s must be true or false, not %s", key, raw)
@@ -1453,7 +1465,7 @@ func CheckFile(data []byte, user bool) (errs, warns []Problem) {
 // that are one, else a string.
 func rawOf(key, value string) json.RawMessage {
 	switch key {
-	case KeyDbtCompileWithHooks, KeyDbtColumnLineage, KeyDatabricksSystemTables, KeyAutoHidePane2, KeyWrapLines, KeyShowHiddenFiles, KeyVimMode, KeyDeferToProd:
+	case KeyDbtCompileWithHooks, KeyDbtColumnLineage, KeyDatabricksSystemTables, KeyDisableDryRunPreOps, KeyAutoHidePane2, KeyWrapLines, KeyShowHiddenFiles, KeyVimMode, KeyDeferToProd:
 		if value == "true" || value == "false" {
 			return json.RawMessage(value)
 		}

@@ -41,7 +41,7 @@ func runCost(args []string) int {
 	pf := addProjectFlags(fs)
 	sf := addSettingFlags(fs, config.KeyDataformBin, config.KeyDbtBin, config.KeyDbtTarget, config.KeyDbtProdTarget, config.KeyDbtCompileWithHooks,
 		config.KeyDatabricksWarehouse, config.KeyDatabricksProfile, config.KeyDatabricksSystemTables, config.KeySnowflakeWarehouse, config.KeySnowflakeConnection,
-		config.KeyDefaultBranch, config.KeyProdCompilerOptions, config.KeyUSDPerTiB)
+		config.KeyDefaultBranch, config.KeyProdCompilerOptions, config.KeyDisableDryRunPreOps, config.KeyUSDPerTiB)
 	pushed := fs.Bool("pushed", false, "estimate the branch pushed to origin (what an API run compiles) instead of the working tree; Dataform only")
 	failOver := fs.String("fail-over", "", "exit 1 when the changed actions scan more than this `size` between them, e.g. 100GB (units are binary: 1 GB is 2^30 bytes)")
 	failOverDelta := fs.String("fail-over-delta", "", "exit 1 when the branch adds more than this `size` of scan per run compared to the merge-base, e.g. 50GB (units are binary)")
@@ -149,7 +149,8 @@ func checkCost(pf projectFlags, sf *settingFlags, pushed, standIns bool, opts co
 	defer client.Close()
 
 	req := engine.CostRequest{DefaultBranch: cmp.Or(settings.DefaultBranch, config.DefaultBranch), Head: changes.HeadWorktree, Refresh: true,
-		ProdCompilerOptions: settings.ProdCompilerOptions, Unset: unsetProdOptions(settings), StandIns: standIns}
+		ProdCompilerOptions: settings.ProdCompilerOptions, Unset: unsetProdOptions(settings), StandIns: standIns,
+		DisableDryRunPreOps: name == backend.Dataform && settings.DisableDryRunPreOps == "true"}
 	if name == backend.DBT {
 		req.DbtProdTarget, req.Unset = settings.DbtProdTarget, unsetDbtProdTarget(settings, os.Getenv)
 	}
@@ -431,7 +432,7 @@ func dataformCost(bq func(context.Context) (warehouse.Warehouse, error), dryRun 
 		dr := newBillingDryRunner(dryRun, func(ctx context.Context) string {
 			return billingProject(ctx, bq, g.DefaultDatabase)
 		})
-		deps := cost.Deps{DryRun: dr.run, Partition: partitionLookup(bq)}
+		deps := cost.Deps{DryRun: dr.run, Partition: partitionLookup(bq), DisablePreOps: req.DisableDryRunPreOps}
 		if req.ProdCompilerOptions == "" {
 			deps.Base = func(ctx context.Context) (*project.Graph, error) { return parse(plain.Commit(ctx, res.MergeBase)) }
 			report, err := cost.Run(ctx, res, cost.Head{Graph: g}, deps, progress)
@@ -519,7 +520,7 @@ func dbtCost(pw *projectWarehouse, dryRun dryRunFunc, targets *dbtTargets) engin
 		dr := newBillingDryRunner(dryRun, func(ctx context.Context) string {
 			return billingProject(ctx, bq, pw.dbtTarget().Database)
 		})
-		deps := cost.Deps{DryRun: dr.run, Partition: partitionLookup(bq)}
+		deps := cost.Deps{DryRun: dr.run, Partition: partitionLookup(bq), DisablePreOps: req.DisableDryRunPreOps}
 		deps.Base = func(ctx context.Context) (*project.Graph, error) { return targets.commit(ctx, target, res.MergeBase) }
 		if !targets.other(target) {
 			report, err := cost.Run(ctx, res, cost.Head{Graph: g}, deps, progress)

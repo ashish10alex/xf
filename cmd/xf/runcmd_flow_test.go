@@ -185,3 +185,24 @@ func TestXfRunWithoutDeferRefusesLeftoverProxyViews(t *testing.T) {
 		t.Errorf("allowed: code %d, refusal %+v", code, plan.refusal)
 	}
 }
+
+func TestXfRunDryRunDisablePreOps(t *testing.T) {
+	f := &fakeRunEngine{}
+	rc, _ := newTestRun(t, f, "--actions", "fct", "--dry-run")
+	rc.g.Actions["p.s.fct"].PreOps = []string{"DECLARE d DATE DEFAULT CURRENT_DATE()"}
+	if _, code := checkAndDryRun(t, rc); code != runOK {
+		t.Fatalf("default dry run code = %d", code)
+	}
+	if len(f.sqls) != 1 || !strings.Contains(f.sqls[0], "DECLARE d DATE") {
+		t.Fatalf("default dry run SQLs = %q, want pre_operations included", f.sqls)
+	}
+
+	f.sqls = nil
+	rc.settings.DisableDryRunPreOps = "true"
+	if _, code := checkAndDryRun(t, rc); code != runOK {
+		t.Fatalf("disable pre_ops dry run code = %d", code)
+	}
+	if len(f.sqls) != 1 || strings.Contains(f.sqls[0], "DECLARE d DATE") {
+		t.Fatalf("disable pre_ops dry run SQLs = %q, want pre_operations omitted", f.sqls)
+	}
+}

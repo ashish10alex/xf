@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -11,8 +12,13 @@ import (
 	"testing"
 
 	"github.com/ashish10alex/xf/internal/config"
+	"github.com/ashish10alex/xf/internal/cost"
+	"github.com/ashish10alex/xf/internal/engine"
 	"github.com/ashish10alex/xf/internal/frontend"
+	"github.com/ashish10alex/xf/internal/impact"
+	"github.com/ashish10alex/xf/internal/project"
 	"github.com/ashish10alex/xf/internal/session"
+	"github.com/ashish10alex/xf/internal/warehouse"
 )
 
 // fakeSettings keeps the two files' keys in memory; a project value wins
@@ -44,7 +50,7 @@ func (f *fakeSettings) hook() *Settings {
 				v.Levels = append(v.Levels, SettingsLevel{Level: "project", Path: ".xf/config.json"})
 			}
 			userFile, projectFile := f.fileKeys("user"), f.fileKeys("project")
-			for _, k := range []string{config.KeySourceAutosaveMs, config.KeyDbtTarget, config.KeyWebTheme, config.KeyAutoHidePane2, config.KeyPane2Tab, config.KeyPanelPosition, config.KeyWrapLines, config.KeyShowHiddenFiles, config.KeyVimMode} {
+			for _, k := range []string{config.KeySourceAutosaveMs, config.KeyDbtTarget, config.KeyWebTheme, config.KeyAutoHidePane2, config.KeyPane2Tab, config.KeyPanelPosition, config.KeyWrapLines, config.KeyShowHiddenFiles, config.KeyVimMode, config.KeyDisableDryRunPreOps} {
 				sk := SettingKey{Key: k, Live: k != config.KeyDbtTarget, UserOnly: config.UserOnly(k), From: "default"}
 				if val, ok := f.user[k]; ok {
 					sk.User, sk.Value, sk.From = &val, val, "~/.config/xf/config.json"
@@ -300,6 +306,128 @@ func TestSettingsVimMode(t *testing.T) {
 	}
 	if opens != 0 {
 		t.Errorf("vimMode reopened the project %d times, want it live", opens)
+	}
+}
+
+// disableDryRunPreOps defaults to false, applies live without reopening, and
+// omits Dataform pre_operations from pane-2 dry runs, source diagnostics,
+// query cost and column impact.
+func TestSettingsDisableDryRunPreOps(t *testing.T) {
+	root := t.TempDir()
+	srcFile := filepath.Join(root, "definitions", "orders.sqlx")
+	if err := os.MkdirAll(filepath.Dir(srcFile), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(srcFile, []byte("config { type: \"table\" }\npre_operations {\n  DELETE FROM `p.d.orders` WHERE TRUE\n}\nSELECT 1 AS id\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	g := project.NewGraph([]*project.Action{{
+		ID:       "p.d.orders",
+		Target:   project.Target{Database: "p", Schema: "d", Name: "orders"},
+		Kind:     project.KindTable,
+		FileName: "definitions/orders.sqlx",
+		PreOps:   []string{"DELETE FROM `p.d.orders` WHERE TRUE"},
+		Query:    "SELECT 1 AS id",
+	}})
+	g.DefaultDatabase = "p"
+
+	var mu sync.Mutex
+	var drySQLs []string
+	var gotCostDisable, gotImpactDisable bool
+	f := &fakeSettings{user: map[string]string{}, project: map[string]string{}}
+	s, err := New(Config{
+		Token:    "secret",
+		Settings: f.hook(),
+		Project: &Project{
+			Deps: frontend.Deps{
+				Backend: "dataform",
+				Root:    root,
+				Engine:  newFakeEngine(g),
+				DryRun: func(_ context.Context, _, _, sql string) (*warehouse.Check, error) {
+					mu.Lock()
+					drySQLs = append(drySQLs, sql)
+					mu.Unlock()
+					return &warehouse.Check{Bytes: 1024, Accuracy: warehouse.AccuracyPrecise}, nil
+				},
+				QueryCost: func(_ context.Context, req engine.CostRequest, _ func(cost.Progress)) (*cost.Report, error) {
+					mu.Lock()
+					gotCostDisable = req.DisableDryRunPreOps
+					mu.Unlock()
+					return &cost.Report{Actions: []cost.Action{}}, nil
+				},
+				ColumnImpact: func(_ context.Context, req engine.ImpactRequest, _ func(impact.Progress)) (*impact.Report, error) {
+					mu.Lock()
+					gotImpactDisable = req.DisableDryRunPreOps
+					mu.Unlock()
+					return &impact.Report{}, nil
+				},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(s.Handler())
+	t.Cleanup(func() { ts.Close(); s.Close() })
+	c := ts.Client()
+	jar := &tokenJar{}
+	jar.set(ts.URL)
+	c.Jar = jar
+	events := openEvents(t, c, ts.URL, s.startKey)
+
+	var boot projectBoot
+	getJSON(t, c, ts.URL+"/api/boot?project="+s.startKey, &struct{ Project *projectBoot }{&boot})
+	if boot.DisableDryRunPreOps {
+		t.Fatal("boot disableDryRunPreOps = true with nothing set, want false")
+	}
+
+	// Default includes pre_operations in source diagnostics.
+	getJSON(t, c, ts.URL+"/api/source/diagnostics?file=definitions/orders.sqlx", &map[string]any{})
+	mu.Lock()
+	if len(drySQLs) == 0 || !strings.Contains(drySQLs[len(drySQLs)-1], "DELETE FROM") {
+		mu.Unlock()
+		t.Fatalf("default dry runs = %q, want pre_operations included", drySQLs)
+	}
+	drySQLs = nil
+	mu.Unlock()
+
+	// Enable disableDryRunPreOps live in project settings.
+	var ans settingsAnswer
+	postJSON(t, c, ts.URL+"/api/settings", map[string]any{"level": "project", "key": config.KeyDisableDryRunPreOps, "value": "true"}, &ans)
+	if len(ans.Pending) != 0 {
+		t.Fatalf("pending = %v, want live setting", ans.Pending)
+	}
+	events.until(t, "settings", `"disableDryRunPreOps":true`)
+
+	getJSON(t, c, ts.URL+"/api/boot?project="+s.startKey, &struct{ Project *projectBoot }{&boot})
+	if !boot.DisableDryRunPreOps {
+		t.Fatal("boot disableDryRunPreOps = false after setting true")
+	}
+
+	// Source diagnostics and action dry run now omit pre_operations.
+	getJSON(t, c, ts.URL+"/api/source/diagnostics?file=definitions/orders.sqlx", &map[string]any{})
+	getJSON(t, c, ts.URL+"/api/action?id=p.d.orders", &map[string]any{})
+	events.until(t, "detail", "")
+	mu.Lock()
+	if len(drySQLs) == 0 {
+		mu.Unlock()
+		t.Fatal("expected dry runs after enabling disableDryRunPreOps")
+	}
+	for _, sql := range drySQLs {
+		if strings.Contains(sql, "DELETE FROM") {
+			mu.Unlock()
+			t.Fatalf("dry run unexpectedly included pre_operations: %q", sql)
+		}
+	}
+	mu.Unlock()
+
+	// Cost and impact requests carry DisableDryRunPreOps=true.
+	postJSON(t, c, ts.URL+"/api/cost", map[string]any{}, &map[string]any{})
+	postJSON(t, c, ts.URL+"/api/impact", map[string]any{}, &map[string]any{})
+	mu.Lock()
+	defer mu.Unlock()
+	if !gotCostDisable || !gotImpactDisable {
+		t.Errorf("gotCostDisable=%v gotImpactDisable=%v, want both true", gotCostDisable, gotImpactDisable)
 	}
 }
 

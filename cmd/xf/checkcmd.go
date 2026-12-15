@@ -59,7 +59,7 @@ func runCheck(args []string) int {
 	pf := addProjectFlags(fs)
 	sf := addSettingFlags(fs, config.KeyDataformBin, config.KeyDbtBin, config.KeyDbtTarget, config.KeyDbtProdTarget, config.KeyDbtCompileWithHooks, config.KeyDbtColumnLineage,
 		config.KeyDatabricksWarehouse, config.KeyDatabricksProfile, config.KeyDatabricksSystemTables, config.KeySnowflakeWarehouse, config.KeySnowflakeConnection,
-		config.KeyDefaultBranch, config.KeyDevCompilerOptions, config.KeyProdCompilerOptions, config.KeyLineageProjects,
+		config.KeyDefaultBranch, config.KeyDevCompilerOptions, config.KeyProdCompilerOptions, config.KeyDisableDryRunPreOps, config.KeyLineageProjects,
 		config.KeyQueryHistoryProjects, config.KeyQueryHistoryDays, config.KeyQueryHistoryMaxGB, config.KeyUSDPerTiB)
 	pushed := fs.Bool("pushed", false, "check the branch pushed to origin (what an API run compiles) instead of the working tree; Dataform only")
 	failOn := fs.String("fail-on", "", "exit 1 when a column change of this `severity` or worse is found: critical, warning or unknown")
@@ -257,12 +257,13 @@ func checkBranch(pf projectFlags, sf *settingFlags, cf checkFlags) (int, error) 
 
 	pr0 := newProgressPrinter(os.Stderr)
 	pr0.say("Working out the changed actions against " + base)
+	disablePreOps := name == backend.Dataform && settings.DisableDryRunPreOps == "true"
 	ireq := engine.ImpactRequest{DefaultBranch: base, Head: head, Refresh: true,
 		DevCompilerOptions: settings.DevCompilerOptions, ProdCompilerOptions: settings.ProdCompilerOptions, LineageProjects: settings.LineageProjects,
 		QueryHistoryProjects: settings.QueryHistoryProjects, QueryHistoryDays: settings.QueryHistoryDays, QueryHistoryMaxGB: settings.QueryHistoryMaxGB,
-		Unset: unsetProdOptions(settings)}
+		Unset: unsetProdOptions(settings), DisableDryRunPreOps: disablePreOps}
 	creq := engine.CostRequest{DefaultBranch: base, Head: head, Refresh: true,
-		ProdCompilerOptions: settings.ProdCompilerOptions, Unset: unsetProdOptions(settings)}
+		ProdCompilerOptions: settings.ProdCompilerOptions, Unset: unsetProdOptions(settings), DisableDryRunPreOps: disablePreOps}
 	if name == backend.DBT {
 		ireq.DevCompilerOptions, ireq.ProdCompilerOptions = "", ""
 		ireq.DbtProdTarget, ireq.Unset = settings.DbtProdTarget, unsetDbtProdTarget(settings, os.Getenv)

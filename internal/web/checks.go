@@ -260,6 +260,7 @@ func (p *projectState) impact(w http.ResponseWriter, r *http.Request) {
 	}
 	d := p.deps
 	d.DefaultBranch = p.base
+	disablePreOps := p.disableDryRunPreOps && p.tool == "dataform"
 	p.mu.Unlock()
 	if !req.API && p.hasErrors() {
 		writeError(w, engine.ErrStale)
@@ -270,7 +271,7 @@ func (p *projectState) impact(w http.ResponseWriter, r *http.Request) {
 	p.fetchBase(ctx, req.Refresh, req.Token)
 	rep, err := d.ColumnImpact(ctx, engine.ImpactRequest{DefaultBranch: d.DefaultBranch, Head: changesHead(req.API), Refresh: req.Refresh,
 		DevCompilerOptions: d.DevCompilerOptions, ProdCompilerOptions: d.ProdCompilerOptions, DbtProdTarget: d.DbtProdTarget, DbtColumnLineage: d.DbtColumnLineage, LineageProjects: d.LineageProjects,
-		QueryHistoryProjects: d.QueryHistoryProjects, QueryHistoryDays: d.QueryHistoryDays, QueryHistoryMaxGB: d.QueryHistoryMaxGB, Unset: d.Unset},
+		QueryHistoryProjects: d.QueryHistoryProjects, QueryHistoryDays: d.QueryHistoryDays, QueryHistoryMaxGB: d.QueryHistoryMaxGB, Unset: d.Unset, DisableDryRunPreOps: disablePreOps},
 		progress(p, req.Token, func(pr impact.Progress) (string, *costView) { return progressText(pr.Phase, pr.Done, pr.Total), nil }))
 	if err != nil {
 		writeError(w, err)
@@ -354,6 +355,7 @@ func (p *projectState) cost(w http.ResponseWriter, r *http.Request) {
 	d := p.deps
 	d.DefaultBranch = p.base
 	usdPerTiB := p.usdPerTiB
+	disablePreOps := p.disableDryRunPreOps && p.tool == "dataform"
 	p.mu.Unlock()
 	if !req.API && p.hasErrors() {
 		writeError(w, engine.ErrStale)
@@ -363,7 +365,7 @@ func (p *projectState) cost(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	p.fetchBase(ctx, req.Refresh, req.Token)
 	rep, err := d.QueryCost(ctx, engine.CostRequest{DefaultBranch: d.DefaultBranch, Head: changesHead(req.API), Refresh: req.Refresh,
-		ProdCompilerOptions: d.ProdCompilerOptions, DbtProdTarget: d.DbtProdTarget, Unset: d.Unset, StandIns: !req.ProdOnly},
+		ProdCompilerOptions: d.ProdCompilerOptions, DbtProdTarget: d.DbtProdTarget, Unset: d.Unset, StandIns: !req.ProdOnly, DisableDryRunPreOps: disablePreOps},
 		progress(p, req.Token, func(pr cost.Progress) (string, *costView) {
 			var partial *costView
 			if pr.Partial != nil {
@@ -450,7 +452,7 @@ func (p *projectState) dryRunErrorsLocked() (errs []dryRunError, auth bool) {
 	for _, id := range slices.Sorted(maps.Keys(g.Actions)) {
 		a := g.Actions[id]
 		proj, location := g.DryRunTarget(a)
-		for _, q := range p.deferredLocked(a).DryRunQueries() {
+		for _, q := range p.dryRunQueriesLocked(p.deferredLocked(a)) {
 			e := p.dry[dryRunKey(proj, location, q.SQL)]
 			switch {
 			case e == nil || !e.done || e.err == nil:
@@ -482,7 +484,7 @@ func (p *projectState) retryOldFailuresLocked() []func() {
 	for _, id := range slices.Sorted(maps.Keys(g.Actions)) {
 		a := p.deferredLocked(g.Actions[id])
 		proj, location := g.DryRunTarget(a)
-		for _, q := range a.DryRunQueries() {
+		for _, q := range p.dryRunQueriesLocked(a) {
 			if e := p.dry[dryRunKey(proj, location, q.SQL)]; e != nil && e.err != nil && e.stale(now) {
 				old = append(old, a)
 				break

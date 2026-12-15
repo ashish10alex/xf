@@ -41,7 +41,7 @@ func runImpact(args []string) int {
 	pf := addProjectFlags(fs)
 	sf := addSettingFlags(fs, config.KeyDataformBin, config.KeyDbtBin, config.KeyDbtTarget, config.KeyDbtProdTarget, config.KeyDbtCompileWithHooks, config.KeyDbtColumnLineage,
 		config.KeyDatabricksWarehouse, config.KeyDatabricksProfile, config.KeyDatabricksSystemTables, config.KeySnowflakeWarehouse, config.KeySnowflakeConnection,
-		config.KeyDefaultBranch, config.KeyDevCompilerOptions, config.KeyProdCompilerOptions, config.KeyLineageProjects,
+		config.KeyDefaultBranch, config.KeyDevCompilerOptions, config.KeyProdCompilerOptions, config.KeyDisableDryRunPreOps, config.KeyLineageProjects,
 		config.KeyQueryHistoryProjects, config.KeyQueryHistoryDays, config.KeyQueryHistoryMaxGB)
 	pushed := fs.Bool("pushed", false, "compare the branch pushed to origin (what an API run compiles) instead of the working tree; Dataform only")
 	failOn := fs.String("fail-on", "", "exit 1 when a change of this `severity` or worse is found: critical, warning or unknown")
@@ -142,7 +142,7 @@ func checkImpact(pf projectFlags, sf *settingFlags, pushed, gate bool, threshold
 	req := engine.ImpactRequest{DefaultBranch: cmp.Or(settings.DefaultBranch, config.DefaultBranch), Head: changes.HeadWorktree, Refresh: true,
 		DevCompilerOptions: settings.DevCompilerOptions, ProdCompilerOptions: settings.ProdCompilerOptions, LineageProjects: settings.LineageProjects,
 		QueryHistoryProjects: settings.QueryHistoryProjects, QueryHistoryDays: settings.QueryHistoryDays, QueryHistoryMaxGB: settings.QueryHistoryMaxGB,
-		Unset: unsetProdOptions(settings)}
+		Unset: unsetProdOptions(settings), DisableDryRunPreOps: name == backend.Dataform && settings.DisableDryRunPreOps == "true"}
 	if name == backend.DBT {
 		req.DevCompilerOptions, req.ProdCompilerOptions = "", ""
 		req.DbtProdTarget, req.Unset = settings.DbtProdTarget, unsetDbtProdTarget(settings, os.Getenv)
@@ -327,11 +327,12 @@ func impactChecker(bq func(context.Context) (warehouse.Warehouse, error), dryRun
 			return billingProject(ctx, bq, g.DefaultDatabase)
 		})
 		report, err := impact.Run(ctx, res, g, impact.Deps{
-			Schema:     tables.Schema,
-			DryRun:     dr.run,
-			Readers:    readers,
-			ToProd:     toAction,
-			ProdTarget: prodTarget,
+			Schema:        tables.Schema,
+			DryRun:        dr.run,
+			Readers:       readers,
+			ToProd:        toAction,
+			ProdTarget:    prodTarget,
+			DisablePreOps: req.DisableDryRunPreOps,
 			AuthAccount: func(ctx context.Context) string {
 				return gcpauth.Lookup{}.ADC(ctx).Account
 			},

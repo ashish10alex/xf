@@ -67,6 +67,7 @@ var settingMetas = map[string]settingMeta{
 	config.KeyDatabaseSuffix:         {"Dataform", "text", nil, false},
 	config.KeyDevCompilerOptions:     {"Dataform", "text", nil, false},
 	config.KeyProdCompilerOptions:    {"Dataform", "text", nil, false},
+	config.KeyDisableDryRunPreOps:    {"Dataform", "bool", nil, true},
 	config.KeyDbtBin:                 {"dbt", "text", nil, false},
 	config.KeyDbtTarget:              {"dbt", "text", nil, false},
 	config.KeyDbtProdTarget:          {"dbt", "text", nil, false},
@@ -129,7 +130,7 @@ var settingMetas = map[string]settingMeta{
 // out of the other's projects.
 var (
 	dataformOnly = []string{config.KeyDataformBin, config.KeyRunMode, config.KeyDataformLocation, config.KeyDataformRepo,
-		config.KeyTablePrefix, config.KeySchemaSuffix, config.KeyDatabaseSuffix, config.KeyDevCompilerOptions, config.KeyProdCompilerOptions}
+		config.KeyTablePrefix, config.KeySchemaSuffix, config.KeyDatabaseSuffix, config.KeyDevCompilerOptions, config.KeyProdCompilerOptions, config.KeyDisableDryRunPreOps}
 	dbtOnly = []string{config.KeyDbtBin, config.KeyDbtTarget, config.KeyDbtProdTarget, config.KeyDbtCompileWithHooks, config.KeyDbtColumnLineage,
 		config.KeyDatabricksWarehouse, config.KeyDatabricksProfile, config.KeyDatabricksSystemTables, config.KeySnowflakeWarehouse, config.KeySnowflakeConnection}
 )

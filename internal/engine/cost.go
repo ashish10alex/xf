@@ -50,14 +50,17 @@ type CostRequest struct {
 	// (when unbuilt in prod), or declares may read dev's copy for sizing
 	// while still surfacing missing-prod-table safety warnings.
 	StandIns bool `json:"standIns,omitempty"`
+	// DisableDryRunPreOps omits Dataform pre_operations from dry-run scripts.
+	DisableDryRunPreOps bool `json:"disableDryRunPreOps,omitempty"`
 }
 
 type costKey struct {
-	branch   string
-	head     changes.Head
-	prod     string
-	dbt      string
-	standIns bool
+	branch              string
+	head                changes.Head
+	prod                string
+	dbt                 string
+	standIns            bool
+	disableDryRunPreOps bool
 }
 
 // costRun is one cost check.
@@ -86,7 +89,7 @@ func (e *Engine) QueryCost(ctx context.Context, req CostRequest, progress func(c
 	sig := checkSignature(res, g)
 
 	e.mu.Lock()
-	key := costKey{req.DefaultBranch, req.Head, req.ProdCompilerOptions, req.DbtProdTarget, req.StandIns}
+	key := costKey{req.DefaultBranch, req.Head, req.ProdCompilerOptions, req.DbtProdTarget, req.StandIns, req.DisableDryRunPreOps}
 	run := e.costs[key]
 	if run == nil || req.Refresh && (run.sig != sig || !run.running()) {
 		run = e.startCost(key, sig, req, res, g)

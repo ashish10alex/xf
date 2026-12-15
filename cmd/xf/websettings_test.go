@@ -66,6 +66,9 @@ func TestWebSettings(t *testing.T) {
 	if k := keyOf(t, v, config.KeyRunMode); strings.Contains(k.Doc, "`") || strings.Contains(k.Doc, "(default:") {
 		t.Errorf("runMode doc = %q", k.Doc)
 	}
+	if k := keyOf(t, v, config.KeyDisableDryRunPreOps); k.Section != "Dataform" || k.Kind != "bool" || !k.Live || k.Value != "false" || k.Default != "false" || k.UserOnly {
+		t.Errorf("disableDryRunPreOps = %+v", k)
+	}
 	for _, k := range v.Keys {
 		if strings.HasPrefix(k.Key, "dbt") {
 			t.Errorf("a Dataform project lists %s", k.Key)
@@ -104,8 +107,8 @@ func TestWebSettings(t *testing.T) {
 	// A dbt project lists dbt's keys, not Dataform's, and keeps sqlfluff for Scratch.
 	dbtView := settingsView(sf, "", "dbt")
 	for _, k := range dbtView.Keys {
-		if k.Key == config.KeyRunMode {
-			t.Error("a dbt project lists runMode")
+		if k.Key == config.KeyRunMode || k.Key == config.KeyDisableDryRunPreOps {
+			t.Errorf("a dbt project lists %s", k.Key)
 		}
 	}
 	keyOf(t, dbtView, config.KeySqlfluffBin)
@@ -143,6 +146,7 @@ func TestWebSettingsSections(t *testing.T) {
 	want := map[string]string{
 		config.KeyDataformBin:         "Dataform",
 		config.KeyProdCompilerOptions: "Dataform",
+		config.KeyDisableDryRunPreOps: "Dataform",
 		config.KeyDbtBin:              "dbt",
 		config.KeyDbtProdTarget:       "dbt",
 		config.KeyUSDPerTiB:           "BigQuery",
