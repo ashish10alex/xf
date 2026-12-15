@@ -13,7 +13,12 @@ import { EditorView } from './vendor/codemirror.mjs';
 
 const MAX_MATCHES = 5000;
 const REFRESH_MS = 150;
+const RECT_VERIFY_LIMIT = 200;
 const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'TEXTAREA', 'INPUT', 'SELECT', 'SVG']);
+const WS_RE = /[ \t\n\r\f\u00a0]+/g;
+const NBSP_RE = /\u00a0/g;
+const NON_WS_RE = /[^ \t\n\r\f\u00a0]/;
+const segNormCache = new WeakMap();
 
 // ---- pure helpers (unit-tested in Node without a DOM) ----
 
@@ -58,36 +63,163 @@ export function normalizeSegment(runs, caseSensitive = false) {
   return { text, starts, ends };
 }
 
+// foldRunsText builds only the normalized case-sensitive string for runs
+// without allocating per-character DOM position objects, and returns the
+// total raw UTF-16 length so 1:1 segments can skip position-map allocation.
+function foldRunsText(runs) {
+  let out = '';
+  let rawLen = 0;
+  let inWS = false;
+  for (let r = 0; r < runs.length; r++) {
+    const { text: raw, preserveWS } = runs[r];
+    if (!raw) continue;
+    rawLen += raw.length;
+    if (preserveWS) {
+      inWS = false;
+      out += raw.includes('\u00a0') ? raw.replace(NBSP_RE, ' ') : raw;
+    } else {
+      let part = raw.replace(WS_RE, ' ');
+      if (inWS && part.charCodeAt(0) === 32) part = part.slice(1);
+      if (part.length) {
+        inWS = part.charCodeAt(part.length - 1) === 32;
+        out += part;
+      }
+    }
+  }
+  return { text: out, rawLen };
+}
+
+function locateInRunsDirect(runs, idx, isEnd) {
+  let off = 0;
+  for (let r = 0; r < runs.length; r++) {
+    const raw = runs[r].text;
+    if (!raw) continue;
+    const next = off + raw.length;
+    if (idx < next) return { node: runs[r].node, offset: idx - off + (isEnd ? 1 : 0) };
+    off = next;
+  }
+  return null;
+}
+
+// buildPosMap builds flat parallel arrays mapping normalized indices back to
+// original (node, offset) positions only for segments that actually match
+// and had whitespace collapsed or expanding Unicode case folding.
+function buildPosMap(runs, caseSensitive) {
+  const startNodes = [];
+  const startOffsets = [];
+  const endNodes = [];
+  const endOffsets = [];
+  let inWS = false;
+  for (let r = 0; r < runs.length; r++) {
+    const { node, text: raw, preserveWS } = runs[r];
+    if (!raw) continue;
+    for (let i = 0; i < raw.length; i++) {
+      const cc = raw.charCodeAt(i);
+      const isWS = cc === 32 || cc === 9 || cc === 10 || cc === 13 || cc === 12 || cc === 160;
+      if (!preserveWS && isWS) {
+        if (inWS) {
+          endNodes[endNodes.length - 1] = node;
+          endOffsets[endOffsets.length - 1] = i + 1;
+        } else {
+          inWS = true;
+          startNodes.push(node);
+          startOffsets.push(i);
+          endNodes.push(node);
+          endOffsets.push(i + 1);
+        }
+        continue;
+      }
+      inWS = false;
+      const ch = raw[i];
+      const mapped = cc === 160 ? ' ' : (caseSensitive ? ch : ch.toLowerCase());
+      for (let j = 0; j < mapped.length; j++) {
+        startNodes.push(node);
+        startOffsets.push(i);
+        endNodes.push(node);
+        endOffsets.push(i + 1);
+      }
+    }
+  }
+  return { startNodes, startOffsets, endNodes, endOffsets };
+}
+
+function getSegEntry(seg) {
+  let entry = segNormCache.get(seg);
+  if (seg.runs) {
+    const len = seg.runs.length;
+    const t0 = len === 1 ? seg.runs[0].text : null;
+    if (entry && entry.runs === seg.runs && entry.len === len && entry.t0 === t0) return entry;
+    const { text: cs, rawLen } = foldRunsText(seg.runs);
+    const direct = cs.length === rawLen;
+    const singleNode = direct && len === 1 ? seg.runs[0].node : null;
+    entry = { runs: seg.runs, len, t0, cs, ci: null, direct, single: direct && len === 1, node: singleNode, posCS: null, posCI: null };
+    segNormCache.set(seg, entry);
+    return entry;
+  }
+  const raw = seg.text || '';
+  if (entry && entry.raw === raw) return entry;
+  const cs = raw.includes('\u00a0') ? raw.replace(NBSP_RE, ' ') : raw;
+  entry = { raw, cs, ci: null, direct: true, single: true, node: null, posCS: null, posCI: null };
+  segNormCache.set(seg, entry);
+  return entry;
+}
+
+function getPosMap(seg, entry, caseSensitive) {
+  const sameLen = !caseSensitive && entry.ci !== null && entry.ci.length === entry.cs.length;
+  if (caseSensitive || sameLen) {
+    if (!entry.posCS) {
+      const runs = seg.runs || [{ node: null, text: seg.text || '', preserveWS: true }];
+      entry.posCS = buildPosMap(runs, true);
+    }
+    return entry.posCS;
+  }
+  if (!entry.posCI) {
+    const runs = seg.runs || [{ node: null, text: seg.text || '', preserveWS: true }];
+    entry.posCI = buildPosMap(runs, false);
+  }
+  return entry.posCI;
+}
+
 // findTextMatches finds occurrences of query across segments. Each segment
 // is either { runs: [{ node, text, preserveWS }] } or a plain { text }.
 // Returns [{ seg, start, end, startPos, endPos }] up to limit.
 export function findTextMatches(segments, query, caseSensitive = false, limit = MAX_MATCHES) {
   if (!query) return [];
-  const rawNeedle = query.replace(/\u00a0/g, ' ');
+  const rawNeedle = query.includes('\u00a0') ? query.replace(NBSP_RE, ' ') : query;
   const needle = caseSensitive ? rawNeedle : rawNeedle.toLowerCase();
   if (!needle) return [];
+  const nLen = needle.length;
   const out = [];
   for (let s = 0; s < segments.length; s++) {
     const seg = segments[s];
-    const norm = seg.runs
-      ? normalizeSegment(seg.runs, caseSensitive)
-      : normalizeSegment([{ node: null, text: seg.text || '', preserveWS: true }], caseSensitive);
-    const hay = norm.text;
-    if (!hay || hay.length < needle.length) continue;
-    let from = 0;
-    while (from <= hay.length - needle.length) {
-      const idx = hay.indexOf(needle, from);
-      if (idx < 0) break;
-      const end = idx + needle.length;
+    const entry = getSegEntry(seg);
+    const hay = caseSensitive ? entry.cs : (entry.ci ?? (entry.ci = entry.cs.toLowerCase()));
+    if (!hay || hay.length < nLen) continue;
+    let idx = hay.indexOf(needle, 0);
+    if (idx < 0) continue;
+    const sameLen = hay.length === entry.cs.length;
+    const directSingle = entry.single && sameLen;
+    const directMulti = !directSingle && entry.direct && sameLen;
+    const pos = directSingle || directMulti ? null : getPosMap(seg, entry, caseSensitive);
+    while (idx >= 0) {
+      const end = idx + nLen;
       out.push({
         seg: s,
         start: idx,
         end,
-        startPos: norm.starts[idx],
-        endPos: norm.ends[end - 1],
+        startPos: directSingle
+          ? { node: entry.node, offset: idx }
+          : directMulti
+            ? locateInRunsDirect(seg.runs, idx, false)
+            : { node: pos.startNodes[idx], offset: pos.startOffsets[idx] },
+        endPos: directSingle
+          ? { node: entry.node, offset: end }
+          : directMulti
+            ? locateInRunsDirect(seg.runs, end - 1, true)
+            : { node: pos.endNodes[end - 1], offset: pos.endOffsets[end - 1] },
       });
       if (out.length >= limit) return out;
-      from = end;
+      idx = hay.indexOf(needle, end);
     }
   }
   return out;
@@ -137,6 +269,7 @@ const st = {
   observer: null,
   throttle: null,
   fallbackSync: null,
+  segCache: null, // { root, segments } cached while bar is open, invalidated on DOM mutation
 };
 
 export const findBarOpen = () => st.open;
@@ -162,7 +295,15 @@ function collectSegments(root) {
   const segments = [];
   let cur = null;
   const flush = () => {
-    if (cur && cur.runs.length) segments.push(cur);
+    if (cur && cur.runs.length) {
+      // Skip collapsed whitespace-only segments between block elements.
+      let keep = false;
+      for (let i = 0; i < cur.runs.length; i++) {
+        const run = cur.runs[i];
+        if (run.preserveWS || NON_WS_RE.test(run.text)) { keep = true; break; }
+      }
+      if (keep) segments.push(cur);
+    }
     cur = null;
   };
   const walk = (node, preserveWS, splitChild) => {
@@ -176,14 +317,26 @@ function collectSegments(root) {
     if (node.nodeType !== 1) return;
     const tag = (node.tagName || '').toUpperCase();
     if (SKIP_TAGS.has(tag) || node.hidden) return;
+    if (node.style && node.style.display === 'none') return;
     if (node.classList && (node.classList.contains('cm-gutters') || node.classList.contains('cm-panels'))) return;
+    // Empty element with no open segment cannot emit text or split runs.
+    if (!node.firstChild && !cur) return;
     const cs = getComputedStyle(node);
     if (cs.display === 'none' || cs.visibility === 'hidden') return;
     const breaks = splitChild || tag === 'BR' || !isInlineDisplay(cs.display);
     if (breaks) flush();
+    if (!node.firstChild) return;
     const childPreserve = preservesWhitespace(cs.whiteSpace);
     const childSplits = isItemContainer(cs.display);
-    for (let c = node.firstChild; c; c = c.nextSibling) walk(c, childPreserve, childSplits);
+    if (tag === 'DETAILS' && !node.open) {
+      for (let c = node.firstChild; c; c = c.nextSibling) {
+        if (c.nodeType === 1 && (c.tagName || '').toUpperCase() === 'SUMMARY') {
+          walk(c, childPreserve, childSplits);
+        }
+      }
+    } else {
+      for (let c = node.firstChild; c; c = c.nextSibling) walk(c, childPreserve, childSplits);
+    }
     if (breaks) flush();
   };
   walk(root, false, false);
@@ -191,12 +344,23 @@ function collectSegments(root) {
   return segments;
 }
 
+function getSegments(root) {
+  if (st.segCache && st.segCache.root === root) return st.segCache.segments;
+  const segments = collectSegments(root);
+  if (st.open) st.segCache = { root, segments };
+  return segments;
+}
+
 function buildRanges(root, query, caseSensitive) {
   if (!query || !root) return { ranges: [], capped: false };
-  const segments = collectSegments(root);
+  const segments = getSegments(root);
   const hits = findTextMatches(segments, query, caseSensitive, MAX_MATCHES + 1);
   const capped = hits.length > MAX_MATCHES;
   if (capped) hits.length = MAX_MATCHES;
+  // Verify client rects on small hit sets or whitespace-only queries; on
+  // large hit sets (e.g. single-character typing), skip per-range geometry
+  // reads since collectSegments already filters hidden subtrees and empty blocks.
+  const verifyRects = hits.length <= RECT_VERIFY_LIMIT || !/\S/.test(query);
   const ranges = [];
   for (let i = 0; i < hits.length; i++) {
     const h = hits[i];
@@ -205,7 +369,7 @@ function buildRanges(root, query, caseSensitive) {
     try {
       r.setStart(h.startPos.node, h.startPos.offset);
       r.setEnd(h.endPos.node, h.endPos.offset);
-      if (!r.collapsed && r.getClientRects().length > 0) ranges.push(r);
+      if (!r.collapsed && (!verifyRects || r.getClientRects().length > 0)) ranges.push(r);
     } catch { /* node vanished */ }
   }
   return { ranges, capped };
@@ -331,10 +495,18 @@ function updateUI() {
 
 function nearestVisibleIndex(ranges) {
   if (!ranges.length) return -1;
+  const vh = window.innerHeight, vw = window.innerWidth;
+  let offscreenEl = null;
   for (let i = 0; i < ranges.length; i++) {
+    const el = ranges[i].startContainer.parentElement;
+    if (el && el === offscreenEl) continue;
     const r = ranges[i].getBoundingClientRect();
-    if (r.bottom >= 0 && r.top <= window.innerHeight && r.right >= 0 && r.left <= window.innerWidth) {
+    if ((r.width > 0 || r.height > 0) && r.bottom >= 0 && r.top <= vh && r.right >= 0 && r.left <= vw) {
       return i;
+    }
+    if (el && i + 1 < ranges.length && ranges[i + 1].startContainer.parentElement === el) {
+      const pr = el.getBoundingClientRect();
+      if (pr.bottom < 0 || pr.top > vh || pr.right < 0 || pr.left > vw) offscreenEl = el;
     }
   }
   return 0;
@@ -386,18 +558,26 @@ function search(preserveIndex = false) {
   updateUI();
 }
 
-function rangesStale() {
+function rangesStale(nextIdx) {
+  if (!st.segCache) return true;
   if (!st.matches.length) return !!st.query;
   for (let i = 0; i < st.matches.length; i++) {
     const r = st.matches[i];
-    if (!r.startContainer.isConnected || r.collapsed || r.getClientRects().length === 0) return true;
+    if (!r.startContainer.isConnected || r.collapsed) return true;
   }
+  const target = st.matches[nextIdx];
+  if (target && target.getClientRects().length === 0) return true;
   return false;
 }
 
 function step(delta) {
   if (!st.query) return;
-  if (rangesStale()) search(true);
+  const cand = st.matches.length ? stepIndex(st.index, delta, st.matches.length) : -1;
+  if (rangesStale(cand)) {
+    st.segCache = null;
+    if (st.throttle) st.throttle.cancel();
+    search(true);
+  }
   if (!st.matches.length) return;
   st.index = stepIndex(st.index, delta, st.matches.length);
   scrollRangeIntoView(st.matches[st.index]);
@@ -415,6 +595,7 @@ function watchRoot() {
     if (st.open && st.query) search(true);
   }, REFRESH_MS);
   st.observer = new MutationObserver(() => {
+    st.segCache = null;
     if (!st.open || !st.query) return;
     st.throttle.trigger();
   });
@@ -544,8 +725,9 @@ function ensureBar() {
 
 function selectedPageText() {
   const ae = document.activeElement;
-  if (ae instanceof Element && st.host && st.host.contains(ae)) return '';
-  if (ae instanceof Element) {
+  const isEl = typeof Element !== 'undefined' && ae instanceof Element;
+  if (isEl && st.host && st.host.contains(ae)) return '';
+  if (isEl) {
     const cmEl = ae.closest('.cm-editor');
     if (cmEl) {
       const view = EditorView.findFromDOM(cmEl);
@@ -558,7 +740,8 @@ function selectedPageText() {
       }
     }
   }
-  if (ae instanceof HTMLInputElement || ae instanceof HTMLTextAreaElement) {
+  if ((typeof HTMLInputElement !== 'undefined' && ae instanceof HTMLInputElement)
+    || (typeof HTMLTextAreaElement !== 'undefined' && ae instanceof HTMLTextAreaElement)) {
     const s = ae.selectionStart, e = ae.selectionEnd;
     if (typeof s === 'number' && typeof e === 'number' && e > s) {
       const txt = ae.value.slice(s, e).trim();
@@ -575,6 +758,7 @@ function selectedPageText() {
 export function open() {
   const wasOpen = st.open;
   if (!wasOpen) {
+    st.segCache = null;
     const ae = document.activeElement;
     st.returnFocus = ae instanceof HTMLElement && (!st.host || !st.host.contains(ae)) ? ae : null;
   }
@@ -593,6 +777,7 @@ export function open() {
 export function close() {
   if (!st.open) return;
   st.open = false;
+  st.segCache = null;
   unwatchRoot();
   clearHighlights();
   st.matches = [];
@@ -628,6 +813,7 @@ export function run(action = 'open') {
   if (action === 'next' || action === 'prev') {
     if (!st.open && !st.query) return;
     if (!st.open) {
+      st.segCache = null;
       ensureBar();
       st.open = true;
       st.host.hidden = false;

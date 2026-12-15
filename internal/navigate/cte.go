@@ -44,8 +44,47 @@ type token struct {
 	innerStart, innerEnd int
 }
 
+// hasWithWord reports whether text contains ASCII "with" (case-insensitive)
+// bounded by non-word bytes.
+func hasWithWord(text []byte) bool {
+	n := len(text)
+	for i := 0; i+4 <= n; i++ {
+		if (text[i]|0x20) == 'w' && (text[i+1]|0x20) == 'i' && (text[i+2]|0x20) == 't' && (text[i+3]|0x20) == 'h' {
+			if (i == 0 || !isWordByte(text[i-1])) && (i+4 == n || !isWordByte(text[i+4])) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func equalFoldASCII(b []byte, s string) bool {
+	if len(b) != len(s) {
+		return false
+	}
+	for i := range len(b) {
+		c1, c2 := b[i], s[i]
+		if c1 == c2 {
+			continue
+		}
+		if c1 >= 'a' && c1 <= 'z' {
+			c1 -= 'a' - 'A'
+		}
+		if c2 >= 'a' && c2 <= 'z' {
+			c2 -= 'a' - 'A'
+		}
+		if c1 != c2 {
+			return false
+		}
+	}
+	return true
+}
+
 // findCTEs returns every CTE definition in text, in order.
 func findCTEs(text []byte) []cte {
+	if !hasWithWord(text) {
+		return nil
+	}
 	var segments [][]token
 	scanSQL(text, 0, false, &segments)
 	var out []cte
@@ -93,6 +132,9 @@ func scanSQL(text []byte, pos int, embedded bool, segments *[][]token) int {
 	idx := len(*segments)
 	*segments = append(*segments, nil)
 	var toks []token
+	if !embedded && len(text) > 64 {
+		toks = make([]token, 0, min(len(text)/8, 4096))
+	}
 	defer func() { (*segments)[idx] = toks }()
 	push := func(kind tokenKind, start, end, innerStart, innerEnd int) {
 		toks = append(toks, token{kind, start, end, innerStart, innerEnd})
@@ -160,21 +202,43 @@ func scanSQL(text []byte, pos int, embedded bool, segments *[][]token) int {
 // embedded SQL it stops before a bare backtick.
 func skipUntil(text []byte, pos int, terminator string, embedded, consume bool) int {
 	n := len(text)
+	if !embedded {
+		var rel int
+		switch len(terminator) {
+		case 1:
+			rel = bytes.IndexByte(text[pos:], terminator[0])
+		case 2:
+			if terminator == "*/" {
+				rel = bytes.Index(text[pos:], blockCommentClose)
+			} else {
+				rel = bytes.Index(text[pos:], []byte(terminator))
+			}
+		default:
+			rel = bytes.Index(text[pos:], []byte(terminator))
+		}
+		if rel < 0 {
+			return n
+		}
+		if consume {
+			return pos + rel + len(terminator)
+		}
+		return pos + rel
+	}
+	t0 := terminator[0]
+	tlen := len(terminator)
 	for pos < n {
-		if bytes.HasPrefix(text[pos:], []byte(terminator)) {
+		if text[pos] == t0 && pos+tlen <= n && string(text[pos:pos+tlen]) == terminator {
 			if consume {
-				return pos + len(terminator)
+				return pos + tlen
 			}
 			return pos
 		}
-		if embedded {
-			if text[pos] == '\\' && byteAt(text, pos+1) == '`' {
-				pos += 2
-				continue
-			}
-			if text[pos] == '`' {
-				return pos
-			}
+		if text[pos] == '\\' && byteAt(text, pos+1) == '`' {
+			pos += 2
+			continue
+		}
+		if text[pos] == '`' {
+			return pos
 		}
 		pos++
 	}
@@ -182,22 +246,30 @@ func skipUntil(text []byte, pos int, terminator string, embedded, consume bool) 
 }
 
 func skipSQLString(text []byte, pos int, embedded bool) int {
-	closing := text[pos : pos+1]
-	if triple := bytes.Repeat(closing, 3); bytes.HasPrefix(text[pos:], triple) {
-		closing = triple
-	}
 	n := len(text)
-	pos += len(closing)
+	q := text[pos]
+	triple := pos+2 < n && text[pos+1] == q && text[pos+2] == q
+	if triple {
+		pos += 3
+	} else {
+		pos++
+	}
 	for pos < n {
-		if text[pos] == '\\' {
+		c := text[pos]
+		if c == '\\' {
 			pos += 2
 			continue
 		}
-		if embedded && text[pos] == '`' {
+		if embedded && c == '`' {
 			return pos
 		}
-		if bytes.HasPrefix(text[pos:], closing) {
-			return pos + len(closing)
+		if c == q {
+			if !triple {
+				return pos + 1
+			}
+			if pos+2 < n && text[pos+1] == q && text[pos+2] == q {
+				return pos + 3
+			}
 		}
 		pos++
 	}
@@ -245,6 +317,20 @@ func scanJS(text []byte, pos int, segments *[][]token) int {
 }
 
 func ctesInTokens(text []byte, toks []token) []cte {
+	isWord := func(i int, word string) bool {
+		return i < len(toks) && toks[i].kind == tokWord &&
+			equalFoldASCII(text[toks[i].start:toks[i].end], word)
+	}
+	hasWith := false
+	for i := range toks {
+		if isWord(i, "WITH") {
+			hasWith = true
+			break
+		}
+	}
+	if !hasWith {
+		return nil
+	}
 	matching := map[int]int{}
 	var stack []int
 	for i, t := range toks {
@@ -259,10 +345,6 @@ func ctesInTokens(text []byte, toks []token) []cte {
 	segmentEnd := 0
 	if len(toks) > 0 {
 		segmentEnd = toks[len(toks)-1].end
-	}
-	isWord := func(i int, word string) bool {
-		return i < len(toks) && toks[i].kind == tokWord &&
-			bytes.EqualFold(text[toks[i].start:toks[i].end], []byte(word))
 	}
 	kindAt := func(i int) (tokenKind, bool) {
 		if i < len(toks) {

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -262,5 +263,255 @@ func BenchmarkTableRefs(b *testing.B) {
 				TableRefs(bc.p, bc.file, bc.src)
 			}
 		})
+	}
+}
+
+func TestTableRefsEdgeCasesMatchesTableRefsAt(t *testing.T) {
+	nav := navProject(t)
+	dbtP := dbtProjects(t)["dbt-v2"]
+
+	// Large graphs (> graphIndexThreshold) to exercise the lazy name index path.
+	var largeSQLXActions []*project.Action
+	var largeDbtActions []*project.Action
+	for i := range 50 {
+		name := fmt.Sprintf("tbl_%d", i)
+		file := fmt.Sprintf("definitions/%s.sqlx", name)
+		largeSQLXActions = append(largeSQLXActions, &project.Action{
+			ID:              project.ActionID("proj.ds." + name),
+			Target:          project.Target{Database: "proj", Schema: "ds", Name: name},
+			CanonicalTarget: project.Target{Database: "proj", Schema: "ds", Name: name},
+			Kind:            project.KindTable,
+			FileName:        file,
+		})
+		dbtFile := fmt.Sprintf("models/%s.sql", name)
+		largeDbtActions = append(largeDbtActions, &project.Action{
+			ID:       project.ActionID("model.app." + name),
+			Target:   project.Target{Database: "proj", Schema: "ds", Name: name},
+			Kind:     project.KindTable,
+			FileName: dbtFile,
+			DbtName:  &project.DbtName{Package: "app", Name: name, Latest: true},
+		})
+	}
+	tmpRoot := t.TempDir()
+	largeSQLXGraph := project.NewGraph(largeSQLXActions)
+	largeDbtGraph := project.NewGraph(largeDbtActions)
+	largeDbtGraph.Package = "app"
+	largeSQLXProj := Project{Root: tmpRoot, Graph: largeSQLXGraph}
+	largeDbtProj := Project{Root: tmpRoot, Graph: largeDbtGraph, Dbt: true}
+
+	tests := []struct {
+		name string
+		p    Project
+		file string
+		src  []byte
+	}{
+		{
+			"js file with self and ref and raw",
+			nav,
+			filepath.Join(nav.Root, sourcesJS),
+			[]byte(`const a = ref("stg_events"); const b = self(); const c = "raw-project.raw.events";`),
+		},
+		{
+			"sqlx edge cases",
+			nav,
+			filepath.Join(nav.Root, report),
+			[]byte(strings.Join([]string{
+				`SELECT * FROM ref("raw-project.raw.events")`,
+				`JOIN a.b.self() x ON true`,
+				`/* ref("stg_events") */`,
+				`JOIN ${ref({database: "demo-project", schema: "analytics", name: "stg_events"})}`,
+				`JOIN ${ref("a", "b", "c", "d")}`,
+				`JOIN ${resolve("stg_events")}`,
+				`JOIN a.b.c.d e ON true`,
+				`JOIN a..b.c.d f ON true`,
+				`JOIN a.b..c.d.e g ON true`,
+				`/*/` + ` raw-project.raw.events`,
+			}, "\n")),
+		},
+		{
+			"dbt edge cases",
+			dbtP,
+			filepath.Join(dbtP.Root, "models", "marts", "fct_orders.sql"),
+			[]byte(strings.Join([]string{
+				`select * from {{ this.database }}`,
+				`union all select * from {{ this.this }}`,
+				`union all select * from {{ foo.this }}`,
+				`union all select * from {{ ref('this') }}`,
+				`union all select {{ dbt_utils.star(from=ref('stg_orders')) }}`,
+				`union all select * from {{ ref('customer_segments', v=1) }}`,
+				`union all select * from {{ ref('customer_segments', version='1') }}`,
+				`union all select * from {{ ref('xf_example', 'customer_segments') }}`,
+				`union all select * from {{ ref('stg_orders', v=unknown_var) }}`,
+				`union all select * from {{ ref('stg_orders', v='') }}`,
+				`{% set x = ref('stg_orders') ~ source('raw', 'customers') %}`,
+				`-- a.b.c`,
+				`union all select * from raw-project.raw.events`,
+				`{{ ref('stg_orders'`,
+			}, "\n")),
+		},
+		{
+			"large sqlx graph index path",
+			largeSQLXProj,
+			filepath.Join(tmpRoot, "definitions", "tbl_0.sqlx"),
+			[]byte(`SELECT * FROM ${ref("tbl_1")} JOIN ${ref("tbl_2")} JOIN ${ref("tbl_3")} JOIN ${ref("tbl_1")} JOIN ${ref("ds", "tbl_4")} JOIN ${ref("missing")} JOIN ${self()}`),
+		},
+		{
+			"large dbt graph index path",
+			largeDbtProj,
+			filepath.Join(tmpRoot, "models", "tbl_0.sql"),
+			[]byte(`select * from {{ ref('tbl_1') }} join {{ ref('tbl_2') }} join {{ ref('tbl_3') }} join {{ ref('tbl_1') }} join {{ ref('app', 'tbl_4') }} join {{ ref('missing') }} join {{ this }}`),
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := TableRefs(tt.p, tt.file, tt.src)
+			want := tableRefsByOffset(tt.p, tt.file, tt.src)
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("TableRefs gave %d refs, TableRefsAt %d:\n got %+v\nwant %+v", len(got), len(want), got, want)
+			}
+		})
+	}
+}
+
+func TestTableRefsAndJSSpans(t *testing.T) {
+	nav := navProject(t)
+	dbtP := dbtProjects(t)["dbt-core"]
+
+	t.Run("sqlx with refs and raw tables", func(t *testing.T) {
+		path := filepath.Join(nav.Root, report)
+		src := bigSqlx(200)
+		refs, js := TableRefsAndJSSpans(nav, path, src)
+		wantRefs := TableRefs(nav, path, src)
+		wantJS := JSSpans(src)
+		if !reflect.DeepEqual(refs, wantRefs) {
+			t.Errorf("refs mismatch: got %d, want %d", len(refs), len(wantRefs))
+		}
+		if !reflect.DeepEqual(js, wantJS) {
+			t.Errorf("js spans mismatch: got %d, want %d", len(js), len(wantJS))
+		}
+		if len(js) == 0 {
+			t.Fatal("expected non-empty js spans")
+		}
+	})
+
+	t.Run("sqlx without raw tables still returns js spans", func(t *testing.T) {
+		path := filepath.Join(nav.Root, report)
+		src := []byte("config { type: \"view\" }\nSELECT * FROM ${ref(\"stg_events\")}\n")
+		refs, js := TableRefsAndJSSpans(nav, path, src)
+		wantRefs := TableRefs(nav, path, src)
+		wantJS := JSSpans(src)
+		if !reflect.DeepEqual(refs, wantRefs) {
+			t.Errorf("refs mismatch: got %+v, want %+v", refs, wantRefs)
+		}
+		if !reflect.DeepEqual(js, wantJS) {
+			t.Errorf("js spans mismatch: got %+v, want %+v", js, wantJS)
+		}
+		if len(js) != 2 {
+			t.Fatalf("got %d js spans, want 2", len(js))
+		}
+	})
+
+	t.Run("js file returns nil js spans", func(t *testing.T) {
+		path := filepath.Join(nav.Root, sourcesJS)
+		src := []byte(`publish("x").query(ctx => "SELECT 1");`)
+		refs, js := TableRefsAndJSSpans(nav, path, src)
+		if !reflect.DeepEqual(refs, TableRefs(nav, path, src)) {
+			t.Errorf("refs mismatch: got %+v", refs)
+		}
+		if js != nil {
+			t.Errorf("js spans for .js file = %+v, want nil", js)
+		}
+	})
+
+	t.Run("dbt sql file returns nil js spans", func(t *testing.T) {
+		path := filepath.Join(dbtP.Root, "models", "x.sql")
+		src := bigDbt(200)
+		refs, js := TableRefsAndJSSpans(dbtP, path, src)
+		if !reflect.DeepEqual(refs, TableRefs(dbtP, path, src)) {
+			t.Errorf("refs mismatch")
+		}
+		if js != nil {
+			t.Errorf("js spans for dbt .sql file = %+v, want nil", js)
+		}
+	})
+
+	t.Run("crlf sqlx matches separate calls", func(t *testing.T) {
+		path := filepath.Join(nav.Root, report)
+		src := []byte("config { type: \"table\" }\r\nSELECT * FROM ${ref(\"stg_events\")}\r\nJOIN raw-project.raw.events r USING (id)\r\n")
+		refs, js := TableRefsAndJSSpans(nav, path, src)
+		if !reflect.DeepEqual(refs, TableRefs(nav, path, src)) || !reflect.DeepEqual(js, JSSpans(src)) {
+			t.Errorf("CRLF mismatch")
+		}
+	})
+}
+
+func TestFastScannersMatchRegex(t *testing.T) {
+	bqTableRe := regexp.MustCompile(`[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+`)
+	refCallRe := regexp.MustCompile(`\b(?:ref|resolve)\s*\(([^()]*)\)`)
+	blockCommentRe := regexp.MustCompile(`(?s)/\*.*?\*/`)
+
+	samples := []string{
+		"",
+		"a.b.c",
+		"a.b.c.d",
+		"a.b.c.d.e.f",
+		"a..b.c.d",
+		"a.b..c.d.e",
+		".a.b.c.",
+		"a.b!c.d.e",
+		"a-1._2.c_3 foo.bar.baz",
+		`ref("a") resolve('b', "c") ctx.ref(  "d"  ) xref("no") ref(ref("inner")) ref(a(b)) ref(`,
+		"self() self ( \t\n ) xself() self(self()) self(x) self()self()",
+		"/* a */ /*/ b */ /* unclosed",
+		"-- /* c\nd */ e /* f */",
+		string(bigSqlx(200)),
+	}
+	for i, s := range samples {
+		b := []byte(s)
+
+		wantBQ := bqTableRe.FindAllIndex(b, -1)
+		gotBQ := findBQTables(b)
+		if len(gotBQ) != len(wantBQ) {
+			t.Fatalf("sample %d: findBQTables len=%d, want %d", i, len(gotBQ), len(wantBQ))
+		}
+		for j, m := range gotBQ {
+			if m.start != wantBQ[j][0] || m.end != wantBQ[j][1] {
+				t.Errorf("sample %d bq[%d]: got [%d,%d], want %v", i, j, m.start, m.end, wantBQ[j])
+			}
+		}
+
+		wantRef := refCallRe.FindAllSubmatchIndex(b, -1)
+		gotRef := findRefCalls(b)
+		if len(gotRef) != len(wantRef) {
+			t.Fatalf("sample %d: findRefCalls len=%d, want %d", i, len(gotRef), len(wantRef))
+		}
+		for j, m := range gotRef {
+			if m.start != wantRef[j][0] || m.end != wantRef[j][1] || m.argStart != wantRef[j][2] || m.argEnd != wantRef[j][3] {
+				t.Errorf("sample %d ref[%d]: got %+v, want %v", i, j, m, wantRef[j])
+			}
+		}
+
+		wantSelf := selfCall.FindAllIndex(b, -1)
+		gotSelf := findSelfCalls(b)
+		if len(gotSelf) != len(wantSelf) {
+			t.Fatalf("sample %d: findSelfCalls len=%d, want %d", i, len(gotSelf), len(wantSelf))
+		}
+		for j, m := range gotSelf {
+			if m.start != wantSelf[j][0] || m.end != wantSelf[j][1] {
+				t.Errorf("sample %d self[%d]: got %+v, want %v", i, j, m, wantSelf[j])
+			}
+		}
+
+		wantBC := blockCommentRe.FindAllIndex(b, -1)
+		gotBC := findBlockComments(b)
+		if len(gotBC) != len(wantBC) {
+			t.Fatalf("sample %d: findBlockComments len=%d, want %d", i, len(gotBC), len(wantBC))
+		}
+		for j, m := range gotBC {
+			if m.start != wantBC[j][0] || m.end != wantBC[j][1] {
+				t.Errorf("sample %d blockComment[%d]: got %+v, want %v", i, j, m, wantBC[j])
+			}
+		}
 	}
 }

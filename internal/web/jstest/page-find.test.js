@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { normalizeSegment, findTextMatches, stepIndex, createThrottle } from '../assets/page-find.js';
+import { normalizeSegment, findTextMatches, stepIndex, createThrottle, open, close, run, findBarOpen } from '../assets/page-find.js';
 import { termReserved, pageFindKey } from '../assets/state.js';
 
 test('style.css does not scope ::highlight(xf-find*) to :root (WebKit requires unscoped ::highlight)', () => {
@@ -177,5 +177,257 @@ test('termReserved reserves Cmd+F in xf app while leaving Ctrl+F to the shell', 
   } finally {
     if (prev === undefined) delete globalThis.xfApp;
     else globalThis.xfApp = prev;
+  }
+});
+
+test('findTextMatches caches normalized text accurately across queries and handles cross-node whitespace & mutations', () => {
+  const n1 = { id: 'a' };
+  const n2 = { id: 'b' };
+  const n3 = { id: 'c' };
+  // Cross-node collapsed whitespace: end of collapsed space lands in n2.
+  const crossSeg = {
+    runs: [
+      { node: n1, text: 'hello ', preserveWS: false },
+      { node: n2, text: '  world', preserveWS: false },
+    ],
+  };
+  const directMultiSeg = {
+    runs: [
+      { node: n1, text: 'SELECT ', preserveWS: true },
+      { node: n2, text: 'user_id', preserveWS: true },
+      { node: n3, text: ' FROM t', preserveWS: true },
+    ],
+  };
+  const plainSeg = { text: 'İİ target' };
+  const segs = [crossSeg, directMultiSeg, plainSeg];
+
+  // Query spanning the cross-node collapsed space.
+  const h1 = findTextMatches(segs, 'o w', false);
+  assert.equal(h1.length, 1);
+  assert.deepEqual(h1[0].startPos, { node: n1, offset: 4 });
+  assert.deepEqual(h1[0].endPos, { node: n2, offset: 3 });
+
+  // Query ending right on the cross-node collapsed space.
+  const hSpace = findTextMatches(segs, 'hello ', false);
+  assert.equal(hSpace.length, 1);
+  assert.deepEqual(hSpace[0].startPos, { node: n1, offset: 0 });
+  assert.deepEqual(hSpace[0].endPos, { node: n2, offset: 2 });
+
+  // Direct multi-run fast path spanning run boundaries.
+  const h2 = findTextMatches(segs, 'ct user_id f', false);
+  assert.equal(h2.length, 1);
+  assert.deepEqual(h2[0].startPos, { node: n1, offset: 4 });
+  assert.deepEqual(h2[0].endPos, { node: n3, offset: 2 });
+
+  // Case-sensitive search on the same cached segments.
+  assert.equal(findTextMatches(segs, 'USER_ID', true).length, 0);
+  assert.equal(findTextMatches(segs, 'user_id', true).length, 1);
+
+  // Expanding Unicode in plain { text } segment preserves raw offsets.
+  const h3 = findTextMatches(segs, 'target', false);
+  assert.equal(h3.length, 1);
+  assert.equal(h3[0].startPos.offset, 3);
+  assert.equal(h3[0].endPos.offset, 9);
+
+  // In-place text mutation invalidates segment cache entry.
+  plainSeg.text = 'updated_token';
+  assert.equal(findTextMatches(segs, 'target', false).length, 0);
+  assert.equal(findTextMatches(segs, 'updated_token', false).length, 1);
+});
+
+test('page-find caches DOM segments across keystrokes while open and invalidates on DOM mutation or close', () => {
+  const mkNode = (tag, children = [], opts = {}) => {
+    const el = {
+      nodeType: 1,
+      tagName: tag,
+      hidden: !!opts.hidden,
+      open: !!opts.open,
+      style: opts.style || {},
+      isConnected: true,
+      classList: { contains: () => false, add() {}, remove() {}, toggle() {} },
+      parentElement: null,
+      firstChild: null,
+      nextSibling: null,
+      scrollHeight: 100,
+      clientHeight: 100,
+      scrollWidth: 100,
+      clientWidth: 100,
+      scrollTop: 0,
+      scrollLeft: 0,
+      getBoundingClientRect: () => ({ top: 10, bottom: 30, left: 0, right: 100, width: 100, height: 20 }),
+      scrollIntoView() {},
+      querySelectorAll: () => [],
+    };
+    let prev = null;
+    for (const c of children) {
+      c.parentElement = el;
+      if (!prev) el.firstChild = c;
+      else prev.nextSibling = c;
+      prev = c;
+    }
+    return el;
+  };
+  const mkText = (value) => ({ nodeType: 3, nodeValue: value, isConnected: true, parentElement: null, nextSibling: null });
+
+  const t1 = mkText('SELECT user_id FROM orders');
+  const t2 = mkText('WHERE user_id = 42');
+  const t3 = mkText('ORDER BY user_id');
+  const emptyDiv = mkNode('DIV', []);
+  const row1 = mkNode('DIV', [t1]);
+  const row2 = mkNode('DIV', [t2]);
+  const row3 = mkNode('DIV', [t3]);
+  const root = mkNode('DIV', [emptyDiv, row1, row2, row3]);
+
+  let styledNodes = [];
+  let clientRectsCalls = 0;
+  let observerCb = null;
+  let barHost = null;
+  let barInput = null;
+  let barCount = null;
+  let caseBtn = null;
+
+  const origDoc = {
+    getElementById: document.getElementById,
+    createElement: document.createElement,
+    createRange: document.createRange,
+    bodyAppend: document.body.appendChild,
+  };
+  const origGetCS = globalThis.getComputedStyle;
+  const origMO = globalThis.MutationObserver;
+  const origIH = window.innerHeight;
+  const origIW = window.innerWidth;
+
+  const mkUiEl = (tag) => {
+    const elListeners = new Map();
+    const el = {
+      tagName: tag.toUpperCase(),
+      className: '',
+      hidden: false,
+      disabled: false,
+      value: '',
+      textContent: '',
+      style: {},
+      classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+      setAttribute() {},
+      getAttribute: () => null,
+      addEventListener(type, fn) {
+        if (!elListeners.has(type)) elListeners.set(type, []);
+        elListeners.get(type).push(fn);
+      },
+      removeEventListener() {},
+      dispatch(type, ev = {}) {
+        for (const fn of elListeners.get(type) || []) fn(ev);
+      },
+      append(...kids) {
+        for (const k of kids) {
+          if (k && typeof k === 'object') {
+            if (k.className === 'page-find-input') barInput = k;
+            if (k.className === 'page-find-count') barCount = k;
+            if (k.className === 'page-find-tog') caseBtn = k;
+          }
+        }
+      },
+      appendChild(c) { return c; },
+      remove() {},
+      contains: () => false,
+      focus() {},
+      select() {},
+    };
+    return el;
+  };
+
+  try {
+    window.innerHeight = 800;
+    window.innerWidth = 1200;
+    globalThis.getComputedStyle = (node) => {
+      styledNodes.push(node);
+      return { display: 'block', visibility: 'visible', whiteSpace: 'normal', overflowY: 'visible', overflowX: 'visible' };
+    };
+    globalThis.MutationObserver = class {
+      constructor(cb) { observerCb = cb; }
+      observe() {}
+      disconnect() { observerCb = null; }
+    };
+    document.getElementById = (id) => (id === 'root' ? root : null);
+    document.createElement = (tag) => mkUiEl(tag);
+    document.body.appendChild = (el) => {
+      if (el && el.className === 'page-find') barHost = el;
+      return el;
+    };
+    document.createRange = () => ({
+      startContainer: null,
+      startOffset: 0,
+      endContainer: null,
+      endOffset: 0,
+      collapsed: false,
+      setStart(n, o) { this.startContainer = n; this.startOffset = o; },
+      setEnd(n, o) { this.endContainer = n; this.endOffset = o; this.collapsed = this.startContainer === n && this.startOffset === o; },
+      getClientRects() { clientRectsCalls++; return [{ top: 10, bottom: 25, left: 0, right: 50, width: 50, height: 15 }]; },
+      getBoundingClientRect() { return { top: 10, bottom: 25, left: 0, right: 50, width: 50, height: 15 }; },
+    });
+
+    const walkCount = () => styledNodes.filter((n) => n === row3).length;
+
+    open();
+    assert.equal(findBarOpen(), true);
+    assert.ok(barHost && barInput && barCount && caseBtn);
+
+    // First query walks DOM once (emptyDiv skipped before getComputedStyle).
+    styledNodes = [];
+    barInput.value = 'u';
+    barInput.dispatch('input');
+    assert.equal(barCount.textContent, '1/3');
+    assert.equal(styledNodes.includes(emptyDiv), false, 'empty element skipped before getComputedStyle');
+    assert.equal(walkCount(), 1, 'row3 visited once during initial DOM walk');
+
+    // Subsequent keystrokes reuse cached segments with zero DOM re-walking.
+    barInput.value = 'us';
+    barInput.dispatch('input');
+    barInput.value = 'user';
+    barInput.dispatch('input');
+    barInput.value = 'user_id';
+    barInput.dispatch('input');
+    assert.equal(barCount.textContent, '1/3');
+    assert.equal(walkCount(), 1, 'keystrokes reuse cached DOM segments');
+
+    // Toggling case sensitivity also reuses cached segments.
+    caseBtn.dispatch('click');
+    assert.equal(barCount.textContent, '1/3');
+    assert.equal(walkCount(), 1);
+    caseBtn.dispatch('click');
+
+    // Stepping checks only the target range's client rects (1 call, not all 3 ranges).
+    clientRectsCalls = 0;
+    run('next');
+    assert.equal(barCount.textContent, '2/3');
+    assert.equal(clientRectsCalls, 1);
+
+    // DOM mutation invalidates the segment cache immediately; next search re-walks DOM.
+    t3.nodeValue = 'ORDER BY created_at';
+    assert.ok(observerCb);
+    observerCb([]);
+    barInput.value = 'user_id';
+    barInput.dispatch('input');
+    assert.equal(barCount.textContent, '1/2');
+    assert.equal(walkCount(), 2, 'DOM mutation invalidates segment cache');
+
+    // Closing and reopening clears cache and re-walks DOM on next search.
+    close();
+    assert.equal(findBarOpen(), false);
+    open();
+    assert.equal(barCount.textContent, '1/2');
+    assert.equal(walkCount(), 3, 'close + reopen invalidates segment cache');
+  } finally {
+    close();
+    document.getElementById = origDoc.getElementById;
+    document.createElement = origDoc.createElement;
+    document.createRange = origDoc.createRange;
+    document.body.appendChild = origDoc.bodyAppend;
+    if (origGetCS === undefined) delete globalThis.getComputedStyle;
+    else globalThis.getComputedStyle = origGetCS;
+    if (origMO === undefined) delete globalThis.MutationObserver;
+    else globalThis.MutationObserver = origMO;
+    window.innerHeight = origIH;
+    window.innerWidth = origIW;
   }
 });

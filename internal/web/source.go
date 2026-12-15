@@ -89,11 +89,25 @@ type sourceView struct {
 	// yet, all of it new; nil with nothing to compare with (not in a
 	// repository, an ignored file, no git).
 	Base *string `json:"base,omitempty"`
+	// BaseStamp identifies the git index state Base came from, so checkDisk
+	// can skip spawning git when neither the file nor the index changed.
+	BaseStamp string `json:"baseStamp,omitempty"`
 	// BasePending is set when Base was left out to return the file's text
 	// without spawning git; the page fetches /api/source/base next.
 	BasePending bool `json:"basePending,omitempty"`
 	// Image is set for image files the pane previews directly.
 	Image *sourceImage `json:"image,omitempty"`
+}
+
+// sourceUnchangedView is /api/source's answer when ?ifHash matches the file's
+// bytes on disk: it omits Text, and omits Base (without spawning git) unless
+// ?ifBase names a stale git index stamp.
+type sourceUnchangedView struct {
+	Unchanged   bool    `json:"unchanged"`
+	Hash        string  `json:"hash"`
+	Base        *string `json:"base,omitempty"`
+	BaseChanged bool    `json:"baseChanged,omitempty"`
+	BaseStamp   string  `json:"baseStamp,omitempty"`
 }
 
 // sourceFile is a file's bytes and how they are written.
@@ -125,12 +139,8 @@ func hashFile(path string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// readSource reads the file at path and works out how it is written.
-func readSource(path string) (*sourceFile, error) {
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
+// parseSource works out how raw file bytes are written.
+func parseSource(raw []byte) *sourceFile {
 	f := &sourceFile{raw: raw}
 	body := raw
 	if bytes.HasPrefix(body, utf8BOM) {
@@ -146,7 +156,16 @@ func readSource(path string) (*sourceFile, error) {
 		f.why = "mixed line endings"
 	}
 	f.crlf = crlf > 0 && crlf == lf && cr == crlf
-	return f, nil
+	return f
+}
+
+// readSource reads the file at path and works out how it is written.
+func readSource(path string) (*sourceFile, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	return parseSource(raw), nil
 }
 
 // text is the file as the pane edits it.
@@ -199,6 +218,45 @@ func langOf(file string) string {
 	return ""
 }
 
+// gitBaseStamp returns a stable token for path's git index state without
+// spawning git: "none" outside a repository, "missing" when a repository has
+// no index yet, "<size>:<modNano>" once the index has settled, or "" when git
+// environment overrides or a freshly written index prevent safe reuse.
+func gitBaseStamp(path string) string {
+	for _, v := range []string{"GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE", "GIT_CEILING_DIRECTORIES"} {
+		if os.Getenv(v) != "" {
+			return ""
+		}
+	}
+	index := indexOf(filepath.Dir(path))
+	if index == "" {
+		return "none"
+	}
+	fi, err := os.Stat(index)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return "missing"
+		}
+		return ""
+	}
+	if time.Since(fi.ModTime()) < baseSettle {
+		return ""
+	}
+	return strconv.FormatInt(fi.Size(), 10) + ":" + strconv.FormatInt(fi.ModTime().UnixNano(), 10)
+}
+
+func gitBaseWithStamp(path string) (*string, string) {
+	before := gitBaseStamp(path)
+	if before == "none" {
+		return nil, "none"
+	}
+	base := gitBase(path)
+	if before != "" && gitBaseStamp(path) == before {
+		return base, before
+	}
+	return base, ""
+}
+
 func (p *projectState) viewOf(file, path string, f *sourceFile) sourceView {
 	return p.viewOfWithBase(file, path, f, false)
 }
@@ -215,13 +273,19 @@ func (p *projectState) viewOfWithBase(file, path string, f *sourceFile, cachedOn
 	}
 	if len(f.raw) <= maxSourceBytes {
 		if cachedOnly {
+			before := gitBaseStamp(path)
 			if text, ok, pending := cachedGitBase(path); ok {
 				v.Base = &text
+				if before != "" && gitBaseStamp(path) == before {
+					v.BaseStamp = before
+				}
 			} else if pending {
 				v.BasePending = true
+			} else {
+				v.BaseStamp = "none"
 			}
 		} else {
-			v.Base = gitBase(path)
+			v.Base, v.BaseStamp = gitBaseWithStamp(path)
 		}
 	}
 	return v
@@ -344,13 +408,34 @@ func readSourceJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 	return true
 }
 
+func (p *projectState) unchangedSource(full, hash string, hasIfBase bool, ifBase string, withBase bool) sourceUnchangedView {
+	res := sourceUnchangedView{Unchanged: true, Hash: hash}
+	if !withBase || !hasIfBase || p.libraryWhy(full) != "" {
+		return res
+	}
+	stamp := gitBaseStamp(full)
+	if stamp != "" && stamp == ifBase {
+		return res
+	}
+	base, nextStamp := gitBaseWithStamp(full)
+	res.Base = base
+	res.BaseChanged = true
+	res.BaseStamp = nextStamp
+	return res
+}
+
 // readSourceView reads file from disk into a sourceView. With cachedOnly, it
 // skips spawning git and marks BasePending when a git base isn't cached yet.
 // With allowBinaryImage=false, non-SVG images return errNotSource so /api/boot
 // never hashes multi-megabyte binary images.
 func (p *projectState) readSourceView(file string, cachedOnly, allowLibrary, allowBinaryImage bool) (sourceView, error) {
+	v, _, err := p.readSourceViewOrUnchanged(file, cachedOnly, allowLibrary, allowBinaryImage, "", false, "")
+	return v, err
+}
+
+func (p *projectState) readSourceViewOrUnchanged(file string, cachedOnly, allowLibrary, allowBinaryImage bool, ifHash string, hasIfBase bool, ifBase string) (sourceView, *sourceUnchangedView, error) {
 	if file == "" {
-		return sourceView{}, errNotSource
+		return sourceView{}, nil, errNotSource
 	}
 	var (
 		full string
@@ -363,71 +448,90 @@ func (p *projectState) readSourceView(file string, cachedOnly, allowLibrary, all
 	if !ok {
 		full, err = p.sourcePath(file)
 		if err != nil {
-			return sourceView{}, err
+			return sourceView{}, nil, err
 		}
 	}
 	fi, err := os.Stat(full)
 	if err != nil {
-		return sourceView{}, err
+		return sourceView{}, nil, err
 	}
 	ext := strings.ToLower(filepath.Ext(file))
 	if mime, isImg := markdownImageTypes[ext]; isImg && !ok {
 		if ext == ".svg" && fi.Size() <= maxSourceBytes {
-			f, err := readSource(full)
+			raw, err := os.ReadFile(full)
 			if err != nil {
-				return sourceView{}, err
+				return sourceView{}, nil, err
 			}
-			if !isBinary(f.raw) {
-				return p.viewOfWithBase(file, full, f, cachedOnly), nil
+			if !isBinary(raw) {
+				if ifHash != "" && hashOf(raw) == ifHash {
+					u := p.unchangedSource(full, ifHash, hasIfBase, ifBase, true)
+					return sourceView{}, &u, nil
+				}
+				return p.viewOfWithBase(file, full, parseSource(raw), cachedOnly), nil, nil
 			}
 		}
 		if !allowBinaryImage {
-			return sourceView{}, errNotSource
+			return sourceView{}, nil, errNotSource
 		}
 		if fi.Size() > maxImageBytes {
-			return sourceView{}, errors.New(file + " is too big to show here (" + strconv.FormatInt(fi.Size()>>20, 10) + " MB)")
+			return sourceView{}, nil, errors.New(file + " is too big to show here (" + strconv.FormatInt(fi.Size()>>20, 10) + " MB)")
 		}
 		hash, err := hashFile(full)
 		if err != nil {
-			return sourceView{}, err
+			return sourceView{}, nil, err
+		}
+		if ifHash != "" && hash == ifHash {
+			u := p.unchangedSource(full, hash, hasIfBase, ifBase, false)
+			return sourceView{}, &u, nil
 		}
 		return sourceView{
 			File:  file,
 			Hash:  hash,
 			Image: &sourceImage{MIME: mime, Size: fi.Size()},
-		}, nil
+		}, nil, nil
 	}
 	if fi.Size() > maxSourceBytes {
-		return sourceView{}, errors.New(file + " is too big to show here (" + strconv.FormatInt(fi.Size()>>20, 10) + " MB)")
+		return sourceView{}, nil, errors.New(file + " is too big to show here (" + strconv.FormatInt(fi.Size()>>20, 10) + " MB)")
 	}
-	f, err := readSource(full)
+	raw, err := os.ReadFile(full)
 	if err != nil {
-		return sourceView{}, err
+		return sourceView{}, nil, err
 	}
-	if isBinary(f.raw) {
-		return sourceView{}, errors.New(file + " isn't a text file")
+	if isBinary(raw) {
+		return sourceView{}, nil, errors.New(file + " isn't a text file")
 	}
-	return p.viewOfWithBase(file, full, f, cachedOnly), nil
+	if ifHash != "" && hashOf(raw) == ifHash {
+		u := p.unchangedSource(full, ifHash, hasIfBase, ifBase, true)
+		return sourceView{}, &u, nil
+	}
+	return p.viewOfWithBase(file, full, parseSource(raw), cachedOnly), nil, nil
 }
 
 // source answers with ?file as the pane edits it, or previews it when it is
 // an image, or shows a library file pyrefly named (a path), read-only.
 // With base=cached it returns only an already-cached git base (setting
 // basePending when git has not been read yet) so opening a file never blocks
-// on spawning git.
+// on spawning git. With ifHash, a file whose bytes on disk still match returns
+// a compact unchanged response without retransmitting its text.
 func (p *projectState) source(w http.ResponseWriter, r *http.Request) {
-	file := r.URL.Query().Get("file")
-	cachedOnly := r.URL.Query().Get("base") == "cached"
-	v, err := p.readSourceView(file, cachedOnly, true, true)
+	q := r.URL.Query()
+	file := q.Get("file")
+	cachedOnly := q.Get("base") == "cached"
+	v, unchanged, err := p.readSourceViewOrUnchanged(file, cachedOnly, true, true, q.Get("ifHash"), q.Has("ifBase"), q.Get("ifBase"))
 	if err != nil {
 		sourceError(w, err)
+		return
+	}
+	if unchanged != nil {
+		writeJSON(w, unchanged)
 		return
 	}
 	writeJSON(w, v)
 }
 
 type sourceBaseView struct {
-	Base *string `json:"base"`
+	Base      *string `json:"base"`
+	BaseStamp string  `json:"baseStamp,omitempty"`
 }
 
 // sourceBase answers with ?file's git index base for gutter hunks, loaded
@@ -452,7 +556,8 @@ func (p *projectState) sourceBase(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, sourceBaseView{})
 		return
 	}
-	writeJSON(w, sourceBaseView{Base: gitBase(full)})
+	base, stamp := gitBaseWithStamp(full)
+	writeJSON(w, sourceBaseView{Base: base, BaseStamp: stamp})
 }
 
 // readInitialSource reads file for /api/boot without spawning git so the
@@ -816,7 +921,8 @@ func (p *projectState) sourceRefs(w http.ResponseWriter, r *http.Request) {
 	src := []byte(req.Text)
 	refs := []refView{}
 	units := utf16Offsets(req.Text)
-	for _, t := range navigate.TableRefs(p.navProject(), abs, src) {
+	tableRefs, jsSpans := navigate.TableRefsAndJSSpans(p.navProject(), abs, src)
+	for _, t := range tableRefs {
 		v := refView{From: units(t.Start), To: units(t.End),
 			Project: t.Target.Database, Dataset: t.Target.Schema, Table: t.Target.Name, HasTable: true}
 		switch t.Source {
@@ -839,7 +945,10 @@ func (p *projectState) sourceRefs(w http.ResponseWriter, r *http.Request) {
 	}
 	js := [][2]int{}
 	if langOf(req.File) == "sqlx" {
-		for _, s := range navigate.JSSpans(src) {
+		if len(jsSpans) > 0 {
+			js = make([][2]int, 0, len(jsSpans))
+		}
+		for _, s := range jsSpans {
 			js = append(js, [2]int{units(s[0]), units(s[1])})
 		}
 	}

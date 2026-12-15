@@ -20,14 +20,21 @@ type jinjaTag struct {
 	Expr bool
 }
 
+var jinjaCommentClose = []byte("#}")
+
 // jinjaTags returns every tag in src, in order. Jinja renders tags in SQL
 // comments too, so they count.
 func jinjaTags(src []byte) []jinjaTag {
 	var out []jinjaTag
-	for i := 0; i+1 < len(src); {
-		if src[i] != '{' {
-			i++
-			continue
+	n := len(src)
+	for i := 0; i+1 < n; {
+		rel := bytes.IndexByte(src[i:], '{')
+		if rel < 0 {
+			break
+		}
+		i += rel
+		if i+1 >= n {
+			break
 		}
 		var closer string
 		switch src[i+1] {
@@ -36,11 +43,11 @@ func jinjaTags(src []byte) []jinjaTag {
 		case '%':
 			closer = "%}"
 		case '#':
-			end := indexFrom(src, "#}", i+2)
+			end := bytes.Index(src[i+2:], jinjaCommentClose)
 			if end < 0 {
 				return out
 			}
-			i = end + 2
+			i = i + 2 + end + 2
 			continue
 		default:
 			i++
@@ -57,17 +64,19 @@ func jinjaTags(src []byte) []jinjaTag {
 // tagEnd returns where closer ends the tag whose text starts at i, skipping
 // quoted strings; len(src) when nothing does.
 func tagEnd(src []byte, i int, closer string) int {
-	for i < len(src) {
-		switch c := src[i]; {
-		case c == '\'' || c == '"':
+	c0, c1 := closer[0], closer[1]
+	n := len(src)
+	for i < n {
+		c := src[i]
+		if c == '\'' || c == '"' {
 			i, _ = jinjaStringEnd(src, i)
-		case bytes.HasPrefix(src[i:], []byte(closer)):
+		} else if c == c0 && i+1 < n && src[i+1] == c1 {
 			return i
-		default:
+		} else {
 			i++
 		}
 	}
-	return len(src)
+	return n
 }
 
 // jinjaStringEnd returns the offset just past the string literal starting
@@ -171,7 +180,11 @@ type jtok struct {
 
 // jinjaTokens tokenizes src[start:end].
 func jinjaTokens(src []byte, start, end int) []jtok {
-	var out []jtok
+	return appendJinjaTokens(nil, src, start, end)
+}
+
+// appendJinjaTokens appends the tokens of src[start:end] to out.
+func appendJinjaTokens(out []jtok, src []byte, start, end int) []jtok {
 	for i := start; i < end; {
 		c := src[i]
 		switch {
@@ -222,7 +235,11 @@ func jinjaTokens(src []byte, start, end int) []jtok {
 // jinjaCalls returns the calls in src[start:end], outer ones before the
 // calls in their arguments.
 func jinjaCalls(src []byte, start, end int) []jinjaCall {
-	toks := jinjaTokens(src, start, end)
+	return jinjaCallsFromTokens(src, jinjaTokens(src, start, end), end)
+}
+
+// jinjaCallsFromTokens is jinjaCalls over already-scanned tokens of src[start:end].
+func jinjaCallsFromTokens(src []byte, toks []jtok, end int) []jinjaCall {
 	type frame struct {
 		call int // index in out; -1 for a bare ( group
 		arg  []jtok
@@ -297,6 +314,135 @@ func jinjaCalls(src []byte, start, end int) []jinjaCall {
 	return out
 }
 
+// dbtCallSpan is a parsed ref() or source() call within a Jinja tag, storing
+// byte spans into src so scanning allocates nothing per tag.
+type dbtCallSpan struct {
+	isSource bool
+	start    int
+	end      int
+	closed   bool
+	bad      bool
+	posCount int
+	pos      [2]span
+	hasVer   bool
+	ver      span
+	verBad   bool
+}
+
+type dbtCallFrame struct {
+	call   int // index in calls; -1 for non-ref/source call or bare (
+	arg    [3]jtok
+	argLen int
+}
+
+// parseDbtCallsFromTokens parses ref() and source() calls from toks into
+// calls (reusing calls and stack storage).
+func parseDbtCallsFromTokens(src []byte, toks []jtok, calls []dbtCallSpan, stack []dbtCallFrame) ([]dbtCallSpan, []dbtCallFrame) {
+	calls = calls[:0]
+	stack = stack[:0]
+	pushArg := func(f *dbtCallFrame, tok jtok) {
+		if f.call < 0 {
+			return
+		}
+		if f.argLen < 3 {
+			f.arg[f.argLen] = tok
+		}
+		if f.argLen < 4 {
+			f.argLen++
+		}
+	}
+	finishArg := func(f *dbtCallFrame) {
+		if f.call < 0 || f.argLen == 0 {
+			f.argLen = 0
+			return
+		}
+		c := &calls[f.call]
+		if f.argLen >= 2 && f.arg[0].kind == jtokIdent && f.arg[1].kind == jtokAssign {
+			key := src[f.arg[0].start:f.arg[0].end]
+			if !c.hasVer && (string(key) == "v" || string(key) == "version") {
+				c.hasVer = true
+				if f.argLen == 3 && (f.arg[2].kind == jtokString || f.arg[2].kind == jtokNumber) {
+					t := f.arg[2]
+					s, e := t.start, t.end
+					if t.kind == jtokString {
+						s++
+						if !t.open {
+							e--
+						}
+					}
+					c.ver = span{s, e}
+				} else {
+					c.verBad = true
+				}
+			}
+		} else {
+			if f.argLen == 1 && (f.arg[0].kind == jtokString || f.arg[0].kind == jtokNumber) {
+				t := f.arg[0]
+				s, e := t.start, t.end
+				if t.kind == jtokString {
+					s++
+					if !t.open {
+						e--
+					}
+				}
+				if s == e || c.posCount >= 2 {
+					c.bad = true
+				} else {
+					c.pos[c.posCount] = span{s, e}
+				}
+			} else {
+				c.bad = true
+			}
+			c.posCount++
+		}
+		f.argLen = 0
+	}
+	for i, t := range toks {
+		switch t.kind {
+		case jtokOpen:
+			if len(stack) > 0 {
+				pushArg(&stack[len(stack)-1], t)
+			}
+			callIdx := -1
+			if i > 0 && toks[i-1].kind == jtokIdent && onlySpace(src[toks[i-1].end:t.start]) {
+				prev := toks[i-1]
+				fn := src[prev.start:prev.end]
+				if string(fn) == "ref" {
+					calls = append(calls, dbtCallSpan{start: prev.start})
+					callIdx = len(calls) - 1
+				} else if string(fn) == "source" {
+					calls = append(calls, dbtCallSpan{isSource: true, start: prev.start})
+					callIdx = len(calls) - 1
+				}
+			}
+			stack = append(stack, dbtCallFrame{call: callIdx})
+		case jtokClose:
+			if len(stack) == 0 {
+				continue
+			}
+			f := &stack[len(stack)-1]
+			finishArg(f)
+			if f.call >= 0 {
+				calls[f.call].end = t.end
+				calls[f.call].closed = true
+			}
+			stack = stack[:len(stack)-1]
+			if len(stack) > 0 {
+				pushArg(&stack[len(stack)-1], t)
+			}
+		case jtokComma:
+			if len(stack) > 0 {
+				finishArg(&stack[len(stack)-1])
+			}
+		default:
+			if len(stack) > 0 {
+				pushArg(&stack[len(stack)-1], t)
+			}
+		}
+	}
+	return calls, stack
+}
+
 func onlySpace(b []byte) bool {
 	for _, c := range b {
 		if !isSpace(c) {
@@ -306,13 +452,27 @@ func onlySpace(b []byte) bool {
 	return true
 }
 
+// findTagAt returns the tag in tags whose [Start, End] holds offset.
+func findTagAt(tags []jinjaTag, offset int) (jinjaTag, bool) {
+	lo, hi := 0, len(tags)
+	for lo < hi {
+		mid := int(uint(lo+hi) >> 1)
+		if tags[mid].End < offset {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	if lo < len(tags) && offset >= tags[lo].Start {
+		return tags[lo], true
+	}
+	return jinjaTag{}, false
+}
+
 // callAt returns the innermost call in a tag of src whose name or
 // arguments hold offset.
 func callAt(src []byte, offset int) (jinjaCall, bool) {
-	for _, t := range jinjaTags(src) {
-		if offset < t.Start || offset > t.End {
-			continue
-		}
+	if t, ok := findTagAt(jinjaTags(src), offset); ok {
 		return callInTag(src, t, offset)
 	}
 	return jinjaCall{}, false
@@ -321,9 +481,13 @@ func callAt(src []byte, offset int) (jinjaCall, bool) {
 // callInTag is callAt once the tag that holds offset is known: the first of
 // src's tags whose Start..End holds it.
 func callInTag(src []byte, t jinjaTag, offset int) (jinjaCall, bool) {
+	return callInTagFromTokens(src, jinjaTokens(src, t.Start, t.End), t.End, offset)
+}
+
+func callInTagFromTokens(src []byte, toks []jtok, end, offset int) (jinjaCall, bool) {
 	var best jinjaCall
 	found := false
-	for _, c := range jinjaCalls(src, t.Start, t.End) {
+	for _, c := range jinjaCallsFromTokens(src, toks, end) {
 		if offset >= c.Start && offset <= c.End && (!found || c.Start >= best.Start) {
 			best, found = c, true
 		}
@@ -350,7 +514,10 @@ type macroBlock struct {
 
 // macroBlocks returns the macro and test definitions in src, in order.
 func macroBlocks(src []byte) []macroBlock {
-	tags := jinjaTags(src)
+	return macroBlocksFromTags(src, jinjaTags(src))
+}
+
+func macroBlocksFromTags(src []byte, tags []jinjaTag) []macroBlock {
 	var out []macroBlock
 	for i, t := range tags {
 		if t.Expr {

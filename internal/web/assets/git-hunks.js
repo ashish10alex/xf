@@ -37,12 +37,8 @@ export function textOf(s) {
   return lastText.text;
 }
 
-// hunksOf are the hunks that make base into text (a string or the
-// editor's Text); null when there is no base.
-export function hunksOf(base, text) {
-  if (base == null) return null;
-  const a = textOf(base), b = textOf(text);
-  return cm.Chunk.build(a, b, diffConfig).map((c) => {
+function chunksToHunks(chunks, a, b) {
+  return chunks.map((c) => {
     // A chunk that took the last lines out starts past the text's end.
     const start = c.fromB > b.length ? b.lines : b.lineAt(c.fromB).number - 1;
     return {
@@ -52,6 +48,32 @@ export function hunksOf(base, text) {
       chunk: c,
     };
   });
+}
+
+// hunksOf are the hunks that make base into text (a string or the
+// editor's Text); null when there is no base.
+export function hunksOf(base, text) {
+  if (base == null) return null;
+  const a = textOf(base), b = textOf(text);
+  return chunksToHunks(cm.Chunk.build(a, b, diffConfig), a, b);
+}
+
+// resolveHunks brings a hunkField value's chunks and hunks up to date via
+// incremental Chunk.updateB when baseText/chunks exist, else Chunk.build.
+function resolveHunks(v, doc) {
+  if (v.base == null) return { baseText: null, chunks: null, hunks: null };
+  const baseText = v.baseText || textOf(v.base);
+  const chunks = v.chunks && v.baseText
+    ? (v.pending ? cm.Chunk.updateB(v.chunks, baseText, doc, v.pending, diffConfig) : v.chunks)
+    : cm.Chunk.build(baseText, doc, diffConfig);
+  const hunks = v.fresh && v.hunks && !v.pending ? v.hunks : chunksToHunks(chunks, baseText, doc);
+  return { baseText, chunks, hunks };
+}
+
+function syncHunks(n, doc) {
+  if (n.fresh || n.base == null) return n;
+  const { baseText, chunks, hunks } = resolveHunks(n, doc);
+  return { ...n, baseText, chunks, pending: null, hunks, signs: signsOf(doc, hunks), fresh: true };
 }
 
 // kindOf is how a hunk is marked: add, change, or delete on the line
@@ -97,30 +119,32 @@ const setHunks = cm.StateEffect.define();
 const setPeek = cm.StateEffect.define();
 const setMode = cm.StateEffect.define();
 const hunkField = cm.StateField.define({
-  create: () => ({ base: null, hunks: null, signs: cm.RangeSet.empty, fresh: true, open: false, at: -1, mode: null }),
+  create: () => ({ base: null, baseText: null, chunks: null, pending: null, hunks: null, signs: cm.RangeSet.empty, fresh: true, open: false, at: -1, mode: null }),
   update(v, tr) {
     let n = v;
-    if (tr.docChanged) n = { ...n, signs: n.signs.map(tr.changes), fresh: false };
+    if (tr.docChanged) {
+      const pending = n.base != null
+        ? (n.pending ? n.pending.composeDesc(tr.changes.desc) : tr.changes.desc)
+        : null;
+      n = { ...n, pending, signs: n.signs.map(tr.changes), fresh: false };
+    }
     for (const e of tr.effects) {
-      if (e.is(setHunks)) n = { ...n, base: e.value.base, hunks: e.value.hunks, signs: signsOf(tr.newDoc, e.value.hunks), fresh: true };
+      if (e.is(setHunks)) {
+        const { base, baseText = null, chunks = null, hunks = null } = e.value;
+        n = { ...n, base, baseText, chunks, pending: null, hunks, signs: signsOf(tr.newDoc, hunks), fresh: true };
+      }
       if (e.is(setPeek)) n = { ...n, open: e.value };
       if (e.is(setMode)) n = { ...n, mode: e.value };
     }
     // A difference shows every hunk as the text is, so they are worked
     // out at once; it has no peek.
     if (n.mode) {
-      if (!n.fresh && n.base != null) {
-        const hunks = hunksOf(n.base, tr.newDoc);
-        n = { ...n, hunks, signs: signsOf(tr.newDoc, hunks), fresh: true };
-      }
+      n = syncHunks(n, tr.newDoc);
       return n.open || n.at >= 0 ? { ...n, open: false, at: -1 } : n;
     }
     if (!n.open) return n.at < 0 ? n : { ...n, at: -1 };
     // An open peek follows the typing, so its hunks are worked out at once.
-    if (!n.fresh && n.base != null) {
-      const hunks = hunksOf(n.base, tr.newDoc);
-      n = { ...n, hunks, signs: signsOf(tr.newDoc, hunks), fresh: true };
-    }
+    n = syncHunks(n, tr.newDoc);
     // It closes when the cursor leaves its hunk.
     const at = hunkAt(n.hunks, tr.newDoc.lineAt(tr.newSelection.main.head).number - 1);
     if (at < 0) return { ...n, open: false, at: -1 };
@@ -143,8 +167,11 @@ const refresh = cm.ViewPlugin.fromClass(class {
     if (!u.docChanged || u.state.field(hunkField).base == null) return;
     clearTimeout(this.timer);
     this.timer = setTimeout(() => {
-      const { base, fresh } = this.view.state.field(hunkField);
-      if (!fresh) this.view.dispatch({ effects: setHunks.of({ base, hunks: hunksOf(base, this.view.state.doc) }) });
+      const v = this.view.state.field(hunkField);
+      if (!v.fresh && v.base != null) {
+        const { baseText, chunks, hunks } = resolveHunks(v, this.view.state.doc);
+        this.view.dispatch({ effects: setHunks.of({ base: v.base, baseText, chunks, hunks }) });
+      }
     }, settleMs);
   }
   destroy() { clearTimeout(this.timer); }
@@ -284,8 +311,10 @@ export const gitHunks = (say, stage) => [
     markers: (v) => v.state.field(hunkField).signs,
     domEventHandlers: {
       mousedown(view, line) {
+        const v = view.state.field(hunkField);
+        if (v.base == null) return false;
         const at = view.state.doc.lineAt(line.from).number - 1;
-        if (hunkAt(view.state.field(hunkField).hunks, at) < 0) return false;
+        if (hunkAt(resolveHunks(v, view.state.doc).hunks, at) < 0) return false;
         view.dispatch({ selection: { anchor: line.from }, effects: setPeek.of(true) });
         view.focus();
         return true;
@@ -306,7 +335,10 @@ export const gitHunks = (say, stage) => [
 // from now on.
 export function setBase(view, base) {
   const b = base == null ? null : base;
-  view.dispatch({ effects: setHunks.of({ base: b, hunks: hunksOf(b, view.state.doc) }) });
+  const baseText = b == null ? null : textOf(b);
+  const chunks = baseText == null ? null : cm.Chunk.build(baseText, view.state.doc, diffConfig);
+  const hunks = chunks ? chunksToHunks(chunks, baseText, view.state.doc) : null;
+  view.dispatch({ effects: setHunks.of({ base: b, baseText, chunks, hunks }) });
 }
 
 // baseOf is the base the text is compared with.
@@ -315,10 +347,10 @@ export const baseOf = (view) => view.state.field(hunkField).base;
 // hunkUnder says whether the cursor's line is in a hunk: a change guh
 // undoes and gsh stages.
 export function hunkUnder(view) {
-  const { base } = view.state.field(hunkField);
-  if (base == null) return false;
+  const v = view.state.field(hunkField);
+  if (v.base == null) return false;
   const doc = view.state.doc;
-  return hunkAt(hunksOf(base, doc) || [], doc.lineAt(view.state.selection.main.head).number - 1) >= 0;
+  return hunkAt(resolveHunks(v, doc).hunks || [], doc.lineAt(view.state.selection.main.head).number - 1) >= 0;
 }
 
 // undoHunk puts the lines of the hunk under the cursor back as the base
@@ -326,11 +358,11 @@ export function hunkUnder(view) {
 // A hunk that took lines out is under the cursor on the line its notch
 // is on.
 export function undoHunk(view, say) {
-  const { base } = view.state.field(hunkField);
-  if (base == null) { if (say) say('no git changes: the file is not in git'); return; }
+  const v = view.state.field(hunkField);
+  if (v.base == null) { if (say) say('no git changes: the file is not in git'); return; }
   const doc = view.state.doc;
   const at = doc.lineAt(view.state.selection.main.head).number - 1;
-  const hunks = hunksOf(base, doc) || [];
+  const hunks = resolveHunks(v, doc).hunks || [];
   const h = hunks[hunkAt(hunks, at)];
   if (!h) { if (say) say('no git change under the cursor'); return; }
   const old = h.removed.join('\n');
@@ -356,18 +388,19 @@ export function undoHunk(view, say) {
 // jumpToHunk goes to the next hunk after the cursor's line (dir 1) or
 // the one before it (dir -1), wrapping around, and opens its peek.
 export function jumpToHunk(view, dir, say) {
-  const { base } = view.state.field(hunkField);
-  if (base == null) { if (say) say('no git changes: the file is not in git'); return; }
-  const list = hunksOf(base, view.state.doc) || [];
-  if (!list.length) { if (say) say('no changes since the index'); return; }
+  const v = view.state.field(hunkField);
+  if (v.base == null) { if (say) say('no git changes: the file is not in git'); return; }
   const doc = view.state.doc;
+  const { baseText, chunks, hunks } = resolveHunks(v, doc);
+  const list = hunks || [];
+  if (!list.length) { if (say) say('no changes since the index'); return; }
   const at = doc.lineAt(view.state.selection.main.head).number - 1;
   let i = dir > 0 ? list.findIndex((h) => lineOf(h) > at) : list.findLastIndex((h) => lineOf(h) < at);
   if (i < 0) i = dir > 0 ? 0 : list.length - 1;
   const pos = doc.line(Math.min(lineOf(list[i]) + 1, doc.lines)).from;
   view.dispatch({
     selection: { anchor: pos },
-    effects: [setHunks.of({ base, hunks: list }), setPeek.of(true), cm.EditorView.scrollIntoView(pos, { y: 'center' })],
+    effects: [setHunks.of({ base: v.base, baseText, chunks, hunks: list }), setPeek.of(true), cm.EditorView.scrollIntoView(pos, { y: 'center' })],
   });
 }
 
@@ -538,12 +571,12 @@ export function unstagedText(base, doc, h) {
 // the text is the index and the base HEAD, the stager unstages it.
 export function stageHunk(view, say) {
   const stage = stagers.get(view);
-  const { base } = view.state.field(hunkField);
-  if (!stage || base == null) { if (say) say('no git changes here to stage'); return; }
+  const v = view.state.field(hunkField);
+  if (!stage || v.base == null) { if (say) say('no git changes here to stage'); return; }
   const doc = view.state.doc;
   const at = doc.lineAt(view.state.selection.main.head).number - 1;
-  const hunks = hunksOf(base, doc) || [];
+  const hunks = resolveHunks(v, doc).hunks || [];
   const h = hunks[hunkAt(hunks, at)];
   if (!h) { if (say) say('no git change under the cursor'); return; }
-  stage(view, stagedText(base, doc, h), base, h);
+  stage(view, stagedText(v.baseText || v.base, doc, h), v.base, h);
 }

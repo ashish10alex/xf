@@ -118,6 +118,8 @@ export function resetTabs() {
   navTargetId = '';
   orderSeq++;
   orderChain = Promise.resolve();
+  docCache = { doc: null, line: '' };
+  mapSnap = null;
 }
 
 // setSize keeps a panel's dragged size, 0 to give it its own again.
@@ -127,7 +129,11 @@ export function setSize(which, px) {
 }
 
 let ed = null; // the editor: { doc(), scope(), block(), set(text), focus(), blur() }
-export function setEditor(e) { ed = e; }
+export function setEditor(e) {
+  ed = e;
+  docCache = { doc: null, line: '' };
+  mapSnap = null;
+}
 export function editor() { return ed; }
 
 function isEmptyDraft(tab) {
@@ -149,22 +155,95 @@ export function scratchLabel(s) {
   return s.description || s.from || 'scratch';
 }
 
-function rawTabLabel(tab) {
+const sqlLineCache = new WeakMap(); // tab -> { sql, line }
+let docCache = { doc: null, line: '' };
+let mapSnap = null; // { tabs, labels, next } for SC.tabs.map(tabLabel)
+
+function cachedFirstLine(tab, sql) {
+  const s = sql || '';
+  if (!tab) return firstLine(s);
+  const hit = sqlLineCache.get(tab);
+  if (hit && hit.sql === s) return hit.line;
+  const line = firstLine(s);
+  sqlLineCache.set(tab, { sql: s, line });
+  return line;
+}
+
+function activeDocLine() {
+  const cmDoc = ed && ed.view && ed.view.state && ed.view.state.doc;
+  if (cmDoc) {
+    if (docCache.doc === cmDoc) return docCache.line;
+    const line = firstLineOfDoc(cmDoc);
+    docCache = { doc: cmDoc, line };
+    return line;
+  }
+  return ed && ed.doc ? firstLine(ed.doc() || '') : '';
+}
+
+function tabSqlLine(tab, active) {
+  if (tab === active && ed && ((ed.view && ed.view.state && ed.view.state.doc) || ed.doc)) {
+    return activeDocLine();
+  }
+  return cachedFirstLine(tab, tab.cur.sql);
+}
+
+function rawTabLabel(tab, active = SC.tabs.length ? activeTab() : null) {
   const cur = tab && tab.cur;
   if (!cur) return 'scratch';
   if (cur.description) return cur.description.length > 28 ? cur.description.slice(0, 28) + '…' : cur.description;
   if (cur.from) return cur.from;
-  const sql = (tab === activeTab() && ed && ed.doc ? ed.doc() : cur.sql) || '';
-  const line = firstLine(sql);
+  const line = tabSqlLine(tab, active);
   if (line) return line.length > 28 ? line.slice(0, 28) + '…' : line;
   return cur.id || 'new scratch';
 }
 
+// tabLabels computes every tab's display label in one O(N) pass, numbered
+// where two share one.
+export function tabLabels(tabs = SC.tabs) {
+  const out = new Map();
+  if (!tabs || !tabs.length) return out;
+  const active = SC.tabs.length ? activeTab() : null;
+  const bases = new Array(tabs.length);
+  const counts = new Map();
+  for (let i = 0; i < tabs.length; i++) {
+    const b = rawTabLabel(tabs[i], active);
+    bases[i] = b;
+    counts.set(b, (counts.get(b) || 0) + 1);
+  }
+  for (let i = 0; i < tabs.length; i++) {
+    const b = bases[i];
+    out.set(tabs[i], counts.get(b) > 1 ? b + ' ' + (i + 1) : b);
+  }
+  return out;
+}
+
 // tabLabel is tab's name in the tab bar, numbered where two share one.
-export function tabLabel(tab) {
-  const base = rawTabLabel(tab);
-  if (SC.tabs.filter((t) => rawTabLabel(t) === base).length < 2) return base;
-  return base + ' ' + (SC.tabs.indexOf(tab) + 1);
+export function tabLabel(tab, idx, list) {
+  if (list === SC.tabs && typeof idx === 'number') {
+    if (idx === 0 || !mapSnap || mapSnap.tabs !== list || mapSnap.next !== idx) {
+      const labels = tabLabels(list);
+      mapSnap = idx + 1 < list.length ? { tabs: list, labels, next: idx + 1 } : null;
+      return labels.get(tab);
+    }
+    const label = mapSnap.labels.get(tab);
+    if (idx + 1 < list.length) mapSnap.next = idx + 1;
+    else mapSnap = null;
+    return label;
+  }
+  mapSnap = null;
+  const active = SC.tabs.length ? activeTab() : null;
+  const base = rawTabLabel(tab, active);
+  const selfIdx = SC.tabs.indexOf(tab);
+  let hits = selfIdx >= 0 ? 1 : 0;
+  let checkActive = false;
+  for (let i = 0; i < SC.tabs.length; i++) {
+    const t = SC.tabs[i];
+    if (t === tab) continue;
+    if (t === active) { checkActive = true; continue; }
+    if (rawTabLabel(t, active) === base && ++hits >= 2) break;
+  }
+  if (hits < 2 && checkActive && rawTabLabel(active, active) === base) hits++;
+  return hits < 2 ? base : base + ' ' + (selfIdx + 1);
 }
 
 // canCloseTab says whether closing tab would do anything (the sole untouched
@@ -178,7 +257,7 @@ function captureEditor(tab) {
   if (tab.cur && ed.doc) {
     const sql = ed.doc();
     tab.cur.sql = sql;
-    tab.labelLine = firstLine(sql);
+    tab.labelLine = cachedFirstLine(tab, sql);
   }
   if (ed.save) tab.editor = ed.save(false);
   if (ed.view && ed.view.scrollDOM) tab.editorScroll = ed.view.scrollDOM.scrollTop;
@@ -797,7 +876,7 @@ export async function selectScratch(id, force, show, opts = {}) {
       const changed = !existing.cur || existing.cur.sql !== f.sql;
       existing.cur = f;
       existing.savedSql = f.sql;
-      existing.labelLine = firstLine(f.sql);
+      existing.labelLine = cachedFirstLine(existing, f.sql);
       SC.listCursor = Math.max(0, SC.list.findIndex((s) => s.id === id));
       if (changed) {
         existing.editor = null;
@@ -829,7 +908,7 @@ export async function selectScratch(id, force, show, opts = {}) {
       clearTimeout(target.dryTimer);
       target.cur = f;
       target.savedSql = f.sql;
-      target.labelLine = firstLine(f.sql);
+      target.labelLine = cachedFirstLine(target, f.sql);
       target.editor = null;
       target.editorScroll = 0;
       target.dry = null;
@@ -1480,11 +1559,12 @@ export async function deleteScratch(id) {
 const pendingSaves = new Set();
 
 export function onEdit() {
+  mapSnap = null;
   const tab = activeTab();
   clearTimeout(tab.saveTimer);
   tab.saveTimer = setTimeout(() => flushSave(tab), 600);
-  if (tab.cur && !tab.cur.from && ed && ed.doc) {
-    const line = firstLine(ed.doc());
+  if (tab.cur && !tab.cur.description && !tab.cur.from && ed && ((ed.view && ed.view.state && ed.view.state.doc) || ed.doc)) {
+    const line = activeDocLine();
     if (line !== tab.labelLine) { tab.labelLine = line; redraw(); }
   }
   scheduleDry(500, tab);
@@ -1510,7 +1590,7 @@ export function flushSave(tab = activeTab()) {
       await post('/api/scratch/save', { id, sql });
       if (seq === tab.saveSeq) tab.savedSql = sql;
       const row = SC.list.find((s) => s.id === id);
-      if (row && seq === tab.saveSeq) row.preview = firstLine(sql);
+      if (row && seq === tab.saveSeq) row.preview = cachedFirstLine(tab, sql);
     } catch (e) { say('could not save: ' + e.message); }
   })();
   pendingSaves.add(p);
@@ -1524,11 +1604,29 @@ export async function flushAllSaves() {
 }
 
 function firstLine(sql) {
-  for (const l of sql.split('\n')) {
-    const t = l.trim();
+  if (!sql) return '';
+  for (let i = 0, n = sql.length; i < n;) {
+    const nl = sql.indexOf('\n', i);
+    const end = nl < 0 ? n : nl;
+    const t = sql.slice(i, end).trim();
     if (t && !t.startsWith('--')) return t.length > 100 ? t.slice(0, 100) + '…' : t;
+    if (nl < 0) break;
+    i = nl + 1;
   }
   return '';
+}
+
+function firstLineOfDoc(doc) {
+  if (!doc) return '';
+  if (typeof doc === 'string') return firstLine(doc);
+  if (typeof doc.iterLines === 'function') {
+    for (const it = doc.iterLines(); !it.next().done;) {
+      const t = it.value.trim();
+      if (t && !t.startsWith('--')) return t.length > 100 ? t.slice(0, 100) + '…' : t;
+    }
+    return '';
+  }
+  return firstLine(String(doc));
 }
 
 // ---- the dry run ----

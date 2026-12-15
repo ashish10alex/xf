@@ -266,22 +266,90 @@ export function inJavaScript(state, pos) {
 // sqlText is a .sqlx file's text with its JavaScript (config { }, js { },
 // ${ }) blanked to spaces, so what reads SQL sees only SQL, at the same
 // offsets. Text not parsed yet is taken as SQL.
+//
+// Each immutable Lezer Tree/TreeBuffer keeps its relative JS spans in
+// subtreeSpans so edits only walk the changed path of the tree.
+const jsTypeFlags = new WeakMap();
+function jsFlagsFor(set) {
+  const types = set.types;
+  let flags = jsTypeFlags.get(set);
+  if (!flags || flags.length < types.length) {
+    flags = new Uint8Array(types.length);
+    for (let i = 0; i < types.length; i++) if (isJS.test(types[i].name)) flags[i] = 1;
+    jsTypeFlags.set(set, flags);
+  }
+  return flags;
+}
+
+const subtreeSpans = new WeakMap();
+function jsSpansOf(node) {
+  let spans = subtreeSpans.get(node);
+  if (spans) return spans;
+  spans = [];
+  if (node.type && node.type.name && isJS.test(node.type.name)) {
+    spans.push(0, node.length);
+  } else if (node.buffer && node.set) {
+    const buf = node.buffer;
+    const flags = jsFlagsFor(node.set);
+    for (let i = 0; i < buf.length; i += 4) {
+      if (flags[buf[i]]) {
+        const from = buf[i + 1], to = buf[i + 2];
+        if (spans.length && spans[spans.length - 1] === from) spans[spans.length - 1] = to;
+        else spans.push(from, to);
+      }
+    }
+  } else if (node.children) {
+    const { children, positions } = node;
+    for (let i = 0; i < children.length; i++) {
+      const off = positions[i];
+      const sub = jsSpansOf(children[i]);
+      for (let j = 0; j < sub.length; j += 2) {
+        const from = off + sub[j], to = off + sub[j + 1];
+        if (spans.length && spans[spans.length - 1] === from) spans[spans.length - 1] = to;
+        else spans.push(from, to);
+      }
+    }
+  } else {
+    node.iterate({
+      enter(n) {
+        if (!isJS.test(n.name)) return;
+        if (spans.length && spans[spans.length - 1] === n.from) spans[spans.length - 1] = n.to;
+        else spans.push(n.from, n.to);
+      },
+    });
+  }
+  subtreeSpans.set(node, spans);
+  return spans;
+}
+
 const sqlTexts = new WeakMap();
 export function sqlText(state) {
   const tree = cm.syntaxTree(state);
   const known = sqlTexts.get(state.doc);
   if (known && known.tree === tree) return known.text;
   const text = state.doc.toString();
-  let out = '';
-  let at = 0;
-  tree.iterate({
-    enter(n) {
-      if (!isJS.test(n.name)) return;
-      out += text.slice(at, n.from) + text.slice(n.from, n.to).replace(/[^\n]/g, ' ');
-      at = n.to;
-    },
-  });
-  out += text.slice(at);
+  const spans = tree.length ? jsSpansOf(tree) : [];
+  let out = text;
+  if (spans.length) {
+    const parts = [];
+    let at = 0;
+    for (let i = 0; i < spans.length; i += 2) {
+      const from = spans[i], to = Math.min(spans[i + 1], text.length);
+      if (from > at) parts.push(text.slice(at, from));
+      let p = from;
+      for (let k = from; k < to; k++) {
+        if (text.charCodeAt(k) === 10) {
+          if (k > p) parts.push(' '.repeat(k - p));
+          parts.push('\n');
+          p = k + 1;
+        }
+      }
+      if (to > p) parts.push(' '.repeat(to - p));
+      at = to;
+    }
+    if (at < text.length) parts.push(text.slice(at));
+    out = parts.join('');
+  }
   sqlTexts.set(state.doc, { tree, text: out });
   return out;
 }

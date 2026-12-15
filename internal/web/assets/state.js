@@ -794,6 +794,7 @@ export function startProject(p, ws, popout = false) {
   S.errHidden = false;
   if (!rightShown() && rightPanes.includes(S.focus)) S.focus = 'source';
   S.checks = null; S.checksPopout = false; S.impact = null; S.cost = null; // another project's checks
+  resetPaletteFiles();
   if (S.inspector && hooks.closeInspector) hooks.closeInspector();
   // Another project's graph: its view names actions this one hasn't.
   depGraphKept = null;
@@ -2149,7 +2150,7 @@ export function setPaletteQuery(q) {
     return;
   }
   if (actionQuery() === null) {
-    if (fileQuery() !== null && paletteFiles === null) fetchFiles();
+    if (fileQuery() !== null && currentFiles() === null) fetchFiles();
     redraw();
     return;
   }
@@ -2209,26 +2210,43 @@ export function fileQuery() {
 // paletteFiles are the files the palette lists, the file tree's
 // (/api/files), kept from one opening to the next so it shows them at
 // once while it asks again.
-let paletteFiles = null, filesError = '', filesSeq = 0, filesAsked = null;
-export const paletteFilesState = () => ({ files: paletteFiles, error: filesError });
+let paletteFiles = null, filesError = '', filesSeq = 0, filesAsked = null, filesInFlight = null, filesKey = '';
+const currentFiles = () => (filesKey === S.key ? paletteFiles : null);
+export const paletteFilesState = () => (filesKey === S.key ? { files: paletteFiles, error: filesError } : { files: null, error: '' });
+
+function resetPaletteFiles() {
+  filesSeq++;
+  paletteFiles = null;
+  filesError = '';
+  filesInFlight = null;
+  filesAsked = null;
+  filesKey = S.key;
+}
 
 function fetchFiles() {
+  if (filesKey !== S.key) resetPaletteFiles();
+  if (filesInFlight) return filesInFlight;
   filesError = '';
-  filesAsked = askFiles();
-  return filesAsked;
+  const p = askFiles();
+  filesInFlight = p;
+  filesAsked = p;
+  return p;
 }
 
 async function askFiles() {
   const n = ++filesSeq;
+  const key = S.key;
   try {
     const v = await get('/api/files');
-    if (n !== filesSeq) return;
+    if (n !== filesSeq || key !== S.key) return;
     paletteFiles = v.files || [];
     filesError = '';
     startOnPrevious();
   } catch (e) {
-    if (n !== filesSeq) return;
+    if (n !== filesSeq || key !== S.key) return;
     filesError = e.message;
+  } finally {
+    if (n === filesSeq) filesInFlight = null;
   }
   redraw();
 }
@@ -2251,16 +2269,111 @@ function firstFiles() {
 function startOnPrevious() {
   const p = S.palette;
   if (S.overlay !== 'palette' || p.cursor !== 0 || fileQuery() !== '') return;
-  const list = matchedFiles();
+  const list = paletteFileRank().items;
   if (list.length > 1 && list[0].path === shownFile()) p.cursor = 1;
 }
 
 // maxFileRows bounds the rows the palette draws of the files that match.
 const maxFileRows = 500;
+const emptyList = [];
+const fileIndexCache = new WeakMap();
+let rankMemo = { files: null, len: -1, query: null, first: null, all: emptyList, items: emptyList, count: 0, total: 0, kinds: emptyList };
+
+function fileIndex(files) {
+  let idx = fileIndexCache.get(files);
+  if (idx && idx.len === files.length) return idx;
+  const entries = files.map((f) => {
+    const raw = f.path;
+    const path = raw.toLowerCase();
+    return { f, raw, path, name: path.slice(path.lastIndexOf('/') + 1) };
+  });
+  entries.sort((a, b) => {
+    if (!!a.f.git !== !!b.f.git) return a.f.git ? -1 : 1;
+    return a.raw < b.raw ? -1 : a.raw > b.raw ? 1 : 0;
+  });
+  idx = { len: files.length, entries, base: entries.map((e) => e.f) };
+  fileIndexCache.set(files, idx);
+  return idx;
+}
+
+function sameStrings(a, b) {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+function computeRankedFiles(files, query, first) {
+  const idx = fileIndex(files);
+  const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const lead = first.length ? new Map(first.map((f, i) => [f, i])) : null;
+  const orderLead = (a, b) => lead.get(a.raw) - lead.get(b.raw);
+  const entries = idx.entries;
+  if (!terms.length) {
+    if (!lead) return idx.base.slice();
+    const head = [], tail = [];
+    for (let i = 0; i < entries.length; i++) {
+      const e = entries[i];
+      if (lead.has(e.raw)) head.push(e);
+      else tail.push(e.f);
+    }
+    if (head.length > 1) head.sort(orderLead);
+    return head.map((e) => e.f).concat(tail);
+  }
+  const tiers = [[], [], [], []];
+  const heads = lead ? [[], [], [], []] : null;
+  const tlen = terms.length;
+  for (let i = 0; i < entries.length; i++) {
+    const e = entries[i];
+    const { path, name } = e;
+    let inName = true, inPath = true, ok = true;
+    for (let j = 0; j < tlen; j++) {
+      const w = terms[j];
+      if (inName && name.includes(w)) continue;
+      inName = false;
+      if (path.includes(w)) continue;
+      inPath = false;
+      if (!fuzzy(w, path)) { ok = false; break; }
+    }
+    if (!ok) continue;
+    let tier = inName ? 0 : inPath ? 1 : 2;
+    if (tier === 2) {
+      for (let j = 0; j < tlen; j++) {
+        const w = terms[j];
+        if (!name.includes(w) && !fuzzy(w, name)) { tier = 3; break; }
+      }
+    }
+    if (heads && lead.has(e.raw)) heads[tier].push(e);
+    else tiers[tier].push(e.f);
+  }
+  if (!heads) return tiers[0].concat(tiers[1], tiers[2], tiers[3]);
+  const out = [];
+  for (let k = 0; k < 4; k++) {
+    const h = heads[k], t = tiers[k];
+    if (h.length > 1) h.sort(orderLead);
+    for (let i = 0; i < h.length; i++) out.push(h[i].f);
+    for (let i = 0; i < t.length; i++) out.push(t[i]);
+  }
+  return out;
+}
+
+function rankFilesCached(files, query, first = emptyList) {
+  if (rankMemo.files === files && rankMemo.len === files.length && rankMemo.query === query && sameStrings(rankMemo.first, first)) {
+    return rankMemo;
+  }
+  const all = computeRankedFiles(files, query, first);
+  const items = all.length > maxFileRows ? all.slice(0, maxFileRows) : all;
+  rankMemo = { files, len: files.length, query, first: first.length ? first.slice() : emptyList, all, items, count: all.length, total: files.length, kinds: emptyList };
+  return rankMemo;
+}
+
+function paletteFileRank() {
+  return rankFilesCached(currentFiles() || emptyList, fileQuery() || '', S.palette.firstFiles || emptyList);
+}
 
 // matchedFiles lists the files matching the palette's query.
 export function matchedFiles() {
-  return rankFiles(paletteFiles || [], fileQuery() || '', S.palette.firstFiles || []);
+  return paletteFileRank().all;
 }
 
 // rankFiles lists the files whose path holds every word of query, written
@@ -2269,32 +2382,7 @@ export function matchedFiles() {
 // ones in the same order. Within each, and for an empty query, first's
 // files lead, then those changed in git, then the rest by path.
 export function rankFiles(files, query, first = []) {
-  const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
-  const lead = new Map(first.map((f, i) => [f, i]));
-  const order = (a, b) => {
-    const la = lead.has(a.path) ? lead.get(a.path) : Infinity, lb = lead.has(b.path) ? lead.get(b.path) : Infinity;
-    if (la !== lb) return la - lb;
-    if (!!a.git !== !!b.git) return a.git ? -1 : 1;
-    return a.path < b.path ? -1 : a.path > b.path ? 1 : 0;
-  };
-  if (!terms.length) return files.slice().sort(order);
-  const tiers = [[], [], [], []];
-  for (const f of files) {
-    const path = f.path.toLowerCase();
-    const name = path.slice(path.lastIndexOf('/') + 1);
-    let inName = true, inPath = true, ok = true, looseName = true;
-    for (const w of terms) {
-      if (!name.includes(w)) inName = false;
-      if (!path.includes(w)) {
-        inPath = false;
-        if (!fuzzy(w, path)) { ok = false; break; }
-      }
-      if (!name.includes(w) && !fuzzy(w, name)) looseName = false;
-    }
-    if (!ok) continue;
-    tiers[inName ? 0 : inPath ? 1 : looseName ? 2 : 3].push(f);
-  }
-  return tiers.flatMap((t) => t.sort(order));
+  return rankFilesCached(files, query, first).all.slice();
 }
 
 // projectQuery is the query after its "%", or null when the palette
@@ -2335,9 +2423,12 @@ export function commandQuery() {
 }
 
 function fuzzy(needle, hay) {
-  let i = 0;
-  for (const c of hay) if (c === needle[i]) i++;
-  return i === needle.length;
+  let at = -1;
+  for (let i = 0; i < needle.length; i++) {
+    at = hay.indexOf(needle[i], at + 1);
+    if (at < 0) return false;
+  }
+  return true;
 }
 
 // matchCommands lists the commands holding every word of the query: those
@@ -2383,10 +2474,10 @@ export function matchedSymbols() {
 
 // symbolKinds is each kind in the model's symbols, in the order they
 // come, with how many of them the query matches.
-export function symbolKinds() {
+export function symbolKinds(matched = matchedSymbols()) {
   const n = new Map();
   for (const s of (S.palette.symbols || [])) n.set(s.kind, 0);
-  for (const s of matchedSymbols()) n.set(s.kind, n.get(s.kind) + 1);
+  for (const s of matched) n.set(s.kind, n.get(s.kind) + 1);
   return [...n];
 }
 
@@ -2398,6 +2489,26 @@ export function cycleSymbolKind(step) {
   S.palette.cursor = 0;
 }
 
+export function paletteResults() {
+  const p = S.palette;
+  if (symbolQuery() !== null) {
+    const all = matchedSymbols();
+    const k = p.symKind;
+    const items = k ? all.filter((s) => s.kind === k) : all;
+    return { items, count: items.length, total: p.symbols ? p.symbols.length : 0, kinds: symbolKinds(all) };
+  }
+  if (commandQuery() !== null) {
+    const items = matchedCommands();
+    return { items, count: items.length, total: p.commands.length, kinds: emptyList };
+  }
+  if (projectQuery() !== null) {
+    const items = matchedProjects();
+    return { items, count: items.length, total: S.open.length, kinds: emptyList };
+  }
+  if (fileQuery() !== null) return paletteFileRank();
+  return { items: p.items, count: p.found, total: p.total, kinds: emptyList };
+}
+
 export function paletteList() {
   if (symbolQuery() !== null) {
     const k = S.palette.symKind;
@@ -2405,7 +2516,7 @@ export function paletteList() {
   }
   if (commandQuery() !== null) return matchedCommands();
   if (projectQuery() !== null) return matchedProjects();
-  return fileQuery() !== null ? matchedFiles().slice(0, maxFileRows) : S.palette.items;
+  return fileQuery() !== null ? paletteFileRank().items : S.palette.items;
 }
 
 // paletteKeyHint is the key shown beside a command. Opened from an editor,
@@ -2421,9 +2532,9 @@ export function pickFromPalette(i, flip) {
 
 function pickPaletteItem(i, flip) {
   // enter before the files come picks once they have.
-  if (fileQuery() !== null && paletteFiles === null && filesAsked && !filesError) {
+  if (fileQuery() !== null && currentFiles() === null && filesInFlight) {
     const q = S.palette.query;
-    filesAsked.then(() => { if (S.overlay === 'palette' && S.palette.query === q) { pickFromPalette(i); redraw(); } });
+    filesInFlight.then(() => { if (S.overlay === 'palette' && S.palette.query === q) { pickFromPalette(i); redraw(); } });
     return;
   }
   const isSymbols = symbolQuery() !== null;

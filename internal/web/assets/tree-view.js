@@ -3,7 +3,7 @@
 // Source Control (scm-view.js), Search (search-view.js) or the open
 // projects, one at a time, which the rail's icons switch between.
 
-import { h } from './vendor/preact.mjs';
+import { h, Component } from './vendor/preact.mjs';
 import { useLayoutEffect, useRef } from './vendor/hooks.mjs';
 import htm from './vendor/htm.mjs';
 import { S, redraw, setFocus, openProjects, commandsKey, projectsKey, hooks, onMac, toggleTerm, togglePanel, termKeyLabel, pageFindHasKeys } from './state.js';
@@ -19,60 +19,50 @@ const html = htm.bind(h);
 const T = tr.T;
 
 const gitWord = { M: 'changed', A: 'added', U: 'untracked', C: 'in conflict' };
+const EMPTY = [], VMIN = 200;
+const diff = (a, b) => { for (const k in a) if (a[k] !== b[k]) return true; return false; };
 
-function Row({ r, cur, focused }) {
-  const drag = T.drag;
-  const dragging = drag && (r.path === drag.from || r.path.startsWith(drag.from + '/'));
-  const dropTarget = drag && drag.over && r.dir && r.path === drag.over;
-  const dropIn = drag && drag.over && r.path.startsWith(drag.over + '/');
-  const cls = 'tree-row fi fi-' + tr.fileIcon(r.name, r.dir, r.open)
-    + (r.dir ? ' dir' : '')
-    + (r.ignored ? ' ignored' : '')
-    + (cur ? ' cur' : '')
-    + (cur && focused ? ' focused' : '')
-    + (!r.dir && r.path === SRC.file ? ' active' : '')
-    + (r.git ? ' git-' + r.git : '')
-    + (r.errors ? ' has-errors' : '')
-    + (dragging ? ' dragging' : '')
-    + (dropTarget ? ' drop-target' : '')
-    + (dropIn ? ' drop-in' : '');
-  const why = [r.path, r.git && gitWord[r.git], r.ignored && (T.git ? 'gitignored' : 'ignored'), r.errors && r.errors + ' error' + (r.errors === 1 ? '' : 's'), r.actions && r.actions + ' action' + (r.actions === 1 ? '' : 's')].filter(Boolean).join(' · ');
-  return html`<div class=${cls} title=${why} style=${'padding-left:' + (0.5 + r.depth * 1.5) + 'ch'}
-      draggable=${!T.prompt}
-      onMouseDown=${(e) => { if (e.button === 0) { e.stopPropagation(); if (S.focus !== 'tree') { setFocus('tree'); redraw(); } } }}
-      onClick=${(e) => { e.stopPropagation(); if (e.button === 0) tr.clickRow(r); }}
-      onDblClick=${(e) => { e.stopPropagation(); tr.dblClickRow(r); }}
-      onContextMenu=${(e) => openMenu(e, r)}
-      onDragStart=${(e) => {
-        if (!tr.startDrag(r.path)) { e.preventDefault(); return; }
-        e.dataTransfer.effectAllowed = 'move';
-        e.dataTransfer.setData('text/plain', r.path);
-      }}
-      onDragOver=${(e) => {
-        const outside = (!T.drag || T.drag.files) && tr.hasFiles(e.dataTransfer);
-        if (!T.drag && !outside) return;
-        e.stopPropagation();
-        if (outside ? tr.outsideOver(tr.dropDir(r), r) : tr.dragOver(tr.dropDir(r), r)) {
-          e.preventDefault();
-          e.dataTransfer.dropEffect = outside ? 'copy' : 'move';
-        }
-      }}
-      onDrop=${(e) => {
-        if (!T.drag) return;
-        e.preventDefault();
-        e.stopPropagation();
-        if (T.drag.files) tr.dropFiles(tr.dropDir(r), tr.dropEntries(e.dataTransfer));
-        else tr.dropInto(tr.dropDir(r));
-      }}
-      onDragEnd=${() => tr.endDrag()}
-      ref=${(el) => { if (el && cur) nearest(el); }}>
-    <span class="tree-caret">${r.dir ? (r.open ? '▾' : '▸') : ''}</span>
-    <span class="tree-name">${r.name}${r.dir ? '/' : ''}</span>
-    ${r.loading && html`<span class="dim">…</span>`}
-    ${r.dirty && html`<span class="tree-dirty" title="unsaved">●</span>`}
-    ${r.errors > 0 && html`<span class="tree-err">${r.errors}</span>`}
-    ${r.git && html`<span class="tree-git">${r.git}</span>`}
-  </div>`;
+function winRange(scrollTop, vh, rh, total) {
+  const top = Math.min(Math.max(0, scrollTop), Math.max(0, total * rh - vh));
+  return { first: Math.max(0, Math.floor((top / rh - 20) / 8) * 8), last: Math.min(total, Math.ceil(((top + vh) / rh + 20) / 8) * 8) };
+}
+
+class Row extends Component {
+  shouldComponentUpdate(n) { return diff(n, this.props); }
+  render({ r, cur, focused, active, git, draggable, dragging, dropTarget, dropIn, hidden }) {
+    const cls = 'tree-row fi fi-' + tr.fileIcon(r.name, r.dir, r.open)
+      + (r.dir ? ' dir' : '') + (r.ignored ? ' ignored' : '') + (cur ? ' cur' : '')
+      + (focused ? ' focused' : '') + (active ? ' active' : '')
+      + (r.git ? ' git-' + r.git : '') + (r.errors ? ' has-errors' : '')
+      + (dragging ? ' dragging' : '') + (dropTarget ? ' drop-target' : '') + (dropIn ? ' drop-in' : '');
+    const why = [r.path, r.git && gitWord[r.git], r.ignored && (git ? 'gitignored' : 'ignored'), r.errors && r.errors + ' error' + (r.errors === 1 ? '' : 's'), r.actions && r.actions + ' action' + (r.actions === 1 ? '' : 's')].filter(Boolean).join(' · ');
+    const style = 'padding-left:' + (0.5 + r.depth * 1.5) + 'ch' + (hidden ? ';display:none' : '');
+    return html`<div class=${cls} title=${why} style=${style} draggable=${draggable}
+        onMouseDown=${(e) => { if (e.button === 0) { e.stopPropagation(); if (S.focus !== 'tree') { setFocus('tree'); redraw(); } } }}
+        onClick=${(e) => { e.stopPropagation(); if (e.button === 0) tr.clickRow(r); }}
+        onDblClick=${(e) => { e.stopPropagation(); tr.dblClickRow(r); }}
+        onContextMenu=${(e) => openMenu(e, r)}
+        onDragStart=${(e) => { if (!tr.startDrag(r.path)) { e.preventDefault(); return; } e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', r.path); }}
+        onDragOver=${(e) => {
+          const out = (!T.drag || T.drag.files) && tr.hasFiles(e.dataTransfer);
+          if (!T.drag && !out) return;
+          e.stopPropagation();
+          if (out ? tr.outsideOver(tr.dropDir(r), r) : tr.dragOver(tr.dropDir(r), r)) { e.preventDefault(); e.dataTransfer.dropEffect = out ? 'copy' : 'move'; }
+        }}
+        onDrop=${(e) => {
+          if (!T.drag) return;
+          e.preventDefault(); e.stopPropagation();
+          if (T.drag.files) tr.dropFiles(tr.dropDir(r), tr.dropEntries(e.dataTransfer)); else tr.dropInto(tr.dropDir(r));
+        }}
+        onDragEnd=${() => tr.endDrag()}>
+      <span class="tree-caret">${r.dir ? (r.open ? '▾' : '▸') : ''}</span>
+      <span class="tree-name">${r.name}${r.dir ? '/' : ''}</span>
+      ${r.loading && html`<span class="dim">…</span>`}
+      ${r.dirty && html`<span class="tree-dirty" title="unsaved">●</span>`}
+      ${r.errors > 0 && html`<span class="tree-err">${r.errors}</span>`}
+      ${r.git && html`<span class="tree-git">${r.git}</span>`}
+    </div>`;
+  }
 }
 
 // openMenu is a right-click in the tree: on a row, its menu, else the
@@ -265,21 +255,100 @@ function ColumnTitle() {
   </header>`;
 }
 
+class TreeList extends Component {
+  constructor(p) {
+    super(p);
+    this.box = null; this.rh = 20; this.ro = null;
+    this.state = { vh: 0, first: 0, last: 0 };
+    this.setBox = (el) => { this.box = el; };
+    this.onScroll = () => this.syncWin();
+  }
+  componentDidMount() {
+    this.syncWin(true);
+    if (typeof ResizeObserver === 'function' && this.box) (this.ro = new ResizeObserver(() => this.syncWin(true))).observe(this.box);
+    this.syncScroll(true);
+  }
+  componentWillUnmount() { if (this.ro) { this.ro.disconnect(); this.ro = null; } }
+  shouldComponentUpdate(n, ns) { return diff(n, this.props) || diff(ns, this.state); }
+  componentDidUpdate(prev) {
+    this.syncWin(true);
+    if (T.centre || this.props.cursor !== prev.cursor) this.syncScroll(false);
+    else if (this.props.rows !== prev.rows) this.syncWin();
+  }
+  syncWin(measure) {
+    const box = this.box;
+    if (!box) return;
+    if (measure) {
+      const row = box.querySelector && box.querySelector('.tree-row');
+      const h = (row && row.offsetHeight) || (typeof getComputedStyle === 'function' && parseFloat(getComputedStyle(box).getPropertyValue('--lh'))) || 0;
+      if (h > 0) this.rh = h;
+    }
+    const vh = box.clientHeight || 0, total = this.props.rows.length;
+    const w = vh > 0 && total > VMIN ? winRange(box.scrollTop || 0, vh, this.rh, total) : { first: 0, last: 0 };
+    if (vh !== this.state.vh || w.first !== this.state.first || w.last !== this.state.last) this.setState({ vh, first: w.first, last: w.last });
+  }
+  syncScroll(init) {
+    const box = this.box;
+    if (!box) return;
+    const c = T.centre, el = box.querySelector('.tree-row.cur');
+    if (c) {
+      if (T.cursor !== c.path) { T.centre = null; return; }
+      if (el) { centre(box); this.syncWin(); return; }
+      const idx = tr.rowIndex(c.path), vh = box.clientHeight || this.state.vh;
+      if (idx < 0 || vh <= 0) return;
+      const y = idx * this.rh;
+      if (c.always || y < box.scrollTop || y + this.rh > box.scrollTop + vh) box.scrollTop = Math.max(0, y - (vh - this.rh) / 2);
+      this.syncWin();
+      return;
+    }
+    if (!this.props.cursor) return;
+    if (el) { nearest(el); if (!init) this.syncWin(); return; }
+    const idx = tr.rowIndex(this.props.cursor), vh = box.clientHeight || this.state.vh;
+    if (idx < 0 || vh <= 0) return;
+    const y = idx * this.rh;
+    if (y < box.scrollTop) box.scrollTop = y;
+    else if (y + this.rh > box.scrollTop + vh) box.scrollTop = y + this.rh - vh;
+    this.syncWin();
+  }
+  render() {
+    const { rows, cursor, focused, activeFile, git, hasPrompt, dragFrom, dragOver, dropRoot, loaded, error, filter } = this.props;
+    let body;
+    if (error && !loaded) body = html`<div class="dim pad">${error}</div>`;
+    else if (!loaded) body = html`<div class="dim pad">listing…</div>`;
+    else if (!rows.length) body = html`<div class="dim pad">${filter ? 'no file matches' : 'no files'}</div>`;
+    else {
+      const vh = this.state.vh, virt = vh > 0 && rows.length > VMIN;
+      const { first, last } = virt ? winRange(this.box ? this.box.scrollTop : 0, vh, this.rh, rows.length) : { first: 0, last: rows.length };
+      const fp = dragFrom ? dragFrom + '/' : '', op = dragOver ? dragOver + '/' : '', drg = !hasPrompt;
+      const row = (r, hidden) => {
+        const cur = r.path === cursor;
+        return html`<${Row} key=${r.path} r=${r} cur=${cur} focused=${cur && focused}
+          active=${!r.dir && r.path === activeFile} git=${git} draggable=${drg}
+          dragging=${!!(dragFrom && (r.path === dragFrom || r.path.startsWith(fp)))}
+          dropTarget=${!!(dragOver && r.dir && r.path === dragOver)}
+          dropIn=${!!(dragOver && r.path.startsWith(op))} hidden=${hidden} />`;
+      };
+      const di = virt && dragFrom ? tr.rowIndex(dragFrom) : -1;
+      const items = [];
+      if (di >= 0 && di < first) items.push(row(rows[di], true));
+      if (first > 0) items.push(html`<div key="__top" style=${'height:' + first * this.rh + 'px'} aria-hidden="true" />`);
+      for (let i = first; i < last; i++) items.push(row(rows[i], false));
+      if (last < rows.length) items.push(html`<div key="__bot" style=${'height:' + (rows.length - last) * this.rh + 'px'} aria-hidden="true" />`);
+      if (di >= last) items.push(row(rows[di], true));
+      body = items;
+    }
+    return html`<div class=${'tree-list' + (dropRoot ? ' drop-root' : '')} ref=${this.setBox} onScroll=${this.onScroll} onContextMenu=${(e) => openMenu(e, null)}>${body}</div>`;
+  }
+}
+
 export function TreePane() {
-  const list = useRef(null);
-  useLayoutEffect(() => { if (T.view === 'files') centre(list.current); });
   const style = T.width ? `flex:0 0 ${T.width}px;width:${T.width}px` : '';
   if (T.view === 'scm') return html`<${ScmPane} header=${html`<${ColumnTitle} />`} style=${style} />`;
   if (T.view === 'search') return html`<${SearchPane} header=${html`<${ColumnTitle} />`} style=${style} />`;
   if (T.view === 'projects') return html`<${ProjectsPane} style=${style} />`;
   const focused = S.focus === 'tree';
-  const rows = tr.rows();
-  let body;
-  if (T.error && !T.loaded) body = html`<div class="dim pad">${T.error}</div>`;
-  else if (!T.loaded) body = html`<div class="dim pad">listing…</div>`;
-  else if (!rows.length) body = html`<div class="dim pad">${T.filter ? 'no file matches' : 'no files'}</div>`;
-  else body = rows.map((r) => html`<${Row} key=${r.path} r=${r} cur=${r.path === T.cursor} focused=${focused} />`);
-  const dropRoot = T.drag && T.drag.over === '';
+  const rows = T.loaded ? tr.rows() : EMPTY;
+  const dropRoot = !!(T.drag && T.drag.over === '');
   const dest = T.drag && T.drag.over !== null ? (T.drag.files ? 'copy into ' : 'move to ') + (T.drag.over ? T.drag.over + '/' : 'project root') : '';
   const asking = T.prompt && T.prompt.kind === 'drop' ? 'y replace · n skip those · esc copy nothing' : '';
   const note = dest || asking || (focused ? 'a/A new · r rename · d delete' : tr.treeKey + ' hides');
@@ -306,7 +375,10 @@ export function TreePane() {
     <div class="pane-body">
       <${Filter} />
       ${T.prompt && html`<${Prompt} />`}
-      <div class=${'tree-list' + (dropRoot ? ' drop-root' : '')} ref=${list} onContextMenu=${(e) => openMenu(e, null)}>${body}</div>
+      <${TreeList} rows=${rows} cursor=${T.cursor} centre=${T.centre} focused=${focused}
+        activeFile=${SRC.file} git=${T.git} hasPrompt=${!!T.prompt}
+        dragFrom=${T.drag ? T.drag.from : null} dragOver=${T.drag ? T.drag.over : null}
+        dropRoot=${dropRoot} loaded=${T.loaded} error=${T.error} filter=${T.filter} />
     </div>
     <footer class="pane-note">${note}</footer>
   </section>`;

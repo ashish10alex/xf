@@ -65,18 +65,22 @@ func parseDbtCall(c jinjaCall) (dbtRef, bool) {
 // keeps those of file's own package, else the project's, as dbt prefers;
 // disabled resources count only when nothing enabled matches.
 func dbtMatches(p Project, r dbtRef, file string) []*project.Action {
+	return dbtMatchesIndexed(p, r, "", file, nil)
+}
+
+func dbtMatchesIndexed(p Project, r dbtRef, filePkg, file string, byName map[string][]*project.Action) []*project.Action {
 	if p.Graph == nil {
 		return nil
 	}
 	var enabled, disabled []*project.Action
-	for _, a := range p.Graph.Actions {
+	check := func(a *project.Action) {
 		n := a.DbtName
 		if n == nil || n.Name != r.Name || n.Source != r.Source {
-			continue
+			return
 		}
 		if r.Source == "" {
 			if r.Package != "" && n.Package != r.Package || r.Versioned && n.Version != r.Version || !r.Versioned && !n.Latest {
-				continue
+				return
 			}
 		}
 		if a.Disabled {
@@ -85,14 +89,40 @@ func dbtMatches(p Project, r dbtRef, file string) []*project.Action {
 			enabled = append(enabled, a)
 		}
 	}
+	if byName != nil {
+		for _, a := range byName[r.Name] {
+			check(a)
+		}
+	} else {
+		for _, a := range p.Graph.Actions {
+			check(a)
+		}
+	}
 	matches := enabled
 	if len(matches) == 0 {
 		matches = disabled
 	}
+	if len(matches) <= 1 {
+		return matches
+	}
 	if r.Source == "" && r.Package == "" {
-		for _, pkg := range []string{p.dbtPackageOf(file), p.Graph.Package} {
-			in := slices.DeleteFunc(slices.Clone(matches), func(a *project.Action) bool { return a.DbtName.Package != pkg })
-			if len(in) > 0 && len(in) < len(matches) {
+		if filePkg == "" && file != "" {
+			filePkg = p.dbtPackageOf(file)
+		}
+		for _, pkg := range [2]string{filePkg, p.Graph.Package} {
+			count := 0
+			for _, a := range matches {
+				if a.DbtName.Package == pkg {
+					count++
+				}
+			}
+			if count > 0 && count < len(matches) {
+				in := make([]*project.Action, 0, count)
+				for _, a := range matches {
+					if a.DbtName.Package == pkg {
+						in = append(in, a)
+					}
+				}
 				matches = in
 				break
 			}
@@ -283,19 +313,21 @@ func dbtTableRefsAt(p Project, file string, src []byte, offset int) []TableRef {
 	return p.dbtTableRefsIn(file, src, offset, newRefScan(src))
 }
 
+func isThisIdent(b []byte) bool {
+	return len(b) == 4 && string(b) == "this" || len(b) >= 5 && string(b[:5]) == "this."
+}
+
 // dbtTableRefsIn is dbtTableRefsAt with src's scan shared between offsets.
 func (p Project) dbtTableRefsIn(file string, src []byte, offset int, sc *refScan) []TableRef {
 	tags := sc.jinjaTags()
-	for _, t := range tags {
-		if offset < t.Start || offset > t.End {
-			continue
-		}
-		for _, tok := range jinjaTokens(src, t.Start, t.End) {
-			if tok.kind == jtokIdent && offset >= tok.start && offset <= tok.end && (string(src[tok.start:tok.end]) == "this" || strings.HasPrefix(string(src[tok.start:tok.end]), "this.")) {
+	if t, ok := findTagAt(tags, offset); ok {
+		toks := jinjaTokens(src, t.Start, t.End)
+		for _, tok := range toks {
+			if tok.kind == jtokIdent && offset >= tok.start && offset <= tok.end && isThisIdent(src[tok.start:tok.end]) {
 				return p.selfRef(file, tok.start, tok.end)
 			}
 		}
-		c, ok := callInTag(src, t, offset)
+		c, ok := callInTagFromTokens(src, toks, t.End, offset)
 		if !ok {
 			return nil
 		}
@@ -309,26 +341,26 @@ func (p Project) dbtTableRefsIn(file string, src []byte, offset int, sc *refScan
 		}
 		return out
 	}
-	inComment := sc.inComment()
-	for _, m := range sc.bqTables() {
-		if offset < m[0] || offset > m[1] {
-			continue
-		}
-		if inComment(m[0]) || inTags(tags, m[0]) {
+	if m, ok := findBQTableAt(sc.bqTables(), offset); ok {
+		if sc.inComment()(m.start) || inTags(tags, m.start) {
 			return nil
 		}
-		return []TableRef{p.rawTableRef(src, m[0], m[1])}
+		return []TableRef{p.rawTableRefAt(src, m)}
 	}
 	return nil
 }
 
 func inTags(tags []jinjaTag, offset int) bool {
-	for _, t := range tags {
-		if offset >= t.Start && offset < t.End {
-			return true
+	lo, hi := 0, len(tags)
+	for lo < hi {
+		mid := int(uint(lo+hi) >> 1)
+		if tags[mid].End <= offset {
+			lo = mid + 1
+		} else {
+			hi = mid
 		}
 	}
-	return false
+	return lo < len(tags) && offset >= tags[lo].Start
 }
 
 // dbtCompletions is Completions for a dbt project: names inside ref('…')
@@ -513,8 +545,10 @@ func dbtDetail(p Project, a *project.Action) string {
 func DbtDocumentSymbols(file string, src []byte) []Symbol {
 	tags := jinjaTags(src)
 	var refs []Symbol
+	var toks []jtok
 	for _, t := range tags {
-		for _, c := range jinjaCalls(src, t.Start, t.End) {
+		toks = appendJinjaTokens(toks[:0], src, t.Start, t.End)
+		for _, c := range jinjaCallsFromTokens(src, toks, t.End) {
 			if _, ok := parseDbtCall(c); !ok || !c.Closed {
 				continue
 			}
@@ -522,15 +556,17 @@ func DbtDocumentSymbols(file string, src []byte) []Symbol {
 			refs = append(refs, Symbol{Name: compactCall(src[c.Start:c.End]), Kind: SymbolRef, Start: c.Start, End: c.End, SelStart: first.Start, SelEnd: first.End})
 		}
 	}
-	inComment := commentChecker(src)
-	for _, m := range bqTable.FindAllIndex(src, -1) {
-		if inComment(m[0]) || inTags(tags, m[0]) {
-			continue
+	if tables := findBQTables(src); len(tables) > 0 {
+		inComment := commentChecker(src)
+		for _, m := range tables {
+			if inComment(m.start) || inTags(tags, m.start) {
+				continue
+			}
+			refs = append(refs, Symbol{Name: string(src[m.start:m.end]), Kind: SymbolTable, Start: m.start, End: m.end, SelStart: m.start, SelEnd: m.end})
 		}
-		refs = append(refs, Symbol{Name: string(src[m[0]:m[1]]), Kind: SymbolTable, Start: m[0], End: m[1], SelStart: m[0], SelEnd: m[1]})
 	}
 	out := nestUnderCTEs(findCTEs(src), refs)
-	for _, b := range macroBlocks(src) {
+	for _, b := range macroBlocksFromTags(src, tags) {
 		out = append(out, Symbol{Name: b.Signature, Kind: SymbolMacro, Start: b.Start, End: b.End, SelStart: b.NameStart, SelEnd: b.NameEnd})
 	}
 	slices.SortStableFunc(out, func(a, b Symbol) int { return a.Start - b.Start })

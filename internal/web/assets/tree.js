@@ -72,6 +72,8 @@ function restore() {
   queued = false;
   cancelDragExpand();
   Object.assign(T, { projCursor: '', shown: false, view: 'files', width: 0, open: {}, files: [], dirs: [], lazyDirs: [], dirEntries: {}, loadingDirs: {}, loaded: false, refreshing: false, error: '', cursor: '', centre: null, filter: '', filtering: false, prompt: null, drag: null });
+  hierCache = null;
+  rowsCache = null;
   try {
     const v = JSON.parse(localStorage.getItem(storeKey()) || '{}');
     T.shown = !!v.shown && !phone(); // on a phone it would cover the page
@@ -288,117 +290,173 @@ async function loadOpenLazyDirs(forSeq) {
 
 // ---- the rows ----
 
-// node is a folder of the tree: its folders and files by name.
-function tree() {
-  const top = { dirs: new Map(), files: [] };
-  const dirOf = (path) => {
-    let n = top;
-    if (!path) return n;
-    let at = '';
-    for (const part of path.split('/')) {
-      at = at ? at + '/' + part : part;
-      if (!n.dirs.has(part)) n.dirs.set(part, { path: at, dirs: new Map(), files: [], ignored: false, lazy: false });
-      n = n.dirs.get(part);
-    }
+const EMPTY = [];
+const byName = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true }).compare;
+const gitRank = { C: 4, M: 3, A: 2, U: 1 };
+let hierCache = null, hierVer = 0, rowsCache = null;
+
+function snapFiles(fs) {
+  const out = new Array(fs.length * 7);
+  for (let i = 0, j = 0; i < fs.length; i++, j += 7) {
+    const f = fs[i];
+    out[j] = f; out[j + 1] = f.path; out[j + 2] = f.git; out[j + 3] = f.ignored;
+    out[j + 4] = f.errors; out[j + 5] = f.action; out[j + 6] = f.actions;
+  }
+  return out;
+}
+function sameFiles(fs, s) {
+  if (fs.length * 7 !== s.length) return false;
+  for (let i = 0, j = 0; i < fs.length; i++, j += 7) {
+    const f = fs[i];
+    if (f !== s[j] || f.path !== s[j + 1] || f.git !== s[j + 2] || f.ignored !== s[j + 3]
+      || f.errors !== s[j + 4] || f.action !== s[j + 5] || f.actions !== s[j + 6]) return false;
+  }
+  return true;
+}
+function sameArr(a, s) {
+  if (a.length !== s.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== s[i]) return false;
+  return true;
+}
+function snapEntries(es) {
+  const out = [];
+  for (const k in es) {
+    const e = es[k];
+    out.push([k, e, snapFiles((e && e.files) || EMPTY), ((e && e.dirs) || EMPTY).slice()]);
+  }
+  return out;
+}
+function sameEntries(es, snap) {
+  let n = 0;
+  for (const k in es) {
+    if (n >= snap.length) return false;
+    const s = snap[n++], e = es[k];
+    if (k !== s[0] || e !== s[1] || !sameFiles((e && e.files) || EMPTY, s[2]) || !sameArr((e && e.dirs) || EMPTY, s[3])) return false;
+  }
+  return n === snap.length;
+}
+function snapMap(o) { const out = []; for (const k in o) if (o[k]) out.push(k); return out; }
+function sameMap(o, s) {
+  let n = 0;
+  for (const k in o) if (o[k]) { if (n >= s.length || s[n] !== k) return false; n++; }
+  return n === s.length;
+}
+
+// buildHierarchy builds the folder tree, sorts children once, and rolls up
+// git status, error counts, and ignored flags in one O(n) pass.
+function buildHierarchy() {
+  const files = T.files || EMPTY, dirs = T.dirs || EMPTY, lazyDirs = T.lazyDirs || EMPTY, dirEntries = T.dirEntries || {};
+  const top = { path: '', name: '', dirs: new Map(), files: [], ignored: false, lazy: false };
+  const dirByPath = new Map([['', top]]), fileMap = new Map();
+  const dirOf = (p) => {
+    if (!p) return top;
+    let n = dirByPath.get(p);
+    if (n) return n;
+    const i = p.lastIndexOf('/'), part = i < 0 ? p : p.slice(i + 1);
+    n = { path: p, name: part, dirs: new Map(), files: [], ignored: false, lazy: false };
+    dirOf(i < 0 ? '' : p.slice(0, i)).dirs.set(part, n);
+    dirByPath.set(p, n);
     return n;
   };
-  for (const d of T.dirs) dirOf(d);
-  for (const d of T.lazyDirs) {
-    const n = dirOf(d);
-    n.ignored = true;
-    n.lazy = !T.dirEntries[d];
-  }
-  for (const f of T.files) {
+  for (const d of dirs) dirOf(d);
+  for (const d of lazyDirs) { const n = dirOf(d); n.ignored = true; n.lazy = !dirEntries[d]; }
+  for (const f of files) {
     const i = f.path.lastIndexOf('/');
     dirOf(i < 0 ? '' : f.path.slice(0, i)).files.push(f);
+    if (!fileMap.has(f.path)) fileMap.set(f.path, f);
   }
-  for (const [d, entries] of Object.entries(T.dirEntries)) {
-    const parent = dirOf(d);
-    parent.ignored = true;
-    parent.lazy = false;
-    for (const sub of entries.dirs || []) {
-      const sn = dirOf(sub);
-      sn.ignored = true;
-      sn.lazy = !T.dirEntries[sub];
-    }
-    for (const f of entries.files || []) {
-      parent.files.push(f);
-    }
+  for (const d in dirEntries) {
+    const e = dirEntries[d], parent = dirOf(d);
+    parent.ignored = true; parent.lazy = false;
+    for (const sub of (e && e.dirs) || EMPTY) { const sn = dirOf(sub); sn.ignored = true; sn.lazy = !dirEntries[sub]; }
+    for (const f of (e && e.files) || EMPTY) { parent.files.push(f); if (!fileMap.has(f.path)) fileMap.set(f.path, f); }
   }
-  return top;
+  const finalize = (n) => {
+    const sd = [...n.dirs.values()].sort((a, b) => byName(a.path, b.path));
+    const sf = n.files.sort((a, b) => byName(a.path, b.path));
+    const names = new Array(sf.length);
+    n.sd = sd; n.sf = sf; n.fn = names;
+    let git = '', gitR = 0, errors = 0, allIgn = true, has = false;
+    for (let i = 0; i < sf.length; i++) {
+      const f = sf[i], r = gitRank[f.git] || 0;
+      names[i] = f.path.slice(f.path.lastIndexOf('/') + 1);
+      has = true;
+      if (r > gitR) { gitR = r; git = f.git; }
+      errors += f.errors || 0;
+      if (!f.ignored) allIgn = false;
+    }
+    for (const d of sd) {
+      has = true; finalize(d);
+      const r = gitRank[d.git] || 0;
+      if (r > gitR) { gitR = r; git = d.git; }
+      errors += d.errors;
+      if (!d.ignored) allIgn = false;
+    }
+    n.git = git; n.errors = errors; n.ignored = !!n.ignored || (has && allIgn);
+  };
+  finalize(top);
+  return { ver: ++hierVer, top, dirByPath, fileMap, fs: snapFiles(files), ds: dirs.slice(), ls: lazyDirs.slice(), es: snapEntries(dirEntries) };
 }
 
-const byName = (a, b) => a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true });
-const gitRank = { C: 4, M: 3, A: 2, U: 1 };
-
-// marks are a folder's git status, errors and whether it is ignored, from
-// its own flag and its files'.
-function marks(n) {
-  let git = '', errors = 0, dirty = false;
-  let allIgnored = true, hasChild = false;
-  const take = (g) => { if ((gitRank[g] || 0) > (gitRank[git] || 0)) git = g; };
-  for (const f of n.files) {
-    hasChild = true;
-    take(f.git);
-    errors += f.errors || 0;
-    if (isDirty(f.path)) dirty = true;
-    if (!f.ignored) allIgnored = false;
-  }
-  for (const d of n.dirs.values()) {
-    hasChild = true;
-    const m = marks(d);
-    take(m.git);
-    errors += m.errors;
-    dirty = dirty || m.dirty;
-    if (!m.ignored) allIgnored = false;
-  }
-  return { git, errors, dirty, ignored: !!n.ignored || (hasChild && allIgnored) };
+function hierarchy() {
+  const f = T.files || EMPTY, d = T.dirs || EMPTY, l = T.lazyDirs || EMPTY, e = T.dirEntries || {};
+  if (hierCache && sameFiles(f, hierCache.fs) && sameArr(d, hierCache.ds) && sameArr(l, hierCache.ls) && sameEntries(e, hierCache.es)) return hierCache;
+  return (hierCache = buildHierarchy());
 }
 
-const isDirty = (path) => SRC.dirty && SRC.file === path;
-
-// filterWords are the filter's words, lowercased.
-const filterWords = () => T.filter.toLowerCase().split(/\s+/).filter(Boolean);
+function visibleRows() {
+  const h = hierarchy(), filter = T.filter || '';
+  const dirtyPath = SRC.dirty && SRC.file && h.fileMap.has(SRC.file) ? SRC.file : '';
+  const openMap = T.open || {}, loadMap = T.loadingDirs || {};
+  if (rowsCache && rowsCache.v === h.ver && rowsCache.f === filter && rowsCache.d === dirtyPath
+    && sameMap(openMap, rowsCache.o) && sameMap(loadMap, rowsCache.l)) return rowsCache;
+  const words = filter.toLowerCase().split(/\s+/).filter(Boolean), flt = words.length > 0;
+  const matches = (p) => { const l = p.toLowerCase(); return words.every((w) => l.includes(w)); };
+  const childHit = flt ? new Set() : null;
+  if (flt) {
+    const mark = (n) => {
+      let hit = false;
+      for (const d of n.sd) { const sub = mark(d); if (sub) childHit.add(d); if (sub || (d.lazy && matches(d.path))) hit = true; }
+      if (!hit) for (const f of n.sf) if (matches(f.path)) return true;
+      return hit;
+    };
+    mark(h.top);
+  }
+  const out = [], index = new Map();
+  const walk = (n, depth) => {
+    for (const d of n.sd) {
+      const cm = flt ? childHit.has(d) : true;
+      if (flt && !cm && !(d.lazy && matches(d.path))) continue;
+      const open = flt ? cm : !!openMap[d.path];
+      if (!index.has(d.path)) index.set(d.path, out.length);
+      out.push({
+        path: d.path, name: d.name, dir: true, depth, open,
+        git: d.git, errors: d.errors, dirty: !!dirtyPath && dirtyPath.startsWith(d.path + '/'),
+        ignored: d.ignored, lazy: !!d.lazy, loading: !!loadMap[d.path],
+      });
+      if (open) walk(d, depth + 1);
+    }
+    for (let i = 0; i < n.sf.length; i++) {
+      const f = n.sf[i];
+      if (flt && !matches(f.path)) continue;
+      if (!index.has(f.path)) index.set(f.path, out.length);
+      out.push({
+        path: f.path, name: n.fn[i], dir: false, depth,
+        git: f.git || '', ignored: !!f.ignored, errors: f.errors || 0,
+        dirty: f.path === dirtyPath, action: f.action || '', actions: f.actions || 0,
+      });
+    }
+  };
+  walk(h.top, 0);
+  return (rowsCache = { v: h.ver, f: filter, d: dirtyPath, o: snapMap(openMap), l: snapMap(loadMap), list: out, index });
+}
 
 // rows are the tree's rows as drawn: {path, name, dir, depth, open, git,
 // ignored, errors, dirty, action}. A filter shows the files whose path has
 // each of its words, in their folders, open (and lazy folders whose own
 // path matches, kept closed until expanded).
-export function rows() {
-  const out = [];
-  const words = filterWords();
-  const matches = (p) => { const l = p.toLowerCase(); return words.every((w) => l.includes(w)); };
-  const walk = (n, depth) => {
-    const dirs = [...n.dirs.values()].sort((a, b) => byName(a.path, b.path));
-    for (const d of dirs) {
-      const childMatch = words.length ? hasMatch(d, matches) : true;
-      const selfMatch = words.length ? (!childMatch && d.lazy && matches(d.path)) : false;
-      if (words.length && !childMatch && !selfMatch) continue;
-      const open = words.length ? childMatch : !!T.open[d.path];
-      out.push({
-        path: d.path, name: d.path.slice(d.path.lastIndexOf('/') + 1), dir: true, depth, open,
-        ...marks(d), lazy: !!d.lazy, loading: !!T.loadingDirs[d.path],
-      });
-      if (open) walk(d, depth + 1);
-    }
-    const files = n.files.filter((f) => !words.length || matches(f.path)).sort((a, b) => byName(a.path, b.path));
-    for (const f of files) {
-      out.push({
-        path: f.path, name: f.path.slice(f.path.lastIndexOf('/') + 1), dir: false, depth,
-        git: f.git || '', ignored: !!f.ignored, errors: f.errors || 0,
-        dirty: isDirty(f.path), action: f.action || '', actions: f.actions || 0,
-      });
-    }
-  };
-  walk(tree(), 0);
-  return out;
-}
-
-function hasMatch(n, matches) {
-  for (const f of n.files) if (matches(f.path)) return true;
-  for (const d of n.dirs.values()) if ((d.lazy && matches(d.path)) || hasMatch(d, matches)) return true;
-  return false;
-}
+export function rows() { return visibleRows().list; }
+export function rowIndex(path) { const i = visibleRows().index.get(path); return i == null ? -1 : i; }
 
 // ---- file-type icons ----
 
@@ -457,31 +515,15 @@ export function fileIcon(name, dir, open) {
   return 'file';
 }
 
-function rowPaths() { return new Set(rows().map((r) => r.path)); }
-
-function allFiles() {
-  const out = [...T.files];
-  for (const e of Object.values(T.dirEntries)) {
-    if (e.files && e.files.length) out.push(...e.files);
-  }
-  return out;
+function rowPaths() { return visibleRows().index; }
+function findFile(path) { return hierarchy().fileMap.get(path) || null; }
+function filesIn(path) {
+  const pfx = path + '/';
+  let n = 0;
+  for (const p of hierarchy().fileMap.keys()) if (p.startsWith(pfx)) n++;
+  return n;
 }
-
-function findFile(path) {
-  const f = T.files.find((x) => x.path === path);
-  if (f) return f;
-  for (const e of Object.values(T.dirEntries)) {
-    const hit = (e.files || []).find((x) => x.path === path);
-    if (hit) return hit;
-  }
-  return null;
-}
-
-// filesIn counts the loaded files under folder path.
-function filesIn(path) { return allFiles().filter((f) => f.path.startsWith(path + '/')).length; }
-const isFolder = (path) => T.dirs.includes(path) || T.lazyDirs.includes(path) || path in T.dirEntries
-  || Object.values(T.dirEntries).some((e) => (e.dirs || []).includes(path))
-  || allFiles().some((f) => f.path.startsWith(path + '/'));
+const isFolder = (path) => !!path && hierarchy().dirByPath.has(path);
 
 // ---- showing ----
 
@@ -636,16 +678,20 @@ export async function openFile(file, opts = {}) {
 // ---- keys ----
 
 function move(n) {
-  const rs = rows();
+  const { list: rs, index } = visibleRows();
   if (!rs.length) return;
-  let i = rs.findIndex((r) => r.path === T.cursor);
+  let i = index.has(T.cursor) ? index.get(T.cursor) : -1;
   if (n === -Infinity) i = 0;
   else if (n === Infinity) i = rs.length - 1;
   else i = Math.min(Math.max((i < 0 ? 0 : i) + n, 0), rs.length - 1);
   T.cursor = rs[i].path;
 }
 
-const current = () => rows().find((r) => r.path === T.cursor);
+function current() {
+  const { list, index } = visibleRows();
+  const i = index.get(T.cursor);
+  return i == null ? undefined : list[i];
+}
 
 function setOpen(path, open) {
   if (open) {
@@ -1139,7 +1185,6 @@ export function key(k) {
   if (p && p.kind === 'drop') return dropKey(k);
   if (p && p.check) return confirmKey(k);
   if (p || T.filtering) return false;
-  const r = current();
   switch (k) {
     case 'j': case 'down': move(1); return true;
     case 'k': case 'up': move(-1); return true;
@@ -1147,16 +1192,16 @@ export function key(k) {
     case 'G': case 'end': move(Infinity); return true;
     case 'ctrl+d': case 'pgdown': move(15); return true;
     case 'ctrl+u': case 'pgup': move(-15); return true;
-    case 'l': case 'right': enter(r, true); return true;
-    case 'enter': case 'o': enter(r, false); return true;
-    case 'h': case 'left': up(r); return true;
+    case 'l': case 'right': enter(current(), true); return true;
+    case 'enter': case 'o': enter(current(), false); return true;
+    case 'h': case 'left': up(current()); return true;
     case 'a': askNew(); return true;
     case 'A': askNew(null, true); return true;
     case 'r': askRename(); return true;
     case 'm': askRename(true); return true;
     case 'd': askDelete(); return true;
-    case 'y': copyPath(r, true); return true;
-    case 'Y': copyPath(r, false); return true;
+    case 'y': copyPath(current(), true); return true;
+    case 'Y': copyPath(current(), false); return true;
     case 'R': refreshNow(); say('listing the files again'); return true;
     case '/': T.filtering = true; return true;
     case 'esc':

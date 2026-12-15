@@ -13,7 +13,7 @@
 import * as cm from './vendor/codemirror.mjs';
 import { S, hooks, get, post, say, copy, openLink } from './state.js';
 import { SC, fmtBytes, onClearMeta, onDbx, onSf, onDemand, site } from './scratch.js';
-import { functionOptions, clauseOptions, inPivotAggregate, valueOptions, isFunctionName, functionAt, functionCard, functionExtensions } from './scratch-functions.js';
+import { functionOptions, clauseOptions, inPivotAggregate, valueOptions, isFunctionName, functionAt, functionCard, functionExtensions, docText, loadedFunctions } from './scratch-functions.js';
 
 const TTL = 5 * 60 * 1000;
 const cache = new Map();
@@ -52,44 +52,109 @@ const defaultProject = () => (SC.cur && SC.cur.project) || (SC.defaults && SC.de
 
 // ---- reading the SQL ----
 
+const isSpace = (c) => c === 32 || (c >= 9 && c <= 13) || (c >= 128 && /\s/.test(String.fromCharCode(c)));
+const isWord = (c) => (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c === 95;
+const isAlpha = (c) => (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95;
+
+function lruGet(map, key) {
+  const v = map.get(key);
+  if (v === undefined) return undefined;
+  map.delete(key);
+  map.set(key, v);
+  return v;
+}
+function lruSet(map, key, val, max = 4) {
+  if (map.has(key)) map.delete(key);
+  else if (map.size >= max) map.delete(map.keys().next().value);
+  map.set(key, val);
+  return val;
+}
+
+// abortGuard returns a predicate that turns true when CodeMirror aborts
+// context (either already aborted or via its 'abort' event).
+export function abortGuard(context) {
+  let aborted = !!context.aborted;
+  if (!aborted && context.addEventListener) context.addEventListener('abort', () => { aborted = true; });
+  return () => aborted || !!context.aborted;
+}
+
 // blank returns sql with its comments and string literals replaced by
 // spaces, as long as they were, so offsets are the same and a keyword in a
 // string is no keyword. Backticked names stay.
 //
-// A completion query blanks the same text several times, so the last
-// answer is kept: the same string again is not read again.
-let blankIn = null, blankOut = '';
+// Keeps a small LRU of recent results so providers sharing a document (or
+// alternating between raw SQL and JS-blanked SQL) do not re-scan it.
+const blankCache = new Map();
 export function blank(sql) {
-  if (sql === blankIn) return blankOut;
-  const out = sql.split('');
+  const hit = lruGet(blankCache, sql);
+  if (hit !== undefined) return hit;
   const n = sql.length;
-  const wipe = (a, b) => { for (let i = a; i < b && i < n; i++) if (out[i] !== '\n') out[i] = ' '; };
+  let parts = null, last = 0;
+  const emitSpaces = (a, b, mayHaveNL) => {
+    if (a >= b) return;
+    if (!parts) parts = [];
+    if (a > last) parts.push(sql.slice(last, a));
+    if (!mayHaveNL) {
+      parts.push(' '.repeat(b - a));
+    } else {
+      let p = a;
+      for (let k = a; k < b; k++) {
+        if (sql.charCodeAt(k) === 10) {
+          if (k > p) parts.push(' '.repeat(k - p));
+          parts.push('\n');
+          p = k + 1;
+        }
+      }
+      if (b > p) parts.push(' '.repeat(b - p));
+    }
+    last = b;
+  };
   for (let i = 0; i < n;) {
-    const c = sql[i], d = sql[i + 1];
-    if ((c === '-' && d === '-') || c === '#') {
-      let j = i; while (j < n && sql[j] !== '\n') j++;
-      wipe(i, j); i = j;
-    } else if (c === '/' && d === '*') {
-      let j = sql.indexOf('*/', i + 2); j = j < 0 ? n : j + 2;
-      wipe(i, j); i = j;
-    } else if (c === '`') {
-      let j = i + 1; while (j < n && sql[j] !== '`' && sql[j] !== '\n') j++;
-      i = j + 1;
-    } else if (c === "'" || c === '"') {
-      const triple = sql.startsWith(c.repeat(3), i);
-      let j = i + (triple ? 3 : 1);
+    const c = sql.charCodeAt(i);
+    if ((c === 45 && i + 1 < n && sql.charCodeAt(i + 1) === 45) || c === 35) {
+      const nl = sql.indexOf('\n', i + 1);
+      const j = nl < 0 ? n : nl;
+      emitSpaces(i, j, false);
+      i = j;
+    } else if (c === 47 && i + 1 < n && sql.charCodeAt(i + 1) === 42) {
+      let j = sql.indexOf('*/', i + 2);
+      j = j < 0 ? n : j + 2;
+      emitSpaces(i, j, true);
+      i = j;
+    } else if (c === 96) {
+      let j = i + 1;
       while (j < n) {
-        if (sql[j] === '\\') { j += 2; continue; }
-        if (triple ? sql.startsWith(c.repeat(3), j) : sql[j] === c) { j += triple ? 3 : 1; break; }
-        if (!triple && sql[j] === '\n') break;
+        const x = sql.charCodeAt(j);
+        if (x === 96 || x === 10) break;
         j++;
       }
-      wipe(i, j); i = j;
+      i = j + 1;
+    } else if (c === 39 || c === 34) {
+      const triple = i + 2 < n && sql.charCodeAt(i + 1) === c && sql.charCodeAt(i + 2) === c;
+      let j = i + (triple ? 3 : 1);
+      let hasNL = triple;
+      while (j < n) {
+        const x = sql.charCodeAt(j);
+        if (x === 92) {
+          if (j + 1 < n && sql.charCodeAt(j + 1) === 10) hasNL = true;
+          j += 2;
+          continue;
+        }
+        if (triple) {
+          if (x === c && j + 2 < n && sql.charCodeAt(j + 1) === c && sql.charCodeAt(j + 2) === c) { j += 3; break; }
+        } else {
+          if (x === c) { j++; break; }
+          if (x === 10) break;
+        }
+        j++;
+      }
+      const end = j > n ? n : j;
+      emitSpaces(i, end, hasNL);
+      i = end;
     } else i++;
   }
-  blankIn = sql;
-  blankOut = out.join('');
-  return blankOut;
+  const res = parts ? (last < n && parts.push(sql.slice(last)), parts.join('')) : sql;
+  return lruSet(blankCache, sql, res);
 }
 
 export const NOT_ALIAS = new Set('where on join left right inner outer cross full natural lateral group order limit union intersect except using window qualify having tablesample pivot unpivot for set select from partition when then else end and or not in is as'.split(' '));
@@ -105,15 +170,17 @@ const TABLE_AT = '(?:\\b(?:from|join|using|clone|copy)' +
   '|\\btruncate\\s+table' +
   '|(?<!\\bthen\\s+)\\b(?:(?:insert|merge)(?:\\s+into)?|delete(?:\\s+from)?|update))\\s+';
 const FROM = new RegExp(TABLE_AT + REF + ALIAS, 'gi');
-const TABLE_SPOT = new RegExp(TABLE_AT + '$', 'i');
 const MORE = new RegExp('\\s*,\\s*' + REF + ALIAS, 'y');
 
 const unquote = (s) => s.replace(/`/g, '');
 
 // parseRefs lists the tables a query reads: where its name is in the SQL,
 // the name split into its parts, and the alias it is given.
+const refsCache = new Map();
 export function parseRefs(sql) {
   const clean = blank(sql);
+  const hit = lruGet(refsCache, clean);
+  if (hit !== undefined) return hit;
   const refs = [];
   const add = (m, from, k) => {
     // m[k] is the name; its offset is where it was matched from.
@@ -140,7 +207,7 @@ export function parseRefs(sql) {
     }
     FROM.lastIndex = Math.max(FROM.lastIndex, end);
   }
-  return refs;
+  return lruSet(refsCache, clean, refs);
 }
 
 // resolve is the table a reference names, or null: a name of one part is a
@@ -153,13 +220,16 @@ export function resolve(ref) {
 }
 
 // cteNames are the names the WITH clauses of sql give their CTEs.
+const cteCache = new Map();
 function cteNames(clean) {
+  const hit = lruGet(cteCache, clean);
+  if (hit !== undefined) return hit;
   const out = [];
   for (const m of clean.matchAll(/(?:\bwith(?:\s+recursive)?|,)\s*(`[^`\n]+`|[A-Za-z_]\w*)\s+as\s*\(/gi)) {
     const n = unquote(m[1]);
     if (!out.includes(n)) out.push(n);
   }
-  return out;
+  return lruSet(cteCache, clean, out);
 }
 
 // KEYWORDS are left out of the editor's words.
@@ -168,18 +238,97 @@ const KEYWORDS = new Set([...NOT_ALIAS, ...'with recursive distinct by asc desc 
 const DBX_KEYWORDS = new Set('int bigint smallint tinyint long short double float decimal boolean binary void map timestamp_ntz variant try_cast lateral qualify pivot unpivot'.split(' '));
 const SF_KEYWORDS = new Set('number bigint smallint tinyint double float decimal boolean binary variant object array timestamp_ntz timestamp_ltz timestamp_tz geography geometry lateral flatten ilike rlike iff qualify pivot unpivot try_cast sample'.split(' '));
 
+// scanWords collects distinct >=2-char identifiers outside backticks from
+// s[start..end) into map (first spelling per lowercase key) or via emit.
+function scanWords(s, start, end, map, emit) {
+  const seen = new Set();
+  for (let i = start; i < end;) {
+    const c = s.charCodeAt(i);
+    if (c === 96) {
+      i++;
+      while (i < end) {
+        const x = s.charCodeAt(i++);
+        if (x === 96 || x === 10) break;
+      }
+      continue;
+    }
+    if (isAlpha(c)) {
+      let j = i + 1;
+      while (j < end && isWord(s.charCodeAt(j))) j++;
+      if (j - i >= 2) {
+        const w = s.slice(i, j);
+        if (!seen.has(w)) {
+          seen.add(w);
+          const lo = w.toLowerCase();
+          if (emit) emit(lo, w);
+          else if (!map.has(lo)) map.set(lo, w);
+        }
+      }
+      i = j;
+      continue;
+    }
+    i++;
+  }
+}
+
 // words are the names written anywhere in the editor but the one being
 // typed at [from, to): backticked names, keywords and functions left out.
+// Backticks and identifiers cannot cross newlines, so prefix [0, ls) and
+// suffix [le, n) word maps are reused across edits on the current line.
+let wordsMemo = null;
 export function words(sql, from, to) {
-  const text = sql.slice(0, from) + ' '.repeat(to - from) + sql.slice(to);
-  const out = new Map();
-  for (const m of text.replace(/`[^`\n]*`?/g, (x) => ' '.repeat(x.length)).matchAll(/[A-Za-z_][A-Za-z0-9_]*/g)) {
-    const w = m[0];
-    const lo = w.toLowerCase();
-    if (w.length < 2 || KEYWORDS.has(lo) || (onDbx() && DBX_KEYWORDS.has(lo)) || (onSf() && SF_KEYWORDS.has(lo)) || out.has(lo) || isFunctionName(w)) continue;
-    out.set(lo, w);
+  const dbx = onDbx(), sf = onSf(), fns = loadedFunctions();
+  if (wordsMemo && wordsMemo.sql === sql && wordsMemo.from === from && wordsMemo.to === to && wordsMemo.dbx === dbx && wordsMemo.sf === sf && wordsMemo.fns === fns) {
+    return wordsMemo.result;
   }
-  return [...out.values()];
+  const n = sql.length;
+  const ls = from > 0 ? sql.lastIndexOf('\n', from - 1) + 1 : 0;
+  let le = sql.indexOf('\n', to);
+  if (le < 0) le = n;
+  const sufLen = n - le;
+
+  let prefixMap;
+  if (ls === 0) {
+    prefixMap = new Map();
+  } else if (wordsMemo && wordsMemo.prefixLen === ls && sql.slice(0, ls) === wordsMemo.prefix) {
+    prefixMap = wordsMemo.prefixMap;
+  } else if (wordsMemo && wordsMemo.prefixLen > 0 && ls > wordsMemo.prefixLen && sql.slice(0, wordsMemo.prefixLen) === wordsMemo.prefix) {
+    prefixMap = new Map(wordsMemo.prefixMap);
+    scanWords(sql, wordsMemo.prefixLen, ls, prefixMap);
+  } else {
+    prefixMap = new Map();
+    scanWords(sql, 0, ls, prefixMap);
+  }
+
+  let suffixMap;
+  if (sufLen === 0) {
+    suffixMap = new Map();
+  } else if (wordsMemo && wordsMemo.suffixLen === sufLen && sql.slice(le) === wordsMemo.suffix) {
+    suffixMap = wordsMemo.suffixMap;
+  } else {
+    suffixMap = new Map();
+    scanWords(sql, le, n, suffixMap);
+  }
+
+  const lineText = from < to ? sql.slice(ls, from) + ' '.repeat(to - from) + sql.slice(to, le) : sql.slice(ls, le);
+  const out = [];
+  const seen = new Set();
+  const add = (lo, w) => {
+    if (seen.has(lo)) return;
+    seen.add(lo);
+    if (KEYWORDS.has(lo) || (dbx && DBX_KEYWORDS.has(lo)) || (sf && SF_KEYWORDS.has(lo)) || isFunctionName(w)) return;
+    out.push(w);
+  };
+  for (const [lo, w] of prefixMap) add(lo, w);
+  scanWords(lineText, 0, lineText.length, null, add);
+  for (const [lo, w] of suffixMap) add(lo, w);
+
+  wordsMemo = {
+    sql, from, to, dbx, sf, fns, result: out,
+    prefixLen: ls, prefix: ls ? sql.slice(0, ls) : '', prefixMap,
+    suffixLen: sufLen, suffix: sufLen ? sql.slice(le) : '', suffixMap,
+  };
+  return out;
 }
 
 // ---- completion ----
@@ -260,7 +409,7 @@ function applyAt(start, text, then) {
   };
 }
 
-export async function tableOptions(tok, tokStart, clean) {
+export async function tableOptions(tok, tokStart, clean, isAborted) {
   const raw = unquote(tok);
   const parts = raw.split('.');
   const ticked = tok.startsWith('`');
@@ -272,6 +421,7 @@ export async function tableOptions(tok, tokStart, clean) {
   const from = tokStart + tailStart + (tok[tailStart] === '`' ? 1 : 0);
   const addTables = async (project, dataset) => {
     const ts = await tables(project, dataset);
+    if (isAborted && isAborted()) return false;
     for (const t of ts || []) {
       options.push({ label: t.id, detail: t.type.toLowerCase().replace('_', ' '), type: 'class', boost: 1,
         apply: applyAt(tokStart, refText({ project, dataset, table: t.id })) });
@@ -282,6 +432,7 @@ export async function tableOptions(tok, tokStart, clean) {
     const od = onDemand();
     const sf = onSf();
     const [ms, ds, ps] = await Promise.all([models(), proj ? datasets(proj) : null, projects()]);
+    if (isAborted && isAborted()) return null;
     for (const n of cteNames(clean)) options.push({ label: n, detail: 'cte', type: 'class', boost: 5, apply: applyAt(tokStart, quoteIdent(n)) });
     for (const m of ms || []) {
       options.push({ label: m.dataset + '.' + m.name, detail: m.kind, type: 'class', boost: 3, info: m.description || undefined,
@@ -301,18 +452,21 @@ export async function tableOptions(tok, tokStart, clean) {
   if (parts.length === 2) {
     const od = onDemand();
     const ds = (proj && (await datasets(proj))) || [];
+    if (isAborted && isAborted()) return null;
     if (ds.includes(parts[0])) {
       await addTables(proj, parts[0]);
     } else { // the first part is a project, catalog, or database
-      for (const d of (await datasets(parts[0])) || []) {
+      const dlist = (await datasets(parts[0])) || [];
+      if (isAborted && isAborted()) return null;
+      for (const d of dlist) {
         const insert = od ? quoteIdent(parts[0]) + '.' + quoteIdent(d) + '.' : lead + parts[0] + '.' + d + '.';
         options.push({ label: d, detail: od ? 'schema' : 'dataset', type: 'namespace', apply: applyAt(tokStart, insert, true) });
       }
     }
-    return { from, options };
+    return isAborted && isAborted() ? null : { from, options };
   }
   if (parts.length === 3) await addTables(parts[0], parts[1]);
-  return { from, options };
+  return isAborted && isAborted() ? null : { from, options };
 }
 
 // partStart is where typed begins label or a part of it after `.`, `_` or
@@ -381,37 +535,123 @@ export function partsResult(all, from, typedOf, stillValid, typed) {
   };
 }
 
+const TABLE_SINGLE = new Set(['from', 'join', 'using', 'clone', 'copy']);
+const TABLE_DML = new Set(['insert', 'merge', 'delete', 'update']);
+const FROM_STOP = new Set(['where', 'select', 'on', 'having', 'qualify', 'window', 'limit']);
+
+// prevWord reads the maximal \w+ word ending before i after skipping spaces,
+// or null if the first non-space character before i is not a word character.
+function prevWord(s, i) {
+  while (i > 0 && isSpace(s.charCodeAt(i - 1))) i--;
+  if (i === 0 || !isWord(s.charCodeAt(i - 1))) return null;
+  let a = i - 1;
+  while (a > 0 && isWord(s.charCodeAt(a - 1))) a--;
+  return { word: s.slice(a, i).toLowerCase(), start: a };
+}
+
 // inFromList is whether a table is what the text before start asks for:
 // after FROM, JOIN or another TABLE_AT word, or after a comma in a FROM list.
 export function inFromList(clean, start) {
-  const before = clean.slice(0, start);
-  if (TABLE_SPOT.test(before)) return true;
-  if (!/,\s*$/.test(before)) return false;
-  const kw = [...before.matchAll(/\b(from|join|where|select|on|group\s+by|order\s+by|having|qualify|window|limit)\b/gi)].pop();
-  return !!kw && /^(from|join)$/i.test(kw[1]);
+  if (start <= 0) return false;
+  let i = start;
+  while (i > 0 && isSpace(clean.charCodeAt(i - 1))) i--;
+  // TABLE_AT words require trailing whitespace before start.
+  if (i < start && i > 0 && isWord(clean.charCodeAt(i - 1))) {
+    const ws = [];
+    let p = i;
+    for (let n = 0; n < 5; n++) {
+      const w = prevWord(clean, p);
+      if (!w) break;
+      ws.push(w.word);
+      p = w.start;
+    }
+    const w0 = ws[0], w1 = ws[1];
+    if (TABLE_SINGLE.has(w0)) return true;
+    if (TABLE_DML.has(w0)) return w1 !== 'then';
+    if (w0 === 'into') return (w1 === 'insert' || w1 === 'merge') && ws[2] !== 'then';
+    if (w0 === 'table' && w1 === 'truncate') return true;
+    let k = 0;
+    if (w0 === 'exists') {
+      if (w1 !== 'if') return false;
+      k = 2;
+    }
+    if (ws[k] === 'table' || ws[k] === 'view') {
+      const prev = ws[k + 1];
+      if (prev === 'drop' || prev === 'alter') return true;
+      if (prev === 'materialized' && (ws[k + 2] === 'drop' || ws[k + 2] === 'alter')) return true;
+      if ((prev === 'external' || prev === 'snapshot') && ws[k + 2] === 'drop') return true;
+    }
+    return false;
+  }
+  // Comma in a FROM or JOIN list: walk backward to the nearest clause keyword.
+  if (i === 0 || clean.charCodeAt(i - 1) !== 44 /* ',' */) return false;
+  i--;
+  while (i > 0) {
+    while (i > 0 && !isWord(clean.charCodeAt(i - 1))) i--;
+    if (i === 0) break;
+    const end = i;
+    while (i > 0 && isWord(clean.charCodeAt(i - 1))) i--;
+    const w = clean.slice(i, end).toLowerCase();
+    if (w === 'from' || w === 'join') return true;
+    if (FROM_STOP.has(w)) return false;
+    if (w === 'by') {
+      const prev = prevWord(clean, i);
+      if (prev && (prev.word === 'group' || prev.word === 'order')) return false;
+    }
+  }
+  return false;
 }
 
 // AFTER_TABLE is the end of a table in FROM or JOIN (or a list of them),
 // with its alias: where PIVOT and UNPIVOT go.
 const NOT_KEYWORD = '(?!(?:' + [...NOT_ALIAS].join('|') + ')\\b)';
 const AFTER_TABLE = new RegExp('\\b(?:from|join)\\s+' + NOT_KEYWORD + REF + ALIAS + '(?:\\s*,\\s*' + REF + ALIAS + ')*\\s+$', 'i');
-const TRAILING_ALIAS = new RegExp('(?:\\s+(?:as\\s+)?(?!(?:' + [...NOT_ALIAS].join('|') + ')\\b)[A-Za-z_]\\w*)?\\s+$', 'i');
+const AFTER_PAREN_FROM = /\b(?:from|join)\s*(?:unnest\s*)?$/i;
 
 // afterTable is whether the text before start ends with a table in FROM or
 // JOIN, a subquery or UNNEST(…) there, and its alias: where PIVOT and
 // UNPIVOT go, as in FROM t PIVOT(…) or FROM (SELECT …) AS s UNPIVOT(…).
 export function afterTable(clean, start) {
-  const before = clean.slice(Math.max(0, start - 400), start);
-  if (AFTER_TABLE.test(before)) return true;
-  // A bracket closed after FROM or JOIN.
-  const m = TRAILING_ALIAS.exec(clean.slice(0, start));
-  let i = (m ? m.index : start) - 1;
-  if (clean[i] !== ')') return false;
-  for (let depth = 0; i >= 0; i--) {
-    if (clean[i] === ')') depth++;
-    else if (clean[i] === '(' && --depth === 0) break;
+  if (start <= 0) return false;
+  let ws = start;
+  while (ws > 0 && isSpace(clean.charCodeAt(ws - 1))) ws--;
+  let i;
+  if (ws < start) {
+    if (AFTER_TABLE.test(clean.slice(Math.max(0, start - 400), start))) return true;
+    // A bracket closed after FROM or JOIN, with optional [AS] alias and trailing space.
+    if (ws > 0 && clean.charCodeAt(ws - 1) === 41 /* ')' */) {
+      i = ws - 1;
+    } else {
+      let wStart = ws;
+      while (wStart > 0 && isWord(clean.charCodeAt(wStart - 1))) wStart--;
+      if (wStart === ws) return false;
+      const first = clean.charCodeAt(wStart);
+      if (first >= 48 && first <= 57) return false;
+      if (NOT_ALIAS.has(clean.slice(wStart, ws).toLowerCase())) return false;
+      let p = wStart;
+      while (p > 0 && isSpace(clean.charCodeAt(p - 1))) p--;
+      if (p === wStart) return false;
+      if (p > 0 && clean.charCodeAt(p - 1) === 41 /* ')' */) {
+        i = p - 1;
+      } else if (p >= 2 && (clean.charCodeAt(p - 2) | 32) === 97 && (clean.charCodeAt(p - 1) | 32) === 115) {
+        let q = p - 2;
+        while (q > 0 && isSpace(clean.charCodeAt(q - 1))) q--;
+        if (q < p - 2 && q > 0 && clean.charCodeAt(q - 1) === 41 /* ')' */) i = q - 1;
+        else return false;
+      } else {
+        return false;
+      }
+    }
+  } else {
+    if (clean.charCodeAt(start - 1) !== 41 /* ')' */) return false;
+    i = start - 1;
   }
-  return i > 0 && /\b(?:from|join)\s*(?:unnest\s*)?$/i.test(clean.slice(Math.max(0, i - 40), i));
+  for (let depth = 0; i >= 0; i--) {
+    const c = clean.charCodeAt(i);
+    if (c === 41) depth++;
+    else if (c === 40 && --depth === 0) break;
+  }
+  return i > 0 && AFTER_PAREN_FROM.test(clean.slice(Math.max(0, i - 40), i));
 }
 
 // madeColumns are the columns the PIVOTs and UNPIVOTs in clean[from, to)
@@ -425,12 +665,12 @@ export function afterTable(clean, start) {
 // On Databricks (dbx) a value names its column by its alias or itself ('Q1'
 // gives Q1, 1 gives 1, DATE '2024-01-31' 2024-01-31), and only when there is
 // more than one aggregate is the aggregate's alias put after it, with _.
+const PIVOT_RE = /\b(un)?pivot(?:\s+(?:include|exclude)\s+nulls)?\s*\(/gi;
 export function madeColumns(sql, clean, from = 0, to = clean.length, dbx = onDbx()) {
   const out = [];
   const add = (name, by) => { if (name && !out.some((c) => c.name === name)) out.push({ name, by }); };
-  const re = /\b(un)?pivot(?:\s+(?:include|exclude)\s+nulls)?\s*\(/gi;
-  re.lastIndex = from;
-  for (let m; (m = re.exec(clean)) && m.index < to;) {
+  PIVOT_RE.lastIndex = from;
+  for (let m; (m = PIVOT_RE.exec(clean)) && m.index < to;) {
     const open = m.index + m[0].length - 1;
     const close = closeOf(clean, open);
     const forAt = close < 0 ? -1 : keywordAt(clean, open + 1, close, 'for');
@@ -537,7 +777,7 @@ export function statementAt(sql, pos) {
   return [a, b < 0 ? sql.length : b];
 }
 
-async function columnOptions(tok, tokStart, sql, pos) {
+async function columnOptions(tok, tokStart, sql, pos, isAborted) {
   // Only the tables the statement being written reads are active: a script
   // may query many others, and their columns have no place here.
   const [from0, to0] = statementAt(sql, pos);
@@ -550,6 +790,7 @@ async function columnOptions(tok, tokStart, sql, pos) {
     const t = resolve(r);
     return { ref: r, card: t ? await tableCard(t) : null };
   }));
+  if (isAborted && isAborted()) return null;
   const options = [];
   const field = (f, owner, boost) => ({
     label: f.name, detail: [typeText(f), owner].filter(Boolean).join(' · '), type: f.type === 'RECORD' ? 'namespace' : 'property',
@@ -574,7 +815,10 @@ async function columnOptions(tok, tokStart, sql, pos) {
     }
     // SAFE. comes before a function, in BigQuery; on Databricks it may be a
     // schema.
-    if (qual.length === 1 && first === 'safe' && !onDemand()) return { from, options: await functionOptions(1) };
+    if (qual.length === 1 && first === 'safe' && !onDemand()) {
+      const fns = await functionOptions(1);
+      return isAborted && isAborted() ? null : { from, options: fns };
+    }
     // Anything else, such as a CTE, offers everything below.
   }
   const names = new Set();
@@ -609,7 +853,11 @@ async function columnOptions(tok, tokStart, sql, pos) {
   }
   // The warehouse's functions, below the columns, unless a backticked name
   // is being typed.
-  if (!qual.length && !tok.startsWith('`')) options.push(...await functionOptions(1));
+  if (!qual.length && !tok.startsWith('`')) {
+    const fns = await functionOptions(1);
+    if (isAborted && isAborted()) return null;
+    options.push(...fns);
+  }
   // Every other word in the editor: a CTE's columns and aliases, names in
   // another statement, whatever has been typed.
   for (const w of words(sql, from, pos)) {
@@ -621,15 +869,33 @@ async function columnOptions(tok, tokStart, sql, pos) {
 // tableToken extracts the dotted identifier ending at pos, allowing either
 // GoogleSQL whole-path backticks (`proj.ds.tbl) or Databricks per-part
 // backticks (`my-cat`.`my-sch`.tbl).
+const TABLE_TOK = /(?:`[^`\n]*`?|[\w\-]*)(?:\.(?:`[^`\n]*`?|[\w\-]*))*$/;
 export function tableToken(clean, pos) {
-  const m = /(?:`[^`\n]*`?|[\w\-]*)(?:\.(?:`[^`\n]*`?|[\w\-]*))*$/.exec(clean.slice(0, pos));
+  if (pos <= 0) return { tok: '', tokStart: 0 };
+  const ls = clean.lastIndexOf('\n', pos - 1) + 1;
+  let hasTick = false;
+  for (let k = pos - 1; k >= ls; k--) {
+    if (clean.charCodeAt(k) === 96) { hasTick = true; break; }
+  }
+  if (!hasTick) {
+    let i = pos;
+    while (i > ls) {
+      const c = clean.charCodeAt(i - 1);
+      if (isWord(c) || c === 45 || c === 46) i--;
+      else break;
+    }
+    return { tok: clean.slice(i, pos), tokStart: i };
+  }
+  const m = TABLE_TOK.exec(clean.slice(ls, pos));
   const tok = m ? m[0].replace(/`$/, '') : '';
   return { tok, tokStart: pos - (m ? m[0].length : 0) };
 }
 
-async function source(context) {
+export async function scratchCompleteSource(context) {
+  const dead = abortGuard(context);
+  if (dead()) return null;
   const { state, pos } = context;
-  const sql = state.doc.toString();
+  const sql = docText(state.doc);
   const clean = blank(sql);
   // Not in a comment or string.
   if (clean[pos - 1] === ' ' && sql[pos - 1] !== ' ' && sql[pos - 1] !== undefined) return null;
@@ -637,7 +903,7 @@ async function source(context) {
   const fromList = inFromList(clean, tokStart);
   // An argument of fixed values, as DATE_TRUNC's granularity, offers them
   // and nothing else, as soon as the argument begins.
-  const values = !fromList && !tok.includes('.') && !tok.startsWith('`') && valueOptions(sql.slice(0, tokStart));
+  const values = !fromList && !tok.includes('.') && !tok.startsWith('`') && valueOptions(sql, tokStart);
   if (values) return { from: tokStart, options: values, validFor: /^[\w()]*$/ };
   if (!tok && !context.explicit) return null;
   if (!tok && !fromList && !context.explicit) return null;
@@ -646,24 +912,28 @@ async function source(context) {
     // the list is filtered here, then on the page at each key while the
     // last part of the name grows; a . or ` starts a new part, and -- a
     // comment, so CodeMirror asks again.
-    const r = await tableOptions(tok, tokStart, clean);
+    const r = await tableOptions(tok, tokStart, clean, dead);
+    if (dead() || !r) return null;
     const namePart = (text) => /^[\w-]*$/.test(text) && !text.includes('--');
     return partsResult(r.options, r.from, unquote, namePart, sql.slice(r.from, pos));
   }
   // After a table in FROM, PIVOT and UNPIVOT, while what is typed begins one.
   if (!tok.includes('.') && !tok.startsWith('`') && afterTable(clean, tokStart)) {
     const clauses = await clauseOptions(9);
+    if (dead()) return null;
     const begins = (text) => clauses.some((c) => c.label.startsWith(text.toUpperCase()));
     if (begins(tok)) return { from: tokStart, options: clauses, validFor: (text) => /^\w*$/.test(text) && begins(text) };
   }
   // PIVOT( takes an aggregate call, and nothing else, before FOR.
-  if (!tok.includes('.') && !tok.startsWith('`') && inPivotAggregate(sql.slice(0, tokStart))) {
-    return { from: tokStart, options: await functionOptions(1, true), validFor: /^\w*$/ };
+  if (!tok.includes('.') && !tok.startsWith('`') && inPivotAggregate(sql, tokStart)) {
+    const aggs = await functionOptions(1, true);
+    return dead() ? null : { from: tokStart, options: aggs, validFor: /^\w*$/ };
   }
-  const r = await columnOptions(tok, tokStart, sql, pos);
-  if (!r || !r.options.length) return null;
+  const r = await columnOptions(tok, tokStart, sql, pos, dead);
+  if (dead() || !r || !r.options.length) return null;
   return { from: r.from, options: r.options, validFor: /^[\w]*$/ };
 }
+const source = scratchCompleteSource;
 
 // ---- hover ----
 
@@ -1099,7 +1369,7 @@ export function ownColumns(own, word) {
 // tables its statement reads (the cards completion keeps), and a make for
 // its card; null for anything else.
 async function scratchColumnAt(state, pos) {
-  const sql = state.doc.toString();
+  const sql = docText(state.doc);
   const w = columnWordAt(blank(sql), pos);
   if (!w) return null;
   const [a, b] = statementAt(sql, pos);
@@ -1119,7 +1389,7 @@ async function scratchColumnAt(state, pos) {
 
 // refAt is the table the text names at pos, with its parsed reference.
 function refAt(view, pos) {
-  const ref = parseRefs(view.state.doc.toString()).find((r) => pos >= r.start && pos <= r.end);
+  const ref = parseRefs(docText(view.state.doc)).find((r) => pos >= r.start && pos <= r.end);
   const t = ref && resolve(ref);
   return t ? { ref, t } : null;
 }

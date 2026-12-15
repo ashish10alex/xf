@@ -4,23 +4,100 @@ import (
 	"bytes"
 	"cmp"
 	"path/filepath"
-	"regexp"
 	"slices"
-	"strings"
 
 	"github.com/ashish10alex/xf/internal/project"
 )
 
-// refCall matches ref(...) and resolve(...) calls, including ctx.ref(...) in
-// JavaScript. Arguments never contain parentheses.
-var refCall = regexp.MustCompile(`\b(?:ref|resolve)\s*\(([^()]*)\)`)
+// refCallMatch is a ref(...) or resolve(...) call in source: start..end bounds
+// the whole call, argStart..argEnd bounds the text inside its parentheses.
+type refCallMatch struct {
+	start, end       int
+	argStart, argEnd int
+}
 
-// stringLit matches a JavaScript string literal; one of the groups holds its
-// contents.
-var stringLit = regexp.MustCompile("\"([^\"\\\\]*)\"|'([^'\\\\]*)'|`([^`\\\\$]*)`")
+// isRegexSpace matches Go regexp's \s (ASCII space, tab, LF, FF, CR).
+func isRegexSpace(c byte) bool {
+	return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f'
+}
 
-// objectField matches `key: "value"` inside an object literal.
-var objectField = regexp.MustCompile(`(\w+)\s*:\s*(?:"([^"]*)"|'([^']*)'|` + "`([^`$]*)`)")
+// findRefCalls finds every ref(...) and resolve(...) call in src (matching
+// \b(?:ref|resolve)\s*\(([^()]*)\)), including ctx.ref(...) in JavaScript.
+func findRefCalls(src []byte) []refCallMatch {
+	var out []refCallMatch
+	n := len(src)
+	minStart := 0
+	for i := 0; i < n; {
+		rel := bytes.IndexByte(src[i:], '(')
+		if rel < 0 {
+			break
+		}
+		openPos := i + rel
+		k := openPos
+		for k > minStart && isRegexSpace(src[k-1]) {
+			k--
+		}
+		start := -1
+		if k >= minStart+3 && src[k-1] == 'f' && src[k-2] == 'e' && src[k-3] == 'r' {
+			if k-3 == 0 || !isWordByte(src[k-4]) {
+				start = k - 3
+			}
+		} else if k >= minStart+7 && src[k-1] == 'e' && src[k-2] == 'v' && src[k-3] == 'l' &&
+			src[k-4] == 'o' && src[k-5] == 's' && src[k-6] == 'e' && src[k-7] == 'r' {
+			if k-7 == 0 || !isWordByte(src[k-8]) {
+				start = k - 7
+			}
+		}
+		if start < 0 {
+			i = openPos + 1
+			continue
+		}
+		j := openPos + 1
+		for j < n && src[j] != ')' && src[j] != '(' {
+			j++
+		}
+		if j >= n {
+			break
+		}
+		if src[j] == '(' {
+			i = j
+			continue
+		}
+		out = append(out, refCallMatch{start: start, end: j + 1, argStart: openPos + 1, argEnd: j})
+		i = j + 1
+		minStart = j + 1
+	}
+	return out
+}
+
+// scanStringLitBytes matches a JS string literal at b[i] (which must be '"',
+// '\” or '`'), matching "([^"\\]*)"|'([^'\\]*)'|`([^`\\$]*)`.
+func scanStringLitBytes(b []byte, i int) (cs, ce, next int, ok bool) {
+	q := b[i]
+	for j := i + 1; j < len(b); j++ {
+		c := b[j]
+		if c == q {
+			return i + 1, j, j + 1, true
+		}
+		if c == '\\' || (q == '`' && c == '$') {
+			return 0, 0, 0, false
+		}
+	}
+	return 0, 0, 0, false
+}
+
+// findFirstStringLitBytes returns the inner bounds of the first JS string
+// literal in b.
+func findFirstStringLitBytes(b []byte) (start, end int, ok bool) {
+	for i := 0; i < len(b); i++ {
+		if c := b[i]; c == '"' || c == '\'' || c == '`' {
+			if cs, ce, _, found := scanStringLitBytes(b, i); found {
+				return cs, ce, true
+			}
+		}
+	}
+	return 0, 0, false
+}
 
 // refTarget is what a ref() call asks for. Empty parts match anything.
 type refTarget struct {
@@ -50,72 +127,169 @@ func refDefinition(p Project, src []byte, offset int) (locs []Location, ok bool)
 // refMatches returns the actions a ref() asks for, ordered by file then id.
 // It finds nothing without a graph.
 func refMatches(p Project, want refTarget) []*project.Action {
+	return refMatchesIndexed(p, want, nil)
+}
+
+func refMatchesIndexed(p Project, want refTarget, byName map[string][]*project.Action) []*project.Action {
 	if p.Graph == nil {
 		return nil
 	}
 	var matches []*project.Action
-	for _, a := range p.Graph.Actions {
-		if a.Kind != project.KindUnknown && a.FileName != "" && want.matches(a.CanonicalTarget) {
-			matches = append(matches, a)
+	if byName != nil {
+		for _, a := range byName[want.Name] {
+			if want.matches(a.CanonicalTarget) {
+				matches = append(matches, a)
+			}
+		}
+	} else {
+		for _, a := range p.Graph.Actions {
+			if a.Kind != project.KindUnknown && a.FileName != "" && want.matches(a.CanonicalTarget) {
+				matches = append(matches, a)
+			}
 		}
 	}
-	slices.SortFunc(matches, func(x, y *project.Action) int {
-		return cmp.Or(cmp.Compare(x.FileName, y.FileName), cmp.Compare(x.ID, y.ID))
-	})
+	if len(matches) > 1 {
+		slices.SortFunc(matches, func(x, y *project.Action) int {
+			return cmp.Or(cmp.Compare(x.FileName, y.FileName), cmp.Compare(x.ID, y.ID))
+		})
+	}
 	return matches
 }
 
 // refArgsAt returns the argument text of the ref() or resolve() call that
 // contains offset, and the call's byte range.
 func refArgsAt(src []byte, offset int) (args string, start, end int, ok bool) {
-	return refArgsIn(src, refCall.FindAllSubmatchIndex(src, -1), offset)
+	return refArgsIn(src, findRefCalls(src), offset)
 }
 
-// refArgsIn is refArgsAt with src's refCall submatches already found.
-func refArgsIn(src []byte, calls [][]int, offset int) (args string, start, end int, ok bool) {
-	for _, m := range calls {
-		if offset >= m[0] && offset <= m[1] {
-			return string(src[m[2]:m[3]]), m[0], m[1], true
-		}
-		if m[0] > offset {
-			break
-		}
+// refArgsIn is refArgsAt with src's ref calls already found.
+func refArgsIn(src []byte, calls []refCallMatch, offset int) (args string, start, end int, ok bool) {
+	if m, found := findRefCallAt(calls, offset); found {
+		return string(src[m.argStart:m.argEnd]), m.start, m.end, true
 	}
 	return "", 0, 0, false
+}
+
+// findRefCallAt returns the first refCallMatch whose [start, end] holds offset.
+func findRefCallAt(calls []refCallMatch, offset int) (refCallMatch, bool) {
+	lo, hi := 0, len(calls)
+	for lo < hi {
+		mid := int(uint(lo+hi) >> 1)
+		if calls[mid].end < offset {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	if lo < len(calls) && offset >= calls[lo].start {
+		return calls[lo], true
+	}
+	return refCallMatch{}, false
 }
 
 // parseRefArgs understands ref("name"), ref("schema", "name"),
 // ref("database", "schema", "name") and ref({database, schema, name}).
 func parseRefArgs(args string) (refTarget, bool) {
-	args = strings.TrimSpace(args)
-	if strings.HasPrefix(args, "{") {
-		var t refTarget
-		for _, m := range objectField.FindAllStringSubmatch(args, -1) {
-			v := m[2] + m[3] + m[4]
-			switch m[1] {
+	db, schema, name, ok := parseRefArgsBytes([]byte(args))
+	if !ok {
+		return refTarget{}, false
+	}
+	return refTarget{Database: string(db), Schema: string(schema), Name: string(name)}, true
+}
+
+// parseRefArgsBytes is parseRefArgs returning slices into args with no
+// allocations.
+func parseRefArgsBytes(args []byte) (db, schema, name []byte, ok bool) {
+	args = bytes.TrimSpace(args)
+	if len(args) == 0 {
+		return nil, nil, nil, false
+	}
+	if args[0] == '{' {
+		n := len(args)
+		for i := 1; i < n; {
+			if !isWordByte(args[i]) {
+				i++
+				continue
+			}
+			wEnd := i + 1
+			for wEnd < n && isWordByte(args[wEnd]) {
+				wEnd++
+			}
+			p := wEnd
+			for p < n && isRegexSpace(args[p]) {
+				p++
+			}
+			if p >= n || args[p] != ':' {
+				i = wEnd
+				continue
+			}
+			p++
+			for p < n && isRegexSpace(args[p]) {
+				p++
+			}
+			if p >= n {
+				break
+			}
+			q := args[p]
+			if q != '"' && q != '\'' && q != '`' {
+				i = wEnd
+				continue
+			}
+			j := p + 1
+			matched := false
+			for j < n {
+				c := args[j]
+				if c == q {
+					matched = true
+					break
+				}
+				if q == '`' && c == '$' {
+					break
+				}
+				j++
+			}
+			if !matched {
+				i = wEnd
+				continue
+			}
+			key := args[i:wEnd]
+			val := args[p+1 : j]
+			switch string(key) {
 			case "database":
-				t.Database = v
+				db = val
 			case "schema":
-				t.Schema = v
+				schema = val
 			case "name":
-				t.Name = v
+				name = val
+			}
+			i = j + 1
+		}
+		return db, schema, name, len(name) > 0
+	}
+	var parts [3][]byte
+	count := 0
+	for i := 0; i < len(args); {
+		if c := args[i]; c == '"' || c == '\'' || c == '`' {
+			if cs, ce, next, found := scanStringLitBytes(args, i); found {
+				if count < 3 {
+					parts[count] = args[cs:ce]
+				}
+				count++
+				i = next
+				continue
 			}
 		}
-		return t, t.Name != ""
+		i++
 	}
-	var parts []string
-	for _, m := range stringLit.FindAllStringSubmatch(args, -1) {
-		parts = append(parts, m[1]+m[2]+m[3])
-	}
-	switch len(parts) {
+	switch count {
 	case 1:
-		return refTarget{Name: parts[0]}, true
+		return nil, nil, parts[0], true
 	case 2:
-		return refTarget{Schema: parts[0], Name: parts[1]}, true
+		return nil, parts[0], parts[1], true
 	case 3:
-		return refTarget{Database: parts[0], Schema: parts[1], Name: parts[2]}, true
+		return parts[0], parts[1], parts[2], true
 	}
-	return refTarget{}, false
+	return nil, nil, nil, false
 }
 
 func (r refTarget) matches(t project.Target) bool {

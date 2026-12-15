@@ -16,6 +16,19 @@
 import * as cm from './vendor/codemirror.mjs';
 import { S, get } from './state.js';
 
+// docText returns the string of an immutable CodeMirror Text, cached per
+// doc so completion and hover providers share one string instance instead
+// of re-joining lines and breaking reference-equality caches.
+const docStrings = new WeakMap();
+export function docText(doc) {
+  let s = docStrings.get(doc);
+  if (s === undefined) {
+    s = doc.toString();
+    docStrings.set(doc, s);
+  }
+  return s;
+}
+
 // dialect is the SQL of the open project: 'databricks', 'snowflake', or 'bigquery'.
 export const dialect = () => {
   const w = S.caps && S.caps.warehouse;
@@ -70,82 +83,124 @@ export const isFunctionName = (word) => !!fns() && fns().byName.has(word.toUpper
 // triple quote are read ahead. An unclosed comment or string ends the scan,
 // so a longer text runs on past it from a copy.
 const CHECKPOINT = 2048;
-let memo = null; // { text, hash, marks: [{ at, frames }], result }
+let memo = null; // { text, end, hash, marks: [{ at, frames }], result }
+let lastAlt = null; // { text, end, hash, result } for a shorter prefix of memo.text
 
 const copyFrames = (frames) => frames.map((f) => ({ name: f.name, separators: f.separators.slice() }));
+const isWordCh = (c) => (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c === 95;
+const isAlpha = (c) => (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95;
+const isDigit = (c) => c >= 48 && c <= 57;
 
-export function scan(text) {
+export function scan(text, end = text.length) {
   const hash = onBigQuery();
-  if (memo && memo.hash === hash && memo.text === text) return memo.result;
+  if (memo && memo.hash === hash && memo.text === text && memo.end === end) return memo.result;
+  if (lastAlt && lastAlt.hash === hash && lastAlt.text === text && lastAlt.end === end) return lastAlt.result;
   let marks = [];
+  let keepMemo = false;
   if (memo && memo.hash === hash) {
     const prev = memo.text;
-    const n = Math.min(prev.length, text.length);
-    let same = 0;
-    while (same < n && prev.charCodeAt(same) === text.charCodeAt(same)) same++;
-    let k = memo.marks.length;
-    while (k > 0 && memo.marks[k - 1].at >= same) k--;
-    marks = memo.marks.slice(0, k);
+    const n = Math.min(memo.end, end);
+    let hi = memo.marks.length;
+    while (hi > 0 && memo.marks[hi - 1].at >= n) hi--;
+    if (prev === text) {
+      marks = memo.marks.slice(0, hi);
+      keepMemo = end < memo.end;
+    } else if (hi > 0) {
+      const lastAt = memo.marks[hi - 1].at;
+      let k = 0;
+      if (prev.slice(0, lastAt + 1) === text.slice(0, lastAt + 1)) {
+        k = hi;
+      } else {
+        let lo = 0, r = hi - 1;
+        while (lo < r) {
+          const mid = (lo + r) >> 1;
+          const at = memo.marks[mid].at;
+          if (prev.slice(0, at + 1) === text.slice(0, at + 1)) lo = mid + 1;
+          else r = mid;
+        }
+        k = lo;
+      }
+      marks = memo.marks.slice(0, k);
+    }
   }
-  const result = scanFrom(text, hash, marks);
-  memo = { text, hash, marks, result };
+  const result = scanFrom(text, end, hash, marks);
+  if (keepMemo) {
+    lastAlt = { text, end, hash, result };
+  } else {
+    memo = { text, end, hash, marks, result };
+    lastAlt = null;
+  }
   return result;
 }
 
 // scanFresh is scan from the start, past the memo, and scanMarks where the
 // memo's copies are: for tests.
-export function scanFresh(text) {
-  return scanFrom(text, onBigQuery(), []);
+export function scanFresh(text, end = text.length) {
+  return scanFrom(text, end, onBigQuery(), []);
 }
 export const scanMarks = () => (memo ? memo.marks.map((m) => m.at) : []);
 
-// scanFrom runs the scan from the last of marks, adding a mark each
-// CHECKPOINT characters on.
-function scanFrom(text, hash, marks) {
+// scanFrom runs the scan from the last of marks up to limit, adding a mark
+// each CHECKPOINT characters on.
+function scanFrom(text, limit, hash, marks) {
   const last = marks[marks.length - 1];
   const frames = last ? copyFrames(last.frames) : [];
   let i = last ? last.at : 0;
   let next = i + CHECKPOINT;
-  const skipTo = (end, from) => {
-    const at = text.indexOf(end, from);
-    i = at < 0 ? text.length : at + end.length;
-    return at >= 0;
-  };
-  while (i < text.length) {
+  while (i < limit) {
     if (i >= next) {
       marks.push({ at: i, frames: copyFrames(frames) });
       next = i + CHECKPOINT;
     }
-    const c = text[i];
-    const two = text.slice(i, i + 2);
-    if (two === '--' || (c === '#' && hash)) {
-      if (!skipTo('\n', i)) return { frames, inCode: false };
+    const c = text.charCodeAt(i);
+    if ((c === 45 && i + 1 < limit && text.charCodeAt(i + 1) === 45) || (c === 35 && hash)) {
+      const at = text.indexOf('\n', i);
+      if (at < 0 || at >= limit) return { frames, inCode: false };
+      i = at + 1;
       continue;
     }
-    if (two === '/*') {
-      if (!skipTo('*/', i + 2)) return { frames, inCode: false };
+    if (c === 47 && i + 1 < limit && text.charCodeAt(i + 1) === 42) {
+      const at = text.indexOf('*/', i + 2);
+      if (at < 0 || at + 2 > limit) return { frames, inCode: false };
+      i = at + 2;
       continue;
     }
-    if (c === "'" || c === '"' || c === '`') {
-      const quote = c !== '`' && text.startsWith(c.repeat(3), i) ? c.repeat(3) : c;
-      let j = i + quote.length;
-      while (j < text.length && !text.startsWith(quote, j)) j += text[j] === '\\' ? 2 : 1;
-      if (j >= text.length) return { frames, inCode: false };
-      i = j + quote.length;
+    if (c === 39 || c === 34 || c === 96) {
+      const qlen = c !== 96 && i + 2 < limit && text.charCodeAt(i + 1) === c && text.charCodeAt(i + 2) === c ? 3 : 1;
+      let j = i + qlen;
+      while (j < limit) {
+        const x = text.charCodeAt(j);
+        if (x === 92) { j += 2; continue; }
+        if (x === c && (qlen === 1 || (j + 2 < limit && text.charCodeAt(j + 1) === c && text.charCodeAt(j + 2) === c))) break;
+        j++;
+      }
+      if (j >= limit) return { frames, inCode: false };
+      i = j + qlen;
       continue;
     }
-    const top = frames[frames.length - 1];
-    if (c === '(') frames.push({ name: nameBefore(text, i), separators: [] });
-    else if (c === '[') frames.push({ name: '', separators: [] });
-    else if (c === ')' || c === ']') frames.pop();
-    else if (c === ',') { if (top) top.separators.push(','); }
-    else if (/[A-Za-z_]/.test(c) && !/[\w.]/.test(text[i - 1] || '')) {
-      const word = /^\w+/.exec(text.slice(i, i + 200))[0];
-      if (top) top.separators.push(word.toUpperCase());
-      i += word.length;
-      continue;
-    } else if (/\d/.test(c)) {
-      i += /^[\w.]+/.exec(text.slice(i, i + 200))[0].length;
+    if (c === 40) frames.push({ name: nameBefore(text, i), separators: [] });
+    else if (c === 91) frames.push({ name: '', separators: [] });
+    else if (c === 41 || c === 93) frames.pop();
+    else if (c === 44) { if (frames.length) frames[frames.length - 1].separators.push(','); }
+    else if (isAlpha(c)) {
+      const prevC = i > 0 ? text.charCodeAt(i - 1) : 0;
+      if (!isWordCh(prevC) && prevC !== 46) {
+        let j = i + 1;
+        const max = Math.min(limit, i + 200);
+        while (j < max && isWordCh(text.charCodeAt(j))) j++;
+        if (frames.length) frames[frames.length - 1].separators.push(text.slice(i, j).toUpperCase());
+        i = j;
+        continue;
+      }
+    } else if (isDigit(c)) {
+      let j = i + 1;
+      const max = Math.min(limit, i + 200);
+      while (j < max) {
+        const x = text.charCodeAt(j);
+        if (isWordCh(x) || x === 46) j++;
+        else break;
+      }
+      i = j;
       continue;
     }
     i++;
@@ -167,10 +222,11 @@ function nameBefore(text, at) {
   return /^[A-Za-z_]/.test(name) ? name : '';
 }
 
-// callAt is the call the end of text is in: the innermost named bracket,
-// looking through those that only group, as an IN list does (PIVOT's too).
-function callAt(text) {
-  const { frames, inCode } = scan(text);
+// callAt is the call the end of text[0..end) is in: the innermost named
+// bracket, looking through those that only group, as an IN list does
+// (PIVOT's too).
+function callAt(text, end = text.length) {
+  const { frames, inCode } = scan(text, end);
   if (!inCode) return null;
   for (let k = frames.length - 1; k >= 0; k--) if (frames[k].name && !/^in$/i.test(frames[k].name)) return frames[k];
   return null;
@@ -194,15 +250,25 @@ function activeParameter(params, separators) {
   return { index, fits };
 }
 
-// callInfo is the catalogued call text ends in: the function, the
-// signature the call fits first, and the param the cursor is at.
-export function callInfo(text) {
-  const call = callAt(text);
+// callInfo is the catalogued call text[0..end) ends in: the function, the
+// signature the call fits first, and the param the cursor is at. Cached
+// for the last (text, end, catalog) so valueOptions and inPivotAggregate
+// across completion providers share one lookup.
+let lastCall = null;
+export function callInfo(text, end = text.length) {
+  const F = fns();
+  if (!F) return null;
+  if (lastCall && lastCall.F === F && lastCall.text === text && lastCall.end === end) return lastCall.info;
+  const call = callAt(text, end);
   const fn = call && functionNamed(call.name);
-  if (!fn || !fn.signatures) return null;
-  const actives = fn.signatures.map((s) => activeParameter(s.params, call.separators));
-  const sig = Math.max(actives.findIndex((a) => a.fits), 0);
-  return { fn, actives, sig, param: fn.signatures[sig].params[actives[sig].index] };
+  let info = null;
+  if (fn && fn.signatures) {
+    const actives = fn.signatures.map((s) => activeParameter(s.params, call.separators));
+    const sig = Math.max(actives.findIndex((a) => a.fits), 0);
+    info = { fn, actives, sig, param: fn.signatures[sig].params[actives[sig].index] };
+  }
+  lastCall = { F, text, end, info };
+  return info;
 }
 
 // functionNameAt is the function name at a character of a line, when a (
@@ -216,7 +282,7 @@ function functionNameAt(line, ch) {
   return { name, start, end };
 }
 
-const wholeText = (state) => state.doc.toString();
+const wholeText = (state) => docText(state.doc);
 
 // functionAt is the function a call names at pos, and where its name is.
 export function functionAt(state, pos, textOf = wholeText) {
@@ -226,7 +292,7 @@ export function functionAt(state, pos, textOf = wholeText) {
   const at = functionNameAt(text.slice(line.from, line.to), pos - line.from);
   if (!at) return null;
   const from = line.from + at.start;
-  if (!scan(text.slice(0, from)).inCode) return null;
+  if (!scan(text, from).inCode) return null;
   const fn = functionNamed(at.name);
   return fn ? { fn, from, to: line.from + at.end } : null;
 }
@@ -253,31 +319,46 @@ export const isAggregate = (f) => !!f.aggregate;
 
 // functionOptions are every function, each inserted as its snippet, or
 // the aggregates alone. PIVOT and UNPIVOT are no function: clauseOptions
-// has them.
+// has them. Built once per (catalog, boost, aggregates) so snippet parsing
+// does not repeat on every completion.
 export async function functionOptions(boost, aggregates = false) {
   const F = await loadFunctions();
   if (!F) return [];
-  return F.list.filter((f) => !f.clause && (!aggregates || isAggregate(f))).map((f) => asOption(f, boost));
+  const cache = (F.opts ||= new Map());
+  const key = `f:${boost}:${aggregates ? 1 : 0}`;
+  let opts = cache.get(key);
+  if (!opts) {
+    opts = F.list.filter((f) => !f.clause && (!aggregates || isAggregate(f))).map((f) => asOption(f, boost));
+    cache.set(key, opts);
+  }
+  return opts;
 }
 
 // clauseOptions are PIVOT and UNPIVOT, which go after a table in FROM.
 export async function clauseOptions(boost) {
   const F = await loadFunctions();
   if (!F) return [];
-  return F.list.filter((f) => f.clause).map((f) => ({ ...asOption(f, boost), type: 'keyword' }));
+  const cache = (F.opts ||= new Map());
+  const key = `c:${boost}`;
+  let opts = cache.get(key);
+  if (!opts) {
+    opts = F.list.filter((f) => f.clause).map((f) => ({ ...asOption(f, boost), type: 'keyword' }));
+    cache.set(key, opts);
+  }
+  return opts;
 }
 
-// inPivotAggregate is whether the end of text is where PIVOT( takes its
-// aggregate: in the bracket itself, before FOR, not in a call within it.
-export function inPivotAggregate(text) {
-  const info = callInfo(text);
+// inPivotAggregate is whether the end of text[0..end) is where PIVOT( takes
+// its aggregate: in the bracket itself, before FOR, not in a call within it.
+export function inPivotAggregate(text, end = text.length) {
+  const info = callInfo(text, end);
   return !!info && info.fn.name === 'PIVOT' && info.actives[info.sig].index === 0;
 }
 
 // valueOptions are the values the argument the cursor is at takes, as
-// DATE_TRUNC's granularity: text is the SQL before the word being typed.
-export function valueOptions(text) {
-  const info = callInfo(text);
+// DATE_TRUNC's granularity: text[0..end) is the SQL before the word being typed.
+export function valueOptions(text, end = text.length) {
+  const info = callInfo(text, end);
   const p = info && info.param;
   if (!p || !p.values) return null;
   return p.values.map((v, i) => ({ label: v, detail: p.name, type: 'enum', boost: 50 - i }));
@@ -359,7 +440,7 @@ const setSig = cm.StateEffect.define();
 function sigField(textOf) {
   const sigInfo = (state) => {
     const text = textOf(state);
-    return text === null ? null : callInfo(text.slice(0, state.selection.main.head));
+    return text === null ? null : callInfo(text, state.selection.main.head);
   };
   return cm.StateField.define({
     create: () => false,
@@ -432,7 +513,7 @@ export function functionExtensions(textOf = wholeText) {
       const inSnippet = fields(st) || fields(u.startState) || u.transactions.some((t) => t.isUserEvent('input.complete'));
       if (!inSnippet) return;
       const text = textOf(st);
-      const opts = text !== null && valueOptions(text.slice(0, sel.from));
+      const opts = text !== null && valueOptions(text, sel.from);
       if (opts && opts.some((o) => o.label === st.sliceDoc(sel.from, sel.to))) setTimeout(() => cm.startCompletion(u.view), 0);
     }),
   ];

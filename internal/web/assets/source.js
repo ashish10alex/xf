@@ -568,17 +568,38 @@ async function loadBase(file, seq) {
   }
 }
 
+let diskCheck = null; // { key, p }
+
 // checkDisk reloads a pane without changes whose file changed on disk,
 // marks a pane with changes stale, and marks one whose file was deleted
-// from disk.
-export async function checkDisk() {
-  if (!SRC.shown || !SRC.view || SRC.saving || SRC.loading) return;
+// from disk. Concurrent checks for the same file share one request.
+export function checkDisk() {
+  if (!SRC.shown || !SRC.view || SRC.saving || SRC.loading) return Promise.resolve();
   const file = SRC.file;
+  const hash = SRC.view.hash || '';
+  const key = loadSeq + '\0' + SRC.root + '\0' + file + '\0' + hash;
+  if (diskCheck && diskCheck.key === key) return diskCheck.p;
+  const p = runCheckDisk(file, hash).finally(() => {
+    if (diskCheck && diskCheck.p === p) diskCheck = null;
+  });
+  diskCheck = { key, p };
+  return p;
+}
+
+async function runCheckDisk(file, hash) {
+  const seq = loadSeq;
+  let url = '/api/source?file=' + encodeURIComponent(file);
+  if (hash) {
+    url += '&ifHash=' + encodeURIComponent(hash);
+    if (!(SRC.view.image && !SRC.view.image.source)) {
+      url += '&ifBase=' + encodeURIComponent(SRC.view.baseStamp || '');
+    }
+  }
   let v;
   try {
-    v = await get('/api/source?file=' + encodeURIComponent(file));
+    v = await get(url);
   } catch (e) {
-    if (file !== SRC.file || !SRC.view || SRC.saving) return;
+    if (seq !== loadSeq || file !== SRC.file || !SRC.view || SRC.saving || (SRC.view.hash || '') !== hash) return;
     if ((e && (e.status === 404 || e.kind === 'deleted')) && !SRC.deleted) {
       SRC.deleted = true;
       SRC.stale = false;
@@ -587,9 +608,15 @@ export async function checkDisk() {
     }
     return;
   }
-  if (file !== SRC.file || !SRC.view || SRC.saving) return;
+  if (seq !== loadSeq || file !== SRC.file || !SRC.view || SRC.saving || (SRC.view.hash || '') !== hash) return;
   const wasDeleted = SRC.deleted;
   SRC.deleted = false;
+  if (v.unchanged) {
+    if (v.baseChanged) keepBase(v); // a git add or commit elsewhere
+    if (hooks.sourceRechecked) hooks.sourceRechecked(v);
+    if (SRC.stale || wasDeleted) { SRC.stale = false; redraw(); }
+    return;
+  }
   if (v.hash === SRC.view.hash) {
     keepBase(v); // a git add or commit elsewhere
     if (hooks.sourceRechecked) hooks.sourceRechecked(v);
@@ -604,7 +631,7 @@ export async function checkDisk() {
 
 // keepBase compares the text with v's base, when that is another.
 function keepBase(v) {
-  if (SRC.view) { SRC.view.base = v.base; delete SRC.view.basePending; }
+  if (SRC.view) { SRC.view.base = v.base; SRC.view.baseStamp = v.baseStamp || ''; delete SRC.view.basePending; }
   if (ed && (v.base ?? null) !== baseOf(ed.view)) setBase(ed.view, v.base);
 }
 

@@ -15,7 +15,7 @@ import {
   newDraft, switchTab, nextScratchTab, switchTabIndex, closeTab, closeOtherTabs,
   deleteScratch, runScratch, cancelRun, cancelAllRuns, isRunning, anyRunning,
   confirmRun, dismissConfirm, setFilter, setSort, toggleResults, scratchKey,
-  tabLabel, canCloseTab, saveScratchWorkspace, restoreScratchWorkspace,
+  tabLabel, tabLabels, onEdit, canCloseTab, saveScratchWorkspace, restoreScratchWorkspace,
 } from '../assets/scratch.js';
 
 const okJSON = (v) => ({ ok: true, status: 200, text: async () => JSON.stringify(v), json: async () => v });
@@ -394,6 +394,88 @@ test('tabLabel names tabs from model or SQL and disambiguates duplicates', async
   assert.equal(tabLabel(activeTab()), 'shop.orders');
   await selectScratch('scratch_c');
   assert.equal(tabLabel(activeTab()), 'SELECT 1 AS x');
+});
+
+test('active-tab edits update tabLabel and tabLabels immediately with exact duplicate disambiguation', async () => {
+  await selectScratch('scratch_c'); // tab 0: SELECT 1 AS x
+  await selectScratch('scratch_a'); // tab 1: shop.orders
+  await newDraft();                 // tab 2: active empty draft
+
+  assert.deepEqual(SC.tabs.map(tabLabel), ['SELECT 1 AS x', 'shop.orders', 'new scratch']);
+  assert.deepEqual(SC.tabs.map((t) => tabLabels().get(t)), ['SELECT 1 AS x', 'shop.orders', 'new scratch']);
+
+  // Editing the active tab to match tab 0 immediately disambiguates both with their 1-based indices.
+  ed.set('  -- leading comment\n\n  SELECT 1 AS x\nFROM dual');
+  assert.equal(tabLabel(SC.tabs[0]), 'SELECT 1 AS x 1');
+  assert.equal(tabLabel(SC.tabs[2]), 'SELECT 1 AS x 3');
+  assert.deepEqual(SC.tabs.map(tabLabel), ['SELECT 1 AS x 1', 'shop.orders', 'SELECT 1 AS x 3']);
+  assert.deepEqual(SC.tabs.map((t) => tabLabels().get(t)), ['SELECT 1 AS x 1', 'shop.orders', 'SELECT 1 AS x 3']);
+
+  // Editing the active tab away immediately drops numbering on both and truncates at 28 chars.
+  const longLine = 'SELECT very_long_column_name_for_truncation_check FROM tbl';
+  ed.set(longLine);
+  const wantLong = longLine.slice(0, 28) + '…';
+  assert.equal(tabLabel(SC.tabs[0]), 'SELECT 1 AS x');
+  assert.equal(tabLabel(SC.tabs[2]), wantLong);
+  assert.deepEqual(SC.tabs.map(tabLabel), ['SELECT 1 AS x', 'shop.orders', wantLong]);
+  assert.deepEqual(SC.tabs.map((t) => tabLabels().get(t)), ['SELECT 1 AS x', 'shop.orders', wantLong]);
+
+  // All-comment SQL falls back to 'new scratch' for drafts.
+  ed.set('-- only a comment\n   ');
+  assert.equal(tabLabel(SC.tabs[2]), 'new scratch');
+});
+
+test('tabLabel and tabLabels avoid O(N^2) editor.doc() calls and read CodeMirror docs directly', () => {
+  SC.tabs = Array.from({ length: 20 }, (_, i) => ({
+    key: 'k' + i,
+    cur: { id: 'id' + i, sql: `select -- tab ${i}\n  ${i} as n` },
+  }));
+  SC.activeTab = SC.tabs[19].key;
+
+  let docCalls = 0;
+  let activeSql = SC.tabs[19].cur.sql;
+  setEditor({ doc: () => { docCalls++; return activeSql; } });
+
+  const mapped = SC.tabs.map(tabLabel);
+  assert.equal(docCalls, 1, 'SC.tabs.map(tabLabel) should call editor.doc() at most once');
+  assert.equal(mapped[0], 'select -- tab 0');
+  assert.equal(mapped[19], 'select -- tab 19');
+
+  docCalls = 0;
+  const map = tabLabels();
+  assert.equal(docCalls, 1, 'tabLabels() should call editor.doc() at most once');
+  assert.deepEqual(SC.tabs.map((t) => map.get(t)), mapped);
+
+  docCalls = 0;
+  assert.equal(tabLabel(SC.tabs[19]), 'select -- tab 19');
+  assert.equal(docCalls, 1, 'single tabLabel(activeTab) should call editor.doc() once');
+
+  // Changing activeSql is reflected immediately on the very next call.
+  activeSql = 'select -- tab 0\n  999 as n';
+  docCalls = 0;
+  const duped = SC.tabs.map(tabLabel);
+  assert.equal(docCalls, 1);
+  assert.equal(duped[0], 'select -- tab 0 1');
+  assert.equal(duped[19], 'select -- tab 0 20');
+
+  // With a CodeMirror Text document on ed.view.state.doc, editor.doc() is never called.
+  const view = { state: { doc: cm.Text.of(['-- header', 'SELECT 42', 'FROM big_table']) } };
+  docCalls = 0;
+  setEditor({
+    doc: () => { docCalls++; return view.state.doc.toString(); },
+    view,
+  });
+  assert.equal(tabLabel(SC.tabs[19]), 'SELECT 42');
+  assert.equal(tabLabels().get(SC.tabs[19]), 'SELECT 42');
+  assert.equal(SC.tabs.map(tabLabel)[19], 'SELECT 42');
+  onEdit();
+  assert.equal(docCalls, 0, 'CodeMirror doc reads should not stringify via editor.doc()');
+
+  // Updating view.state.doc updates the label immediately without calling editor.doc().
+  view.state.doc = cm.Text.of(['SELECT 99', 'FROM big_table']);
+  assert.equal(tabLabel(SC.tabs[19]), 'SELECT 99');
+  assert.equal(tabLabels().get(SC.tabs[19]), 'SELECT 99');
+  assert.equal(docCalls, 0);
 });
 
 test('palette lists tab commands when multiple tabs are open', async () => {

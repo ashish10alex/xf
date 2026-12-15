@@ -2,7 +2,6 @@ package navigate
 
 import (
 	"bytes"
-	"regexp"
 	"slices"
 	"strings"
 )
@@ -39,11 +38,100 @@ type Symbol struct {
 	Children []Symbol
 }
 
-// bqTable matches project.dataset.table.
-var bqTable = regexp.MustCompile(`[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+`)
+var bqIdentTable = func() [256]bool {
+	var t [256]bool
+	for c := 'a'; c <= 'z'; c++ {
+		t[c] = true
+	}
+	for c := 'A'; c <= 'Z'; c++ {
+		t[c] = true
+	}
+	for c := '0'; c <= '9'; c++ {
+		t[c] = true
+	}
+	t['_'] = true
+	t['-'] = true
+	return t
+}()
 
-// blockComment matches /* ... */.
-var blockComment = regexp.MustCompile(`(?s)/\*.*?\*/`)
+type bqTableMatch struct {
+	start, dot1, dot2, end int
+}
+
+// findBQTables finds every literal project.dataset.table in src, matching
+// [a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+ leftmost-first non-overlapping.
+func findBQTables(src []byte) []bqTableMatch {
+	var out []bqTableMatch
+	n := len(src)
+	for i := 0; i < n; {
+		rel := bytes.IndexByte(src[i:], '.')
+		if rel < 0 {
+			break
+		}
+		dot1 := i + rel
+		start := dot1
+		for start > i && bqIdentTable[src[start-1]] {
+			start--
+		}
+		if start == dot1 {
+			i = dot1 + 1
+			continue
+		}
+		p := dot1 + 1
+		for p < n && bqIdentTable[src[p]] {
+			p++
+		}
+		if p == dot1+1 {
+			i = dot1 + 1
+			continue
+		}
+		if p >= n {
+			break
+		}
+		if src[p] != '.' {
+			i = p + 1
+			continue
+		}
+		dot2 := p
+		end := dot2 + 1
+		for end < n && bqIdentTable[src[end]] {
+			end++
+		}
+		if end == dot2+1 {
+			i = dot2 + 1
+			continue
+		}
+		out = append(out, bqTableMatch{start: start, dot1: dot1, dot2: dot2, end: end})
+		i = end
+	}
+	return out
+}
+
+var (
+	blockCommentOpen = []byte("/*")
+	dashComment      = []byte("--")
+	slashComment     = []byte("//")
+)
+
+// findBlockComments finds every /* ... */ comment in src.
+func findBlockComments(src []byte) []span {
+	var out []span
+	for i := 0; i < len(src); {
+		open := bytes.Index(src[i:], blockCommentOpen)
+		if open < 0 {
+			break
+		}
+		start := i + open
+		close := bytes.Index(src[start+2:], blockCommentClose)
+		if close < 0 {
+			break
+		}
+		end := start + 2 + close + 2
+		out = append(out, span{start, end})
+		i = end
+	}
+	return out
+}
 
 // DocumentSymbols outlines a sqlx file the way vscode-dataform-tools does for
 // Go to Symbol: its CTEs, with the ref() calls and literal BigQuery tables
@@ -53,26 +141,34 @@ func DocumentSymbols(file string, src []byte) []Symbol {
 	if isJSFile(file) {
 		return nil
 	}
-	inComment := commentChecker(src)
+	refCalls := findRefCalls(src)
+	tables := findBQTables(src)
+
+	var inComment func(offset int) bool
+	if len(refCalls) > 0 || len(tables) > 0 {
+		inComment = commentChecker(src)
+	}
 
 	var refs []Symbol
-	for _, m := range refCall.FindAllSubmatchIndex(src, -1) {
-		if inComment(m[0]) {
+	for _, m := range refCalls {
+		if inComment(m.start) {
 			continue
 		}
-		s := Symbol{Name: compactCall(src[m[0]:m[1]]), Kind: SymbolRef, Start: m[0], End: m[1], SelStart: m[0], SelEnd: m[1]}
+		s := Symbol{Name: compactCall(src[m.start:m.end]), Kind: SymbolRef, Start: m.start, End: m.end, SelStart: m.start, SelEnd: m.end}
 		// Land on the first argument, so go-to-definition works from there.
-		if lit := stringLit.FindIndex(src[m[2]:m[3]]); lit != nil {
-			s.SelStart, s.SelEnd = m[2]+lit[0]+1, m[2]+lit[1]-1
+		if cs, ce, ok := findFirstStringLitBytes(src[m.argStart:m.argEnd]); ok {
+			s.SelStart, s.SelEnd = m.argStart+cs, m.argStart+ce
 		}
 		refs = append(refs, s)
 	}
-	spans := jsSpans(src)
-	for _, m := range bqTable.FindAllIndex(src, -1) {
-		if inComment(m[0]) || inSpans(spans, m[0]) {
-			continue
+	if len(tables) > 0 {
+		spans := jsSpans(src)
+		for _, m := range tables {
+			if inComment(m.start) || inSpans(spans, m.start) {
+				continue
+			}
+			refs = append(refs, Symbol{Name: string(src[m.start:m.end]), Kind: SymbolTable, Start: m.start, End: m.end, SelStart: m.start, SelEnd: m.end})
 		}
-		refs = append(refs, Symbol{Name: string(src[m[0]:m[1]]), Kind: SymbolTable, Start: m[0], End: m[1], SelStart: m[0], SelEnd: m[1]})
 	}
 	return nestUnderCTEs(findCTEs(src), refs)
 }
@@ -81,15 +177,13 @@ func DocumentSymbols(file string, src []byte) []Symbol {
 // inside a comment: a /* */ block, or after -- or // on its line. Like the
 // extension, it doesn't mind that -- might be inside a string.
 func commentChecker(src []byte) func(offset int) bool {
-	comments := blockComment.FindAllIndex(src, -1)
+	comments := findBlockComments(src)
 	return func(offset int) bool {
-		for _, c := range comments {
-			if offset >= c[0] && offset < c[1] {
-				return true
-			}
+		if inSpans(comments, offset) {
+			return true
 		}
 		before := src[bytes.LastIndexByte(src[:offset], '\n')+1 : offset]
-		return bytes.Contains(before, []byte("--")) || bytes.Contains(before, []byte("//"))
+		return bytes.Contains(before, dashComment) || bytes.Contains(before, slashComment)
 	}
 }
 
@@ -121,12 +215,16 @@ func nestUnderCTEs(ctes []cte, refs []Symbol) []Symbol {
 }
 
 func inSpans(spans []span, offset int) bool {
-	for _, s := range spans {
-		if offset >= s.start && offset < s.end {
-			return true
+	lo, hi := 0, len(spans)
+	for lo < hi {
+		mid := int(uint(lo+hi) >> 1)
+		if spans[mid].end <= offset {
+			lo = mid + 1
+		} else {
+			hi = mid
 		}
 	}
-	return false
+	return lo < len(spans) && offset >= spans[lo].start
 }
 
 // compactCall renders a possibly multi-line call on one line:

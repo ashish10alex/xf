@@ -44,8 +44,8 @@ import { S, get, post, redraw, hooks, setFocus, say, onMac, tablesSite } from '.
 import { SRC, sourceEditor, goToPlace, isLibraryFile } from './source.js';
 import { wordMarks } from './diff.js';
 import { jumpWithin } from './editor.js';
-import { tableCard, cardDOM, keyedCard, keyOnFocus, columnsOf, mergeColumns, quoteIdent, words, NOT_ALIAS, blank, inFromList, byParts, partsResult, afterTable, madeColumns, clearModelsCache, columnWordAt, columnMatches, columnCard, ownColumns } from './scratch-complete.js';
-import { loadFunctions, functionOptions, clauseOptions, inPivotAggregate, valueOptions, functionAt, functionCard, functionExtensions } from './scratch-functions.js';
+import { tableCard, cardDOM, keyedCard, keyOnFocus, columnsOf, mergeColumns, quoteIdent, words, NOT_ALIAS, blank, inFromList, byParts, partsResult, afterTable, madeColumns, clearModelsCache, columnWordAt, columnMatches, columnCard, ownColumns, abortGuard } from './scratch-complete.js';
+import { loadFunctions, functionOptions, clauseOptions, inPivotAggregate, valueOptions, functionAt, functionCard, functionExtensions, docText } from './scratch-functions.js';
 import { sqlText, inJavaScript } from './sqlx.js';
 import { pathSource, unlessPaths, pathExtensions } from './source-paths.js';
 
@@ -95,7 +95,7 @@ function jinjaOf(doc) {
   if (e === undefined) {
     const spans = [];
     JINJA.lastIndex = 0;
-    const text = doc.toString().replace(JINJA, (m, at) => {
+    const text = docText(doc).replace(JINJA, (m, at) => {
       spans.push([at, at + m.length, /(?:\}\}|%\}|#\})$/.test(m) && m.length > 2]);
       return m.replace(/[^\n]/g, ' ');
     });
@@ -117,11 +117,16 @@ const sqlOf = (state) => (SRC.view && SRC.view.lang === 'sqlx' ? sqlText(state) 
 // Jinja, where no SQL is written.
 export function inTemplate(state, pos) {
   if (!isDbtModel()) return inJavaScript(state, pos);
-  for (const [from, to, closed] of jinjaOf(state.doc).spans) {
-    if (from >= pos) break;
-    if (pos < to || (!closed && pos === to)) return true;
+  const spans = jinjaOf(state.doc).spans;
+  let lo = 0, hi = spans.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (spans[mid][0] < pos) lo = mid + 1;
+    else hi = mid;
   }
-  return false;
+  if (lo === 0) return false;
+  const [, to, closed] = spans[lo - 1];
+  return pos < to || (!closed && pos === to);
 }
 
 // isPy says the pane shows a Python file, which pyrefly knows of.
@@ -209,7 +214,7 @@ function noteDOM(hit, note) {
 // no ref there. With defer to prod on, the card says what the ref reads,
 // and shows prod's table when that is the one read.
 async function refAt(state, pos) {
-  const res = await refsOf(state.doc.toString());
+  const res = await refsOf(docText(state.doc));
   const hit = res && res.refs.find((r) => pos >= r.from && pos <= r.to);
   if (!hit) return { why: 'no table under the cursor' };
   const h = labelOf(state, hit);
@@ -230,7 +235,7 @@ export async function columnAt(state, pos) {
   if (sql === null) return null;
   const w = columnWordAt(blank(sql), pos);
   if (!w) return null;
-  const text = state.doc.toString();
+  const text = docText(state.doc);
   const res = await refsOf(text);
   if (!res) return null;
   const tables = new Map();
@@ -251,7 +256,7 @@ export async function columnAt(state, pos) {
 // refUnder is the ref at the cursor ({project, dataset, table, …}), or
 // null: what the context menu's Copy Table Name copies.
 export async function refUnder(view) {
-  const res = await refsOf(view.state.doc.toString());
+  const res = await refsOf(docText(view.state.doc));
   const head = view.state.selection.main.head;
   return (res && res.refs.find((r) => head >= r.from && head <= r.to)) || null;
 }
@@ -283,7 +288,7 @@ export function includeAt(state, pos) {
   const at = includeWord(state, pos);
   if (at < 0) return null;
   const file = SRC.file;
-  const text = state.doc.toString();
+  const text = docText(state.doc);
   if (lastInclude.file === file && lastInclude.text === text && lastInclude.at === at && lastInclude.p) return lastInclude.p;
   let p;
   p = post('/api/source/include', { file, text, offset: at }).then((r) => r.include, () => {
@@ -353,7 +358,7 @@ export function configKeyAt(state, pos) {
   const at = configKeyWord(state, pos);
   if (at < 0) return null;
   const file = SRC.file;
-  const text = state.doc.toString();
+  const text = docText(state.doc);
   if (lastKey.file === file && lastKey.text === text && lastKey.at === at && lastKey.p) return lastKey.p;
   let p;
   p = post('/api/source/configkey', { file, text, offset: at }).then((r) => r.key, () => {
@@ -448,7 +453,7 @@ async function goToDefinition(view) {
   if (S.plainFile) { say('gd needs an action\'s file: ' + S.plainFile + ' has no action'); return; }
   const file = SRC.file;
   let res;
-  try { res = await post('/api/source/definition', { file, text: view.state.doc.toString(), offset: view.state.selection.main.head }); } catch (e) { say(e.message); return; }
+  try { res = await post('/api/source/definition', { file, text: docText(view.state.doc), offset: view.state.selection.main.head }); } catch (e) { say(e.message); return; }
   if (file !== SRC.file) return;
   const locs = res.locations;
   if (!locs.length) { say('no definition under the cursor'); return; }
@@ -489,14 +494,16 @@ export function mayCompleteYAML(state, pos) {
 // of server item; a ref or dependency is a class.
 const KIND_TYPES = { macro: 'function', tag: 'keyword', configKey: 'property', configValue: 'enum' };
 
-async function serverSource(context) {
+export async function serverSource(context) {
+  const dead = abortGuard(context);
+  if (dead()) return null;
   const { state, pos } = context;
   if (!SRC.view || isPy() || isConfig()) return null;
   const before = state.doc.sliceString(Math.max(0, pos - 200), pos);
   if (!context.explicit && !(isYAML() ? mayCompleteYAML(state, pos) : mayComplete(before, state, pos))) return null;
   let res;
-  try { res = await post('/api/source/complete', { file: SRC.file, text: state.doc.toString(), offset: pos }); } catch { return null; }
-  if (!res || !res.items.length) return null;
+  try { res = await post('/api/source/complete', { file: SRC.file, text: docText(state.doc), offset: pos }); } catch { return null; }
+  if (dead() || !res || !res.items.length) return null;
   const from = Math.min(...res.items.map((i) => i.from));
   // Names match as Scratch's tables do, by any part or a few words of
   // them ($0300_ROI finds 0300_PROMOTIONS_DATA_ROI), so the list is
@@ -527,11 +534,12 @@ async function serverSource(context) {
 // lists them, asked for once a file shown.
 let settingKeys = null;
 async function configSource(context) {
-  if (!isConfig()) return null;
+  const dead = abortGuard(context);
+  if (dead() || !isConfig()) return null;
   if (!settingKeys) settingKeys = get('/api/settings').then((a) => a.keys, () => { settingKeys = null; return null; });
   const [{ optionsAt }, keys] = await Promise.all([import('./settings-complete.js'), settingKeys]);
-  if (context.aborted || !keys) return null;
-  return optionsAt(context.state.doc.toString(), context.pos, keys, true, context.explicit);
+  if (dead() || !keys) return null;
+  return optionsAt(docText(context.state.doc), context.pos, keys, true, context.explicit);
 }
 
 // compileGen counts the compiles finished, after which a $'s refs are
@@ -544,7 +552,9 @@ function inLiteral(state, pos) {
   return /comment|string/.test(node.name) && node.to >= pos && node.from < pos;
 }
 
-async function columnSource(context) {
+export async function columnSource(context) {
+  const dead = abortGuard(context);
+  if (dead()) return null;
   const { state, pos } = context;
   if (!SRC.view || (SRC.view.lang !== 'sqlx' && SRC.view.lang !== 'sql')) return null;
   const tok = context.matchBefore(/[A-Za-z_][\w]*(?:\.[\w]*)*$|[A-Za-z_]?$/);
@@ -558,9 +568,9 @@ async function columnSource(context) {
   if (fn && fn.values) return null;
   if (clauseSpot(state, tok) || (fn && pivotAggregate(state, tok))) return null;
   if (tok.from === tok.to && !context.explicit) return null;
-  const text = state.doc.toString();
+  const text = docText(state.doc);
   const res = await refsOf(text);
-  if (!res || inSpans(res.js, pos)) return null;
+  if (dead() || !res || inSpans(res.js, pos)) return null;
   const parts = tok.text.split('.');
   const qual = parts.slice(0, -1);
   const from = tok.from + tok.text.length - parts[parts.length - 1].length;
@@ -583,6 +593,7 @@ async function columnSource(context) {
     if (!shown.length) return null;
   }
   const cards = await Promise.all(shown.map(async (t) => ({ t, card: await tableCard(t.ref) })));
+  if (dead()) return null;
   const options = [];
   const names = new Set();
   const merged = cards.map(({ t, card }) => ({ name: t.ref.table, aliases: t.aliases, owner: t.ref.table, cols: columnsOf(card) }));
@@ -619,7 +630,7 @@ function functionPlace(state, tok) {
   if (sql === null || inTemplate(state, tok.from === tok.to ? tok.from : tok.to)) return null;
   if (inFromList(blank(sql), tok.from)) return null;
   if (tok.text.includes('.')) return /^safe\.\w*$/i.test(tok.text) ? { from: tok.from + 5 } : null;
-  const values = valueOptions(sql.slice(0, tok.from));
+  const values = valueOptions(sql, tok.from);
   return values ? { from: tok.from, values } : { from: tok.from };
 }
 
@@ -639,11 +650,13 @@ function clauseSpot(state, tok) {
 
 // pivotAggregate is whether tok is where PIVOT( takes its aggregate call,
 // which is all functionSource offers there.
-const pivotAggregate = (state, tok) => !tok.text.includes('.') && inPivotAggregate(sqlOf(state).slice(0, tok.from));
+const pivotAggregate = (state, tok) => !tok.text.includes('.') && inPivotAggregate(sqlOf(state), tok.from);
 
 // functionSource offers the warehouse's functions below the columns, as soon as
 // they are here: an argument's values alone, as soon as it begins.
-async function functionSource(context) {
+export async function functionSource(context) {
+  const dead = abortGuard(context);
+  if (dead()) return null;
   const { state, pos } = context;
   if (!SRC.view || isPy()) return null;
   const tok = context.matchBefore(/[A-Za-z_][\w]*(?:\.[\w]*)*$|[A-Za-z_]?$/);
@@ -651,17 +664,18 @@ async function functionSource(context) {
   if (clauseSpot(state, tok)) {
     if (tok.from === tok.to && !context.explicit) return null;
     const clauses = await clauseOptions(9);
-    return clauses.length ? { from: tok.from, options: clauses, validFor: beginsClause } : null;
+    return !dead() && clauses.length ? { from: tok.from, options: clauses, validFor: beginsClause } : null;
   }
   // The function list first, so an argument's values are known; in PIVOT(
   // the aggregates alone.
   await loadFunctions();
+  if (dead()) return null;
   const at = functionPlace(state, tok);
   if (!at) return null;
-  const fns = await functionOptions(1, !at.values && pivotAggregate(state, tok));
   if (at.values) return { from: at.from, options: at.values, validFor: /^[\w()]*$/ };
   if (tok.from === tok.to && !context.explicit) return null;
-  return fns.length ? { from: at.from, options: fns, validFor: /^\w*$/ } : null;
+  const fns = await functionOptions(1, pivotAggregate(state, tok));
+  return !dead() && fns.length ? { from: at.from, options: fns, validFor: /^\w*$/ } : null;
 }
 
 // ---- errors ----
@@ -736,7 +750,7 @@ async function checkYAML() {
   const file = SRC.file;
   const doc = ed.view.state.doc;
   let res;
-  try { res = await post('/api/source/yaml', { file, text: doc.toString() }); } catch { return; }
+  try { res = await post('/api/source/yaml', { file, text: docText(doc) }); } catch { return; }
   // An edit since has its own check coming.
   if (seq !== yamlSeq || file !== SRC.file || ed.view.state.doc !== doc) return;
   if (!res.schema) { unschemaed = file; return; }

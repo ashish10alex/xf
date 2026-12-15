@@ -1,6 +1,7 @@
 package web
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -1167,5 +1168,207 @@ func TestSessionSaveConcurrentInspectorNoRace(t *testing.T) {
 	wg.Wait()
 	if saves.Load() < 20 {
 		t.Errorf("saves before close = %d, want at least 20", saves.Load())
+	}
+}
+
+func TestSourceIfHashUnchanged(t *testing.T) {
+	big := strings.Repeat("SELECT 1 AS a, 2 AS b -- padding\n", 400)
+	png := "\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
+	svg := `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"></svg>`
+	root, ts, c := newSourceTest(t, map[string]string{
+		"definitions/orders.sqlx": big,
+		"assets/logo.png":         png,
+		"assets/icon.svg":         svg,
+	})
+	path := filepath.Join(root, "definitions", "orders.sqlx")
+
+	var v sourceView
+	getJSON(t, c, ts.URL+"/api/source?file=definitions/orders.sqlx", &v)
+	if v.Hash == "" || v.Text != big || v.BaseStamp != "none" {
+		t.Fatalf("initial source = hash:%q len:%d baseStamp:%q", v.Hash, len(v.Text), v.BaseStamp)
+	}
+
+	readRaw := func(rawURL string) (int, []byte) {
+		t.Helper()
+		res, err := c.Get(rawURL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		b, err := io.ReadAll(res.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.StatusCode, b
+	}
+
+	// Matching ifHash returns a tiny unchanged payload without file text.
+	for _, q := range []string{
+		ts.URL + "/api/source?file=definitions/orders.sqlx&ifHash=" + v.Hash,
+		ts.URL + "/api/source?file=definitions/orders.sqlx&ifHash=" + v.Hash + "&ifBase=none",
+	} {
+		code, body := readRaw(q)
+		if code != http.StatusOK {
+			t.Fatalf("GET %s: status %d, body %s", q, code, body)
+		}
+		if len(body) >= 256 || bytes.Contains(body, []byte(`"text"`)) {
+			t.Fatalf("GET %s: expected compact body without text, got %d bytes: %s", q, len(body), body)
+		}
+		var u sourceUnchangedView
+		if err := json.Unmarshal(body, &u); err != nil {
+			t.Fatal(err)
+		}
+		if !u.Unchanged || u.Hash != v.Hash || u.BaseChanged || u.Base != nil {
+			t.Fatalf("GET %s: unchanged = %+v", q, u)
+		}
+	}
+
+	// Modified file on disk returns the full sourceView with updated text and hash.
+	next := "SELECT 2\n"
+	if err := os.WriteFile(path, []byte(next), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	code, body := readRaw(ts.URL + "/api/source?file=definitions/orders.sqlx&ifHash=" + v.Hash + "&ifBase=none")
+	if code != http.StatusOK {
+		t.Fatalf("modified file status %d, body %s", code, body)
+	}
+	if bytes.Contains(body, []byte(`"unchanged":true`)) {
+		t.Fatalf("modified file returned unchanged: %s", body)
+	}
+	var updated sourceView
+	if err := json.Unmarshal(body, &updated); err != nil {
+		t.Fatal(err)
+	}
+	if updated.Text != next || updated.Hash == v.Hash || updated.Hash == "" {
+		t.Fatalf("updated source = %+v", updated)
+	}
+
+	// Deleted file still returns 404 deleted even when ifHash is sent.
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	code, body = readRaw(ts.URL + "/api/source?file=definitions/orders.sqlx&ifHash=" + updated.Hash)
+	var errRes errorView
+	if err := json.Unmarshal(body, &errRes); err != nil {
+		t.Fatal(err)
+	}
+	if code != http.StatusNotFound || errRes.Kind != "deleted" {
+		t.Fatalf("deleted with ifHash: status %d body %+v, want 404 deleted", code, errRes)
+	}
+
+	// Forbidden paths are still rejected with 403.
+	if st := getStatus(t, c, ts.URL+"/api/source?file=../secret.sqlx&ifHash="+v.Hash); st != http.StatusForbidden {
+		t.Errorf("traversal with ifHash: status %d, want 403", st)
+	}
+
+	// Binary image and editable SVG also honor ifHash.
+	var imgView sourceView
+	getJSON(t, c, ts.URL+"/api/source?file=assets/logo.png", &imgView)
+	code, body = readRaw(ts.URL + "/api/source?file=assets/logo.png&ifHash=" + imgView.Hash)
+	if code != http.StatusOK || bytes.Contains(body, []byte(`"image"`)) {
+		t.Fatalf("unchanged png: status %d body %s", code, body)
+	}
+	var imgUnchanged sourceUnchangedView
+	if err := json.Unmarshal(body, &imgUnchanged); err != nil || !imgUnchanged.Unchanged || imgUnchanged.Hash != imgView.Hash {
+		t.Fatalf("unchanged png decoded = %+v, err = %v", imgUnchanged, err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "assets", "logo.png"), []byte(png+"extra"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var imgUpdated sourceView
+	getJSON(t, c, ts.URL+"/api/source?file=assets/logo.png&ifHash="+imgView.Hash, &imgUpdated)
+	if imgUpdated.Hash == imgView.Hash || imgUpdated.Image == nil {
+		t.Fatalf("modified png = %+v", imgUpdated)
+	}
+
+	var svgView sourceView
+	getJSON(t, c, ts.URL+"/api/source?file=assets/icon.svg", &svgView)
+	code, body = readRaw(ts.URL + "/api/source?file=assets/icon.svg&ifHash=" + svgView.Hash + "&ifBase=none")
+	if code != http.StatusOK || bytes.Contains(body, []byte(`"text"`)) {
+		t.Fatalf("unchanged svg: status %d body %s", code, body)
+	}
+	var svgUnchanged sourceUnchangedView
+	if err := json.Unmarshal(body, &svgUnchanged); err != nil || !svgUnchanged.Unchanged || svgUnchanged.Hash != svgView.Hash {
+		t.Fatalf("unchanged svg decoded = %+v, err = %v", svgUnchanged, err)
+	}
+}
+
+func TestSourceIfHashGitBaseRefresh(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("no git")
+	}
+	root, ts, c := newSourceTest(t, map[string]string{"definitions/orders.sqlx": "SELECT 1\n"})
+	git := func(args ...string) {
+		t.Helper()
+		if out, err := exec.Command("git", append([]string{"-C", root}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	git("init", "-q")
+	git("add", "definitions/orders.sqlx")
+	settleIndex(t, root)
+
+	// Unstaged edit: working tree is SELECT 2 while index base is SELECT 1.
+	path := filepath.Join(root, "definitions", "orders.sqlx")
+	if err := os.WriteFile(path, []byte("SELECT 2\n"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+
+	var v sourceView
+	getJSON(t, c, ts.URL+"/api/source?file=definitions/orders.sqlx", &v)
+	if v.Base == nil || *v.Base != "SELECT 1\n" || v.BaseStamp == "" {
+		t.Fatalf("initial git source = %+v, want base SELECT 1 and non-empty baseStamp", v)
+	}
+
+	// Same content and same git index stamp: returns unchanged without text or base.
+	res, err := c.Get(ts.URL + "/api/source?file=definitions/orders.sqlx&ifHash=" + v.Hash + "&ifBase=" + url.QueryEscape(v.BaseStamp))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(res.Body)
+	_ = res.Body.Close()
+	if res.StatusCode != http.StatusOK || bytes.Contains(body, []byte(`"text"`)) || bytes.Contains(body, []byte(`"base"`)) {
+		t.Fatalf("unchanged with matching ifBase: status %d body %s", res.StatusCode, body)
+	}
+	var u sourceUnchangedView
+	if err := json.Unmarshal(body, &u); err != nil || !u.Unchanged || u.BaseChanged {
+		t.Fatalf("unchanged with matching ifBase decoded = %+v, err = %v", u, err)
+	}
+
+	// Stage the edit: working tree bytes/hash stay identical, but git index base changes.
+	git("add", "definitions/orders.sqlx")
+	res, err = c.Get(ts.URL + "/api/source?file=definitions/orders.sqlx&ifHash=" + v.Hash + "&ifBase=" + url.QueryEscape(v.BaseStamp))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ = io.ReadAll(res.Body)
+	_ = res.Body.Close()
+	if res.StatusCode != http.StatusOK || bytes.Contains(body, []byte(`"text"`)) {
+		t.Fatalf("staged with stale ifBase: status %d body %s", res.StatusCode, body)
+	}
+	u = sourceUnchangedView{}
+	if err := json.Unmarshal(body, &u); err != nil {
+		t.Fatal(err)
+	}
+	if !u.Unchanged || u.Hash != v.Hash || !u.BaseChanged || u.Base == nil || *u.Base != "SELECT 2\n" {
+		t.Fatalf("staged with stale ifBase = %+v, want unchanged with baseChanged and SELECT 2", u)
+	}
+
+	// Once the new index settles, the new baseStamp lets subsequent checks skip base again.
+	settleIndex(t, root)
+	u = sourceUnchangedView{}
+	getJSON(t, c, ts.URL+"/api/source?file=definitions/orders.sqlx&ifHash="+v.Hash+"&ifBase="+url.QueryEscape(v.BaseStamp), &u)
+	if !u.Unchanged || !u.BaseChanged || u.BaseStamp == "" || u.BaseStamp == v.BaseStamp {
+		t.Fatalf("settled refresh = %+v, want new baseStamp", u)
+	}
+
+	res, err = c.Get(ts.URL + "/api/source?file=definitions/orders.sqlx&ifHash=" + v.Hash + "&ifBase=" + url.QueryEscape(u.BaseStamp))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ = io.ReadAll(res.Body)
+	_ = res.Body.Close()
+	if res.StatusCode != http.StatusOK || bytes.Contains(body, []byte(`"base"`)) || bytes.Contains(body, []byte(`"text"`)) {
+		t.Fatalf("matching new ifBase: status %d body %s", res.StatusCode, body)
 	}
 }

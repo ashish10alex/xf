@@ -147,3 +147,213 @@ test('opened from an editor, it shows no single-letter keys: they type there', a
   hooks.sourceFile = was.file;
   S.view = was.view;
 });
+
+function deferred() {
+  let resolve, reject;
+  const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+  return { promise, resolve, reject };
+}
+
+const jsonResp = (body, status = 200) => new Response(JSON.stringify(body), {
+  status,
+  headers: { 'Content-Type': 'application/json' },
+});
+
+test('rapid setPaletteQuery on a cold palette issues only one /api/files request', async () => {
+  const { openPalette, setPaletteQuery, paletteList, paletteResults, paletteSettled, cancelPalette } = await import('../assets/state.js');
+  const prevFetch = globalThis.fetch;
+  const prevKey = S.key;
+  const reqs = [];
+  globalThis.fetch = (url) => {
+    if (url === '/api/files') {
+      const d = deferred();
+      reqs.push(d);
+      return d.promise;
+    }
+    return Promise.resolve(jsonResp({}));
+  };
+  try {
+    S.key = 'palette-dedup-cold';
+    openPalette('');
+    setPaletteQuery('o');
+    setPaletteQuery('or');
+    setPaletteQuery('ord');
+    assert.equal(reqs.length, 1, 'typing while /api/files is in flight coalesces to one request');
+
+    reqs[0].resolve(jsonResp({ files }));
+    await paletteSettled();
+
+    assert.deepEqual(paths(paletteList()), ['definitions/orders.sqlx', 'definitions/reporting/orders_daily.sqlx']);
+    assert.equal(paletteResults().count, 2);
+    assert.equal(paletteResults().total, files.length);
+  } finally {
+    cancelPalette();
+    S.key = prevKey;
+    globalThis.fetch = prevFetch;
+  }
+});
+
+test('cold palette recovers cleanly after an in-flight /api/files failure', async () => {
+  const { openPalette, setPaletteQuery, paletteFilesState, paletteList, paletteSettled, cancelPalette } = await import('../assets/state.js');
+  const prevFetch = globalThis.fetch;
+  const prevKey = S.key;
+  const reqs = [];
+  globalThis.fetch = (url) => {
+    if (url === '/api/files') {
+      const d = deferred();
+      reqs.push(d);
+      return d.promise;
+    }
+    return Promise.resolve(jsonResp({}));
+  };
+  try {
+    S.key = 'palette-dedup-fail';
+    openPalette('');
+    setPaletteQuery('o');
+    setPaletteQuery('or');
+    assert.equal(reqs.length, 1);
+
+    reqs[0].resolve(jsonResp({ error: 'git failed' }, 500));
+    await paletteSettled();
+    assert.equal(paletteFilesState().files, null);
+    assert.equal(paletteFilesState().error, 'git failed');
+
+    // A follow-up query retries cleanly instead of staying wedged on the failed promise.
+    setPaletteQuery('ord');
+    setPaletteQuery('orde');
+    assert.equal(reqs.length, 2, 'retry after failure starts one new request and coalesces subsequent edits');
+
+    reqs[1].resolve(jsonResp({ files }));
+    await paletteSettled();
+    assert.equal(paletteFilesState().error, '');
+    assert.deepEqual(paths(paletteList()), ['definitions/orders.sqlx', 'definitions/reporting/orders_daily.sqlx']);
+  } finally {
+    cancelPalette();
+    S.key = prevKey;
+    globalThis.fetch = prevFetch;
+  }
+});
+
+test('project switches invalidate cached and in-flight /api/files requests', async () => {
+  const { openPalette, setPaletteQuery, paletteFilesState, paletteList, paletteSettled, cancelPalette } = await import('../assets/state.js');
+  const prevFetch = globalThis.fetch;
+  const prevKey = S.key;
+  const reqs = [];
+  globalThis.fetch = (url, opts) => {
+    if (url === '/api/files') {
+      const d = deferred();
+      reqs.push({ d, key: opts && opts.headers && opts.headers['X-Xf-Project'] });
+      return d.promise;
+    }
+    return Promise.resolve(jsonResp({}));
+  };
+  try {
+    S.key = 'palette-proj-a';
+    openPalette('');
+    assert.equal(reqs.length, 1);
+    assert.equal(reqs[0].key, 'palette-proj-a');
+
+    // Switch project while proj-a's fetch is still in flight.
+    S.key = 'palette-proj-b';
+    assert.equal(paletteFilesState().files, null);
+    setPaletteQuery('beta');
+    assert.equal(reqs.length, 2);
+    assert.equal(reqs[1].key, 'palette-proj-b');
+
+    // Stale proj-a response arriving late must not populate proj-b.
+    reqs[0].d.resolve(jsonResp({ files: [{ path: 'alpha/beta.sqlx' }] }));
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(paletteFilesState().files, null);
+
+    reqs[1].d.resolve(jsonResp({ files: [{ path: 'beta/only.sqlx' }] }));
+    await paletteSettled();
+    assert.deepEqual(paths(paletteList()), ['beta/only.sqlx']);
+
+    // Switching again after proj-b settled invalidates cached files and fetches proj-c.
+    S.key = 'palette-proj-c';
+    assert.equal(paletteFilesState().files, null);
+    setPaletteQuery('gamma');
+    assert.equal(reqs.length, 3);
+    assert.equal(reqs[2].key, 'palette-proj-c');
+    reqs[2].d.resolve(jsonResp({ files: [{ path: 'gamma/model.sqlx' }] }));
+    await paletteSettled();
+    assert.deepEqual(paths(paletteList()), ['gamma/model.sqlx']);
+  } finally {
+    cancelPalette();
+    S.key = prevKey;
+    globalThis.fetch = prevFetch;
+  }
+});
+
+test('normalized file paths are cached across queries and selection moves do not re-rank', async () => {
+  const { openPalette, setPaletteQuery, paletteResults, paletteSettled, cancelPalette } = await import('../assets/state.js');
+  const { Palette } = await import('../assets/view.js');
+  const { readFileSync } = await import('node:fs');
+
+  // 1. WeakMap caches normalized paths/basenames per file list across keystrokes.
+  let reads = 0;
+  const tracked = files.map((f) => {
+    const raw = f.path;
+    const entry = { git: f.git };
+    Object.defineProperty(entry, 'path', {
+      enumerable: true,
+      get() { reads++; return raw; },
+    });
+    return entry;
+  });
+  const lead = ['definitions/sources.js', 'README.md'];
+  assert.deepEqual(paths(rankFiles(tracked, 'o', lead)), [
+    'definitions/sources.js', 'definitions/orders.sqlx', 'includes/constants.js',
+    'definitions/reporting/orders_daily.sqlx', 'workflow_settings.yaml',
+  ]);
+  // Rank reads each entry's path once while building the index (paths() reads each returned item once).
+  const afterFirst = reads;
+  assert.equal(afterFirst, tracked.length + 5);
+  rankFiles(tracked, 'or', lead);
+  rankFiles(tracked, 'ord', lead);
+  rankFiles(tracked, 'def ord', lead);
+  rankFiles(tracked, 'wfs', lead);
+  assert.equal(reads, afterFirst, 'subsequent queries reuse cached normalized metadata without re-reading path');
+
+  // 2. Selection changes reuse the memoized ranked result & counts without re-ranking.
+  const prevFetch = globalThis.fetch;
+  const prevKey = S.key;
+  const big = Array.from({ length: 520 }, (_, i) => ({ path: `definitions/item_${String(i).padStart(3, '0')}.sqlx` }));
+  globalThis.fetch = async (url) => (url === '/api/files' ? jsonResp({ files: big }) : jsonResp({}));
+  try {
+    S.key = 'palette-memo-render';
+    openPalette('');
+    await paletteSettled();
+    setPaletteQuery('item');
+
+    const r1 = paletteResults();
+    assert.equal(r1.items.length, 500, 'visible list capped at maxFileRows');
+    assert.equal(r1.count, 520, 'count reflects all matching files');
+    assert.equal(r1.total, 520);
+
+    // Moving cursor does not re-rank or re-slice.
+    S.palette.cursor = 1;
+    const r2 = paletteResults();
+    S.palette.cursor = 2;
+    const r3 = paletteResults();
+    assert.equal(r2, r1);
+    assert.equal(r3, r1);
+    assert.equal(r2.items, r1.items);
+
+    // Rendering Palette() produces the count and list from a single paletteResults() call.
+    const vnode = Palette();
+    const textOf = (n) => (n == null || typeof n === 'boolean' ? '' : Array.isArray(n) ? n.map(textOf).join('') : typeof n === 'object' ? textOf(n.props && n.props.children) : String(n));
+    assert.ok(textOf(vnode).includes('520/520'));
+    assert.equal(paletteResults(), r1, 'Palette render did not invalidate or recompute cached file ranking');
+
+    const viewSrc = readFileSync(new URL('../assets/view.js', import.meta.url), 'utf8');
+    const palSrc = viewSrc.slice(viewSrc.indexOf('export function Palette()'), viewSrc.indexOf('function helpSections()'));
+    assert.ok(palSrc.includes('st.paletteResults()'), 'Palette renders from combined paletteResults()');
+    assert.ok(!palSrc.includes('st.matchedFiles('), 'Palette does not call matchedFiles() separately for counts');
+  } finally {
+    cancelPalette();
+    S.key = prevKey;
+    globalThis.fetch = prevFetch;
+  }
+});

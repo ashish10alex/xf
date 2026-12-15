@@ -101,6 +101,7 @@ function TabBar() {
   const newTip = `New scratch tab (${mac ? '⌥t' : 'alt+t'})`;
   const closeTip = `Close tab (${mac ? '⌥w' : 'alt+w'})`;
   const openTabs = SC.tabs.filter((t) => t.cur);
+  const labels = sc.tabLabels();
   const canDragTab = !SC.standalone && (openTabs.length > 1 || !SC.popout);
   return html`<div class="sc-tabbar" role="tablist" aria-label="Scratch tabs">
     ${openTabs.map((t) => {
@@ -111,7 +112,7 @@ function TabBar() {
         : r && r.phase === 'failed' ? html`<span class="sc-tab-state error">✗</span>`
         : r && r.phase === 'done' ? html`<span class="sc-tab-state ok">✓</span>`
         : null;
-      const label = sc.tabLabel(t);
+      const label = labels.get(t);
       const cur = t.cur;
       const tip = [cur.description || '', cur.tag ? '#' + cur.tag : '', cur.protected ? 'protected' : '', cur.id ? cur.id + '.sql' : 'new scratch', cur.from ? 'from ' + cur.from : '', cur.project ? [cur.project, cur.location].filter(Boolean).join(' · ') : '', canDragTab ? 'drag out for new window' : ''].filter(Boolean).join(' · ');
       return html`<div key=${t.key} ref=${on ? activeRef : null} class=${'sc-tab' + (on ? ' on' : '')} role="tab" aria-selected=${on} title=${tip}

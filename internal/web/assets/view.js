@@ -18,9 +18,7 @@ import * as scm from './scm.js';
 import { GitOutput } from './scm-view.js';
 import { ForgePill } from './forge-view.js';
 import * as search from './search.js';
-import { DiffPane } from './diff-view.js';
 import { BuffersOverlay } from './buffers-view.js';
-import { ExternalsTable } from './externals-view.js';
 import { TargetSection } from './target-view.js';
 import { ProdForm, prodOptionsOf } from './prod-form-view.js';
 import { vimKey } from './editor.js';
@@ -46,8 +44,7 @@ function plainSourceHelp() {
     [st.onMac ? '⌘/' : 'ctrl+/', 'comment out or back in (the selection\'s lines; also the Scratch editor)'], ['ctrl+shift+↑/↓', 'add a cursor above/below, to type on several lines at once (esc: one cursor again)'], ['ctrl+o/ctrl+i', 'jump back/forward'],
     [cmds + ' Buffers:', 'next/prev buffer (files opened), list, remove the one shown'], ['backspace', 'back from go to definition (outside the editor)']];
 }
-import { SettingsPage, GearButton } from './settings-view.js';
-import { SET } from './settings.js';
+import { SET, openSettings } from './settings.js';
 import { ThemeButton, ThemePicker } from './theme-view.js';
 import { WindowsPill, WindowsList, startTearDrag, wasDragged } from './windows-view.js';
 import { windowOf, windowsOn } from './windows.js';
@@ -151,7 +148,7 @@ function ActionsPane({ fill }) {
     const list = v ? v.pane : S.lastPane.pane;
     const kindW = Math.max(...list.map((a) => a.kind.length)) + 1;
     body = html`<div class="actions">
-      ${v && v.externals && html`<${ExternalsTable} />`}
+      ${v && v.externals && html`<${ExternalsHost} />`}
       ${!(v && v.externals) && list.map((a) => html`<div class=${'action' + (a.id === S.sel ? ' sel' : '')} key=${a.id}
           onMouseDown=${(e) => { e.stopPropagation(); st.clickAction(a.id); }}
           ref=${(el) => { if (el && a.id === S.sel) scrollNearest(el); }}>
@@ -726,7 +723,7 @@ function SourcePane() {
       <button class="src-bar-btn" title="Preview SVG image"
         onMouseDown=${(ev) => { ev.preventDefault(); ev.stopPropagation(); src.toggleImageSource(); }}>preview</button>
     </div>`}
-    ${d ? html`<${DiffPane} d=${d}><${SourceBox} /><//>` : img ? html`<${ImageHost} v=${SRC.view} />` : html`<${SourceBox} />`}
+    ${d ? html`<${DiffHost} d=${d}><${SourceBox} /><//>` : img ? html`<${ImageHost} v=${SRC.view} />` : html`<${SourceBox} />`}
     ${msg && !d && !img && html`<div class="src-msg dim">${msg}</div>`}
   <//>`;
 }
@@ -1300,9 +1297,9 @@ export function ActionRow({ it, sel, words, onHover, onPick }) {
     <span class=${'kind-chip ' + kindClass(it.short)}>${it.disabled ? 'off ' : ''}${it.kind}</span></div>`;
 }
 
-function Palette() {
+export function Palette() {
   const p = S.palette;
-  const list = st.paletteList();
+  const { items: list, count, total, kinds } = st.paletteResults();
   const commands = st.commandQuery() !== null;
   const projects = st.projectQuery() !== null;
   const symbols = st.symbolQuery() !== null;
@@ -1310,9 +1307,6 @@ function Palette() {
   const pf = files ? st.paletteFilesState() : null;
   const subject = S.view ? ' · ' + (symbols ? (S.view.file || (S.view.schema + '.' + S.view.name)) : (S.view.schema + '.' + S.view.name)) : '';
   const title = p.scratch ? 'scratch commands' : p.checks ? 'checks commands' : p.depGraph ? 'dependency graph commands' : projects ? 'open projects' : symbols ? 'symbols' + subject : commands ? 'commands' + subject : files ? 'find file' : 'find action';
-  const kinds = symbols ? st.symbolKinds() : [];
-  const total = projects ? S.open.length : symbols ? (p.symbols ? p.symbols.length : 0) : commands ? p.commands.length : files ? (pf.files || []).length : p.total;
-  const count = projects ? list.length : symbols ? list.length : commands ? list.length : files ? st.matchedFiles().length : p.found;
   const move = (n) => { p.cursor = Math.min(Math.max(p.cursor + n, 0), Math.max(list.length - 1, 0)); redraw(); };
   // The query's words, but for its $kind ones, are underlined where they
   // are in a row's name, dataset or path.
@@ -3075,13 +3069,45 @@ function Page() {
       ? html`<div class="app center gone"><p><span class="badge">XF</span> Restarting xf…</p><p class="dim">Opening the updated app.</p></div>`
       : html`<div class="app center gone"><p><span class="badge">XF</span> xf web has quit.</p><p class="dim">Start it again with <code>xf web</code>.</p></div>`;
   }
-  if (SET.open) return html`<${SettingsPage} />`;
+  if (SET.open) return html`<${SettingsHost} />`;
   if (S.mode === 'picker') return html`<${Picker} />`;
   if (S.checks && S[S.checks]) return html`<${ChecksPage} />`;
   if (S.scratch && S.scratch.open) return html`<${ScratchPage} />`;
   if (S.inspector) return html`<${InspectorHost} />`;
   if (S.depGraph) return html`<${DepGraphHost} />`;
   return html`<${Project} />`;
+}
+
+const gearIcon = html`<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path fill="currentColor" d="M19.4 13a7.6 7.6 0 0 0 0-2l2.1-1.6a.5.5 0 0 0 .1-.6l-2-3.5a.5.5 0 0 0-.6-.2l-2.5 1a7.3 7.3 0 0 0-1.7-1l-.4-2.6a.5.5 0 0 0-.5-.5h-4a.5.5 0 0 0-.5.4l-.4 2.7a7.3 7.3 0 0 0-1.7 1l-2.5-1a.5.5 0 0 0-.6.2l-2 3.5a.5.5 0 0 0 .1.6L4.6 11a7.6 7.6 0 0 0 0 2l-2.1 1.6a.5.5 0 0 0-.1.6l2 3.5c.1.2.4.3.6.2l2.5-1c.5.4 1.1.7 1.7 1l.4 2.6c0 .3.2.5.5.5h4c.3 0 .5-.2.5-.4l.4-2.7c.6-.3 1.2-.6 1.7-1l2.5 1c.2.1.5 0 .6-.2l2-3.5a.5.5 0 0 0-.1-.6L19.4 13ZM12 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7Z"/></svg>`;
+function GearButton({ cls }) {
+  return html`<button class=${'gear ' + (cls || '')} title="Settings (ctrl+,)" aria-label="Settings" onClick=${() => openSettings()}>${gearIcon}</button>`;
+}
+
+let settingsPage = null, settingsLoading = null;
+function SettingsHost() {
+  if (settingsPage) return html`<${settingsPage} />`;
+  if (!settingsLoading) {
+    settingsLoading = import('./settings-view.js').then((m) => { settingsPage = m.SettingsPage; redraw(); }, () => { settingsLoading = null; });
+  }
+  return html`<div class="app"><div class="dim pad">loading settings…</div></div>`;
+}
+
+let diffPane = null, diffLoading = null;
+function DiffHost({ d, children }) {
+  if (diffPane) return html`<${diffPane} d=${d}>${children}<//>`;
+  if (!diffLoading) {
+    diffLoading = import('./diff-view.js').then((m) => { diffPane = m.DiffPane; redraw(); }, () => { diffLoading = null; });
+  }
+  return html`<div class="dim pad">loading diff…</div>`;
+}
+
+let externalsTable = null, externalsLoading = null;
+function ExternalsHost() {
+  if (externalsTable) return html`<${externalsTable} />`;
+  if (!externalsLoading) {
+    externalsLoading = import('./externals-view.js').then((m) => { externalsTable = m.ExternalsTable; redraw(); }, () => { externalsLoading = null; });
+  }
+  return html`<div class="dim pad">loading declarations…</div>`;
 }
 
 // DepGraphHost draws the dependency graph's page (ADR 0047), whose module

@@ -1415,6 +1415,96 @@ export function holdUnwrapped(view, on) {
   applyWrap(view);
 }
 
+// CodeMirror's LanguageState.init only parses the first 3000 chars and
+// StreamLanguage stops at the viewport, leaving the rest to ParseWorker's
+// idle timer (100–500 ms, and a full 500 ms in macOS WKWebView where
+// requestIdleCallback is absent). Initial open/set/restore/setLanguage get
+// a synchronous budget so the viewport paints highlighted without flash;
+// scrolling and edits use a tight frame-friendly budget and yield to
+// requestAnimationFrame to finish large unparsed jumps across frames.
+export const OPEN_PARSE_BUDGET = 25;
+export const SCROLL_PARSE_BUDGET = 6;
+const MAX_PARSE_FRAMES = 10;
+
+export function createHighlightSync({
+  getView,
+  getLanguage,
+  commit,
+  syntaxTree = cm.syntaxTree,
+  syntaxTreeAvailable = cm.syntaxTreeAvailable,
+  ensureSyntaxTree = cm.ensureSyntaxTree,
+  scheduleMicrotask = queueMicrotask,
+  requestFrame = (f) => requestAnimationFrame(f),
+  cancelFrame = (id) => cancelAnimationFrame(id),
+}) {
+  let timedOut = null;
+  let slices = null;
+  let parsePending = false;
+  let frameId = 0;
+
+  const hasLang = (lang) => (Array.isArray(lang) ? lang.length > 0 : !!lang);
+  const cancelContinuation = () => {
+    if (frameId) { cancelFrame(frameId); frameId = 0; }
+  };
+  const scheduleFrame = () => {
+    if (frameId) return;
+    frameId = requestFrame(() => {
+      frameId = 0;
+      ensure(SCROLL_PARSE_BUDGET, false);
+    });
+  };
+
+  const ensure = (budget = OPEN_PARSE_BUDGET, isOpen = false) => {
+    const view = getView();
+    if (!view || view.destroyed) { cancelContinuation(); return; }
+    const { state } = view;
+    const lang = getLanguage(state);
+    if (!hasLang(lang)) { cancelContinuation(); return; }
+    if (isOpen) { cancelContinuation(); timedOut = null; slices = null; }
+    if (timedOut && timedOut.doc === state.doc && timedOut.lang === lang) return;
+    const upto = Math.min(view.viewport.to, state.doc.length);
+    if (upto <= 0) return;
+    const curTree = syntaxTree(state);
+    if (curTree.length >= upto && (upto > 200000 || syntaxTreeAvailable(state, upto))) {
+      timedOut = null;
+      slices = null;
+      return;
+    }
+    const tree = ensureSyntaxTree(state, upto, budget);
+    if (!tree) {
+      if (!slices || slices.doc !== state.doc || slices.lang !== lang) {
+        slices = { doc: state.doc, lang, count: 0 };
+      }
+      if (++slices.count >= MAX_PARSE_FRAMES) {
+        timedOut = { doc: state.doc, lang };
+        slices = null;
+      } else {
+        scheduleFrame();
+      }
+      return;
+    }
+    timedOut = null;
+    slices = null;
+    if (tree !== curTree) commit(view);
+  };
+
+  const schedule = (resetSlices = false) => {
+    if (resetSlices) { timedOut = null; slices = null; }
+    if (parsePending || frameId) return;
+    parsePending = true;
+    scheduleMicrotask(() => {
+      parsePending = false;
+      if (!frameId) ensure(SCROLL_PARSE_BUDGET, false);
+    });
+  };
+
+  return {
+    open: () => ensure(OPEN_PARSE_BUDGET, true),
+    schedule,
+    destroy: () => { parsePending = false; cancelContinuation(); },
+  };
+}
+
 // ---- the editor ----
 
 // createEditor makes an editor in parent. opts:
@@ -1480,53 +1570,23 @@ export function createEditor(parent, opts) {
     return true;
   };
 
-  // CodeMirror's LanguageState.init only parses the first 3000 chars and
-  // StreamLanguage stops at the viewport, leaving the rest to ParseWorker's
-  // idle timer (100–500 ms, and a full 500 ms in macOS WKWebView where
-  // requestIdleCallback is absent). Keep the visible viewport parsed
-  // immediately (synchronously on set/setLanguage/restore, and in a microtask
-  // before paint on scroll or resize) within a short time budget so huge
-  // files still never stall.
   let view = null;
-  let timedOut = null;
-  let parsePending = false;
-  const hasLanguage = (state) => {
-    const cur = language.get(state);
-    return Array.isArray(cur) ? cur.length > 0 : !!cur;
-  };
-  const ensureViewport = (budget = 40) => {
-    if (!view || view.destroyed || !hasLanguage(view.state)) return;
-    const { state } = view;
-    const lang = language.get(state);
-    if (timedOut && timedOut.doc === state.doc && timedOut.lang === lang) return;
-    const upto = Math.min(view.viewport.to, state.doc.length);
-    if (upto <= 0) return;
-    const curTree = cm.syntaxTree(state);
-    if (curTree.length >= upto && (upto > 200000 || cm.syntaxTreeAvailable(state, upto))) return;
-    const tree = cm.ensureSyntaxTree(state, upto, budget);
-    if (!tree) { timedOut = { doc: state.doc, lang }; return; }
-    timedOut = null;
-    if (tree !== curTree) {
+  const hlSync = createHighlightSync({
+    getView: () => view,
+    getLanguage: (state) => language.get(state),
+    commit: (v) => {
       const wasQuiet = quiet;
       quiet = true;
-      try { view.dispatch({}); } finally { quiet = wasQuiet; }
-    }
-  };
-  const scheduleViewportParse = () => {
-    if (parsePending) return;
-    parsePending = true;
-    queueMicrotask(() => {
-      parsePending = false;
-      ensureViewport();
-    });
-  };
+      try { v.dispatch({}); } finally { quiet = wasQuiet; }
+    },
+  });
   const viewportHighlight = cm.ViewPlugin.fromClass(class {
-    constructor() { scheduleViewportParse(); }
+    constructor() { hlSync.schedule(false); }
     update(u) {
-      if (u.viewportChanged || u.docChanged || u.transactions.some((tr) => tr.reconfigured)) {
-        scheduleViewportParse();
-      }
+      const changed = u.docChanged || u.transactions.some((tr) => tr.reconfigured);
+      if (u.viewportChanged || changed) hlSync.schedule(changed);
     }
+    destroy() { hlSync.destroy(); }
   });
 
   const extensions = [
@@ -1610,7 +1670,7 @@ export function createEditor(parent, opts) {
     }),
   ];
   view = new EditorView({ parent, state: EditorState.create({ doc: opts.doc || '', extensions }) });
-  ensureViewport();
+  hlSync.open();
 
   owners.set(view, { ...opts, ex: { write: save, quit: () => leave(view), ...(opts.ex || {}) } });
   if (opts.wrap === false) unwrapped.add(view);
@@ -1639,7 +1699,7 @@ export function createEditor(parent, opts) {
           quiet = true;
           try {
             view.dispatch({ effects: language.reconfigure(lang) });
-            ensureViewport();
+            hlSync.open();
           } finally { quiet = false; }
         }
         return;
@@ -1658,7 +1718,7 @@ export function createEditor(parent, opts) {
           if (list) { list.clear(); adapterJumps.delete(a); }
         }
         view.scrollDOM.scrollTop = keepCursor ? top : 0;
-        ensureViewport();
+        hlSync.open();
       } finally { quiet = false; }
     },
     // save is the text, selection and undo history as JSON, for a tab's
@@ -1683,13 +1743,13 @@ export function createEditor(parent, opts) {
           view.dispatch({ effects: undo.reconfigure([]) });
           view.dispatch({ effects: undo.reconfigure([historyField.init(() => past), cm.history()]) });
         }
-        ensureViewport();
+        hlSync.open();
       } finally { quiet = false; }
     },
     setLanguage(ext) {
       if (language.get(view.state) === ext) return;
       view.dispatch({ effects: language.reconfigure(ext) });
-      ensureViewport();
+      hlSync.open();
     },
     setReadOnly: (on) => view.dispatch({ effects: editable.reconfigure(EditorState.readOnly.of(!!on)) }),
     // setMarks underlines each diagnostic ({from, to, severity, message}),
