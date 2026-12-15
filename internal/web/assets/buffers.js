@@ -112,9 +112,10 @@ async function filesNow(files) {
 }
 
 // aim is {file, loads} while the pane is on its way to a buffer's file:
-// SRC.file only changes once the action's view has come and the file
-// starts to load, so until then a step counts from where the last one
-// went, not from the file still shown. Any file loading since ends it.
+// when the action's file isn't known upfront, SRC.file only changes once the
+// action's view arrives and the file starts to load, so until then a step
+// counts from where the last one went, not from the file still shown. Any
+// file loading since ends it.
 let aim = null;
 
 // here is the file the pane shows, or the buffer's it is on its way to.

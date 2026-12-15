@@ -10,7 +10,7 @@
 // without changes reloads when the file changes on disk.
 
 import { EditorView, Vim, getCM, searchKeymap } from './vendor/codemirror.mjs';
-import { S, get, post, redraw, hooks, setFocus, followPending, selectAction, goBack, showPlainFile, rightKey, say } from './state.js';
+import { S, get, post, redraw, hooks, setFocus, followPending, selectAction, selFile, goBack, showPlainFile, rightKey, say } from './state.js';
 import { setBase, baseOf } from './git-hunks.js';
 import { part } from './workspace.js';
 import { noteBuffer, noteAction, dropBuffer } from './buffers.js';
@@ -96,6 +96,9 @@ export function toggleImageSource() {
 
 let ed = null; // the editor while the pane shows: see source-editor.js
 let loadSeq = 0;
+// seeded is the initial file /api/boot carried so the first open renders
+// synchronously without a second round-trip or loading state.
+let seeded = null;
 // loads counts the files the pane has started to load (buffers.js).
 export const loads = () => loadSeq;
 // cursorAfterLoad is the place (see the jump list) to put the cursor at
@@ -120,9 +123,12 @@ export const sourceEditor = () => ed;
 // isLibraryFile says file is named by its path, outside the project: a
 // library's file gd showed (python.js), which the tree doesn't list.
 export const isLibraryFile = (file) => /^\/|^[A-Za-z]:[\\/]/.test(file || '');
-// viewFile is the file to show: the selected action's, a plain file, or
-// the one shown while the project waits for its first graph.
-const viewFile = () => (S.view && S.view.file) || S.plainFile || S.openingFile || '';
+// viewFile is the file to show: the selected action's (known immediately from
+// picked/buffer before /api/action returns), a plain file, or the one shown
+// while the project waits for its first graph.
+const viewFile = () => (S.view && S.view.id === S.sel
+  ? S.view.file || ''
+  : (S.sel && selFile(S.sel)) || (S.view && S.view.file) || S.plainFile || S.openingFile || '');
 // viewAction is the action selected, once its view (of file) is here.
 const viewAction = (file) => (S.view && S.view.id === S.sel && S.view.file === file ? S.sel : '');
 
@@ -280,7 +286,7 @@ function openPlace(e) {
   if (!e.action) {
     if (SRC.dirty) flush().then((ok) => { if (ok) showPlainFile(e.file); });
     else showPlainFile(e.file);
-  } else selectAction(e.action);
+  } else selectAction(e.action, { file: e.file });
   return true;
 }
 
@@ -446,8 +452,10 @@ export function syncFile() {
   const { at, from } = takePlace(file);
   if (file === SRC.file && (SRC.view || SRC.loading || SRC.error)) {
     noteAction(file, viewAction(file));
-    if (at && SRC.loading) cursorAfterLoad = at;
-    else if (at && ed && SRC.view) {
+    if (at && SRC.loading) {
+      if (from) addJump(from, at);
+      cursorAfterLoad = at;
+    } else if (at && ed && SRC.view) {
       at.pos = posIn(ed.view.state.doc, at);
       if (from) addJump(from, at);
       ed.view.dispatch({ selection: { anchor: at.pos }, effects: EditorView.scrollIntoView(at.pos, { y: 'center' }) });
@@ -498,6 +506,7 @@ async function load(file, keepCursor) {
   SRC.deleted = false;
   SRC.error = '';
   if (!file) {
+    seeded = null;
     SRC.view = null;
     if (ed) { ed.set(''); ed.setReadOnly(true); setBase(ed.view, null); }
     if (hooks.sourceShown) hooks.sourceShown(null);
@@ -506,16 +515,31 @@ async function load(file, keepCursor) {
     redraw();
     return;
   }
+  if (!keepCursor && seeded && seeded.root === SRC.root && seeded.view.file === file) {
+    const v = seeded.view;
+    seeded = null;
+    if (v.image && v.image.source && cursorAfterLoad && cursorAfterLoad.file === v.file && cursorAfterLoad.source) {
+      SRC.imageSource = true;
+    }
+    SRC.view = v;
+    SRC.loading = false;
+    show(v, false);
+    if (v.basePending) loadBase(v.file, seq);
+    redraw();
+    return;
+  }
+  seeded = null;
   SRC.loading = true;
   redraw();
   try {
-    const v = await get('/api/source?file=' + encodeURIComponent(file));
+    const v = await get('/api/source?file=' + encodeURIComponent(file) + '&base=cached');
     if (seq !== loadSeq) return;
     if (v.image && v.image.source && cursorAfterLoad && cursorAfterLoad.file === v.file && cursorAfterLoad.source) {
       SRC.imageSource = true;
     }
     SRC.view = v;
     show(v, keepCursor);
+    if (v.basePending) loadBase(v.file, seq);
   } catch (e) {
     if (seq !== loadSeq) return;
     SRC.view = null;
@@ -527,6 +551,21 @@ async function load(file, keepCursor) {
   }
   SRC.loading = false;
   redraw();
+}
+
+// loadBase fetches a file's git index base in the background so gutter hunks
+// never delay showing the file's text.
+async function loadBase(file, seq) {
+  try {
+    const r = await get('/api/source/base?file=' + encodeURIComponent(file));
+    if (seq !== loadSeq || !SRC.view || SRC.view.file !== file || !SRC.view.basePending) return;
+    keepBase(r);
+    if (hooks.sourceBase) hooks.sourceBase(SRC.view);
+  } catch {
+    if (seq !== loadSeq || !SRC.view || SRC.view.file !== file || !SRC.view.basePending) return;
+    delete SRC.view.basePending;
+    if (hooks.sourceBase) hooks.sourceBase(SRC.view);
+  }
 }
 
 // checkDisk reloads a pane without changes whose file changed on disk,
@@ -565,7 +604,7 @@ export async function checkDisk() {
 
 // keepBase compares the text with v's base, when that is another.
 function keepBase(v) {
-  if (SRC.view) SRC.view.base = v.base;
+  if (SRC.view) { SRC.view.base = v.base; delete SRC.view.basePending; }
   if (ed && (v.base ?? null) !== baseOf(ed.view)) setBase(ed.view, v.base);
 }
 
@@ -884,6 +923,7 @@ hooks.sourceBlocks = blocks;
 hooks.sourceHolds = () => SRC.dirty;
 hooks.sourceSave = () => save();
 hooks.sourceFile = () => (SRC.shown ? SRC.file : '');
+hooks.seedSource = (root, v) => { seeded = SRC.shown && v && v.file ? { root, view: v } : null; };
 hooks.sourceView = syncFile;
 hooks.placeAction = placeAction;
 hooks.goToLine = goToLine;

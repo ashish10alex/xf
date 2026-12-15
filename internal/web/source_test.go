@@ -15,6 +15,8 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf16"
@@ -22,6 +24,7 @@ import (
 	"github.com/ashish10alex/xf/internal/engine"
 	"github.com/ashish10alex/xf/internal/frontend"
 	"github.com/ashish10alex/xf/internal/project"
+	"github.com/ashish10alex/xf/internal/session"
 	"github.com/ashish10alex/xf/internal/warehouse"
 )
 
@@ -975,5 +978,194 @@ func TestSourceImage(t *testing.T) {
 	}
 	if code := getStatus(t, c, ts.URL+"/api/source/image?file=../logo.png"); code != http.StatusForbidden {
 		t.Errorf("traversal status = %d, want 403", code)
+	}
+}
+
+func TestSourceBaseEndpoint(t *testing.T) {
+	root, ts, c := newSourceTest(t, map[string]string{
+		"definitions/orders.sqlx": "SELECT 1\n",
+		"definitions/new.sqlx":    "SELECT 2\n",
+		".gitignore":              "ignored.sqlx\n",
+		"ignored.sqlx":            "SELECT 3\n",
+	})
+	// Outside a git repo: base=cached reports neither base nor basePending,
+	// and /api/source/base answers null.
+	var v sourceView
+	getJSON(t, c, ts.URL+"/api/source?file=definitions/orders.sqlx&base=cached", &v)
+	if v.Base != nil || v.BasePending {
+		t.Fatalf("non-git fast load = %+v, want nil base and basePending=false", v)
+	}
+	var b sourceBaseView
+	getJSON(t, c, ts.URL+"/api/source/base?file=definitions/orders.sqlx", &b)
+	if b.Base != nil {
+		t.Fatalf("non-git /api/source/base = %q, want nil", *b.Base)
+	}
+
+	if _, err := exec.LookPath("git"); err != nil {
+		return
+	}
+	for _, args := range [][]string{{"init", "-q"}, {"add", ".gitignore", "definitions/orders.sqlx"}} {
+		if out, err := exec.Command("git", append([]string{"-C", root}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	b = sourceBaseView{}
+	getJSON(t, c, ts.URL+"/api/source/base?file=definitions/orders.sqlx", &b)
+	if b.Base == nil || *b.Base != "SELECT 1\n" {
+		t.Fatalf("tracked /api/source/base = %+v, want SELECT 1", b)
+	}
+	b = sourceBaseView{}
+	getJSON(t, c, ts.URL+"/api/source/base?file=definitions/new.sqlx", &b)
+	if b.Base == nil || *b.Base != "" {
+		t.Fatalf("untracked /api/source/base = %+v, want empty string", b)
+	}
+	b = sourceBaseView{}
+	getJSON(t, c, ts.URL+"/api/source/base?file=ignored.sqlx", &b)
+	if b.Base != nil {
+		t.Fatalf("ignored /api/source/base = %q, want nil", *b.Base)
+	}
+	if code := getStatus(t, c, ts.URL+"/api/source/base?file=../outside.sqlx"); code != http.StatusForbidden {
+		t.Errorf("traversal status = %d, want 403", code)
+	}
+	if code := getStatus(t, c, ts.URL+"/api/source/base?file=definitions/missing.sqlx"); code != http.StatusNotFound {
+		t.Errorf("missing status = %d, want 404", code)
+	}
+}
+
+func TestBootInitialSource(t *testing.T) {
+	root := t.TempDir()
+	write := func(rel, body string) {
+		t.Helper()
+		full := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("definitions/orders.sqlx", "config { type: \"table\" }\nSELECT 1\n")
+	write("README.md", "# hello\n")
+
+	// Before the first compile (no graph), /api/boot embeds SelectedFile's text.
+	s, err := New(Config{
+		Token: "secret",
+		Project: &Project{
+			Deps: frontend.Deps{
+				Engine: newFakeEngine(nil),
+				Root:   root,
+				Resume: session.Session{Selected: "p.mart.orders", SelectedFile: "definitions/orders.sqlx"},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(s.Handler())
+	t.Cleanup(func() { ts.Close(); s.Close() })
+	c := ts.Client()
+	jar := &tokenJar{}
+	c.Jar = jar
+	jar.set(ts.URL)
+	var b bootView
+	getJSON(t, c, ts.URL+"/api/boot?project="+s.startKey, &b)
+	if b.Project.State.HasGraph {
+		t.Fatalf("expected HasGraph=false before first compile")
+	}
+	if b.Project.InitialSource == nil || b.Project.InitialSource.File != "definitions/orders.sqlx" ||
+		!strings.Contains(b.Project.InitialSource.Text, "SELECT 1") || b.Project.InitialSource.Lang != "sqlx" {
+		t.Fatalf("boot initialSource (selectedFile) = %+v, want orders.sqlx text", b.Project.InitialSource)
+	}
+
+	// Plain file in Resume.File takes precedence over SelectedFile.
+	postJSON(t, c, ts.URL+"/api/session", resumeView{File: "README.md", Selected: "p.mart.orders"}, nil)
+	b = bootView{}
+	getJSON(t, c, ts.URL+"/api/boot?project="+s.startKey, &b)
+	if b.Project.InitialSource == nil || b.Project.InitialSource.File != "README.md" || b.Project.InitialSource.Text != "# hello\n" {
+		t.Fatalf("boot initialSource (plain file) = %+v, want README.md text", b.Project.InitialSource)
+	}
+
+	// An older session without SelectedFile still resolves its file from the graph.
+	s2, ts2, c2 := newTestProject(t, &Project{
+		Deps: frontend.Deps{
+			Engine: newFakeEngine(testGraph()),
+			Root:   root,
+			Resume: session.Session{Selected: "p.mart.orders"},
+		},
+	})
+	b = bootView{}
+	getJSON(t, c2, ts2.URL+"/api/boot?project="+s2.startKey, &b)
+	if b.Project.Resume.SelectedFile != "definitions/orders.sqlx" {
+		t.Errorf("boot selectedFile fallback = %q, want definitions/orders.sqlx", b.Project.Resume.SelectedFile)
+	}
+	if b.Project.InitialSource == nil || b.Project.InitialSource.File != "definitions/orders.sqlx" {
+		t.Fatalf("boot initialSource (graph fallback) = %+v, want orders.sqlx", b.Project.InitialSource)
+	}
+
+	// ?source=0 omits InitialSource (used by pop-outs and reconnect resyncs).
+	b = bootView{}
+	getJSON(t, c2, ts2.URL+"/api/boot?project="+s2.startKey+"&source=0", &b)
+	if b.Project.InitialSource != nil {
+		t.Fatalf("boot with source=0 returned initialSource = %+v, want nil", b.Project.InitialSource)
+	}
+
+	// Non-SVG binary images are skipped so /api/boot never hashes large assets.
+	write("assets/logo.png", "\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
+	postJSON(t, c, ts.URL+"/api/session", resumeView{File: "assets/logo.png", Selected: "p.mart.orders"}, nil)
+	b = bootView{}
+	getJSON(t, c, ts.URL+"/api/boot?project="+s.startKey, &b)
+	if b.Project.InitialSource != nil {
+		t.Fatalf("boot initialSource for png = %+v, want nil", b.Project.InitialSource)
+	}
+}
+
+// TestSessionSaveConcurrentInspectorNoRace verifies POST /api/session persists
+// before close and deep-copies Session.Inspector under saveMu/p.mu so
+// concurrent inspector writes never race with session.Save marshalling.
+func TestSessionSaveConcurrentInspectorNoRace(t *testing.T) {
+	root := t.TempDir()
+	var saves atomic.Int32
+	s, ts, c := newTestProject(t, &Project{
+		Deps: frontend.Deps{
+			Engine: newFakeEngine(testGraph()),
+			Root:   root,
+			Resume: session.Session{Selected: "p.mart.orders"},
+		},
+		SaveSession: func(sess session.Session) {
+			if _, err := json.Marshal(sess); err != nil {
+				t.Errorf("marshal session: %v", err)
+			}
+			saves.Add(1)
+		},
+	})
+	_ = s
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for i := range 20 {
+			sel := project.ActionID("p.mart.orders")
+			if i%2 == 1 {
+				sel = "p.raw.orders"
+			}
+			postJSON(t, c, ts.URL+"/api/session", resumeView{Selected: sel}, nil)
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for range 20 {
+			postJSON(t, c, ts.URL+"/api/inspector/state", map[string]any{
+				"key": "p.mart.orders",
+				"state": map[string]any{
+					"depth":  2,
+					"global": "WHERE 1=1",
+					"rows":   map[string]any{"p.raw.orders": map[string]any{"off": false, "filter": "id > 0"}},
+				},
+			}, nil)
+		}
+	}()
+	wg.Wait()
+	if saves.Load() < 20 {
+		t.Errorf("saves before close = %d, want at least 20", saves.Load())
 	}
 }

@@ -68,6 +68,8 @@ let loadedFor = null;
 function restore() {
   if (loadedFor === root()) return;
   loadedFor = root();
+  inFlight = false;
+  queued = false;
   cancelDragExpand();
   Object.assign(T, { projCursor: '', shown: false, view: 'files', width: 0, open: {}, files: [], dirs: [], lazyDirs: [], dirEntries: {}, loadingDirs: {}, loaded: false, refreshing: false, error: '', cursor: '', centre: null, filter: '', filtering: false, prompt: null, drag: null });
   try {
@@ -165,12 +167,17 @@ function projectsKey(k) {
 
 // ---- listing ----
 
-let seq = 0, timer = 0;
+let seq = 0, timer = 0, inFlight = false, queued = false;
 
-// refresh lists the files again, soon: events come in bursts.
+// refresh lists the files again, soon: events come in bursts. The first load
+// starts immediately so opening a project doesn't wait for the debounce; any
+// refreshes arriving while it is in flight coalesce into one follow-up rather
+// than aborting and starving the first response.
 export function refresh() {
   if (!T.shown || S.mode !== 'project') return;
+  if (!T.loaded && inFlight) { queued = true; return; }
   clearTimeout(timer);
+  if (!T.loaded && !T.error) { load(); return; }
   timer = setTimeout(load, 80);
 }
 
@@ -185,6 +192,8 @@ const showHidden = () => !(S.boot && S.boot.showHiddenFiles === false);
 
 async function load(explicit) {
   const n = ++seq;
+  inFlight = true;
+  queued = false;
   if (explicit) {
     T.refreshing = true;
     redraw();
@@ -209,7 +218,11 @@ async function load(explicit) {
     if (n !== seq) return;
     T.error = e.message;
   } finally {
-    if (n === seq) T.refreshing = false;
+    if (n === seq) {
+      inFlight = false;
+      T.refreshing = false;
+      if (queued) { queued = false; refresh(); }
+    }
   }
   redraw();
 }

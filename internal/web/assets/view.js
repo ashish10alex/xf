@@ -686,7 +686,7 @@ function SourcePane() {
   const bits = [];
   if (SRC.file) bits.push(SRC.deleted ? html`<span class="src-deleted-name">${SRC.file}</span>` : SRC.file);
   let msg = '';
-  if (!v && !S.plainFile && !S.openingFile) msg = 'no action selected';
+  if (!v && !S.plainFile && !S.openingFile && !SRC.file) msg = 'no action selected';
   else if (v && !v.file) msg = 'this action has no file of its own';
   else if (SRC.error) msg = SRC.error;
   else if (SRC.loading && !SRC.view) msg = 'loading…';

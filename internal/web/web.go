@@ -717,7 +717,8 @@ func (s *Server) boot(w http.ResponseWriter, r *http.Request) {
 		op, err := s.ensure(key)
 		if err == nil {
 			s.touch(op)
-			writeJSON(w, bootView{Project: op.p.boot(), Key: op.key, Theme: s.theme(op.p.deps.Root), ThemeOwn: themeOwn(op.p.deps.Root), Themes: webtheme.All(), OpenIn: openIn, Open: s.summaries(), Find: s.cfg.Add != nil, ScratchWarehouses: sw, LocalClipboard: localClip})
+			includeSource := r.URL.Query().Get("source") != "0"
+			writeJSON(w, bootView{Project: op.p.bootWithSource(includeSource), Key: op.key, Theme: s.theme(op.p.deps.Root), ThemeOwn: themeOwn(op.p.deps.Root), Themes: webtheme.All(), OpenIn: openIn, Open: s.summaries(), Find: s.cfg.Add != nil, ScratchWarehouses: sw, LocalClipboard: localClip})
 			return
 		}
 		missing = err.Error()

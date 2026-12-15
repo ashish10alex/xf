@@ -196,7 +196,7 @@ export function redraw() {
 // screen (paint holding), so a switch from another project goes from that
 // one to this one whole, without a frame of empty panes. It waits holdMs
 // at most.
-const holdMs = 400;
+const holdMs = 150;
 let holding = false, fontsIn = false;
 function holdFirstDraw() {
   holding = true;
@@ -418,8 +418,9 @@ export function popoutFeatures(dropPos, env = {}) {
   return `popup,width=${width},height=${height},left=${left},top=${top}`;
 }
 
-// bootPath asks for the project key names, which opens it.
-const bootPath = (key) => '/api/boot' + (key ? '?project=' + encodeURIComponent(key) : '');
+// bootPath asks for the project key names, which opens it. With source=false
+// (pop-outs and reconnect resyncs) the server skips reading initialSource.
+const bootPath = (key, source = true) => '/api/boot' + (key ? '?project=' + encodeURIComponent(key) + (source ? '' : '&source=0') : '');
 
 // ---- moving between projects (ADR 0008) ----
 
@@ -586,7 +587,7 @@ function takeRestoring(st) {
   S.restoring = null;
   if (v.sel) {
     S.anchor = v.anchor || v.sel;
-    selectAction(v.sel, { ...openedOn(st), keepAnchor: true });
+    selectAction(v.sel, { ...openedOn(st), file: v.file || S.openingFile || '', keepAnchor: true });
     S.lineageCursor = v.lineageCursor || 0;
   } else if (v.plainFile) {
     showPlainFile(v.plainFile);
@@ -647,7 +648,7 @@ export async function start() {
   const said = carried();
   toTerm = Number(params.get('term')) || 0;
   try {
-    const path = bootPath(want);
+    const path = bootPath(want, !(isScratchPopout || isChecksPopout || isDepGraphPopout));
     const early = typeof window !== 'undefined' ? window.__xfBoot : null;
     if (early) delete window.__xfBoot;
     const b = (early && early.path === path && await early.promise) || await get(path);
@@ -800,8 +801,10 @@ export function startProject(p, ws, popout = false) {
   if (ws) restoreView(ws);
   else pane2Default(p.pane2Tab);
   S.openingFile = '';
+  if (hooks.seedSource) hooks.seedSource(p.root, popout ? null : p.initialSource);
   setState(p.state, true);
   if (!popout && !p.state.hasGraph) openBeforeGraph();
+  if (hooks.seedSource) hooks.seedSource('', null);
   if (sourceShown()) setFocus('source');
   else S.focus = 'sql';
   if (ws) restoreFocus(ws);
@@ -966,7 +969,7 @@ window.addEventListener('pageshow', (e) => {
 // resync asks again for what may have changed while the stream was down.
 async function resync() {
   try {
-    const b = await get(bootPath(S.key));
+    const b = await get(bootPath(S.key, false));
     applyTheme(b.theme, b.themes, b.themeOwn);
     if (!b.project) return;
     S.run = b.project.run;
@@ -1038,7 +1041,7 @@ export function setState(st, first) {
     // The file with no action shown last, when it is still there.
     if (S.boot.resume.file) { showPlainFile(S.boot.resume.file); return; }
     const resume = S.boot.resume.selected;
-    if (resume) { selectAction(resume, openedOn(st)); return; }
+    if (resume) { selectAction(resume, { ...openedOn(st), file: S.openingFile || S.boot.resume.selectedFile || '' }); return; }
     if (st.focus) { selectAction(st.focus); return; }
     if (S.following && S.pendingEditor) { showEditorFile(S.pendingEditor); return; }
     if (S.overlay !== 'errors' && !scratchShowing() && !toTerm) openPalette();
@@ -1074,6 +1077,9 @@ export function selectAction(id, opts = {}) {
   if (changedAction) {
     S.lineageCursor = 0;
   }
+  // Load the file in parallel with /api/action whenever its path is already
+  // known (or consume /api/boot's initialSource synchronously).
+  if (selFile(id) && hooks.sourceView) hooks.sourceView();
   saveSession();
   fetchView(changedAction, opts.fallback);
   redraw();
@@ -1285,7 +1291,7 @@ export function jumpTo(ref) {
   if (!ref) return;
   if (ref.unknown) { say(ref.id + ' is not defined in this project'); return; }
   if (S.sel) S.back.push(S.sel);
-  selectAction(ref.id);
+  selectAction(ref.id, { file: ref.file });
 }
 
 // goBack selects the action before the last jump (enter in lineage, gd).
@@ -2412,7 +2418,7 @@ function pickPaletteItem(i, flip) {
   if (S.sel && S.sel !== item.id) S.back.push(S.sel);
   // The source pane's cursor goes to where the action is defined.
   if (hooks.placeAction) hooks.placeAction(item.id);
-  selectAction(item.id);
+  selectAction(item.id, { file: item.file });
   // The picked action's file is what pane 1 shows, so the keys go there.
   if (sourceShown()) setFocus('source');
   else S.focus = 'sql';

@@ -1038,7 +1038,7 @@ async function stageText(view, text, was) {
   const ok = await act('/api/scm/index', { path: G.st.prefix + SRC.file, text, was }, { quiet: true });
   if (!ok) return;
   setBase(view, text);
-  if (SRC.view && SRC.view.file === SRC.file) SRC.view.base = text;
+  if (SRC.view && SRC.view.file === SRC.file) { SRC.view.base = text; delete SRC.view.basePending; }
   say('staged the change');
 }
 

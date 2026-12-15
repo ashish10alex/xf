@@ -194,6 +194,10 @@ function blameShown(view, v, force = true) {
   const want = blameWanted();
   const file = v ? v.file : '';
   const base = v ? v.base : null;
+  if (want && file && v && v.basePending) {
+    notifyBlame({ file, state: 'loading', summary: null });
+    return;
+  }
   if (!want || !file || base == null || base === '') {
     if (blameMod) {
       view.dispatch({ effects: blameMod.setBlameInline.of(blameOn) });
@@ -353,6 +357,9 @@ function mountSourceEditor(parent) {
     if (v) ed.setLanguage(languageFor(v.lang, dbt()));
     blameShown(ed.view, v, true);
     tablesShown(ed.view, v);
+  };
+  hooks.sourceBase = (v) => {
+    if (v) blameShown(ed.view, v, true);
   };
   // The file is as it was: blame again only when HEAD moved since the
   // blame shown (a commit, amend, reset, pull or checkout).

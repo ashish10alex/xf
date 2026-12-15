@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ashish10alex/xf/internal/backend/cmdrun"
@@ -105,21 +106,14 @@ func (p *projectState) files(w http.ResponseWriter, r *http.Request) {
 	root := p.deps.Root
 	includeIgnored := r.URL.Query().Get("ignored") == "1"
 	hideHidden := r.URL.Query().Get("hidden") == "0"
-	files, dirs, isGit, err := gitFiles(ctx, root)
-	var igFiles, lazyDirs []string
-	if err == nil && includeIgnored {
-		var igAllDirs map[string]bool
-		igFiles, lazyDirs, igAllDirs = gitIgnored(ctx, root, files)
-		if len(igAllDirs) > 0 {
-			dirs = slices.DeleteFunc(dirs, func(d string) bool { return igAllDirs[d] })
-		}
-	} else if err != nil {
+	files, dirs, igFiles, lazyDirs, status, isGit, err := gitTree(ctx, root, includeIgnored)
+	if err != nil {
 		if includeIgnored {
 			files, dirs, lazyDirs, err = walkTreeFiles(root)
 		} else {
 			files, dirs, err = walkFiles(root)
 		}
-		isGit = false
+		igFiles, status, isGit = nil, nil, false
 	}
 	if err != nil {
 		writeError(w, err)
@@ -142,10 +136,6 @@ func (p *projectState) files(w http.ResponseWriter, r *http.Request) {
 		files, igFiles, v.Truncated = files[:maxTreeFiles], nil, true
 	} else if len(files)+len(igFiles) > maxTreeFiles {
 		igFiles, v.Truncated = igFiles[:maxTreeFiles-len(files)], true
-	}
-	var status map[string]string
-	if isGit {
-		status = gitStatus(ctx, root)
 	}
 	byFile := p.fileActions()
 	errs := p.fileErrors()
@@ -292,14 +282,87 @@ func (p *projectState) fileActions() map[string]fileAction {
 	return out
 }
 
+var (
+	gitLSFilesArgs = []string{"ls-files", "-z", "--cached", "--others", "--exclude-standard"}
+	gitLSDirsArgs  = []string{"ls-files", "-z", "--others", "--exclude-standard", "--directory"}
+)
+
+// gitTree runs the read-only git commands needed to build the file tree in
+// parallel so opening a project does not pay for five sequential git spawns.
+func gitTree(ctx context.Context, root string, includeIgnored bool) (files, dirs, igFiles, lazyDirs []string, status map[string]string, isGit bool, err error) {
+	var (
+		wg            sync.WaitGroup
+		lsOut, dirOut []byte
+		lsErr, dirErr error
+		igOut         []byte
+		igErr         error
+		preOut, stOut []byte
+		preErr, stErr error
+	)
+	wg.Add(4)
+	go func() {
+		defer wg.Done()
+		lsOut, lsErr = cmdrun.Git(ctx, root, gitLSFilesArgs...).Output()
+	}()
+	go func() {
+		defer wg.Done()
+		dirOut, dirErr = cmdrun.Git(ctx, root, gitLSDirsArgs...).Output()
+	}()
+	go func() {
+		defer wg.Done()
+		preOut, preErr = cmdrun.Git(ctx, root, "rev-parse", "--show-prefix").Output()
+	}()
+	go func() {
+		defer wg.Done()
+		stOut, stErr = cmdrun.Git(ctx, root, "--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames", "--", ".").Output()
+	}()
+	if includeIgnored {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			igOut, igErr = cmdrun.Git(ctx, root, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory").Output()
+		}()
+	}
+	wg.Wait()
+	if lsErr != nil {
+		return nil, nil, nil, nil, nil, false, lsErr
+	}
+	files = parseGitFiles(root, lsOut)
+	if dirErr == nil {
+		dirs = parseGitDirs(root, dirOut, files)
+	}
+	if includeIgnored && igErr == nil {
+		var igAllDirs map[string]bool
+		igFiles, lazyDirs, igAllDirs = parseGitIgnored(igOut, files)
+		if len(igAllDirs) > 0 {
+			dirs = slices.DeleteFunc(dirs, func(d string) bool { return igAllDirs[d] })
+		}
+	}
+	if preErr == nil && stErr == nil {
+		status = parseGitStatus(preOut, stOut)
+	}
+	return files, nonNil(dirs), igFiles, lazyDirs, status, true, nil
+}
+
 // gitFiles lists the files under root that git tracks and the ones it
 // doesn't yet, without the ones it ignores or that are gone from disk,
 // sorted, with the folders that hold no file.
 func gitFiles(ctx context.Context, root string) (files, dirs []string, isGit bool, err error) {
-	out, err := cmdrun.Git(ctx, root, "ls-files", "-z", "--cached", "--others", "--exclude-standard").Output()
+	out, err := cmdrun.Git(ctx, root, gitLSFilesArgs...).Output()
 	if err != nil {
 		return nil, nil, false, err
 	}
+	files = parseGitFiles(root, out)
+	// --directory lists a folder git doesn't track as one entry, and the
+	// empty ones too, which no file shows.
+	if out, err := cmdrun.Git(ctx, root, gitLSDirsArgs...).Output(); err == nil {
+		dirs = parseGitDirs(root, out, files)
+	}
+	return files, nonNil(dirs), true, nil
+}
+
+func parseGitFiles(root string, out []byte) []string {
+	var files []string
 	seen := map[string]bool{}
 	for f := range strings.SplitSeq(string(out), "\x00") {
 		if f == "" || seen[f] {
@@ -312,28 +375,29 @@ func gitFiles(ctx context.Context, root string) (files, dirs []string, isGit boo
 		files = append(files, f)
 	}
 	slices.Sort(files)
-	// --directory lists a folder git doesn't track as one entry, and the
-	// empty ones too, which no file shows.
-	if out, err := cmdrun.Git(ctx, root, "ls-files", "-z", "--others", "--exclude-standard", "--directory").Output(); err == nil {
-		for d := range strings.SplitSeq(string(out), "\x00") {
-			if !strings.HasSuffix(d, "/") {
-				continue
-			}
-			d = strings.TrimSuffix(d, "/")
-			i, _ := slices.BinarySearch(files, d+"/")
-			if i < len(files) && strings.HasPrefix(files[i], d+"/") {
-				// A new folder with files: its empty folders are in it.
-				dirs = append(dirs, emptyDirsIn(root, d)...)
-				continue
-			}
-			if subs := emptyDirsIn(root, d); len(subs) > 0 {
-				dirs = append(dirs, subs...)
-			} else {
-				dirs = append(dirs, d)
-			}
+	return files
+}
+
+func parseGitDirs(root string, out []byte, files []string) []string {
+	var dirs []string
+	for d := range strings.SplitSeq(string(out), "\x00") {
+		if !strings.HasSuffix(d, "/") {
+			continue
+		}
+		d = strings.TrimSuffix(d, "/")
+		i, _ := slices.BinarySearch(files, d+"/")
+		if i < len(files) && strings.HasPrefix(files[i], d+"/") {
+			// A new folder with files: its empty folders are in it.
+			dirs = append(dirs, emptyDirsIn(root, d)...)
+			continue
+		}
+		if subs := emptyDirsIn(root, d); len(subs) > 0 {
+			dirs = append(dirs, subs...)
+		} else {
+			dirs = append(dirs, d)
 		}
 	}
-	return files, nonNil(dirs), true, nil
+	return dirs
 }
 
 // emptyDirsIn lists the folders under dir (relative to root) that hold
@@ -357,18 +421,10 @@ func emptyDirsIn(root, dir string) []string {
 	return out
 }
 
-// gitStatus is git's status of the files under root, by path relative to
-// it (see fileRow.Git).
-func gitStatus(ctx context.Context, root string) map[string]string {
-	prefix, err := cmdrun.Git(ctx, root, "rev-parse", "--show-prefix").Output()
-	if err != nil {
-		return nil
-	}
+// parseGitStatus parses git rev-parse --show-prefix and git status output into
+// per-file git status codes relative to root (see fileRow.Git).
+func parseGitStatus(prefix, out []byte) map[string]string {
 	pre := strings.TrimSpace(string(prefix))
-	out, err := cmdrun.Git(ctx, root, "--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames", "--", ".").Output()
-	if err != nil {
-		return nil
-	}
 	st := map[string]string{}
 	for e := range strings.SplitSeq(string(out), "\x00") {
 		if len(e) < 4 {
@@ -395,14 +451,10 @@ func gitStatus(ctx context.Context, root string) map[string]string {
 	return st
 }
 
-// gitIgnored lists the gitignored files under root and the collapsed ignored
-// folders (lazyDirs) that git did not descend into, plus allDirs (every folder
-// entry git emitted with a trailing slash). normalFiles must be sorted.
-func gitIgnored(ctx context.Context, root string, normalFiles []string) (files, lazyDirs []string, allDirs map[string]bool) {
-	out, err := cmdrun.Git(ctx, root, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory").Output()
-	if err != nil {
-		return nil, nil, nil
-	}
+// parseGitIgnored parses git ls-files --ignored output into ignored files,
+// collapsed ignored folders (lazyDirs), and all folder entries git emitted.
+// normalFiles must be sorted.
+func parseGitIgnored(out []byte, normalFiles []string) (files, lazyDirs []string, allDirs map[string]bool) {
 	seenFiles := map[string]bool{}
 	allDirs = map[string]bool{}
 	var rawDirs []string

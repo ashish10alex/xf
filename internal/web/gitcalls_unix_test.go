@@ -91,3 +91,44 @@ func TestSourceReloadGitCalls(t *testing.T) {
 		t.Errorf("loading an untracked file ran git %d times, want 2:\n%s", len(got)-1, strings.Join(got, "\n"))
 	}
 }
+
+// TestSourceFastLoadNoGitCalls: ?base=cached returns the file's text without
+// spawning git when the base isn't cached yet, /api/source/base runs git once
+// and caches it, and the next ?base=cached returns the cached base with no git.
+func TestSourceFastLoadNoGitCalls(t *testing.T) {
+	root, ts, c := newSourceTest(t, map[string]string{"definitions/orders.sqlx": "SELECT 1\n"})
+	for _, args := range [][]string{{"init", "-q"}, {"add", "definitions/orders.sqlx"}} {
+		if out, err := exec.Command("git", append([]string{"-C", root}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	settleIndex(t, root)
+	calls := countGit(t)
+
+	var v sourceView
+	getJSON(t, c, ts.URL+"/api/source?file=definitions/orders.sqlx&base=cached", &v)
+	if v.Text != "SELECT 1\n" || v.Base != nil || !v.BasePending {
+		t.Fatalf("cold fast load = %+v, want text with basePending and no base", v)
+	}
+	if got := calls(); len(got) != 0 {
+		t.Errorf("cold fast load ran git %d times, want 0:\n%s", len(got), strings.Join(got, "\n"))
+	}
+
+	var b sourceBaseView
+	getJSON(t, c, ts.URL+"/api/source/base?file=definitions/orders.sqlx", &b)
+	if b.Base == nil || *b.Base != "SELECT 1\n" {
+		t.Fatalf("/api/source/base = %+v, want index text", b)
+	}
+	if got := calls(); len(got) != 1 {
+		t.Errorf("/api/source/base ran git %d times, want 1:\n%s", len(got), strings.Join(got, "\n"))
+	}
+
+	v = sourceView{}
+	getJSON(t, c, ts.URL+"/api/source?file=definitions/orders.sqlx&base=cached", &v)
+	if v.Base == nil || *v.Base != "SELECT 1\n" || v.BasePending {
+		t.Fatalf("warm fast load = %+v, want cached base with basePending=false", v)
+	}
+	if got := calls(); len(got) != 1 {
+		t.Errorf("warm fast load ran git %d times, want 0:\n%s", len(got)-1, strings.Join(got, "\n"))
+	}
+}

@@ -30,8 +30,10 @@
 // Kick off /api/boot while the JS module graph loads and parses, so start()
 // does not wait for the waterfall to finish before asking the server.
 (() => {
-  const k = new URLSearchParams(location.search).get('project') || '';
-  const path = '/api/boot' + (k ? '?project=' + encodeURIComponent(k) : '');
+  const q = new URLSearchParams(location.search);
+  const k = q.get('project') || '';
+  const pop = q.get('scratch') === 'popout' || q.get('graph') === 'popout' || ['impact', 'cost'].includes(q.get('checks'));
+  const path = '/api/boot' + (k ? '?project=' + encodeURIComponent(k) + (pop ? '&source=0' : '') : '');
   window.__xfBoot = {
     path,
     promise: fetch(path, { credentials: 'same-origin' })

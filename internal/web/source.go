@@ -89,6 +89,9 @@ type sourceView struct {
 	// yet, all of it new; nil with nothing to compare with (not in a
 	// repository, an ignored file, no git).
 	Base *string `json:"base,omitempty"`
+	// BasePending is set when Base was left out to return the file's text
+	// without spawning git; the page fetches /api/source/base next.
+	BasePending bool `json:"basePending,omitempty"`
 	// Image is set for image files the pane previews directly.
 	Image *sourceImage `json:"image,omitempty"`
 }
@@ -197,6 +200,10 @@ func langOf(file string) string {
 }
 
 func (p *projectState) viewOf(file, path string, f *sourceFile) sourceView {
+	return p.viewOfWithBase(file, path, f, false)
+}
+
+func (p *projectState) viewOfWithBase(file, path string, f *sourceFile, cachedOnly bool) sourceView {
 	v := sourceView{File: file, Text: f.text(), Hash: hashOf(f.raw), Lang: langOf(file), ReadOnly: f.why}
 	if why := p.libraryWhy(path); why != "" {
 		// An installed package's file, which gd showed (ADR 0018).
@@ -207,7 +214,15 @@ func (p *projectState) viewOf(file, path string, f *sourceFile) sourceView {
 		v.Image = &sourceImage{MIME: "image/svg+xml", Size: int64(len(f.raw)), Source: true}
 	}
 	if len(f.raw) <= maxSourceBytes {
-		v.Base = gitBase(path)
+		if cachedOnly {
+			if text, ok, pending := cachedGitBase(path); ok {
+				v.Base = &text
+			} else if pending {
+				v.BasePending = true
+			}
+		} else {
+			v.Base = gitBase(path)
+		}
 	}
 	return v
 }
@@ -329,17 +344,103 @@ func readSourceJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 	return true
 }
 
-// source answers with ?file as the pane edits it, or previews it when it is
-// an image, or shows a library file pyrefly named (a path), read-only.
-func (p *projectState) source(w http.ResponseWriter, r *http.Request) {
-	file := r.URL.Query().Get("file")
-	full, ok := p.libraryFile(file)
-	var err error
+// readSourceView reads file from disk into a sourceView. With cachedOnly, it
+// skips spawning git and marks BasePending when a git base isn't cached yet.
+// With allowBinaryImage=false, non-SVG images return errNotSource so /api/boot
+// never hashes multi-megabyte binary images.
+func (p *projectState) readSourceView(file string, cachedOnly, allowLibrary, allowBinaryImage bool) (sourceView, error) {
+	if file == "" {
+		return sourceView{}, errNotSource
+	}
+	var (
+		full string
+		ok   bool
+		err  error
+	)
+	if allowLibrary {
+		full, ok = p.libraryFile(file)
+	}
 	if !ok {
 		full, err = p.sourcePath(file)
+		if err != nil {
+			return sourceView{}, err
+		}
 	}
+	fi, err := os.Stat(full)
+	if err != nil {
+		return sourceView{}, err
+	}
+	ext := strings.ToLower(filepath.Ext(file))
+	if mime, isImg := markdownImageTypes[ext]; isImg && !ok {
+		if ext == ".svg" && fi.Size() <= maxSourceBytes {
+			f, err := readSource(full)
+			if err != nil {
+				return sourceView{}, err
+			}
+			if !isBinary(f.raw) {
+				return p.viewOfWithBase(file, full, f, cachedOnly), nil
+			}
+		}
+		if !allowBinaryImage {
+			return sourceView{}, errNotSource
+		}
+		if fi.Size() > maxImageBytes {
+			return sourceView{}, errors.New(file + " is too big to show here (" + strconv.FormatInt(fi.Size()>>20, 10) + " MB)")
+		}
+		hash, err := hashFile(full)
+		if err != nil {
+			return sourceView{}, err
+		}
+		return sourceView{
+			File:  file,
+			Hash:  hash,
+			Image: &sourceImage{MIME: mime, Size: fi.Size()},
+		}, nil
+	}
+	if fi.Size() > maxSourceBytes {
+		return sourceView{}, errors.New(file + " is too big to show here (" + strconv.FormatInt(fi.Size()>>20, 10) + " MB)")
+	}
+	f, err := readSource(full)
+	if err != nil {
+		return sourceView{}, err
+	}
+	if isBinary(f.raw) {
+		return sourceView{}, errors.New(file + " isn't a text file")
+	}
+	return p.viewOfWithBase(file, full, f, cachedOnly), nil
+}
+
+// source answers with ?file as the pane edits it, or previews it when it is
+// an image, or shows a library file pyrefly named (a path), read-only.
+// With base=cached it returns only an already-cached git base (setting
+// basePending when git has not been read yet) so opening a file never blocks
+// on spawning git.
+func (p *projectState) source(w http.ResponseWriter, r *http.Request) {
+	file := r.URL.Query().Get("file")
+	cachedOnly := r.URL.Query().Get("base") == "cached"
+	v, err := p.readSourceView(file, cachedOnly, true, true)
 	if err != nil {
 		sourceError(w, err)
+		return
+	}
+	writeJSON(w, v)
+}
+
+type sourceBaseView struct {
+	Base *string `json:"base"`
+}
+
+// sourceBase answers with ?file's git index base for gutter hunks, loaded
+// after /api/boot or /api/source?base=cached has already rendered the file.
+func (p *projectState) sourceBase(w http.ResponseWriter, r *http.Request) {
+	file := r.URL.Query().Get("file")
+	full, err := p.sourcePath(file)
+	if err != nil {
+		sourceError(w, err)
+		return
+	}
+	if p.libraryWhy(full) != "" {
+		writeJSON(w, sourceBaseView{})
 		return
 	}
 	fi, err := os.Stat(full)
@@ -347,49 +448,22 @@ func (p *projectState) source(w http.ResponseWriter, r *http.Request) {
 		sourceError(w, err)
 		return
 	}
-	ext := strings.ToLower(filepath.Ext(file))
-	if mime, isImg := markdownImageTypes[ext]; isImg && !ok {
-		if ext == ".svg" && fi.Size() <= maxSourceBytes {
-			f, err := readSource(full)
-			if err != nil {
-				sourceError(w, err)
-				return
-			}
-			if !isBinary(f.raw) {
-				writeJSON(w, p.viewOf(file, full, f))
-				return
-			}
-		}
-		if fi.Size() > maxImageBytes {
-			writeError(w, errors.New(file+" is too big to show here ("+strconv.FormatInt(fi.Size()>>20, 10)+" MB)"))
-			return
-		}
-		hash, err := hashFile(full)
-		if err != nil {
-			sourceError(w, err)
-			return
-		}
-		writeJSON(w, sourceView{
-			File:  file,
-			Hash:  hash,
-			Image: &sourceImage{MIME: mime, Size: fi.Size()},
-		})
-		return
-	}
 	if fi.Size() > maxSourceBytes {
-		writeError(w, errors.New(file+" is too big to show here ("+strconv.FormatInt(fi.Size()>>20, 10)+" MB)"))
+		writeJSON(w, sourceBaseView{})
 		return
 	}
-	f, err := readSource(full)
+	writeJSON(w, sourceBaseView{Base: gitBase(full)})
+}
+
+// readInitialSource reads file for /api/boot without spawning git so the
+// project page can show the file on its first frame with no loading state.
+// Non-SVG binary images are skipped so /api/boot never hashes large assets.
+func (p *projectState) readInitialSource(file string) *sourceView {
+	v, err := p.readSourceView(file, true, false, false)
 	if err != nil {
-		sourceError(w, err)
-		return
+		return nil
 	}
-	if isBinary(f.raw) {
-		writeError(w, errors.New(file+" isn't a text file"))
-		return
-	}
-	writeJSON(w, p.viewOf(file, full, f))
+	return &v
 }
 
 // isBinary says whether raw looks like something other than text: a NUL

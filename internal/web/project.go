@@ -59,6 +59,9 @@ type projectState struct {
 	// reopening is set while a reopen opens the project again (reopen.go).
 	reopening atomic.Bool
 
+	// saveMu serialises SaveSession writes between /api/session and close.
+	saveMu sync.Mutex
+
 	// searchMu orders replaces and their undo; lastReplace is what the
 	// last replace wrote over (search.go).
 	searchMu    sync.Mutex
@@ -256,7 +259,6 @@ func (p *projectState) close() {
 	p.stop()
 	p.forgeClose()
 	p.mu.Lock()
-	sess := p.sess
 	run := p.run
 	terms := p.terms
 	p.mu.Unlock()
@@ -267,9 +269,54 @@ func (p *projectState) close() {
 	if run.running && !run.api && run.cancel != nil {
 		run.cancel() // an API run carries on in GCP
 	}
-	if p.save != nil {
-		p.save(sess)
+	p.saveSession()
+}
+
+// saveSession deep-copies p.sess under p.mu while holding saveMu, so concurrent
+// saves from /api/session and close never race on p.sess's maps or write out
+// of order.
+func (p *projectState) saveSession() {
+	if p.save == nil {
+		return
 	}
+	p.saveMu.Lock()
+	defer p.saveMu.Unlock()
+	p.mu.Lock()
+	sess := cloneSession(p.sess)
+	p.mu.Unlock()
+	p.save(sess)
+}
+
+func cloneSession(s session.Session) session.Session {
+	if s.Recent != nil {
+		s.Recent = slices.Clone(s.Recent)
+	}
+	if s.DeferToProd != nil {
+		v := *s.DeferToProd
+		s.DeferToProd = &v
+	}
+	if s.Inspector != nil {
+		m := make(map[string]session.InspectorState, len(s.Inspector))
+		for k, st := range s.Inspector {
+			if st.Added != nil {
+				st.Added = slices.Clone(st.Added)
+			}
+			if st.Rows != nil {
+				rows := make(map[string]session.InspectorRow, len(st.Rows))
+				for rk, r := range st.Rows {
+					if r.Job != nil {
+						j := *r.Job
+						r.Job = &j
+					}
+					rows[rk] = r
+				}
+				st.Rows = rows
+			}
+			m[k] = st
+		}
+		s.Inspector = m
+	}
+	return s
 }
 
 // primeChanges tells the engine the default branch once, so the markers
@@ -498,10 +545,14 @@ type projectBoot struct {
 	Kinds         []string     `json:"kinds"`
 	Notice        string       `json:"notice,omitempty"`
 	Resume        resumeView   `json:"resume"`
-	State         stateView    `json:"state"`
-	Run           runView      `json:"run"`
-	History       historyView  `json:"history"`
-	EditorFile    editorView   `json:"editorFile"`
+	// InitialSource is the text of Resume's file (or SelectedFile) read
+	// without spawning git, so the source pane draws on the first frame
+	// without a second round-trip or loading state.
+	InitialSource *sourceView `json:"initialSource,omitempty"`
+	State         stateView   `json:"state"`
+	Run           runView     `json:"run"`
+	History       historyView `json:"history"`
+	EditorFile    editorView  `json:"editorFile"`
 	// Scratch says how the page starts when it is about scratch queries.
 	Scratch scratchBoot `json:"scratch"`
 	// Check is the Checks page's tab the page opens on (xf impact --web).
@@ -619,11 +670,24 @@ type resumeView struct {
 }
 
 func (p *projectState) boot() *projectBoot {
+	return p.bootWithSource(true)
+}
+
+func (p *projectState) bootWithSource(includeSource bool) *projectBoot {
 	d := p.deps
 	p.mu.Lock()
 	lastFile, selectedFile := p.sess.File, p.sess.SelectedFile
+	if selectedFile == "" && p.sess.Selected != "" && p.st.Graph != nil {
+		if a := p.st.Graph.Actions[p.sess.Selected]; a != nil {
+			selectedFile = a.FileName
+		}
+	}
 	p.mu.Unlock()
 	lastFile, selectedFile = p.fileThere(lastFile), p.fileThere(selectedFile)
+	var initialSource *sourceView
+	if includeSource {
+		initialSource = p.readInitialSource(cmp.Or(lastFile, selectedFile))
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	d.DefaultBranch = p.base
@@ -635,6 +699,7 @@ func (p *projectState) boot() *projectBoot {
 		Caps: p.capsLocked(),
 		Resume: resumeView{Selected: p.sess.Selected, Recent: append([]project.ActionID{}, p.sess.Recent...), File: lastFile, SelectedFile: selectedFile,
 			Buffers: &buffersView{List: append([]buffer{}, p.bufs.List...), Next: p.bufs.Next}},
+		InitialSource:       initialSource,
 		State:               p.stateViewLocked(),
 		Run:                 p.runViewLocked(true),
 		History:             p.historyViewLocked(),
@@ -782,6 +847,7 @@ func (s *Server) projectRoutes(mux *http.ServeMux) {
 	route("GET /api/scratch/meta/table", (*projectState).scratchTable)
 	route("POST /api/scratch/meta/refresh", (*projectState).scratchRefresh)
 	route("GET /api/source", (*projectState).source)
+	route("GET /api/source/base", (*projectState).sourceBase)
 	route("POST /api/source/save", (*projectState).sourceSave)
 	route("POST /api/format", (*projectState).formatText)
 	route("POST /api/source/complete", (*projectState).sourceComplete)
@@ -868,6 +934,7 @@ func (p *projectState) session(w http.ResponseWriter, r *http.Request) {
 	}
 	p.sess.File, p.sess.Recent = req.File, req.Recent
 	p.mu.Unlock()
+	p.saveSession()
 	writeJSON(w, okView{OK: true})
 }
 

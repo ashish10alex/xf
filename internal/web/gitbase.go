@@ -54,6 +54,31 @@ type indexBases struct {
 	texts map[string]string
 }
 
+// cachedGitBase returns path's cached index base without running git.
+// pending is true when git may have a base for path that is not in cache yet
+// (path is inside a git repository, or git environment variables override
+// repository discovery). When pending is false, ok says whether a cached
+// base was found (false means path is not in a git repository).
+func cachedGitBase(path string) (text string, ok, pending bool) {
+	for _, v := range []string{"GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE", "GIT_CEILING_DIRECTORIES"} {
+		if os.Getenv(v) != "" {
+			return "", false, true
+		}
+	}
+	index := indexOf(filepath.Dir(path))
+	if index == "" {
+		return "", false, false
+	}
+	before, stable := stampOf(index)
+	if !stable {
+		return "", false, true
+	}
+	if text, hit := cachedBase(index, before, path); hit {
+		return text, true, false
+	}
+	return "", false, true
+}
+
 // gitBase is the file at path as git's index has it, with "\n" line ends
 // and no byte-order mark as the pane's text has: see sourceView.Base.
 func gitBase(path string) *string {
