@@ -133,6 +133,7 @@ test('with a graph, or in a pop-out, nothing opens early', async () => {
   open({ selected: id, selectedFile: file }, null, done);
   assert.equal(S.openingFile, '');
   assert.equal(S.sel, id);
+  await settle();
 });
 
 test('boot initialSource renders synchronously without a loading state or /api/source round-trip', async () => {
