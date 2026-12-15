@@ -2,7 +2,7 @@
 // what it holds, and the result in a grid.
 
 import { h } from './vendor/preact.mjs';
-import { useCallback, useEffect, useRef, useState } from './vendor/hooks.mjs';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from './vendor/hooks.mjs';
 import htm from './vendor/htm.mjs';
 import { S, copy, redraw, hooks, openProjects, openWarehousePicker, openProfilePicker, commandsKey } from './state.js';
 import { ThemeButton } from './theme-view.js';
@@ -16,6 +16,17 @@ const html = htm.bind(h);
 const { SC, ROW_H } = sc;
 const SPIN = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
 const MAX_COL = 48, MIN_COL = 8;
+const OVERSCAN = 24, CHUNK = 8;
+
+// rowWindow is the rendered slice of virtual lines for scrollTop, quantized
+// by CHUNK with OVERSCAN rows buffered on both sides so small scrolls don't
+// re-render the grid and momentum scrolls stay ahead of blank space.
+function rowWindow(scrollTop, viewH, lines) {
+  const base = Math.floor(Math.max(0, scrollTop) / (ROW_H * CHUNK)) * CHUNK;
+  const first = Math.min(lines, Math.max(0, base - OVERSCAN));
+  const last = Math.min(lines, base + Math.ceil(viewH / ROW_H) + CHUNK + OVERSCAN);
+  return { first, last };
+}
 
 function useTick(on, ms = 100) {
   const [, set] = useState(0);
@@ -380,6 +391,7 @@ function Grid({ ctx = SC }) {
   const run = sc.viewRun(ctx);
   const box = useRef(null);
   const [h2, setH] = useState(300);
+  const [, bump] = useState(0);
   // The grid's div goes while a rerun has no schema yet and a new one comes
   // with its rows, so measure whichever div is drawn. Watching the old one
   // read 0 once it left the page, and a grid 0 high draws only 8 rows.
@@ -393,7 +405,21 @@ function Grid({ ctx = SC }) {
     ro.current.observe(el);
     setH(el.clientHeight);
   }, []);
-  useEffect(() => { if (box.current && Math.abs(box.current.scrollTop - ctx.scrollTop) > 1) box.current.scrollTop = ctx.scrollTop; });
+  // Sync scrollTop to the DOM only when the grid remounts, switches run/tab,
+  // or ctx.scrollTop changes externally (reset on filter/sort/run, restore on
+  // tab switch). Never write el.scrollTop back during active user scrolling:
+  // the browser compositor can advance scrollTop ahead of the last scroll
+  // event, so writing a stale ctx.scrollTop snaps the grid backward.
+  const synced = useRef({ el: null, ctx: null, run: null, top: -1 });
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const s = synced.current;
+    if (s.el !== el || s.ctx !== ctx || s.run !== run || s.top !== ctx.scrollTop) {
+      if (Math.abs((el.scrollTop || 0) - ctx.scrollTop) > 1) el.scrollTop = ctx.scrollTop;
+      synced.current = { el, ctx, run, top: ctx.scrollTop };
+    }
+  });
   if (!run || !run.schema) return null;
   const schema = run.schema, rows = run.rows;
   const leaves = leavesFor(run);
@@ -410,13 +436,16 @@ function Grid({ ctx = SC }) {
   // A height of 0 is a misreading (the grid is on the page): draw a window's
   // worth rather than 8 rows and blank space below them.
   const viewH = h2 > 0 ? h2 : (globalThis.innerHeight || 1000);
-  const first = Math.max(0, Math.floor(ctx.scrollTop / ROW_H) - 8);
-  const last = Math.min(lines, Math.ceil((ctx.scrollTop + viewH) / ROW_H) + 8);
-  const total = lines + (run.next ? 1 : 0);
+  const { first, last } = rowWindow(ctx.scrollTop, viewH, lines);
+  const bodyH = lines * ROW_H + (run.next ? 28 : 0);
   const onScroll = (e) => {
-    ctx.scrollTop = e.currentTarget.scrollTop;
-    if (run.next && ctx.scrollTop + viewH > (lines - 60) * ROW_H) sc.loadMore(ctx);
-    redraw();
+    const el = e.currentTarget;
+    const top = el.scrollTop;
+    ctx.scrollTop = top;
+    synced.current = { el, ctx, run, top };
+    if (run.next && top + viewH > (lines - 60) * ROW_H) sc.loadMore(ctx);
+    const next = rowWindow(top, viewH, lines);
+    if (next.first !== first || next.last !== last) bump((n) => n + 1);
   };
   const width = `calc(${numW}ch + ${run.widths.reduce((a, b) => a + b, 0)}ch)`;
   const sel = ctx.sel;
@@ -427,7 +456,7 @@ function Grid({ ctx = SC }) {
     const block = sc.linesOf(schema, rows[r]);
     for (let k = offs ? L - offs[p] : 0; k < block.length && L < last; k++, L++) {
       const cells = block[k];
-      out.push(html`<div class=${'sc-row' + (p % 2 ? ' odd' : '') + (k < block.length - 1 ? ' more' : '')} style=${`grid-template-columns:${cols}`}>
+      out.push(html`<div key=${L} class=${'sc-row' + (p % 2 ? ' odd' : '') + (k < block.length - 1 ? ' more' : '')} style=${`top:${L * ROW_H}px;grid-template-columns:${cols}`}>
         <span class="sc-num dim">${k ? '' : r + 1}</span>
         ${leaves.map((lf, i) => {
           const x = cells[i];
@@ -464,10 +493,11 @@ function Grid({ ctx = SC }) {
         <span class="sc-num" style=${two ? 'grid-column:1;grid-row:1 / span 2' : ''}></span>
         ${heads}
       </div>
-      <div style=${`height:${first * ROW_H}px`}></div>
-      ${out}
       ${vis && !vis.length && html`<div class="dim pad">no loaded row matches${!run.next ? '' : run.searchPending ? ' · searching all rows…' : ' · search all rows to look beyond them'}</div>`}
-      <div style=${`height:${Math.max(0, total - last) * ROW_H}px`} class="sc-tail">${run.next && html`<div class="dim pad">${run.loadingMore ? 'loading more rows…' : 'more rows load as you scroll'}</div>`}</div>
+      <div class="sc-grid-rows" style=${`height:${bodyH}px`}>
+        ${out}
+        ${run.next && html`<div class="sc-tail dim pad" style=${`top:${lines * ROW_H}px`}>${run.loadingMore ? 'loading more rows…' : 'more rows load as you scroll'}</div>`}
+      </div>
     </div>
   </div>`;
 }

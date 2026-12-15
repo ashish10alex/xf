@@ -28,6 +28,9 @@ class Node {
     this.style = { setProperty(k, v) { this[k] = v; } };
     this.data = '';
     this.root = false; // the container: on the page
+    this.scrollTop = 0;
+    this.onscroll = null;
+    this._listeners = new Map();
     this.ownerDocument = globalThis.document;
   }
   get firstChild() { return this.childNodes[0] || null; }
@@ -62,8 +65,15 @@ class Node {
   setAttribute(k, v) { this.attributes[k] = String(v); }
   getAttribute(k) { return k in this.attributes ? this.attributes[k] : null; }
   removeAttribute(k) { delete this.attributes[k]; }
-  addEventListener() {}
-  removeEventListener() {}
+  addEventListener(t, fn) {
+    if (!this._listeners.has(t)) this._listeners.set(t, new Set());
+    this._listeners.get(t).add(fn);
+  }
+  removeEventListener(t, fn) { this._listeners.get(t)?.delete(fn); }
+  dispatchEvent(ev) {
+    ev.currentTarget = this;
+    for (const fn of this._listeners.get(ev.type) || []) fn.call(this, ev);
+  }
   getBoundingClientRect() { return { top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0 }; }
   get className() { return this.attributes.class || ''; }
   set className(v) { this.attributes.class = v; }
@@ -83,7 +93,8 @@ globalThis.document.createElementNS = (_, name) => new Node(1, name);
 globalThis.document.createTextNode = (text) => Object.assign(new Node(3, '#text'), { data: String(text) });
 
 const { h, render } = await import('../assets/vendor/preact.mjs');
-const { SC } = await import('../assets/scratch.js');
+const { onRedraw } = await import('../assets/state.js');
+const { SC, ROW_H } = await import('../assets/scratch.js');
 const { ResultGrid } = await import('../assets/scratch-view.js');
 
 // ---- the test ----
@@ -103,6 +114,24 @@ function drawn(root) {
   const walk = (n) => {
     if ((n.attributes.class || '').split(' ').includes('sc-row') && !n.attributes.class.includes('sc-head')) {
       out.push(Number(n.childNodes[0].textContent));
+    }
+    n.childNodes.forEach(walk);
+  };
+  walk(root);
+  return out;
+}
+
+function findGrid(n) {
+  if ((n.attributes.class || '').split(' ').includes('sc-grid')) return n;
+  for (const c of n.childNodes) { const found = findGrid(c); if (found) return found; }
+  return null;
+}
+
+function rowNodesByNum(root) {
+  const out = new Map();
+  const walk = (n) => {
+    if ((n.attributes.class || '').split(' ').includes('sc-row') && !n.attributes.class.includes('sc-head')) {
+      out.set(Number(n.childNodes[0].textContent), n);
     }
     n.childNodes.forEach(walk);
   };
@@ -149,4 +178,78 @@ test('a rerun draws all its rows, not the few a grid 0 high would', async () => 
     await show();
     assert.deepEqual(drawn(root), all(26), `rerun ${i + 1}`);
   }
+});
+
+test('scrolling does not snap scrollTop back when the compositor advances ahead of state', async () => {
+  SC.run = done(300);
+  await show();
+  const grid = findGrid(root);
+  assert.ok(grid);
+
+  // Scroll to row 40, then simulate the compositor advancing scrollTop further
+  // before the next scroll event while a re-render settles.
+  grid.scrollTop = 40 * ROW_H;
+  grid.dispatchEvent({ type: 'scroll' });
+  grid.scrollTop = 44 * ROW_H;
+  await settle();
+  assert.equal(grid.scrollTop, 44 * ROW_H);
+
+  // Even a parent redraw while ctx.scrollTop is still at 40 * ROW_H must not
+  // yank the DOM scrollTop backward.
+  await show();
+  assert.equal(grid.scrollTop, 44 * ROW_H);
+});
+
+test('scrolling preserves existing row DOM nodes and avoids full-app redraws', async () => {
+  let redraws = 0;
+  onRedraw(() => { redraws++; });
+  try {
+    SC.run = done(300);
+    await show();
+    const grid = findGrid(root);
+    const before = rowNodesByNum(root);
+
+    // Small scroll within the chunk: no full-app redraw and same row nodes.
+    grid.scrollTop = 3 * ROW_H;
+    grid.dispatchEvent({ type: 'scroll' });
+    await settle();
+    assert.equal(redraws, 0);
+    assert.equal(rowNodesByNum(root).get(20), before.get(20));
+
+    // Scroll across chunk boundaries: still no full-app redraw, and rows that
+    // remain in the window keep their exact DOM nodes instead of recycling.
+    grid.scrollTop = 40 * ROW_H;
+    grid.dispatchEvent({ type: 'scroll' });
+    await settle();
+    assert.equal(redraws, 0);
+    const after = rowNodesByNum(root);
+    assert.ok(after.has(41), 'row 41 is rendered around scrollTop = 40 rows');
+    assert.ok(after.has(60), 'row 60 is rendered in the viewport');
+    assert.equal(after.get(45), before.get(45), 'shared row keeps its DOM node');
+    assert.equal(after.get(60), before.get(60), 'shared row keeps its DOM node');
+  } finally {
+    onRedraw(() => {});
+  }
+});
+
+test('external scrollTop resets and tab/run switches still sync DOM scrollTop', async () => {
+  SC.run = done(300);
+  await show();
+  const grid = findGrid(root);
+
+  grid.scrollTop = 50 * ROW_H;
+  grid.dispatchEvent({ type: 'scroll' });
+  await settle();
+  assert.equal(SC.scrollTop, 50 * ROW_H);
+
+  // External reset (e.g. filter/sort clears SC.scrollTop to 0).
+  SC.scrollTop = 0;
+  await show();
+  assert.equal(grid.scrollTop, 0);
+
+  // Switching to another run with a restored scrollTop applies it.
+  SC.run = done(300);
+  SC.scrollTop = 30 * ROW_H;
+  await show();
+  assert.equal(grid.scrollTop, 30 * ROW_H);
 });

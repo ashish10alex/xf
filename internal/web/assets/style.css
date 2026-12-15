@@ -1364,8 +1364,10 @@ body.sc-dragging { user-select: none; cursor: grabbing !important; }
 .chip.child.on { background: var(--sel); border-color: var(--focus); }
 .chip.child.bad { color: var(--red); border-color: var(--red); }
 .sc-result-body { flex: 1; min-height: 0; display: flex; }
-.sc-grid { flex: 1; min-width: 0; overflow: auto; position: relative; outline: none; }
+.sc-grid { flex: 1; min-width: 0; overflow: auto; overflow-anchor: none; position: relative; outline: none; }
 .sc-grid-inner { min-width: 100%; }
+.sc-grid-rows { position: relative; }
+.sc-grid-rows > .sc-row, .sc-grid-rows > .sc-tail { position: absolute; left: 0; right: 0; }
 .sc-row { display: grid; height: 22px; line-height: 22px; border-bottom: 1px solid color-mix(in srgb, var(--rule) 55%, transparent); }
 .sc-row.odd { background: color-mix(in srgb, var(--bg-2) 55%, transparent); }
 /* The head row keeps the body rows' font size: its columns are in ch, which follows it. */
