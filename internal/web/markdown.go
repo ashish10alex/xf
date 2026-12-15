@@ -14,7 +14,6 @@ import (
 	"unicode"
 
 	"github.com/alecthomas/chroma/v2"
-	"github.com/alecthomas/chroma/v2/lexers"
 	"github.com/microcosm-cc/bluemonday"
 	"github.com/yuin/goldmark"
 	emoji "github.com/yuin/goldmark-emoji"
@@ -474,13 +473,7 @@ func renderCodeBlock(w util.BufWriter, src []byte, n ast.Node, entering bool) (a
 // codeLexer is chroma's lexer for a code block's language, nil for one
 // it doesn't know.
 func codeLexer(lang string) chroma.Lexer {
-	switch strings.ToLower(lang) {
-	case "":
-		return nil
-	case "sqlx":
-		lang = "sql"
-	}
-	return lexers.Get(lang)
+	return lexerFor(lang)
 }
 
 func writeTokens(w util.BufWriter, lexer chroma.Lexer, code string) {

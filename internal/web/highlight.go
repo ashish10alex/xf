@@ -2,6 +2,7 @@ package web
 
 import (
 	"strings"
+	"sync"
 
 	"github.com/alecthomas/chroma/v2"
 	"github.com/alecthomas/chroma/v2/lexers"
@@ -9,6 +10,45 @@ import (
 	"github.com/ashish10alex/xf/internal/frontend"
 	"github.com/ashish10alex/xf/internal/project"
 )
+
+// sqlLexer is chroma's SQL lexer extended with backtick-quoted identifiers
+// (`project.dataset.table` in BigQuery and Databricks). Chroma's built-in SQL
+// lexer treats ` as an operator, leaving backticked table names uncoloured and
+// highlighting digits or SQL keywords inside them (e.g. `p.d.0100_tbl`) as
+// numbers or keywords.
+var sqlLexer = sync.OnceValue(func() chroma.Lexer {
+	base, ok := lexers.Get("sql").(*chroma.RegexLexer)
+	if !ok {
+		return lexers.Get("sql")
+	}
+	cfg := *base.Config()
+	return chroma.MustNewLexer(&cfg, func() chroma.Rules {
+		rules := base.MustRules().Clone()
+		rules["root"] = append([]chroma.Rule{
+			{Pattern: "`", Type: chroma.LiteralStringBacktick, Mutator: chroma.Push("backtick")},
+		}, rules["root"]...)
+		rules["backtick"] = []chroma.Rule{
+			{Pattern: "\\\\[`\\\\]", Type: chroma.LiteralStringBacktick},
+			{Pattern: "[^`\\\\\n]+", Type: chroma.LiteralStringBacktick},
+			{Pattern: "``", Type: chroma.LiteralStringBacktick},
+			{Pattern: "`", Type: chroma.LiteralStringBacktick, Mutator: chroma.Pop(1)},
+			{Pattern: `\\`, Type: chroma.LiteralStringBacktick},
+			{Pattern: "\n", Type: chroma.TextWhitespace, Mutator: chroma.Pop(1)},
+		}
+		return rules
+	})
+})
+
+// lexerFor is chroma's lexer for lang, nil for one it doesn't know.
+func lexerFor(lang string) chroma.Lexer {
+	switch strings.ToLower(lang) {
+	case "":
+		return nil
+	case "sql", "sqlx", "bigquery", "googlesql":
+		return sqlLexer()
+	}
+	return lexers.Get(lang)
+}
 
 // sqlOf is the SQL pane's text for a: every section
 // in one scroll, each under a "-- title" comment, highlighted, tabs as
@@ -48,7 +88,7 @@ func highlight(lang, text string, n int) [][][2]string {
 		}
 		return lines[:n]
 	}
-	lexer := lexers.Get(lang)
+	lexer := lexerFor(lang)
 	if lexer == nil {
 		return plain()
 	}
