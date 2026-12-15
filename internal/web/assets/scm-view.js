@@ -7,7 +7,7 @@ import { h } from './vendor/preact.mjs';
 import { useLayoutEffect, useRef, useState } from './vendor/hooks.mjs';
 import htm from './vendor/htm.mjs';
 import * as cm from './vendor/codemirror.mjs';
-import { S, redraw, setFocus, hooks } from './state.js';
+import { S, redraw, setFocus, hooks, pageFindHasKeys } from './state.js';
 import { createEditor } from './editor.js';
 import * as sc from './scm.js';
 import { ForgeRow } from './forge-view.js';
@@ -459,7 +459,7 @@ function Prompt() {
 
 function Filter() {
   const input = useRef(null);
-  useLayoutEffect(() => { if (G.filtering && input.current && document.activeElement !== input.current) input.current.focus(); });
+  useLayoutEffect(() => { if (G.filtering && input.current && document.activeElement !== input.current && !pageFindHasKeys()) input.current.focus(); });
   if (!G.filtering && !G.filter) return null;
   return html`<div class="tree-filter">
     <span class="dim">/</span>

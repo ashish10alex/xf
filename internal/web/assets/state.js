@@ -1757,15 +1757,17 @@ export function showTerm() {
 }
 
 // termReserved says xf keeps a key while the terminal has the keys:
-// ctrl+0…3 (go to a pane), ctrl+j and ⌘j (the panel), ctrl+` and ⌘`
-// (the terminal), ctrl+shift+` (a new one), alt+w (close it), alt+z
-// and ⌘z (zoom it), ⌥⌘←/→ (the log pane's next tab) and the palette.
+// ctrl+0…3 (go to a pane), ctrl+j and ⌘j (the panel), ⌘f in xf app
+// (find in page), ctrl+` and ⌘` (the terminal), ctrl+shift+` (a new
+// one), alt+w (close it), alt+z and ⌘z (zoom it), ⌥⌘←/→ (the log pane's
+// next tab) and the palette.
 export function termReserved(e) {
   if (isTermZoomKey(e) || logTabKey(e) || isNewTermKey(e) || isTermCloseKey(e)) return true;
   if (e.altKey) return false;
   const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
   if (e.ctrlKey && !e.metaKey && !e.shiftKey && k.length === 1 && '0123'.includes(k)) return true;
   if ((e.ctrlKey || e.metaKey) && !e.shiftKey && k === 'j') return true;
+  if (globalThis.xfApp && e.metaKey && !e.ctrlKey && !e.shiftKey && k === 'f') return true;
   if (isTermKey(e)) return true;
   return isP(e, false) || isP(e, true);
 }
@@ -1871,6 +1873,33 @@ export function termHasKey(e) {
 
 // termFocused says the terminal has the keys.
 export const termFocused = () => typeof document !== 'undefined' && typeof Element !== 'undefined' && document.activeElement instanceof Element && !!document.activeElement.closest('.xterm');
+
+// pageFindHasKeys says xf app's in-page find bar currently has focus, so
+// views and blur handlers do not steal focus back on redraw.
+export const pageFindHasKeys = () => typeof document !== 'undefined' && typeof Element !== 'undefined' && document.activeElement instanceof Element && !!document.activeElement.closest('.page-find');
+
+// pageFindKey classifies a keydown event for xf app's window-wide find HUD
+// ('open', 'next', 'prev', 'selection', 'close', or ''). Cmd+F / Cmd+G /
+// Shift+Cmd+G / Cmd+E work from anywhere (including inside CodeMirror
+// editors, so finding searches both code and surrounding UI like results,
+// settings and previews). Ctrl+F opens it outside editors, inputs and the
+// terminal (and inside editors when vimMode is off, handled after ctrl+x).
+export function pageFindKey(e, { inEditor = false, inTerm = false, inInput = false, inFind = false, hasLoaded = false, barOpen = false } = {}) {
+  if (e.defaultPrevented || e.altKey) return '';
+  const k = e.key && e.key.length === 1 ? e.key.toLowerCase() : e.key;
+  if (e.metaKey && !e.ctrlKey) {
+    if (!e.shiftKey && k === 'f') return 'open';
+    if (k === 'g' && hasLoaded) return e.shiftKey ? 'prev' : 'next';
+    if (!e.shiftKey && k === 'e') return 'selection';
+  }
+  if (e.ctrlKey && !e.metaKey && !e.shiftKey && k === 'f' && !inEditor && !inTerm && (!inInput || inFind)) {
+    return 'open';
+  }
+  if (k === 'Escape' && !e.metaKey && !e.ctrlKey && !e.shiftKey && barOpen && !inEditor && !inTerm) {
+    return 'close';
+  }
+  return '';
+}
 
 function focusLog() {
   if (S.showLog) setFocus('log');

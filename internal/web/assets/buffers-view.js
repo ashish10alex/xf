@@ -6,7 +6,7 @@
 
 import { h } from './vendor/preact.mjs';
 import htm from './vendor/htm.mjs';
-import { keyName } from './state.js';
+import { keyName, pageFindHasKeys } from './state.js';
 import { BP, bufferRows, setBuffersQuery, moveBuffers, closeBuffers, pickBuffer, removeRow } from './buffers.js';
 import { Modal, scrollNearest, underline } from './view.js';
 
@@ -24,7 +24,7 @@ export function BuffersOverlay() {
     <div class="query">
       <span class="prompt">></span>
       <input value=${BP.query} placeholder="find buffer" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off"
-        ref=${(e) => e && document.activeElement !== e && e.focus()}
+        ref=${(e) => e && document.activeElement !== e && !pageFindHasKeys() && e.focus()}
         onInput=${(e) => setBuffersQuery(e.currentTarget.value)}
         onKeyDown=${(e) => {
           const k = keyName(e);

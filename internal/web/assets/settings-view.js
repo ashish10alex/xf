@@ -12,7 +12,7 @@ import { h } from './vendor/preact.mjs';
 import { useState, useEffect, useRef } from './vendor/hooks.mjs';
 import htm from './vendor/htm.mjs';
 import * as cm from './vendor/codemirror.mjs';
-import { S, redraw, copy, openLink } from './state.js';
+import { S, redraw, copy, openLink, pageFindHasKeys } from './state.js';
 import { createEditor } from './editor.js';
 import * as se from './settings.js';
 import { GitHosting } from './forge-view.js';
@@ -345,7 +345,7 @@ function Control({ k, i }) {
   return html`<input class="set-input" value=${draft !== undefined ? draft : fv !== null ? fv : ''} disabled=${!!lock}
     inputmode=${k.kind === 'number' ? 'decimal' : 'text'} spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off"
     placeholder=${lock ? '' : inUse(k) ? k.value : 'not set · ' + k.hint}
-    ref=${(e) => { if (e && SET.editing === k.key && document.activeElement !== e) { e.focus(); e.select(); } }}
+    ref=${(e) => { if (e && SET.editing === k.key && document.activeElement !== e && !pageFindHasKeys()) { e.focus(); e.select(); } }}
     onFocus=${() => { SET.editing = k.key; SET.cursor = i; redraw(); }}
     onInput=${(e) => { se.setDraft(k, e.currentTarget.value); }}
     onBlur=${() => { if (SET.editing === k.key) SET.editing = ''; se.commit(k); }}
@@ -861,7 +861,7 @@ export function SettingsPage() {
       ${SET.mode === 'ui' && html`<div class="set-search">
         <span class="set-search-icon">${lens}</span>
         <input value=${SET.query} placeholder="Search settings" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" aria-label="Search settings"
-          ref=${(e) => { if (e && SET.typing && document.activeElement !== e) e.focus(); }}
+          ref=${(e) => { if (e && SET.typing && document.activeElement !== e && !pageFindHasKeys()) e.focus(); }}
           onFocus=${() => { if (!SET.typing) { SET.typing = true; redraw(); } }}
           onInput=${(e) => { SET.query = e.currentTarget.value; SET.cursor = 0; SET.reveal = true; redraw(); }}
           onBlur=${() => { SET.typing = false; redraw(); }}

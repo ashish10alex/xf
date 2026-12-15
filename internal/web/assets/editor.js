@@ -1548,7 +1548,9 @@ export function createEditor(parent, opts) {
         return false;
       } },
       { key: 'Ctrl-x', run: startCtrlX },
-      { key: 'Ctrl-f', run: afterCtrlX },
+      // After ctrl+x, ctrl+f completes a file name; otherwise in xf app
+      // with vim off, ctrl+f opens the window-wide page find HUD.
+      { key: 'Ctrl-f', run: (v) => afterCtrlX(v) || (!!globalThis.xfApp && !vimOn && typeof globalThis.xfFind === 'function' && (globalThis.xfFind('open'), true)) },
     ])),
     // vim goes next, so its keys win over the default keymap's.
     vimSlot.of(vimExt(vimOn)),

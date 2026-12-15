@@ -3,7 +3,7 @@
 
 import { h } from './vendor/preact.mjs';
 import htm from './vendor/htm.mjs';
-import { redraw, keyName } from './state.js';
+import { redraw, keyName, pageFindHasKeys } from './state.js';
 import * as th from './theme.js';
 
 const html = htm.bind(h);
@@ -37,7 +37,7 @@ export function ThemePicker() {
         <div class="query">
           <span class="prompt">></span>
           <input value=${p.query} placeholder="find theme" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off"
-            ref=${(e) => e && document.activeElement !== e && e.focus()}
+            ref=${(e) => e && document.activeElement !== e && !pageFindHasKeys() && e.focus()}
             onInput=${(e) => { th.setThemeQuery(e.currentTarget.value); redraw(); }}
             onKeyDown=${(e) => {
               const k = keyName(e);

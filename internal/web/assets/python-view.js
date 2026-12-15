@@ -3,7 +3,7 @@
 
 import { h } from './vendor/preact.mjs';
 import htm from './vendor/htm.mjs';
-import { redraw, hooks, keyName } from './state.js';
+import { redraw, hooks, keyName, pageFindHasKeys } from './state.js';
 import {
   PY, interpreterLabel, interpreterSource, interpreterRows,
   pickInterpreter, openInterpreterPicker, openPyreflyConfig, createConfig, pythonKey, closePython,
@@ -26,7 +26,7 @@ project-excludes = [
 // grab gives the overlay's box the keys when it is drawn, as the prod
 // prompt does, unless something in it has them: the editor may take focus
 // back as the page loads, after the overlay opened.
-const grab = (e) => e && !e.contains(document.activeElement) && e.focus();
+const grab = (e) => e && !e.contains(document.activeElement) && !pageFindHasKeys() && e.focus();
 
 function keys(list) {
   return html`<div class="overlay-keys"><span class="keys">${list.map(([k, d]) => html`<span class="key"><kbd>${k}</kbd> ${d}</span>`)}</span></div>`;
@@ -141,7 +141,7 @@ function InterpreterPicker() {
               : r.custom
                 ? html`<span class="ed-name">another path</span>
                   <input class="text" value=${o.custom} placeholder="e.g. ~/envs/dbt/bin/python" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off"
-                    ref=${(e) => e && custom && document.activeElement !== e && e.focus()}
+                    ref=${(e) => e && custom && document.activeElement !== e && !pageFindHasKeys() && e.focus()}
                     onFocus=${() => { o.cursor = i; redraw(); }}
                     onInput=${(ev) => { o.custom = ev.currentTarget.value; o.err = ''; }}
                     onKeyDown=${(ev) => {

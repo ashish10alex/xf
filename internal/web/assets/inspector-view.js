@@ -6,7 +6,7 @@
 import { h } from './vendor/preact.mjs';
 import { useEffect, useRef, useState } from './vendor/hooks.mjs';
 import htm from './vendor/htm.mjs';
-import { S, redraw, onMac, keyName, copy, hooks } from './state.js';
+import { S, redraw, onMac, keyName, copy, hooks, pageFindHasKeys } from './state.js';
 import * as sc from './scratch.js';
 import { ResultGrid } from './scratch-view.js';
 import { Modal, ActionRow, Keys } from './view.js';
@@ -484,7 +484,7 @@ function Picker({ p }) {
     <div class="query">
       <span class="prompt">></span>
       <input value=${p.query} placeholder=${p.add ? 'find a table to add' : 'find a model'} spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off"
-        ref=${(e) => e && document.activeElement !== e && e.focus()}
+        ref=${(e) => e && document.activeElement !== e && !pageFindHasKeys() && e.focus()}
         onInput=${(e) => ins.findModels(e.currentTarget.value)}
         onKeyDown=${(e) => {
           const k = keyName(e);

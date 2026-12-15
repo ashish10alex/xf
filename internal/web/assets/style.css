@@ -2614,3 +2614,113 @@ body.sc-dragging { user-select: none; cursor: grabbing !important; }
 .md-doc .footnotes p { margin: 0 0 0.5em; }
 .md-doc sup > a.footnote-ref::before { content: "["; }
 .md-doc sup > a.footnote-ref::after { content: "]"; }
+
+/* Window-wide floating find HUD for xf app (WKWebView has no browser find bar). */
+::highlight(xf-find) { background-color: var(--hit); color: inherit; }
+::highlight(xf-find-active) { background-color: var(--amber); color: var(--bg); }
+.page-find[hidden] { display: none; }
+.page-find {
+  position: fixed; top: 8px; right: 14px; z-index: 180;
+  max-width: calc(100vw - 28px);
+  display: flex; align-items: center; gap: 5px;
+  padding: 5px;
+  background: color-mix(in srgb, var(--panel) 94%, var(--bg));
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  color: var(--fg);
+  border: 1px solid var(--rule); border-radius: 8px;
+  box-shadow: var(--shadow);
+  font: 12px/1 var(--mono);
+  transition: border-color 0.14s ease;
+}
+.page-find:focus-within { border-color: var(--focus); }
+.page-find.no-hits { border-color: var(--red); }
+.page-find-field {
+  flex: 1; min-width: 0;
+  display: flex; align-items: center; gap: 4px;
+  height: 28px; padding: 0 4px 0 8px;
+  background: var(--bg);
+  border: 1px solid var(--rule); border-radius: 6px;
+  transition: border-color 0.12s ease;
+}
+.page-find-field:focus-within { border-color: color-mix(in srgb, var(--focus) 70%, var(--rule)); }
+.page-find.no-hits .page-find-field:focus-within { border-color: color-mix(in srgb, var(--red) 75%, var(--rule)); }
+.page-find-input {
+  width: 210px; min-width: 80px; padding: 0; border: 0; outline: none;
+  background: transparent; color: var(--fg); font: 12px/1.4 var(--mono);
+}
+.page-find-input::placeholder { color: var(--dim); opacity: 0.75; }
+.page-find-count {
+  min-width: 34px; text-align: right; color: var(--dim);
+  font: 500 11px/1 var(--mono); font-variant-numeric: tabular-nums;
+  user-select: none; padding: 0 4px; white-space: nowrap;
+}
+.page-find.no-hits .page-find-count { color: var(--red); }
+.page-find-tog {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 22px; height: 20px; padding: 0 4px;
+  border: 1px solid transparent; border-radius: 4px;
+  background: transparent; color: var(--dim);
+  font: 600 10.5px/1 var(--mono); cursor: pointer;
+  transition: color 0.12s, background 0.12s, border-color 0.12s;
+}
+.page-find-tog:hover { color: var(--fg); background: var(--bg-2); }
+.page-find-tog.on {
+  color: var(--focus);
+  border-color: color-mix(in srgb, var(--focus) 55%, transparent);
+  background: color-mix(in srgb, var(--focus) 14%, transparent);
+}
+.page-find-actions { display: inline-flex; align-items: center; gap: 2px; flex: none; }
+.page-find-sep { width: 1px; height: 16px; background: var(--rule); margin: 0 2px; }
+.page-find-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 24px; height: 26px; padding: 0 5px;
+  border: 1px solid transparent; border-radius: 5px;
+  background: transparent; color: var(--dim);
+  font: 500 12px/1 var(--mono); cursor: pointer;
+  transition: color 0.12s, background 0.12s;
+}
+.page-find-btn:hover:not(:disabled) { color: var(--fg); background: var(--bg-2); }
+.page-find-btn:disabled { opacity: 0.35; cursor: default; }
+.page-find-fallback {
+  position: fixed; z-index: 179; pointer-events: none;
+  background: color-mix(in srgb, var(--amber) 45%, transparent);
+  outline: 1px solid var(--amber); border-radius: 2px;
+}
+
+/* Theme CodeMirror's own search panel (used in browsers or via / without vim)
+   so it never renders with CodeMirror's default light #f5f5f5 chrome. */
+.cm-panels { background: var(--panel) !important; color: var(--fg) !important; }
+.cm-panels-bottom { border-top: 1px solid var(--rule) !important; }
+.cm-panels-top { border-bottom: 1px solid var(--rule) !important; }
+.cm-panel.cm-search {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 5px 6px;
+  padding: 6px 28px 6px 8px !important;
+  background: var(--bg-2) !important; color: var(--fg) !important;
+  font: 12px/1.2 var(--mono) !important;
+}
+.cm-panel.cm-search input.cm-textfield {
+  background: var(--bg) !important; color: var(--fg) !important;
+  border: 1px solid var(--rule) !important; border-radius: 5px !important;
+  padding: 3px 7px !important; font: 12px/1.4 var(--mono) !important;
+  outline: none;
+}
+.cm-panel.cm-search input.cm-textfield:focus { border-color: var(--focus) !important; }
+.cm-panel.cm-search button.cm-button {
+  background: var(--panel) !important; background-image: none !important;
+  color: var(--fg) !important; border: 1px solid var(--rule) !important;
+  border-radius: 5px !important; padding: 3px 8px !important;
+  font: 11px/1.3 var(--mono) !important; cursor: pointer;
+}
+.cm-panel.cm-search button.cm-button:hover { border-color: var(--focus) !important; color: var(--focus) !important; }
+.cm-panel.cm-search label {
+  display: inline-flex; align-items: center; gap: 4px;
+  color: var(--dim) !important; font: 11px/1.2 var(--mono) !important; cursor: pointer;
+}
+.cm-panel.cm-search input[type="checkbox"] { accent-color: var(--focus); }
+.cm-panel.cm-search button[name="close"] {
+  color: var(--dim) !important; font-size: 15px !important; cursor: pointer;
+}
+.cm-panel.cm-search button[name="close"]:hover { color: var(--fg) !important; }
+.cm-searchMatch { background-color: var(--hit) !important; border-radius: 2px; }
+.cm-searchMatch-selected { background-color: var(--amber) !important; color: var(--bg) !important; border-radius: 2px; }

@@ -79,3 +79,55 @@ func TestDisableKeyBindingPrefixes(t *testing.T) {
 		}
 	}
 }
+
+func TestMenuHasFindSubmenu(t *testing.T) {
+	if _, err := purego.Dlopen("/System/Library/Frameworks/AppKit.framework/AppKit", purego.RTLD_GLOBAL|purego.RTLD_LAZY); err != nil {
+		t.Fatalf("load AppKit: %v", err)
+	}
+	pool := send(send(class("NSAutoreleasePool"), "alloc"), "init")
+	defer send(pool, "drain")
+
+	delegate := send(send(class("NSObject"), "alloc"), "init")
+	defer send(delegate, "release")
+
+	bar, _ := makeMenuBar(delegate)
+	editItem := send(bar, "itemWithTitle:", nsString("Edit"))
+	if editItem == 0 {
+		t.Fatal("Edit menu missing")
+	}
+	editMenu := send(editItem, "submenu")
+	findItem := send(editMenu, "itemWithTitle:", nsString("Find"))
+	if findItem == 0 {
+		t.Fatal("Edit → Find submenu missing")
+	}
+	findMenu := send(findItem, "submenu")
+	want := []struct {
+		title  string
+		action string
+		key    string
+		mods   uint64
+	}{
+		{"Find…", "xfFind:", "f", keyCommand},
+		{"Find Next", "xfFindNext:", "g", keyCommand},
+		{"Find Previous", "xfFindPrev:", "g", keyCommand | keyShift},
+		{"Use Selection for Find", "xfFindSelection:", "e", keyCommand},
+	}
+	for _, w := range want {
+		mi := send(findMenu, "itemWithTitle:", nsString(w.title))
+		if mi == 0 {
+			t.Fatalf("Find menu item %q missing", w.title)
+		}
+		if got := objc.Send[objc.SEL](mi, sel("action")); got != sel(w.action) {
+			t.Errorf("%q action = %v, want %s", w.title, got, w.action)
+		}
+		if got := send(mi, "target"); got != delegate {
+			t.Errorf("%q target = %v, want delegate %v", w.title, got, delegate)
+		}
+		if got := goString(send(mi, "keyEquivalent")); got != w.key {
+			t.Errorf("%q keyEquivalent = %q, want %q", w.title, got, w.key)
+		}
+		if got := objc.Send[uint64](mi, sel("keyEquivalentModifierMask")); got != w.mods {
+			t.Errorf("%q modifiers = %#x, want %#x", w.title, got, w.mods)
+		}
+	}
+}

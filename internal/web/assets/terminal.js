@@ -3,7 +3,7 @@
 // WebSocket of its own; keys and the size go as POSTs, naming the shell.
 // xterm loads the first time the tab shows.
 
-import { S, hooks, post, redraw, say, setFocus, termReserved, onMac } from './state.js';
+import { S, hooks, post, redraw, say, setFocus, termReserved, pageFindHasKeys, onMac } from './state.js';
 import { activeTerm } from './log-tabs.js';
 
 let loading = null, Terminal = null, FitAddon = null;
@@ -41,7 +41,7 @@ export function mountTerm(el, focused, id = activeTerm()) {
     if (s.host.parentNode !== el) el.replaceChildren(s.host);
     keepStream(id);
     fitNow(s);
-    if (focused && !s.host.contains(document.activeElement)) s.term.focus();
+    if (focused && !s.host.contains(document.activeElement) && !pageFindHasKeys()) s.term.focus();
   }).catch((e) => say('could not load the terminal: ' + e.message));
 }
 

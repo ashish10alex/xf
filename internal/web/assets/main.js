@@ -3,7 +3,7 @@
 import { h, render } from './vendor/preact.mjs';
 import { App, LostNotice } from './view.js';
 import { runScratch, toggleResults, toggleList, flushAllSaves, nextScratchTab, newDraft, closeTab, SC } from './scratch.js';
-import { S, start, onRedraw, handleKey, keyName, redraw, togglePanel, toggleTerm, isTermKey, isNewTermKey, newTerm, nextTerm, isTermCloseKey, closeTerm, toggleTermZoom, termHasKey, termFocused, toggleChecksTerm, toggleChecksTermZoom, isTermZoomKey, logTabKey, nextTab, toggleRight, openSymbols, isPaletteKey, isCommandsKey, isProjectsKey, isRevealKey, openScratchPalette, setPaletteQuery, isSaveKey, saveAndCompile, onMac, appWindow, newTab, hooks, leaveOverlay, lostShown, openLink, previewShown, isPreviewZoomKey, togglePreviewZoom, zoomLogKey, zoomPane2Key } from './state.js';
+import { S, start, onRedraw, handleKey, keyName, redraw, togglePanel, toggleTerm, isTermKey, isNewTermKey, newTerm, nextTerm, isTermCloseKey, closeTerm, toggleTermZoom, termHasKey, termFocused, pageFindKey, toggleChecksTerm, toggleChecksTermZoom, isTermZoomKey, logTabKey, nextTab, toggleRight, openSymbols, isPaletteKey, isCommandsKey, isProjectsKey, isRevealKey, openScratchPalette, setPaletteQuery, isSaveKey, saveAndCompile, onMac, appWindow, newTab, hooks, leaveOverlay, lostShown, openLink, previewShown, isPreviewZoomKey, togglePreviewZoom, zoomLogKey, zoomPane2Key } from './state.js';
 import { SET, reopenAfterReload, openSettings, closeSettings } from './settings.js';
 import { T, closeThemePicker } from './theme.js';
 import { track } from './windows.js';
@@ -28,11 +28,23 @@ const root = document.getElementById('root');
 // is inert under it: no clicks, focus or typing. The keys it had come
 // back to where they were when xf web does.
 const lostRoot = document.body.appendChild(document.createElement('div'));
+let pfMod = null;
+const pageFind = (action) => {
+  if (lostShown()) return Promise.resolve();
+  if (pfMod) { pfMod.run(action); return Promise.resolve(); }
+  return import('./page-find.js').then((m) => {
+    pfMod = m;
+    if (!lostShown()) m.run(action);
+  }).catch(() => {});
+};
+if (globalThis.xfApp) globalThis.xfFind = pageFind;
+
 let focusBeforeLost = null;
 function coverIfLost() {
   const lost = lostShown();
   if (lost === root.inert) return;
   if (lost) {
+    if (pfMod && pfMod.findBarOpen()) pfMod.run('close');
     focusBeforeLost = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
     root.inert = true;
     if (focusBeforeLost) focusBeforeLost.blur();
@@ -289,6 +301,49 @@ window.addEventListener('keydown', (e) => {
   hooks.preview();
   redraw();
 }, true);
+
+// In xf app (macOS WKWebView), there is no browser find bar: ⌘F, ⌘G,
+// ⇧⌘G and ⌘E open and drive the window-wide floating find HUD from
+// anywhere — including inside CodeMirror editors so searching highlights
+// both SQL and results/settings/preview. Capture phase catches ⌘ keys
+// before CodeMirror's own search-and-replace panel; Ctrl+F outside
+// editors, inputs and the terminal, plus Escape while the HUD is open,
+// run in bubble phase before main's handleKey.
+if (globalThis.xfApp) {
+  window.addEventListener('keydown', (e) => {
+    if (!e.metaKey || e.ctrlKey || e.altKey) return;
+    const t = e.target;
+    if (t instanceof Element && t.closest('.page-find')) return;
+    const action = pageFindKey(e, {
+      inEditor: false,
+      inTerm: termHasKey(e),
+      inInput: t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement,
+      inFind: false,
+      hasLoaded: !!pfMod,
+      barOpen: !!(pfMod && pfMod.findBarOpen()),
+    });
+    if (!action) return;
+    e.preventDefault();
+    e.stopPropagation();
+    pageFind(action);
+  }, true);
+  window.addEventListener('keydown', (e) => {
+    if (e.metaKey) return;
+    const t = e.target;
+    const action = pageFindKey(e, {
+      inEditor: t instanceof Element && !!t.closest('.cm-editor'),
+      inTerm: termHasKey(e),
+      inInput: t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement,
+      inFind: t instanceof Element && !!t.closest('.page-find'),
+      hasLoaded: !!pfMod,
+      barOpen: !!(pfMod && pfMod.findBarOpen()),
+    });
+    if (!action) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    pageFind(action);
+  });
+}
 
 window.addEventListener('keydown', (e) => {
   if (termHasKey(e)) return; // the terminal's own

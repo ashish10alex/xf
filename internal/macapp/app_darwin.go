@@ -373,6 +373,10 @@ func registerDelegate() error {
 		{Cmd: sel("xfZoomIn:"), Fn: func(self objc.ID, _ objc.SEL, _ objc.ID) { the.setZoom(the.zoom * 1.1) }},
 		{Cmd: sel("xfZoomOut:"), Fn: func(self objc.ID, _ objc.SEL, _ objc.ID) { the.setZoom(the.zoom / 1.1) }},
 		{Cmd: sel("xfZoomReset:"), Fn: func(self objc.ID, _ objc.SEL, _ objc.ID) { the.setZoom(1) }},
+		{Cmd: sel("xfFind:"), Fn: func(self objc.ID, _ objc.SEL, _ objc.ID) { the.find("open") }},
+		{Cmd: sel("xfFindNext:"), Fn: func(self objc.ID, _ objc.SEL, _ objc.ID) { the.find("next") }},
+		{Cmd: sel("xfFindPrev:"), Fn: func(self objc.ID, _ objc.SEL, _ objc.ID) { the.find("prev") }},
+		{Cmd: sel("xfFindSelection:"), Fn: func(self objc.ID, _ objc.SEL, _ objc.ID) { the.find("selection") }},
 	})
 	if err != nil {
 		return err
@@ -446,6 +450,15 @@ func (a *app) checkUpdates() {
 func (a *app) setTitle(wv objc.ID, title string) {
 	if win := a.windowOf(wv); win != 0 && title != "" {
 		send(win, "setTitle:", nsString(title))
+	}
+}
+
+// find forwards an Edit → Find menu action (⌘F, ⌘G, ⇧⌘G, ⌘E) to the
+// active window's page, which opens and drives the window-wide find HUD.
+func (a *app) find(action string) {
+	if wv := a.keyWebView(); wv != 0 {
+		js := fmt.Sprintf("window.xfFind && window.xfFind(%q)", action)
+		send(wv, "evaluateJavaScript:completionHandler:", nsString(js), objc.ID(0))
 	}
 }
 
@@ -730,7 +743,13 @@ type item struct {
 var sep = item{}
 
 func buildMenu() {
-	bar := newMenu("")
+	bar, win := makeMenuBar(the.delegate)
+	send(the.ns, "setMainMenu:", bar)
+	send(the.ns, "setWindowsMenu:", win)
+}
+
+func makeMenuBar(delegate objc.ID) (bar, win objc.ID) {
+	bar = newMenu("")
 	addSubmenu(bar, "xf", []item{
 		{title: "About xf", action: "orderFrontStandardAboutPanel:"},
 		{title: "Check for Updates…", action: "xfCheckUpdates:", target: true},
@@ -740,15 +759,16 @@ func buildMenu() {
 		{title: "Show All", action: "unhideAllApplications:"},
 		sep,
 		{title: "Quit xf", action: "terminate:", key: "q", mods: keyCommand},
-	})
+	}, delegate)
 	addSubmenu(bar, "File", []item{
 		{title: "New Window", action: "xfNewWindow:", key: "n", mods: keyCommand, target: true},
 		sep,
 		{title: "Close Window", action: "performClose:", key: "w", mods: keyCommand},
-	})
+	}, delegate)
 	// The Edit menu is what gives a web view's boxes ⌘C, ⌘V, ⌘X and ⌘A
-	// when the page leaves those keys alone.
-	addSubmenu(bar, "Edit", []item{
+	// when the page leaves those keys alone, and Find gives WKWebView
+	// the in-page search (⌘F, ⌘G, ⇧⌘G, ⌘E) a browser would provide.
+	edit := addSubmenu(bar, "Edit", []item{
 		{title: "Undo", action: "undo:", key: "z", mods: keyCommand},
 		{title: "Redo", action: "redo:", key: "z", mods: keyCommand | keyShift},
 		sep,
@@ -756,7 +776,14 @@ func buildMenu() {
 		{title: "Copy", action: "copy:", key: "c", mods: keyCommand},
 		{title: "Paste", action: "paste:", key: "v", mods: keyCommand},
 		{title: "Select All", action: "selectAll:", key: "a", mods: keyCommand},
-	})
+		sep,
+	}, delegate)
+	addSubmenu(edit, "Find", []item{
+		{title: "Find…", action: "xfFind:", key: "f", mods: keyCommand, target: true},
+		{title: "Find Next", action: "xfFindNext:", key: "g", mods: keyCommand, target: true},
+		{title: "Find Previous", action: "xfFindPrev:", key: "g", mods: keyCommand | keyShift, target: true},
+		{title: "Use Selection for Find", action: "xfFindSelection:", key: "e", mods: keyCommand, target: true},
+	}, delegate)
 	addSubmenu(bar, "View", []item{
 		{title: "Reload Page", action: "xfReload:", key: "r", mods: keyCommand, target: true},
 		sep,
@@ -765,15 +792,14 @@ func buildMenu() {
 		{title: "Zoom Out", action: "xfZoomOut:", key: "-", mods: keyCommand, target: true},
 		sep,
 		{title: "Enter Full Screen", action: "toggleFullScreen:", key: "f", mods: keyCommand | keyControl},
-	})
-	win := addSubmenu(bar, "Window", []item{
+	}, delegate)
+	win = addSubmenu(bar, "Window", []item{
 		{title: "Minimize", action: "performMiniaturize:", key: "m", mods: keyCommand},
 		{title: "Zoom", action: "performZoom:"},
 		sep,
 		{title: "Bring All to Front", action: "arrangeInFront:"},
-	})
-	send(the.ns, "setMainMenu:", bar)
-	send(the.ns, "setWindowsMenu:", win)
+	}, delegate)
+	return bar, win
 }
 
 func newMenu(title string) objc.ID {
@@ -781,8 +807,8 @@ func newMenu(title string) objc.ID {
 	return m
 }
 
-func addSubmenu(bar objc.ID, title string, items []item) objc.ID {
-	top := send(send(class("NSMenuItem"), "alloc"), "init")
+func addSubmenu(bar objc.ID, title string, items []item, delegate objc.ID) objc.ID {
+	top := send(send(class("NSMenuItem"), "alloc"), "initWithTitle:action:keyEquivalent:", nsString(title), objc.SEL(0), nsString(""))
 	sub := newMenu(title)
 	for _, it := range items {
 		if it == sep {
@@ -794,7 +820,7 @@ func addSubmenu(bar objc.ID, title string, items []item) objc.ID {
 			send(mi, "setKeyEquivalentModifierMask:", it.mods)
 		}
 		if it.target {
-			send(mi, "setTarget:", the.delegate)
+			send(mi, "setTarget:", delegate)
 		}
 		send(sub, "addItem:", mi)
 	}

@@ -6,7 +6,7 @@
 import { h, Component } from './vendor/preact.mjs';
 import { useEffect, useRef } from './vendor/hooks.mjs';
 import htm from './vendor/htm.mjs';
-import { S, redraw, hooks, keyName, tablesSite, paletteKey, commandsKey, filterColumns } from './state.js';
+import { S, redraw, hooks, keyName, tablesSite, paletteKey, commandsKey, filterColumns, pageFindHasKeys } from './state.js';
 import { Modal, ActionRow, Keys } from './view.js';
 import { WindowsPill, startTearDrag, wasDragged } from './windows-view.js';
 import * as gr from './graph.js';
@@ -213,7 +213,7 @@ function Finder({ f }) {
     <div class="query">
       <span class="prompt">#</span>
       <input value=${f.query} placeholder="find an action ($kind for one kind)" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off"
-        ref=${(e) => e && document.activeElement !== e && e.focus()}
+        ref=${(e) => e && document.activeElement !== e && !pageFindHasKeys() && e.focus()}
         onInput=${(e) => gr.findActions(e.currentTarget.value)}
         onKeyDown=${(e) => { if (gr.findKey(keyName(e))) { e.preventDefault(); e.stopPropagation(); } }} />
       <span class="dim count">${f.items.length}/${f.total}</span>

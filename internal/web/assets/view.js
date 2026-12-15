@@ -476,7 +476,7 @@ function SQLSearchLine() {
   const s = S.sqlSearch;
   if (!s.typing) return null;
   return html`<div class="search-line">/<input autofocus value=${s.query} spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off"
-    ref=${(e) => e && document.activeElement !== e && e.focus()}
+    ref=${(e) => e && document.activeElement !== e && !st.pageFindHasKeys() && e.focus()}
     onInput=${(e) => st.setSQLSearchQuery(e.currentTarget.value)}
     onKeyDown=${(e) => {
       if (e.key === 'Enter') { e.preventDefault(); st.endSQLSearch(true); }
@@ -496,7 +496,7 @@ function ColumnsBody() {
       <div class=${'col-search-box' + (c.name ? ' active' : '')}>
         <span class="col-search-icon" aria-hidden="true">⌕</span>
         <input class="col-search-input" value=${c.name} placeholder="Search columns by name or description… (/)" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off"
-          ref=${(e) => e && c.typing && c.focusType !== true && document.activeElement !== e && e.focus()}
+          ref=${(e) => e && c.typing && c.focusType !== true && document.activeElement !== e && !st.pageFindHasKeys() && e.focus()}
           onInput=${(e) => { c.name = e.currentTarget.value; c.cursor = 0; redraw(); }}
           onFocus=${() => { c.typing = true; c.focusType = false; st.setFocus('sql'); }}
           onBlur=${() => { if (!c.focusType) c.typing = false; }}
@@ -505,7 +505,7 @@ function ColumnsBody() {
       </div>
       <div class=${'col-search-box type-box' + (c.type ? ' active' : '')}>
         <input class="col-search-input" value=${c.type} placeholder="Type, e.g. INT64…" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off"
-          ref=${(e) => e && c.typing && c.focusType === true && document.activeElement !== e && e.focus()}
+          ref=${(e) => e && c.typing && c.focusType === true && document.activeElement !== e && !st.pageFindHasKeys() && e.focus()}
           onInput=${(e) => { c.type = e.currentTarget.value; c.cursor = 0; redraw(); }}
           onFocus=${() => { c.typing = true; c.focusType = true; st.setFocus('sql'); }}
           onBlur=${() => { if (c.focusType) c.typing = false; }}
@@ -662,7 +662,7 @@ function SourceBox() {
     const ed = sourceEditorDOM();
     box.current.appendChild(ed.box);
     ed.view.requestMeasure();
-    if (SRC.editing && !S.overlay) ed.focus();
+    if (SRC.editing && !S.overlay && !st.pageFindHasKeys()) ed.focus();
     return () => { if (ed.box.parentNode === box.current) box.current.removeChild(ed.box); };
   }, []);
   return html`<div class="src-box" ref=${box}></div>`;
@@ -838,7 +838,7 @@ function JobsBar({ jobs, shown }) {
     <div class=${'col-search-box' + (S.jobsQuery ? ' active' : '')}>
       <span class="col-search-icon" aria-hidden="true">⌕</span>
       <input class="col-search-input" value=${S.jobsQuery} placeholder="Search jobs… (/)" title="Search by target, state or failure" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off"
-        ref=${(e) => e && typing && document.activeElement !== e && e.focus()}
+        ref=${(e) => e && typing && document.activeElement !== e && !st.pageFindHasKeys() && e.focus()}
         onInput=${(e) => { st.setJobsQuery(e.currentTarget.value); redraw(); }}
         onFocus=${() => { if (!S.jobsTyping) { S.jobsTyping = true; st.setFocus('log'); redraw(); } }}
         onBlur=${() => { if (S.jobsTyping) { S.jobsTyping = false; redraw(); } }}
@@ -1329,7 +1329,7 @@ function Palette() {
     <div class="query">
       <span class="prompt">${(commands || symbols || projects) ? '' : '>'}</span>
       <input value=${p.query} placeholder=${projects ? 'find open project' : symbols ? 'find symbol, table or :line' : commands ? 'find command' : files ? 'find file · # action · > command · @ symbol' : 'find action'} spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off"
-        ref=${(e) => e && document.activeElement !== e && e.focus()}
+        ref=${(e) => e && document.activeElement !== e && !st.pageFindHasKeys() && e.focus()}
         onInput=${(e) => st.setPaletteQuery(e.currentTarget.value)}
         onKeyDown=${(e) => {
           const k = st.keyName(e);
@@ -1424,7 +1424,7 @@ function helpSections() {
   if (c.check) run.push(['K', 'check the model on the Databricks SQL warehouse (starts it when stopped)']);
   if (c.run) run.push(['d', 'deps'], ['D', 'dependents'], ['f', 'full refresh']);
   if (c.api) run.push(['a', 'run via Dataform API']);
-  const panes = [[st.onMac ? '⌘b' : 'ctrl+b', 'show/hide the file tree'], ['ctrl+g', 'show/hide source control'], [st.projectsKey, 'show/hide open projects'], [st.revealKey, 'show the open file in the file tree'], [search.searchKey + (st.onMac ? '/ctrl+shift+f' : ''), 'search in files'], ['F4/shift+F4', 'next/prev search match'], ['ctrl+0', 'file tree / source control / search'], ['ctrl+1', 'source (left)'], ['ctrl+2', 'inspector / sql (right)'], ['ctrl+3', st.panelRight() ? 'panel (right)' : 'log (bottom)'], [st.rightKey(), 'show/hide the preview panel (right)'],
+  const panes = [[st.onMac ? '⌘b' : 'ctrl+b', 'show/hide the file tree'], ['ctrl+g', 'show/hide source control'], [st.projectsKey, 'show/hide open projects'], [st.revealKey, 'show the open file in the file tree'], [search.searchKey + (st.onMac ? '/ctrl+shift+f' : ''), 'search in files'], ['F4/shift+F4', 'next/prev search match'], ...(globalThis.xfApp ? [['⌘f/ctrl+f', 'find in page (⌘g / ⇧⌘g: next/prev, ⌘e: use selection)']] : []), ['ctrl+0', 'file tree / source control / search'], ['ctrl+1', 'source (left)'], ['ctrl+2', 'inspector / sql (right)'], ['ctrl+3', st.panelRight() ? 'panel (right)' : 'log (bottom)'], [st.rightKey(), 'show/hide the preview panel (right)'],
     ['z', 'zoom pane'], [st.onMac ? '⌘z/ctrl+z' : 'ctrl+z', 'zoom the whole preview panel, from any of its sections'], ['esc', 'unzoom'], ['O', 'lineage tab (again: the sql)'], ['M', 'dependency graph of the action (a page)'], ...(c.terminal ? [['ctrl+j/⌘j', 'show/hide the panel (bottom or right), on its last tab'], [st.termKeyLabel, 'show/hide terminal'], ['ctrl+shift+`', 'new terminal, in a tab of its own'], [st.termCloseLabel + ' in it', 'close that terminal'], [st.onMac ? '⌘z/⌥z in it' : 'alt+z in it', 'zoom terminal'], ['L', 'show/hide log']] : [['ctrl+j/⌘j', 'show/hide log']])];
   const target = [['u', 'open in ' + st.tablesSite()], ['y', 'copy `table` name'], ['Y', 'copy file path (again: absolute)']];
   const log = [['g', 'top'], ['G', 'bottom'], ['u', 'open run in browser (or its title\'s workflow ↗)'], ['z, ' + (st.onMac ? '⌘z/ctrl+z' : 'ctrl+z/alt+z'), 'zoom the log pane, on any tab'], ['y', 'copy the run\'s command for a terminal']];
@@ -1476,7 +1476,7 @@ function helpSections() {
 function SearchBox({ o, matches }) {
   if (!o.typing && !o.query) return null;
   return html`<div class="search-line">/<input value=${o.query} spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" readOnly=${!o.typing}
-    ref=${(e) => e && o.typing && document.activeElement !== e && e.focus()}
+    ref=${(e) => e && o.typing && document.activeElement !== e && !st.pageFindHasKeys() && e.focus()}
     onInput=${(e) => { o.query = e.currentTarget.value; o.cur = 0; const m = matches(); if (m.length) st.scrollToMatch(m[0]); redraw(); }}
     onKeyDown=${(e) => {
       if (e.key === 'Enter') { e.preventDefault(); o.typing = false; e.currentTarget.blur(); redraw(); }
@@ -1631,7 +1631,7 @@ function BranchesOverlay() {
     <div class="query">
       <span class="prompt">></span>
       <input value=${b.query} placeholder=${wt ? 'find a branch to open in a worktree, or name a new one' : 'find a branch, or name a new one'} spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off"
-        ref=${(e) => e && document.activeElement !== e && e.focus()}
+        ref=${(e) => e && document.activeElement !== e && !st.pageFindHasKeys() && e.focus()}
         onInput=${(e) => st.setBranchesQuery(e.currentTarget.value)}
         onKeyDown=${(e) => {
           const k = st.keyName(e);
@@ -1685,7 +1685,7 @@ function WorktreeName({ b, title }) {
     <div class="query">
       <span class="prompt">name</span>
       <input class="worktree-name" value=${n.name} placeholder=${n.placeholder} spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off"
-        ref=${(e) => { if (e && document.activeElement !== e) { e.focus(); e.select(); } }}
+        ref=${(e) => { if (e && document.activeElement !== e && !st.pageFindHasKeys()) { e.focus(); e.select(); } }}
         onInput=${(e) => st.setWorktreeName(e.currentTarget.value)}
         onKeyDown=${(e) => {
           const k = st.keyName(e);
@@ -1713,7 +1713,7 @@ function BaseOverlay() {
     <div class="query">
       <span class="prompt">></span>
       <input value=${b.query} placeholder="find branch" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off"
-        ref=${(e) => e && document.activeElement !== e && e.focus()}
+        ref=${(e) => e && document.activeElement !== e && !st.pageFindHasKeys() && e.focus()}
         onInput=${(e) => st.setBaseQuery(e.currentTarget.value)}
         onKeyDown=${(e) => {
           const k = st.keyName(e);
@@ -1758,7 +1758,7 @@ function MergeOverlay() {
     <div class="query">
       <span class="prompt">></span>
       <input value=${m.query} placeholder=${into ? 'find branch to merge into ' + into : 'find branch to merge'} spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off"
-        ref=${(e) => e && document.activeElement !== e && e.focus()}
+        ref=${(e) => e && document.activeElement !== e && !st.pageFindHasKeys() && e.focus()}
         onInput=${(e) => st.setMergeQuery(e.currentTarget.value)}
         onKeyDown=${(e) => {
           const k = st.keyName(e);
@@ -1901,7 +1901,7 @@ function TagsOverlay() {
     <div class="query">
       <span class="prompt">></span>
       <input value=${t.query} placeholder="find tag" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" readOnly=${t.options}
-        ref=${(e) => e && !t.options && document.activeElement !== e && e.focus()}
+        ref=${(e) => e && !t.options && document.activeElement !== e && !st.pageFindHasKeys() && e.focus()}
         onInput=${(e) => st.setTagsQuery(e.currentTarget.value)}
         onKeyDown=${(e) => {
           const k = st.keyName(e);
@@ -2317,7 +2317,7 @@ function WatchPrompt() {
       <label class="opt on">
         <span class="prompt">></span>
         <input class="text" value=${w.input} placeholder="1700000000-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" disabled=${w.busy}
-          ref=${(e) => e && !w.busy && document.activeElement !== e && e.focus()}
+          ref=${(e) => e && !w.busy && document.activeElement !== e && !st.pageFindHasKeys() && e.focus()}
           onInput=${(e) => { w.input = e.currentTarget.value; w.err = ''; }} /></label>
       <p class="dim small">An ID alone is looked for in this project's Dataform repository; the URL says which repository, location and project.</p>
       ${w.busy && html`<p class="warn">${spinner()} looking it up…</p>`}
@@ -2352,7 +2352,7 @@ function EditorPicker() {
             ${r.custom
               ? html`<span class="ed-name">another command</span>
                   <input class="text" value=${e.custom} placeholder="e.g. code --reuse-window" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off"
-                    ref=${(el) => el && custom && document.activeElement !== el && el.focus()}
+                    ref=${(el) => el && custom && document.activeElement !== el && !st.pageFindHasKeys() && el.focus()}
                     onFocus=${() => { e.cursor = i; redraw(); }}
                     onInput=${(ev) => { e.custom = ev.currentTarget.value; e.err = ''; }}
                     onKeyDown=${(ev) => {
@@ -2737,9 +2737,9 @@ function Picker({ overlay }) {
           <span class="prompt">></span>
           <input value=${S.pickerQuery} placeholder=${S.pickerTotal ? 'search projects by name, path or tool, or type a path: ~/…' : S.canFind ? 'type a folder to find the projects in it, or a project\'s path: ~/…' : 'type a path to a project: ~/…'}
             spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off"
-            ref=${(e) => e && document.activeElement !== e && e.focus()}
+            ref=${(e) => e && document.activeElement !== e && !st.pageFindHasKeys() && e.focus()}
             onInput=${(e) => st.setPickerQuery(e.currentTarget.value)}
-            onBlur=${(e) => { const el = e.currentTarget; setTimeout(() => (S.mode === 'picker' || S.overlay === 'projects') && !T.pick && el.focus(), 0); }}
+            onBlur=${(e) => { const el = e.currentTarget; setTimeout(() => (S.mode === 'picker' || S.overlay === 'projects') && !T.pick && !st.pageFindHasKeys() && el.focus(), 0); }}
             onKeyDown=${(e) => {
               let k = st.keyName(e);
               if (k === 'enter' && e.shiftKey) k = 'shift+enter';

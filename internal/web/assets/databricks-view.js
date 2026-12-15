@@ -3,13 +3,13 @@
 
 import { h } from './vendor/preact.mjs';
 import htm from './vendor/htm.mjs';
-import { S, redraw, hooks } from './state.js';
+import { S, redraw, hooks, pageFindHasKeys } from './state.js';
 import { W, P, choose, closePicker, chooseProfile, closeProfilePicker } from './databricks.js';
 import { Modal } from './view.js';
 
 const html = htm.bind(h);
 
-const grab = (e) => e && !e.contains(document.activeElement) && e.focus();
+const grab = (e) => e && !e.contains(document.activeElement) && !pageFindHasKeys() && e.focus();
 const isSf = () => !!(S.caps && S.caps.warehouse === 'snowflake');
 
 // stateWord says what a check on the warehouse costs in waiting.
