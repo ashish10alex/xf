@@ -258,8 +258,8 @@ function RunPane() {
 // ---- 0 sql ----
 
 // marksOf are the spans of a line to draw over its tokens: the search's
-// matches, the selection and the cursor.
-function marksOf(b, r, focused) {
+// matches, and with vimMode on the selection and the cursor.
+export function marksOf(b, r, focused, vimEnabled = vimOn()) {
   const marks = [];
   const plain = b.text[r] || [];
   if (b.hlHits) {
@@ -268,7 +268,7 @@ function marksOf(b, r, focused) {
       marks.push([hit.from, hit.to, focused && r === b.row && hit.from === b.col ? 'hit-cur' : 'hit']);
     }
   }
-  if (b.visual) {
+  if (vimEnabled && b.visual) {
     const [sr, sc, er, ec] = vim.selection(b);
     if (r >= sr && r <= er) {
       let from = 0, to = plain.length;
@@ -277,7 +277,7 @@ function marksOf(b, r, focused) {
       marks.push([from, to, 'visual']);
     }
   }
-  if (focused && r === b.row) marks.push([b.col, b.col + 1, 'cursor']);
+  if (vimEnabled && focused && r === b.row) marks.push([b.col, b.col + 1, 'cursor']);
   return marks;
 }
 
@@ -311,8 +311,8 @@ export function codeLine(tokens, plainLen, marks) {
 // event when the SQL pane's vim visual selection should supply it (keyboard
 // v/V with no browser selection, or a selection extending past the virtualized
 // rows), or null to let the browser copy its native selection.
-export function sqlCopyText(b, sel, box, first, last) {
-  if (!b || !b.visual || !b.text.length) return null;
+export function sqlCopyText(b, sel, box, first, last, vimEnabled = vimOn()) {
+  if (!vimEnabled || !b || !b.visual || !b.text.length) return null;
   const collapsed = !sel || sel.isCollapsed;
   if (collapsed) return vim.visualText(b)[0];
   const inBox = !!(box && sel.anchorNode && box.contains(sel.anchorNode) && sel.focusNode && box.contains(sel.focusNode));
@@ -344,6 +344,7 @@ function SQLBody() {
   const b = S.buf;
   const v = S.view;
   const focused = S.focus === 'sql';
+  const vimEnabled = vimOn();
   const el = useRef(null);
   const charW = useRef(8);
   const drag = useRef(false);
@@ -354,7 +355,12 @@ function SQLBody() {
     if (!box) return undefined;
     const measure = () => {
       const hgt = Math.max(Math.floor(box.clientHeight / LH), 1);
-      if (hgt !== b.height) { b.height = hgt; vim.follow(b); redraw(); }
+      if (hgt !== b.height) {
+        b.height = hgt;
+        if (vimOn()) vim.follow(b);
+        else vim.scrollView(b, 0);
+        redraw();
+      }
       const probe = box.querySelector('.probe');
       if (probe) charW.current = probe.getBoundingClientRect().width / 10;
     };
@@ -373,7 +379,7 @@ function SQLBody() {
       box.scrollTop = wantTop;
       if (box.scrollTop !== prev) syncedTop.current = box.scrollTop;
     }
-    const cur = box.querySelector('.cursor');
+    const cur = vimEnabled ? box.querySelector('.cursor') : null;
     if (cur && focused) {
       const gutter = box.querySelector('.gutter');
       const gw = gutter ? gutter.getBoundingClientRect().width : 0;
@@ -421,8 +427,8 @@ function SQLBody() {
   const rows = [];
   for (let r = first; r < last; r++) {
     const tokens = v.sql.lines[r] || [];
-    const marks = v.sql.empty ? [] : marksOf(b, r, focused);
-    rows.push(html`<div class=${'code-line' + (r === b.row && focused ? ' current' : '')} style=${'top:' + r * LH + 'px'} key=${r}>
+    const marks = v.sql.empty ? [] : marksOf(b, r, focused, vimEnabled);
+    rows.push(html`<div class=${'code-line' + (vimEnabled && r === b.row && focused ? ' current' : '')} style=${'top:' + r * LH + 'px'} key=${r}>
       ${!v.sql.empty && html`<span class="gutter" data-line=${r + 1} aria-hidden="true" style=${'width:' + (gw + 2) + 'ch'}></span>`}
       <span class=${'code' + (v.sql.empty ? ' dim' : '')}>${codeLine(tokens, b.text[r] ? b.text[r].length : 0, marks)}</span>
     </div>`);
@@ -440,7 +446,12 @@ function SQLBody() {
       }}
       onMouseDown=${(e) => {
         if (e.button !== 0 || v.sql.empty) return;
+        const wasFocused = S.focus === 'sql';
         st.setFocus('sql');
+        if (!vimOn()) {
+          if (!wasFocused) redraw();
+          return;
+        }
         const [r, c] = posAt(e);
         b.visual = vim.VISUAL_NONE;
         vim.moveTo(b, r, c);
@@ -1143,7 +1154,7 @@ function Footer() {
     const enter = !onFix ? 'open group / go to line' : S.caps.terminal ? 'run in terminal' : 'copy command';
     list = [['enter', enter], ['y', 'copy'], [st.saveKey, 'compile']];
   }
-  else if (S.focus === 'sql' && b.visual) list = [['y', 'copy selection'], ['esc', 'cancel']];
+  else if (S.focus === 'sql' && vimOn() && b.visual) list = [['y', 'copy selection'], ['esc', 'cancel']];
   else if (S.focus === 'sql' && b.hlHits) list = [['esc', 'clear search']];
   else if (S.focus === 'source' && SRC.editing) list = [['ctrl+w', 'leave editor'], [st.saveKey, 'save'], ...(S.caps.scratch ? [[previewKeyLabel, 'preview']] : []), ['ctrl+shift+o', 'symbols'], ['right-click', 'menu']];
   else if (S.focus === 'source') list = [['enter', 'edit'], ...(S.caps.scratch ? [[previewKeyLabel, 'preview']] : []), ['E', 'hide source']];
@@ -1451,9 +1462,14 @@ function helpSections() {
     ['x', 'dismiss a match or file'], ['r', 'replace the match or the file\'s (with the replace field shown)'], [(st.onMac ? '⌘⌥↵' : 'ctrl+alt+↵'), 'replace all'], ['y/Y', 'copy the file\'s path / its path in the project'], ['/ or esc', 'back to the box'], ['R', 'search again'], ['right-click', 'a match\'s, a file\'s or the list\'s menu']]]);
   right.push(['difference (source pane)', [['t', 'side by side / inline (outside the editor)'], ['esc', 'end it'], [keyOr(vimKey('vimStageHunk'), 'right-click'), 'stage or unstage the change under the cursor']]]);
   right.push(['columns', [['/', 'filter by name (tab: by type)'], ['y', 'copy column name'], ['Y', 'copy name and type']]]);
-  right.push(['sql (vim keys)', [['h/l', 'left/right'], ['w/W', 'next word/WORD'], ['b/B', 'prev word/WORD'], ['0/^', 'line start'], ['$', 'line end'],
-    ['ctrl+e/y', 'scroll line'], ['v', 'select'], ['V', 'select lines'], ['y', 'copy selection'], ['yy/Y', 'copy line'], ['o', 'other end'],
-    ['/', 'search'], ['n/N', 'next/prev match'], ['*/#', 'search word under cursor']]]);
+  if (vimOn()) {
+    right.push(['sql (vim keys)', [['h/l', 'left/right'], ['w/W', 'next word/WORD'], ['b/B', 'prev word/WORD'], ['0/^', 'line start'], ['$', 'line end'],
+      ['ctrl+e/y', 'scroll line'], ['v', 'select'], ['V', 'select lines'], ['y', 'copy selection'], ['yy/Y', 'copy line'], ['o', 'other end'],
+      ['/', 'search'], ['n/N', 'next/prev match'], ['*/#', 'search word under cursor']]]);
+  } else {
+    right.push(['sql', [['↑/↓', 'scroll'], ['pgup/pgdown', 'page up/down'], ['home/end', 'top/bottom'],
+      ['/', 'search'], ['n/N', 'next/prev match'], ['esc', 'clear search']]]);
+  }
   return [[['global', global], ['run', run], ['panes', panes]], right];
 }
 

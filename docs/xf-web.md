@@ -5,7 +5,7 @@ xf web
 ```
 
 opens the project in your browser: actions, a target section, run, SQL with its columns and lineage, the log with its jobs and history, and overlays (`R`, `T`, `I`, `C`, `e`, `?`).
-Press `?` for every key; the SQL pane has read-only vim navigation.
+Press `?` for every key; with `vimMode` on, the SQL pane has read-only vim navigation.
 `cmd+p` (`ctrl+p` on Linux and Windows) finds a file, and `#` typed in it an action; pressed again in the open palette it moves down the list, as in VS Code ([why](adr/0014-xf-web-cmd-p-finds-files.md)), but in an app window on Linux and Windows, where ctrl+p moves up and ctrl+n down.
 `/` searches the focused pane as in vim (the SQL, zoomed or not, the columns or the source), so off a Mac ctrl+p moves up only in a box other than the palette and in an editor's completions ([why](adr/0005-xf-web-finds-actions-with-cmd-p.md)). ctrl+n moves down on a Mac, but on Linux and Windows a browser tab never gets it: the browser opens a new window instead, and the arrows move.
 An app window does get it (below).
@@ -269,7 +269,7 @@ Without vim: `esc` closes what is open (the completions, a card, the find panel,
 `ctrl+shift+↑` and `ctrl+shift+↓` (ctrl on a Mac too) add a cursor on the line above the top one or below the bottom one, at the same column, as VS Code's add cursor above and below do, so what you type goes to every line; `esc` leaves one cursor again.
 What vim's keys and ex commands do has a place in the palette's `>` commands: *Go to: next git change in file* and *previous* (`]g`, `[g`), *Go to: next error in file* and *previous* (`]e`, `[e`), *Go to: file named under the cursor* (`gf`), *Open: link under the cursor in browser* (`gx`), *Go to: the file before* (`ctrl+^`), *Buffers: next buffer*, *previous buffer* and *remove the buffer shown*, and *File: discard unsaved changes* (`:e!`); the source pane's right-click menu has the next and previous change and error too.
 With autosave on, the countdown starts at each keystroke rather than on leaving insert mode.
-The SQL pane's own vim keys (`h`/`j`/`k`/`l`, `v`, `y`, `/`) and the panes' `j`/`k` stay either way.
+The SQL preview pane's vim cursor, visual selection and vim keys (`h`/`j`/`k`/`l`, `v`, `y`, `*/#`) are also enabled only with `vimMode` on; with it off, the SQL preview uses native text selection, arrow/page scrolling and `/` search. The other panes' `j`/`k` stay either way.
 The rest of this page writes the vim keys.
 See [ADR 0034](adr/0034-xf-web-editors-have-vim-keys-only-with-vim-mode.md).
 

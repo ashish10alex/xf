@@ -7,7 +7,7 @@ status: accepted
 xf web's CodeMirror editors (the source pane, Scratch's editor and its run-SQL tab, the commit message box, the settings' JSON, a difference) take vim's keys only when `vimMode` is `true`.
 It is off by default: they then have CodeMirror's own keys, as VS Code's.
 `vimMode` is a user-only config key with no flag, a toggle at the top of Settings' Vim tab, and it applies at once in every open tab: vim's handler and the default keymap each sit in a compartment of every editor, which the settings event reconfigures.
-The SQL pane's own vim cursor (`vim.js`) and the panes' `j`/`k` are xf's keys, not an editing mode, and stay.
+The SQL pane's own vim cursor, visual selection and vim keys (`vim.js`) also follow `vimMode`: with `vimMode` off, the SQL preview uses native text selection, arrow/page scrolling and `/` search (amended 2026-12-15: previously the SQL pane kept its vim cursor and keys even with `vimMode` off, which interfered with mouse selection and vim-free navigation). The other panes' `j`/`k` stay.
 
 Without vim:
 

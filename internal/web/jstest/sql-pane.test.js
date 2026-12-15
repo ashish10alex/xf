@@ -3,10 +3,11 @@
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { S, copySQL } from '../assets/state.js';
-import { sqlKey } from '../assets/sql-pane.js';
+import { S, copySQL, toggleVimMode } from '../assets/state.js';
+import { endSQLSearch, setSQLSearchQuery, sqlKey } from '../assets/sql-pane.js';
 import * as vim from '../assets/vim.js';
-import { codeLine, sqlCopyText, sqlScrollOffset, sqlScrollTarget } from '../assets/view.js';
+import { noteVimMode } from '../assets/vim-mode.js';
+import { codeLine, marksOf, sqlCopyText, sqlScrollOffset, sqlScrollTarget } from '../assets/view.js';
 
 const origClip = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
 const origSecure = window.isSecureContext;
@@ -15,9 +16,12 @@ beforeEach(() => {
   S.view = null;
   S.flash = '';
   S.buf = vim.newBuffer();
+  S.sqlSearch = { typing: false, query: '', from: null, prev: null, prevHl: false };
+  noteVimMode(false);
 });
 
 afterEach(() => {
+  noteVimMode(false);
   if (origClip) Object.defineProperty(navigator, 'clipboard', origClip);
   else delete navigator.clipboard;
   window.isSecureContext = origSecure;
@@ -48,6 +52,7 @@ test('copySQL says when there is no SQL to copy', () => {
 });
 
 test('SQL pane scroll sync keeps visual selection on the last line for every pane height remainder', () => {
+  noteVimMode(true);
   const LH = 20;
   const lines = Array.from({ length: 30 }, (_, i) => `SELECT ${i}`);
 
@@ -110,6 +115,7 @@ test('visualText reads selected SQL without ending visual mode', () => {
 });
 
 test('sqlCopyText supplies clean SQL for keyboard visual selection and virtualized overflow only', () => {
+  noteVimMode(true);
   const b = vim.newBuffer();
   const lines = Array.from({ length: 40 }, (_, i) => `SELECT ${i}`);
   vim.setText(b, lines, true);
@@ -164,4 +170,83 @@ test('SQL preview gutters and EOL marks keep line numbers out of copied DOM text
   assert.ok(cmGutter, 'expected .cm-editor .cm-gutters rule in style.css');
   assert.match(cmGutter[1], /user-select:\s*none/);
   assert.match(cmGutter[1], /-webkit-user-select:\s*none/);
+});
+
+test('with vimMode disabled, SQL preview disables vim keys, cursor, visual marks, and copy hijack', () => {
+  noteVimMode(false);
+  const lines = Array.from({ length: 30 }, (_, i) => `SELECT col_${i} FROM tbl`);
+  const b = vim.newBuffer();
+  b.height = 10;
+  vim.setText(b, lines, true);
+  S.buf = b;
+
+  // Vim navigation, visual mode, yank, and word-under-cursor keys are disabled.
+  for (const k of ['h', 'j', 'k', 'l', 'w', 'W', 'b', 'B', '0', '^', '$', 'g', 'G', 'v', 'V', 'y', 'Y', 'o', '*', '#', 'ctrl+d', 'ctrl+u', 'ctrl+e', 'ctrl+y', 'ctrl+n', 'ctrl+p', 'n', 'N']) {
+    assert.equal(sqlKey(k), false, `vim key ${k} should be ignored when vimMode is off`);
+  }
+  assert.equal(b.row, 0);
+  assert.equal(b.col, 0);
+  assert.equal(b.offset, 0);
+  assert.equal(b.visual, vim.VISUAL_NONE);
+  assert.equal(b.pendingY, false);
+  assert.equal(S.flash, '');
+
+  // Standard non-vim scrolling keys still scroll the preview.
+  assert.equal(sqlKey('down'), true);
+  assert.equal(b.offset, 1);
+  assert.equal(sqlKey('up'), true);
+  assert.equal(b.offset, 0);
+  assert.equal(sqlKey('pgdown'), true);
+  assert.equal(b.offset, 9);
+  assert.equal(sqlKey('pgup'), true);
+  assert.equal(b.offset, 0);
+  assert.equal(sqlKey('end'), true);
+  assert.equal(b.offset, 20);
+  assert.equal(sqlKey('home'), true);
+  assert.equal(b.offset, 0);
+
+  // / search still works without vim mode, and esc clears highlights.
+  assert.equal(sqlKey('/'), true);
+  assert.equal(S.sqlSearch.typing, true);
+  setSQLSearchQuery('col_15');
+  endSQLSearch(true);
+  assert.equal(b.hlHits, true);
+  assert.equal(b.row, 15);
+  assert.equal(sqlKey('n'), true);
+  assert.equal(sqlKey('N'), true);
+
+  // marksOf shows search hits without vim cursor or visual highlights.
+  b.visual = vim.VISUAL_LINE;
+  b.vrow = 14;
+  const marks = marksOf(b, 15, true);
+  assert.equal(marks.some((m) => m[2] === 'cursor'), false);
+  assert.equal(marks.some((m) => m[2] === 'visual'), false);
+  assert.equal(marks.some((m) => m[2] === 'hit-cur'), true);
+
+  // sqlCopyText never intercepts copy when vimMode is off.
+  assert.equal(sqlCopyText(b, { isCollapsed: true }, null, 0, 20), null);
+
+  // esc clears active search highlights, then falls through.
+  assert.equal(sqlKey('esc'), true);
+  assert.equal(b.hlHits, false);
+  assert.equal(sqlKey('esc'), false);
+  assert.equal(sqlKey('n'), false);
+});
+
+test('toggling vimMode off clears active SQL preview visual state', async () => {
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response('{}', { headers: { 'Content-Type': 'application/json' } });
+  try {
+    noteVimMode(true);
+    vim.setText(S.buf, ['SELECT 1', 'SELECT 2'], true);
+    assert.equal(sqlKey('V'), true);
+    assert.equal(S.buf.visual, vim.VISUAL_LINE);
+    S.buf.pendingY = true;
+
+    await toggleVimMode(() => {});
+    assert.equal(S.buf.visual, vim.VISUAL_NONE);
+    assert.equal(S.buf.pendingY, false);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
 });

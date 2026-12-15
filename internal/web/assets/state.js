@@ -906,7 +906,11 @@ function openEvents() {
   // The user's theme is not a project page's when its file sets its own,
   // which its own events tell.
   on('theme', (t) => { if (!(t.global && S.mode === 'project')) applyTheme(t, null, t.own); });
-  on('settings', (ev) => { if (hooks.settingsChanged) hooks.settingsChanged(ev); if (hooks.targetSettings) hooks.targetSettings(); });
+  on('settings', (ev) => {
+    if (!ev.vimMode) { S.buf.visual = vim.VISUAL_NONE; S.buf.pendingY = false; }
+    if (hooks.settingsChanged) hooks.settingsChanged(ev);
+    if (hooks.targetSettings) hooks.targetSettings();
+  });
   on('update', (st) => { if (hooks.updateChanged) hooks.updateChanged(st); });
   // A reopen (reopen.go) compiles the project again beside the one on
   // show, which stays drawn; once it has, the page loads again on it. A
@@ -1674,6 +1678,7 @@ export async function toggleVimMode(flash = say) {
   const next = !vimOn();
   if (S.boot) S.boot.vimMode = next;
   noteVimMode(next);
+  if (!next) { S.buf.visual = vim.VISUAL_NONE; S.buf.pendingY = false; }
   if (hooks.vimMode) hooks.vimMode(next);
   redraw();
   const label = next ? 'vim mode on' : 'vim mode off';

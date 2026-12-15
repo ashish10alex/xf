@@ -793,7 +793,7 @@ export function SettingsBody({ list, sections, hosts }) {
         }
         return html`<section class="set-section">
           <h2 id=${secId(s)}>${s}${sec.other && html`<span class="set-sec-note">not used by this project</span>`}</h2>
-          ${s === se.VIM && html`<p class="dim set-file">Vim mode gives the editors (the source pane, Scratch and this page's JSON) vim's keys. The keys below are of the editor's own commands in vim's normal mode, as vim writes them, e.g. ]g or ${'<C-j>'}${vimModeOn() ? '' : ': with vim mode off they do nothing until it is on'}.</p>`}
+          ${s === se.VIM && html`<p class="dim set-file">Vim mode gives the editors and SQL preview (the source pane, Scratch, the SQL preview and this page's JSON) vim's keys. The keys below are of the editor's own commands in vim's normal mode, as vim writes them, e.g. ]g or ${'<C-j>'}${vimModeOn() ? '' : ': with vim mode off they do nothing until it is on'}.</p>`}
           ${body}</section>`;
       })}
       ${!list.length && !hosts && html`<div class="dim pad">${!q ? (SET.only === 'changed' ? 'this file sets no setting · c shows them all' : 'no settings')

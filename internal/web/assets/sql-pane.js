@@ -3,6 +3,7 @@
 
 import { S, copy, filteredColumns, redraw, say, setFocus, toggleColumns, yank } from './state.js';
 import * as vim from './vim.js';
+import { vimOn } from './vim-mode.js';
 
 function startSQLSearch() {
   const b = S.buf;
@@ -41,18 +42,39 @@ export function endSQLSearch(accept) {
   s.typing = false;
   vim.restore(b, s.from);
   if (!accept || !s.query) { vim.setSearch(b, s.prev); b.hlHits = s.prevHl; }
-  if (accept) { const msg = vim.step(b, 1); if (msg) say(msg); }
+  if (accept && (s.query || (vimOn() && b.search.text))) { const msg = vim.step(b, 1); if (msg) say(msg); }
   redraw();
 }
 
 export function sqlKey(k) {
   const b = S.buf;
   if (!b.text.length) return false;
+  const msg = (m) => { if (m) say(m); return true; };
+  if (!vimOn()) {
+    b.visual = vim.VISUAL_NONE;
+    b.pendingY = false;
+    switch (k) {
+      case 'up': vim.scrollView(b, -1); return true;
+      case 'down': vim.scrollView(b, 1); return true;
+      case 'pgdown': vim.scrollView(b, Math.max(b.height - 1, 1)); return true;
+      case 'pgup': vim.scrollView(b, -Math.max(b.height - 1, 1)); return true;
+      case 'home': vim.scrollView(b, -b.text.length); return true;
+      case 'end': vim.scrollView(b, b.text.length); return true;
+      case 'esc':
+        if (b.hlHits) { b.hlHits = false; return true; }
+        return false;
+      case '/':
+        startSQLSearch();
+        return true;
+      case 'n': return b.hlHits ? msg(vim.step(b, 1)) : false;
+      case 'N': return b.hlHits ? msg(vim.step(b, -1)) : false;
+    }
+    return false;
+  }
   if (b.pendingY) {
     b.pendingY = false;
     if (k === 'y') { yank(vim.yankLine(b), 1, true); return true; }
   }
-  const msg = (m) => { if (m) say(m); return true; };
   switch (k) {
     case 'k': case 'up': case 'ctrl+p': vim.moveRow(b, -1); return true;
     case 'j': case 'down': case 'ctrl+n': vim.moveRow(b, 1); return true;
