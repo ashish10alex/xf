@@ -365,9 +365,9 @@ q {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(300px, 380px);
   align-items: center;
-  gap: 48px;
-  padding-top: clamp(32px, 5vw, 68px);
-  padding-bottom: clamp(32px, 4.5vw, 64px);
+  gap: 36px 48px;
+  padding-top: clamp(28px, 4.5vw, 56px);
+  padding-bottom: clamp(16px, 2.5vw, 32px);
 }
 .hero-aside {
   display: flex;
@@ -681,6 +681,55 @@ q {
   background: var(--accent);
   border-color: var(--accent);
   color: var(--accent-ink);
+}
+
+/* Horizontal 3x2 capability ledger right below the hero */
+.index-grid {
+  grid-column: 1 / -1;
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  border-top: 1px solid var(--rule-2);
+  border-left: 1px solid var(--rule);
+}
+.index-grid li {
+  border-right: 1px solid var(--rule);
+  border-bottom: 1px solid var(--rule);
+}
+.index-grid a {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  column-gap: 10px;
+  row-gap: 2px;
+  height: 100%;
+  padding: 15px 16px;
+  text-decoration: none;
+  color: var(--ink);
+  transition: background 0.22s var(--ease), color 0.22s;
+}
+.index-grid a:hover {
+  background: var(--accent-soft);
+}
+.index-n {
+  grid-row: span 2;
+  font: 400 12px/1.65 var(--mono);
+  color: var(--accent);
+}
+.index-t {
+  font: 600 14.5px/1.35 var(--display);
+  letter-spacing: -0.04em;
+  color: var(--ink);
+}
+.index-grid a:hover .index-t {
+  color: var(--accent);
+}
+.index-d {
+  font-size: 15px;
+  line-height: 1.4;
+  color: var(--muted);
 }
 
 /* ───────── Chapters ───────── */
@@ -2580,6 +2629,9 @@ html:not(.js) .pin {
   .hero-aside {
     max-width: 440px;
   }
+  .index-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
   .vane-demo {
     width: 100%;
   }
@@ -2654,6 +2706,9 @@ html:not(.js) .pin {
     height: 8px;
   }
   .traits {
+    grid-template-columns: 1fr;
+  }
+  .index-grid {
     grid-template-columns: 1fr;
   }
   .install-line {

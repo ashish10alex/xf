@@ -3,23 +3,23 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>xf — Ship reliable data pipelines, by agents and humans</title>
-  <meta name="description" content="Deterministic pre-merge guardrails for shipping reliable Dataform and dbt data pipelines — by coding agents and humans. Check BigQuery query cost and downstream column breakage before merge, in CI, locally, or from an agent. dbt on Databricks and Snowflake too.">
+  <title>xf — Ship reliable data pipelines</title>
+  <meta name="description" content="Deterministic pre-merge guardrails for Dataform and dbt: check BigQuery, Databricks, and Snowflake query cost and downstream column breakage before merge — from the CLI, xf web, a Mac app, CI, or your coding agent.">
   <meta name="theme-color" content="#0b0d0c" media="(prefers-color-scheme: dark)">
   <meta name="theme-color" content="#f2efe7" media="(prefers-color-scheme: light)">
 
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://xf.dataformtools.com/">
   <meta property="og:site_name" content="xf">
-  <meta property="og:title" content="xf — Ship reliable data pipelines, by agents and humans">
-  <meta property="og:description" content="Deterministic pre-merge guardrails for Dataform and dbt: estimate BigQuery cost before you run and see who breaks before you merge — in CI, locally, or from a coding agent.">
+  <meta property="og:title" content="xf — Ship reliable data pipelines">
+  <meta property="og:description" content="Catch breaking column changes and runaway query costs before you merge — from the CLI, xf web, a Mac app, CI, or your coding agent.">
   <meta property="og:image" content="https://xf.dataformtools.com/og.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="xf: ship reliable data pipelines, by agents and humans. xf cost, xf impact and xf check, in CI and agents.">
+  <meta property="og:image:alt" content="xf: ship reliable data pipelines. xf impact, xf cost, xf check, xf web and Mac app.">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="xf — Ship reliable data pipelines, by agents and humans">
-  <meta name="twitter:description" content="Deterministic pre-merge guardrails for Dataform and dbt: estimate BigQuery cost before you run and see who breaks before you merge — in CI, locally, or from a coding agent.">
+  <meta name="twitter:title" content="xf — Ship reliable data pipelines">
+  <meta name="twitter:description" content="Catch breaking column changes and runaway query costs before you merge — from the CLI, xf web, a Mac app, CI, or your coding agent.">
   <meta name="twitter:image" content="https://xf.dataformtools.com/og.png">
 
   <link rel="canonical" href="https://xf.dataformtools.com/">
@@ -99,9 +99,9 @@
     <section class="hero wrap" aria-labelledby="hero-title">
       <div class="hero-copy">
         <p class="kicker rise" style="--d:0"><span class="pulse" aria-hidden="true"></span>Dataform &amp; dbt · BigQuery, Databricks &amp; Snowflake</p>
-        <h1 id="hero-title" class="display rise" style="--d:1">Ship <em>reliable</em> data pipelines, by agents and&nbsp;humans.</h1>
+        <h1 id="hero-title" class="display rise" style="--d:1">Ship reliable data pipelines.</h1>
         <p class="lede rise" style="--d:2">
-          Catch breaking column changes and runaway query costs before you merge. Free dry-runs locally, in CI, or from your coding agent.
+          Catch breaking column changes and runaway query costs before you merge — from the CLI, <code>xf web</code>, a Mac app, CI, or your coding agent.
         </p>
 
         <div class="install rise" style="--d:3" data-install data-tabs>
@@ -124,7 +124,7 @@
               <span class="copy-label">Copy</span>
             </button>
           </div>
-          <p class="install-then">then, on a branch: <code>xf impact</code> · <code>xf cost</code> · <code>xf check</code></p>
+          <p class="install-then">then: <code>xf impact</code> · <code>xf cost</code> · <code>xf web</code> · <code>xf app install</code> (Mac app)</p>
         </div>
 
         <p class="hero-links rise" style="--d:4">
@@ -150,6 +150,15 @@
           <p class="vane-hint" aria-hidden="true">drag to orbit · click to gate</p>
         </div>
       </div>
+
+      <ol class="index-grid rise" style="--d:5" aria-label="What xf includes">
+        <li><a href="#impact"><span class="index-n">01</span><span class="index-t">xf impact</span><span class="index-d">who still reads what you drop</span></a></li>
+        <li><a href="#cost"><span class="index-n">02</span><span class="index-t">xf cost</span><span class="index-d">what a branch scans, and costs</span></a></li>
+        <li><a href="#web"><span class="index-n">03</span><span class="index-t">xf web &amp; Mac app</span><span class="index-d">browser workspace &amp; native macOS app</span></a></li>
+        <li><a href="#ci"><span class="index-n">04</span><span class="index-t">xf check</span><span class="index-d">a report and a gate on each PR</span></a></li>
+        <li><a href="#agents"><span class="index-n">05</span><span class="index-t">Agents</span><span class="index-d">the same checks, as JSON and a skill</span></a></li>
+        <li><a href="#benchmarks"><span class="index-n">06</span><span class="index-t">Benchmarks</span><span class="index-d">four frontier models, with and without xf</span></a></li>
+      </ol>
     </section>
 
     <!-- ───────────── 01 · xf impact ───────────── -->
@@ -584,13 +593,18 @@
     <!-- ───────────── 03 · xf web (live demo) ───────────── -->
     <section class="chapter" id="web" aria-labelledby="web-title">
       <div class="wrap">
-        <div class="rule" aria-hidden="true"><span>03</span><span class="rule-line"></span><span>xf web · live demo</span></div>
+        <div class="rule" aria-hidden="true"><span>03</span><span class="rule-line"></span><span>xf web · mac app · live demo</span></div>
         <div class="chapter-head">
           <h2 id="web-title" class="title" data-reveal>Try it live in <em>xf web</em>.</h2>
           <div class="chapter-text" data-reveal>
             <p>
-              Inspect dry-run bytes, compiled SQL, column lineage, and branch checks in one browser tab. Click any model below to explore.
+              Inspect dry-run bytes, compiled SQL, column lineage, and branch checks in a fast local workspace — in your browser with <code>xf web</code>, or as a native Mac app with <code>xf app install</code>.
             </p>
+            <div class="chips" aria-label="Workspace modes">
+              <span class="chip">xf web · browser UI</span>
+              <span class="chip">xf app · macOS Dock &amp; Spotlight</span>
+              <a class="chip" href="https://github.com/ashish10alex/xf/blob/main/docs/xf-web.md">Mac app &amp; web guide →</a>
+            </div>
           </div>
         </div>
       </div>
