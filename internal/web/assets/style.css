@@ -1082,9 +1082,12 @@ mark.cur { background: var(--amber); color: var(--bg); }
 .report-impact .mark { display: inline-block; line-height: 17px; }
 .imp-changes { display: flex; flex-direction: column; gap: 6px; }
 .imp-change { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 7px; }
-.imp-change.is-muted .imp-verb { color: var(--dim); font-weight: 500; }
 .imp-verb { font-weight: 600; color: var(--fg); white-space: nowrap; }
-.imp-verb-deleted, .imp-verb-drops { color: var(--fg); }
+.imp-verb-deleted, .imp-verb-drops { color: var(--red); }
+.imp-verb-retypes, .imp-verb-notChecked { color: var(--amber); }
+.imp-verb-adds { color: var(--green); }
+.imp-verb-renamed, .imp-verb-new { color: var(--blue); }
+.imp-change.is-muted .imp-verb { color: var(--dim); font-weight: 500; }
 .imp-change-body { color: var(--fg); }
 .imp-change.is-muted .imp-change-body { color: var(--dim); }
 .imp-caveat { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 7px; margin-top: 2px; font-size: 12px; color: var(--dim); }

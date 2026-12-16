@@ -546,7 +546,7 @@ func structuredColumnChanges(t Table, base string) ([]ledgerChange, string) {
 		out = append(out, ledgerChange{verb: "keeps", label: "Keeps every column", muted: true})
 	}
 	if len(t.Added) > 0 {
-		out = append(out, ledgerChange{verb: "adds", label: "Adds", md: codeList(t.Added), muted: true})
+		out = append(out, ledgerChange{verb: "adds", label: "Adds", md: codeList(t.Added)})
 	}
 	schemaNote := ""
 	if t.SchemaFrom == SchemaFromSQL {
