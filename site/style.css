@@ -1335,6 +1335,32 @@ html:not(.js) .pin {
   font-size: 11.5px;
 }
 
+/* xf cost: web Checks tab */
+.cost-compared { font-size: 13.5px; margin-bottom: 2px; }
+.cost-meta { font-size: 12.5px; margin-bottom: 4px; }
+.cost-fg { color: var(--ink); }
+.cost-explain { margin: 4px 0 12px; font-size: 12.5px; }
+.cost-table th.as-is { text-transform: none; letter-spacing: 0; }
+.cost-table th.mono { font-family: var(--mono); }
+.cost-table th.run { text-align: center; }
+.cost-table th.num,
+.cost-table td.num {
+  text-align: right;
+  white-space: nowrap;
+  font: 400 12.5px/1.5 var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+.cost-table td.counted { font-weight: 600; color: var(--ink); }
+.cost-table td.cost-ok { color: var(--imp-green); }
+.cost-table td.cost-err { color: var(--imp-red); }
+.cost-table td.cost-warn { color: var(--imp-amber); font-size: 12.5px; }
+.cost-table tfoot td {
+  font-weight: 600;
+  border-top: 1px solid var(--rule-2);
+  border-bottom: 0;
+  white-space: nowrap;
+}
+
 /* xf cost: its terminal text; t-* are its ANSI styles */
 .term-win {
   background: var(--term-bg);
