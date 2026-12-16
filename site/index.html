@@ -211,12 +211,89 @@
 
         <div class="impact-showcase" data-tabs data-reveal>
           <div class="impact-tabs" role="tablist" aria-label="xf impact output format">
-            <button type="button" role="tab" id="tab-impact-web" aria-controls="panel-impact-web" aria-selected="true">xf web</button>
-            <button type="button" role="tab" id="tab-impact-cli" aria-controls="panel-impact-cli" aria-selected="false" tabindex="-1">CLI · xf impact --verbose</button>
+            <button type="button" role="tab" id="tab-impact-cli" aria-controls="panel-impact-cli" aria-selected="true">xf impact (CLI)</button>
+            <button type="button" role="tab" id="tab-impact-verbose" aria-controls="panel-impact-verbose" aria-selected="false" tabindex="-1">xf impact --verbose (CLI)</button>
+            <button type="button" role="tab" id="tab-impact-web" aria-controls="panel-impact-web" aria-selected="false" tabindex="-1">xf impact (web)</button>
             <span class="example">Example</span>
           </div>
 
-          <figure class="report imp-web" role="tabpanel" id="panel-impact-web" aria-labelledby="tab-impact-web" tabindex="0" aria-label="Example xf impact report in xf web">
+          <figure class="report term-win" role="tabpanel" id="panel-impact-cli" aria-labelledby="tab-impact-cli" tabindex="0" aria-label="Example xf impact output in a terminal">
+            <figcaption class="report-head">
+              <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
+              <span class="report-meta">analytics — zsh</span>
+            </figcaption>
+            <div class="report-scroll" tabindex="0" aria-label="xf impact CLI output, scrolls sideways">
+<pre class="term"><span class="t-prompt">$</span> xf impact
+<span class="t-bold">Column impact · feat/orders-v2 → main</span>
+<span class="t-bold t-red">1 to fix, 1 to review before merging.</span> <span class="t-dim">4 models compared with prod tables in analytics-prod · dataset marts · base 4e1c9a2</span>
+
+<span class="t-bold t-red">FIX</span>     <span class="t-bold">fct_orders</span>         <span class="t-bold t-red">drops</span> discount_code
+                           <span class="t-bold t-yellow">retypes</span> order_total (FLOAT64 → NUMERIC)
+        <span class="t-dim">↳ </span><span class="t-bold">finance.revenue_dashboard</span>  <span class="t-dim">exact copy</span>  <span class="t-dim">reads discount_code</span>  <span class="t-bold">outside the project</span>
+        <span class="t-dim">↳ </span><span class="t-bold">rpt_promotions</span>             <span class="t-dim">derived</span>     <span class="t-dim">reads discount_code</span>  <span class="t-bold t-red">changed here, still reads it (dry run fails)</span>
+        <span class="t-dim">↳ </span><span class="t-bold">agg_daily_revenue</span>          <span class="t-dim">derived</span>     <span class="t-dim">reads order_total</span>    <span class="t-bold t-yellow">changed here, still names it</span>
+        <span class="t-dim">↳ </span>rpt_weekly_sales           <span class="t-dim">derived</span>     <span class="t-dim">reads discount_code</span>  <span class="t-green">no longer reads it (dry run passes)</span>
+<span class="t-bold t-yellow">REVIEW</span>  <span class="t-bold">dim_customers</span>      <span class="t-bold t-yellow">retypes</span> customer_since (TIMESTAMP → DATE)
+        <span class="t-dim">↳ </span><span class="t-bold">rpt_cohorts</span>                 <span class="t-dim">derived</span>          <span class="t-dim">reads customer_since</span>  <span class="t-bold">not changed here</span>
+        <span class="t-dim">↳ </span><span class="t-bold">Looker (Executive Revenue)</span>  <span class="t-dim">reads the table</span>                        <span class="t-bold t-yellow">14 queries in 14d · external query</span>
+<span class="t-cyan">new</span>     <span class="t-bold">fct_order_items</span>    <span class="t-bold t-cyan">new</span>: nothing reads it yet
+<span class="t-green">ok</span>      <span class="t-bold">agg_daily_revenue</span>  <span class="t-dim">keeps every column</span>
+                           <span class="t-bold t-green">adds</span> net_revenue
+
+<span class="t-dim">FIX: a column or table something still reads is gone · REVIEW: type change or external query</span>
+<span class="t-dim">Readers come from Dataplex lineage of prod runs in the last 30 days (~2 h behind).</span>
+<span class="t-dim">External readers come from recent SELECT queries in warehouse query history.</span></pre>
+            </div>
+          </figure>
+
+          <figure class="report term-win" role="tabpanel" id="panel-impact-verbose" aria-labelledby="tab-impact-verbose" tabindex="0" hidden aria-label="Example xf impact --verbose output in a terminal">
+            <figcaption class="report-head">
+              <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
+              <span class="report-meta">analytics — zsh</span>
+            </figcaption>
+            <div class="report-scroll" tabindex="0" aria-label="xf impact --verbose CLI output, scrolls sideways">
+<pre class="term"><span class="t-prompt">$</span> xf impact --verbose
+<span class="t-bold">Column impact · feat/orders-v2 → main</span>
+<span class="t-bold t-red">1 to fix, 1 to review before merging.</span> <span class="t-dim">4 models compared with prod tables in analytics-prod · dataset marts · base 4e1c9a2</span>
+
+<span class="t-bold">How this report was generated:</span>
+  <span class="t-dim">1.</span> <span class="t-bold">Diff &amp; compile</span>   <span class="t-cyan">4 models touched</span>
+     Compiled the working tree on feat/orders-v2 and diffed against merge-base 4e1c9a2 on main. Found 4 changed models (1 new).
+     <span class="t-dim">Head: working tree · Base: main (4e1c9a2) · 1 new</span>
+  <span class="t-dim">2.</span> <span class="t-bold">Dry-run vs prod</span>  <span class="t-cyan">3 diffed · 1 new</span>
+     Ran free BigQuery dry-runs (nothing executed) and compared each model's output columns
+     against live prod tables in analytics-prod. 1 new model has no table yet.
+     <span class="t-dim">Prod tables: analytics-prod · Dry-run in: analytics-dev · 0 B billed · 2 breaking models</span>
+  <span class="t-dim">3.</span> <span class="t-bold">Reader lookup</span>    <span class="t-cyan">2 models · 4 sources</span>
+     Only models that drop, retype, rename, or delete a table query downstream readers.
+     Checked 2 models and found 6 readers (5 table/view, 1 external SELECT).
+     <span class="t-dim">Dataplex 30d: 5 readers · Query history 14d: 1 external · BQ views: ok · Repo verify: 2/2</span>
+     <span class="t-dim">Not covered: views outside views.projects; non-BigQuery consumers; 2+ hop type changes</span>
+  <span class="t-dim">4.</span> <span class="t-bold">Classify risk</span>    <span class="t-bold t-red">1 fix · 1 review · 1 new</span>
+     Marked Fix because a downstream table, view, or incremental run still depends on a
+     dropped column or deleted table.
+     <span class="t-dim">1 Fix · 1 Review · 1 New · 1 OK</span>
+
+<span class="t-bold t-red">FIX</span>     <span class="t-bold">fct_orders</span>         <span class="t-bold t-red">drops</span> discount_code
+                           <span class="t-bold t-yellow">retypes</span> order_total (FLOAT64 → NUMERIC)
+        <span class="t-dim">↳ </span><span class="t-bold">finance.revenue_dashboard</span>  <span class="t-dim">exact copy</span>  <span class="t-dim">reads discount_code</span>  <span class="t-bold">outside the project</span>
+        <span class="t-dim">↳ </span><span class="t-bold">rpt_promotions</span>             <span class="t-dim">derived</span>     <span class="t-dim">reads discount_code</span>  <span class="t-bold t-red">changed here, still reads it (dry run fails)</span>
+        <span class="t-dim">↳ </span><span class="t-bold">agg_daily_revenue</span>          <span class="t-dim">derived</span>     <span class="t-dim">reads order_total</span>    <span class="t-bold t-yellow">changed here, still names it</span>
+        <span class="t-dim">↳ </span>rpt_weekly_sales           <span class="t-dim">derived</span>     <span class="t-dim">reads discount_code</span>  <span class="t-green">no longer reads it (dry run passes)</span>
+<span class="t-bold t-yellow">REVIEW</span>  <span class="t-bold">dim_customers</span>      <span class="t-bold t-yellow">retypes</span> customer_since (TIMESTAMP → DATE)
+        <span class="t-dim">↳ </span><span class="t-bold">rpt_cohorts</span>                 <span class="t-dim">derived</span>          <span class="t-dim">reads customer_since</span>  <span class="t-bold">not changed here</span>
+        <span class="t-dim">↳ </span><span class="t-bold">Looker (Executive Revenue)</span>  <span class="t-dim">reads the table</span>                        <span class="t-bold t-yellow">14 queries in 14d · external query</span>
+<span class="t-cyan">new</span>     <span class="t-bold">fct_order_items</span>    <span class="t-bold t-cyan">new</span>: nothing reads it yet
+<span class="t-green">ok</span>      <span class="t-bold">agg_daily_revenue</span>  <span class="t-dim">keeps every column</span>
+                           <span class="t-bold t-green">adds</span> net_revenue
+
+<span class="t-dim">FIX: a column or table something still reads is gone · REVIEW: type change or external query</span>
+<span class="t-dim">Readers come from Dataplex lineage of prod runs in the last 30 days (~2 h behind).</span>
+<span class="t-dim">External readers come from recent SELECT queries in warehouse query history.</span></pre>
+            </div>
+          </figure>
+
+          <figure class="report imp-web" role="tabpanel" id="panel-impact-web" aria-labelledby="tab-impact-web" tabindex="0" hidden aria-label="Example xf impact report in xf web">
             <figcaption class="report-head imp-web-head">
               <span class="imp-web-brand"><span class="imp-web-badge">XF</span> Checks</span>
               <span class="report-meta">analytics</span>
@@ -407,53 +484,6 @@
                 <p class="imp-foot imp-dim">Readers come from Dataplex lineage of prod runs in the last 30 days, about 2 h behind. A changed reader that still names a dropped column is dry run against the branch’s table: a pass means it no longer reads it.</p>
                 <p class="imp-foot imp-dim">External readers come from recent SELECT queries in warehouse query history.</p>
               </div>
-            </div>
-          </figure>
-
-          <figure class="report term-win" role="tabpanel" id="panel-impact-cli" aria-labelledby="tab-impact-cli" tabindex="0" hidden aria-label="Example xf impact --verbose output in a terminal">
-            <figcaption class="report-head">
-              <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
-              <span class="report-meta">analytics — zsh</span>
-            </figcaption>
-            <div class="report-scroll" tabindex="0" aria-label="xf impact CLI output, scrolls sideways">
-<pre class="term"><span class="t-prompt">$</span> xf impact --verbose
-<span class="t-bold">Column impact · feat/orders-v2 → main</span>
-<span class="t-bold t-red">1 to fix, 1 to review before merging.</span> <span class="t-dim">4 models compared with prod tables in analytics-prod · dataset marts · base 4e1c9a2</span>
-
-<span class="t-bold">How this report was generated:</span>
-  <span class="t-dim">1.</span> <span class="t-bold">Diff &amp; compile</span>   <span class="t-cyan">4 models touched</span>
-     Compiled the working tree on feat/orders-v2 and diffed against merge-base 4e1c9a2 on main. Found 4 changed models (1 new).
-     <span class="t-dim">Head: working tree · Base: main (4e1c9a2) · 1 new</span>
-  <span class="t-dim">2.</span> <span class="t-bold">Dry-run vs prod</span>  <span class="t-cyan">3 diffed · 1 new</span>
-     Ran free BigQuery dry-runs (nothing executed) and compared each model's output columns
-     against live prod tables in analytics-prod. 1 new model has no table yet.
-     <span class="t-dim">Prod tables: analytics-prod · Dry-run in: analytics-dev · 0 B billed · 2 breaking models</span>
-  <span class="t-dim">3.</span> <span class="t-bold">Reader lookup</span>    <span class="t-cyan">2 models · 4 sources</span>
-     Only models that drop, retype, rename, or delete a table query downstream readers.
-     Checked 2 models and found 6 readers (5 table/view, 1 external SELECT).
-     <span class="t-dim">Dataplex 30d: 5 readers · Query history 14d: 1 external · BQ views: ok · Repo verify: 2/2</span>
-     <span class="t-dim">Not covered: views outside views.projects; non-BigQuery consumers; 2+ hop type changes</span>
-  <span class="t-dim">4.</span> <span class="t-bold">Classify risk</span>    <span class="t-bold t-red">1 fix · 1 review · 1 new</span>
-     Marked Fix because a downstream table, view, or incremental run still depends on a
-     dropped column or deleted table.
-     <span class="t-dim">1 Fix · 1 Review · 1 New · 1 OK</span>
-
-<span class="t-bold t-red">FIX</span>     <span class="t-bold">fct_orders</span>         <span class="t-bold t-red">drops</span> discount_code
-                           <span class="t-bold t-yellow">retypes</span> order_total (FLOAT64 → NUMERIC)
-        <span class="t-dim">↳ </span><span class="t-bold">finance.revenue_dashboard</span>  <span class="t-dim">exact copy</span>  <span class="t-dim">reads discount_code</span>  <span class="t-bold">outside the project</span>
-        <span class="t-dim">↳ </span><span class="t-bold">rpt_promotions</span>             <span class="t-dim">derived</span>     <span class="t-dim">reads discount_code</span>  <span class="t-bold t-red">changed here, still reads it (dry run fails)</span>
-        <span class="t-dim">↳ </span><span class="t-bold">agg_daily_revenue</span>          <span class="t-dim">derived</span>     <span class="t-dim">reads order_total</span>    <span class="t-bold t-yellow">changed here, still names it</span>
-        <span class="t-dim">↳ </span>rpt_weekly_sales           <span class="t-dim">derived</span>     <span class="t-dim">reads discount_code</span>  <span class="t-green">no longer reads it (dry run passes)</span>
-<span class="t-bold t-yellow">REVIEW</span>  <span class="t-bold">dim_customers</span>      <span class="t-bold t-yellow">retypes</span> customer_since (TIMESTAMP → DATE)
-        <span class="t-dim">↳ </span><span class="t-bold">rpt_cohorts</span>                 <span class="t-dim">derived</span>          <span class="t-dim">reads customer_since</span>  <span class="t-bold">not changed here</span>
-        <span class="t-dim">↳ </span><span class="t-bold">Looker (Executive Revenue)</span>  <span class="t-dim">reads the table</span>                        <span class="t-bold t-yellow">14 queries in 14d · external query</span>
-<span class="t-cyan">new</span>     <span class="t-bold">fct_order_items</span>    <span class="t-bold t-cyan">new</span>: nothing reads it yet
-<span class="t-green">ok</span>      <span class="t-bold">agg_daily_revenue</span>  <span class="t-dim">keeps every column</span>
-                           <span class="t-bold t-green">adds</span> net_revenue
-
-<span class="t-dim">FIX: a column or table something still reads is gone · REVIEW: type change or external query</span>
-<span class="t-dim">Readers come from Dataplex lineage of prod runs in the last 30 days (~2 h behind).</span>
-<span class="t-dim">External readers come from recent SELECT queries in warehouse query history.</span></pre>
             </div>
           </figure>
         </div>
