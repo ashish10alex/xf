@@ -75,8 +75,8 @@
       </a>
 
       <nav class="nav" aria-label="Primary">
-        <a class="nav-anchor" href="#cost">Cost</a>
         <a class="nav-anchor" href="#impact">Impact</a>
+        <a class="nav-anchor" href="#cost">Cost</a>
         <a class="nav-anchor" href="#ci">CI</a>
         <a class="nav-anchor" href="#agents">Agents</a>
         <a class="nav-anchor" href="#benchmarks">Benchmarks</a>
@@ -125,7 +125,7 @@
               <span class="copy-label">Copy</span>
             </button>
           </div>
-          <p class="install-then">then, on a branch: <code>xf cost</code> · <code>xf impact</code> · <code>xf check</code></p>
+          <p class="install-then">then, on a branch: <code>xf impact</code> · <code>xf cost</code> · <code>xf check</code></p>
         </div>
 
         <p class="hero-links rise" style="--d:4">
@@ -135,8 +135,8 @@
       </div>
 
       <ol class="index rise" style="--d:5" aria-label="On this page">
-        <li><a href="#cost"><span class="index-n">01</span><span class="index-t">xf cost</span><span class="index-d">what a branch will scan, and cost</span></a></li>
-        <li><a href="#impact"><span class="index-n">02</span><span class="index-t">xf impact</span><span class="index-d">who still reads what it drops</span></a></li>
+        <li><a href="#impact"><span class="index-n">01</span><span class="index-t">xf impact</span><span class="index-d">who still reads what it drops</span></a></li>
+        <li><a href="#cost"><span class="index-n">02</span><span class="index-t">xf cost</span><span class="index-d">what a branch will scan, and cost</span></a></li>
         <li><a href="#ci"><span class="index-n">03</span><span class="index-t">xf check</span><span class="index-d">a report and a gate on each pull request</span></a></li>
         <li><a href="#agents"><span class="index-n">04</span><span class="index-t">Agents</span><span class="index-d">the same checks, as JSON and a skill</span></a></li>
         <li><a href="#benchmarks"><span class="index-n">05</span><span class="index-t">Benchmarks</span><span class="index-d">four frontier models, with and without xf</span></a></li>
@@ -144,143 +144,10 @@
       </ol>
     </section>
 
-    <!-- ───────────── 01 · xf cost ───────────── -->
-    <section class="chapter" id="cost" aria-labelledby="cost-title">
-      <div class="wrap">
-        <div class="rule" aria-hidden="true"><span>01</span><span class="rule-line"></span><span>xf cost</span></div>
-        <div class="chapter-head">
-          <h2 id="cost-title" class="title" data-reveal>Know the bill <em>before</em> you run.</h2>
-          <div class="chapter-text" data-reveal>
-            <p>
-              <code>xf cost</code> dry runs every action your branch changes, which is free and runs nothing, and compares the bytes with the same action at the merge-base with <code>main</code>.
-            </p>
-            <p>
-              It flags a partitioned table read without its partition column. <code>--fail-over</code> fails the job over a size limit, <code>--fail-over-delta</code> over what the branch adds to it, and <code>--json</code> hands the figures to a script or an agent.
-            </p>
-          </div>
-        </div>
-
-        <div class="impact-showcase" data-tabs data-reveal>
-          <div class="impact-tabs" role="tablist" aria-label="xf cost output format">
-            <button type="button" role="tab" id="tab-cost-cli" aria-controls="panel-cost-cli" aria-selected="true">xf cost (CLI)</button>
-            <button type="button" role="tab" id="tab-cost-web" aria-controls="panel-cost-web" aria-selected="false" tabindex="-1">xf cost (web)</button>
-            <span class="example">Example</span>
-          </div>
-
-          <figure class="report term-win" role="tabpanel" id="panel-cost-cli" aria-labelledby="tab-cost-cli" tabindex="0" aria-label="Example xf cost output in a terminal">
-            <figcaption class="report-head">
-              <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
-              <span class="report-meta">analytics — zsh</span>
-            </figcaption>
-            <div class="report-scroll" tabindex="0" aria-label="xf cost output, scrolls sideways">
-<pre class="term"><span class="t-prompt">$</span> xf cost --fail-over 1TB
-<span class="t-bold">4 changed actions</span> in feat/orders-v2 vs origin/main @ 4e1c9a2 (working tree)
-<span class="t-dim">dry run in analytics-prod (US) · compiled with prodCompilerOptions</span>
-
-  <span class="t-dim">marts.</span>                     <span class="t-dim">origin/main</span>       <span class="t-dim">feat/orders-v2</span>                <span class="t-dim">change</span>
-<span class="t-yellow">⚠</span> fct_order_items              <span class="t-dim">—</span>             <span class="t-bold t-yellow">1.42 TiB</span>   <span class="t-dim">$8.87</span>          <span class="t-cyan">new</span>           <span class="t-yellow">[MISSING PARTITION FILTER: order_date on staging.order_lines]</span>
-<span class="t-green">✓</span> fct_orders          <span class="t-dim">310.20 GiB</span>   <span class="t-dim">$1.89</span>   <span class="t-bold">214.08 GiB</span>   <span class="t-dim">$1.31</span>   <span class="t-green">-96.12 GiB</span>  <span class="t-green">-$0.587</span>
-<span class="t-green">✓</span> agg_daily_revenue    <span class="t-dim">25.75 GiB</span>  <span class="t-dim">$0.157</span>    <span class="t-bold">38.50 GiB</span>  <span class="t-dim">$0.235</span>   <span class="t-red">+12.75 GiB</span>  <span class="t-red">+$0.078</span>
-<span class="t-green">✓</span> dim_customers         <span class="t-dim">4.67 GiB</span>  <span class="t-dim">$0.029</span>     <span class="t-bold">4.67 GiB</span>  <span class="t-dim">$0.029</span>          <span class="t-dim">0 B</span>       <span class="t-dim">$0</span>
-<span class="t-dim">───────────────────────────────────────────────────────────────────────────────────</span>
-  <span class="t-bold">total</span>               <span class="t-dim">340.62 GiB</span>   <span class="t-dim">$2.08</span>     <span class="t-bold">1.67 TiB</span>  <span class="t-bold">$10.45</span>    <span class="t-red">+1.34 TiB</span>   <span class="t-red">+$8.37</span>
-<span class="t-bold t-red">✗ Gate failed: 1.67 TiB exceeds the limit of 1.00 TiB</span></pre>
-            </div>
-          </figure>
-
-          <figure class="report imp-web" role="tabpanel" id="panel-cost-web" aria-labelledby="tab-cost-web" tabindex="0" hidden aria-label="Example xf cost report in xf web">
-            <figcaption class="report-head imp-web-head">
-              <span class="imp-web-brand"><span class="imp-web-badge">XF</span> Checks</span>
-              <span class="report-meta">analytics</span>
-              <span class="imp-web-seg" aria-hidden="true"><span><kbd>I</kbd> Column impact</span><span class="on"><kbd>C</kbd> Query cost</span></span>
-              <span class="imp-web-tools" aria-hidden="true">
-                <span class="imp-web-btn"><kbd>b</kbd> vs main</span>
-                <span class="imp-web-seg"><span class="on"><kbd>a</kbd> Working tree</span><span>Pushed branch</span></span>
-                <span class="imp-web-btn"><kbd>y</kbd> Copy Markdown</span>
-                <span class="imp-web-btn"><kbd>c</kbd> Check again</span>
-              </span>
-            </figcaption>
-            <div class="report-scroll" tabindex="0" aria-label="xf web query cost report, scrolls sideways">
-              <div class="imp-web-body cost-web-body">
-                <div class="imp-checked-at">checked at 10:26 · working tree</div>
-                <div class="cost-compared"><strong>feat/orders-v2</strong> vs <code>origin/main</code> @ <code>4e1c9a2</code></div>
-                <div class="imp-dim cost-meta">dry run in <span class="cost-fg">analytics-prod (US)</span> · compiled with prodCompilerOptions</div>
-                <p class="imp-dim cost-explain">The actions came from <code>feat/orders-v2</code> diffed against <code>main</code>, and their queries, on the branch and at the merge-base, were dry run in <code>analytics-prod</code>.</p>
-
-                <table class="imp-grid cost-table">
-                  <thead>
-                    <tr>
-                      <th rowspan="2" class="as-is mono">marts.</th>
-                      <th colspan="2" class="run as-is">origin/main</th>
-                      <th colspan="2" class="run as-is">feat/orders-v2</th>
-                      <th colspan="2" class="run">Change</th>
-                      <th rowspan="2">Notes</th>
-                    </tr>
-                    <tr>
-                      <th class="num">Scans</th><th class="num">Cost</th>
-                      <th class="num">Scans</th><th class="num">Cost</th>
-                      <th class="num">Scans</th><th class="num">Cost</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr>
-                      <td class="imp-model"><code>fct_order_items</code></td>
-                      <td class="num imp-dim">—</td><td class="num imp-dim"></td>
-                      <td class="num counted">1.42 TiB</td><td class="num imp-dim">$8.87</td>
-                      <td class="num"><span class="imp-mark m-new">new</span></td><td class="num"></td>
-                      <td class="cost-warn">⚠ no partition filter: <code>order_date</code> on <code>staging.order_lines</code></td>
-                    </tr>
-                    <tr>
-                      <td class="imp-model"><code>fct_orders</code></td>
-                      <td class="num imp-dim">310.20 GiB</td><td class="num imp-dim">$1.89</td>
-                      <td class="num counted">214.08 GiB</td><td class="num imp-dim">$1.31</td>
-                      <td class="num cost-ok">-96.12 GiB</td><td class="num cost-ok">-$0.587</td>
-                      <td class="imp-dim"></td>
-                    </tr>
-                    <tr>
-                      <td class="imp-model"><code>agg_daily_revenue</code></td>
-                      <td class="num imp-dim">25.75 GiB</td><td class="num imp-dim">$0.157</td>
-                      <td class="num counted">38.50 GiB</td><td class="num imp-dim">$0.235</td>
-                      <td class="num cost-err">+12.75 GiB</td><td class="num cost-err">+$0.078</td>
-                      <td class="imp-dim"></td>
-                    </tr>
-                    <tr>
-                      <td class="imp-model"><code>dim_customers</code></td>
-                      <td class="num imp-dim">4.67 GiB</td><td class="num imp-dim">$0.029</td>
-                      <td class="num counted">4.67 GiB</td><td class="num imp-dim">$0.029</td>
-                      <td class="num imp-dim">0 B</td><td class="num imp-dim">$0</td>
-                      <td class="imp-dim"></td>
-                    </tr>
-                  </tbody>
-                  <tfoot>
-                    <tr>
-                      <td>Total</td>
-                      <td class="num imp-dim">340.62 GiB</td><td class="num imp-dim">$2.08</td>
-                      <td class="num counted">1.67 TiB</td><td class="num counted">$10.45</td>
-                      <td class="num cost-err">+1.34 TiB</td><td class="num cost-err">+$8.37</td>
-                      <td></td>
-                    </tr>
-                  </tfoot>
-                </table>
-
-                <p class="imp-foot imp-dim" style="margin-top:12px;">Bytes are BigQuery dry-run estimates of each changed action’s query; nothing was run. Each row counts a table’s run, an incremental table’s incremental run (its full refresh is in the notes when that scans another amount), or its full build while its table isn’t built yet. Change is against the same action at the merge-base. “No partition filter”: the query never names the partition column of a partitioned table it reads.</p>
-              </div>
-            </div>
-          </figure>
-        </div>
-
-        <dl class="facts">
-          <div data-reveal><dt>$0 to check</dt><dd>Dry runs are free in BigQuery, and nothing is run.</dd></div>
-          <div data-reveal><dt>Δ vs <code>main</code></dt><dd>Each action against itself at the merge-base, in bytes and dollars.</dd></div>
-          <div data-reveal><dt>Exit 1 over the limit</dt><dd>On bytes, not dollars, so the price never decides a build.</dd></div>
-        </dl>
-      </div>
-    </section>
-
-    <!-- ───────────── 02 · xf impact ───────────── -->
+    <!-- ───────────── 01 · xf impact ───────────── -->
     <section class="chapter" id="impact" aria-labelledby="impact-title">
       <div class="wrap">
-        <div class="rule" aria-hidden="true"><span>02</span><span class="rule-line"></span><span>xf impact</span></div>
+        <div class="rule" aria-hidden="true"><span>01</span><span class="rule-line"></span><span>xf impact</span></div>
         <div class="chapter-head">
           <h2 id="impact-title" class="title" data-reveal>See who breaks <em>before</em> you merge.</h2>
           <div class="chapter-text" data-reveal>
@@ -579,6 +446,139 @@
           <div data-reveal><dt>🚨 to fix</dt><dd>A dropped column something still reads, in this project or outside it.</dd></div>
           <div data-reveal><dt>⚠️ to review</dt><dd>A retyped column something reads.</dd></div>
           <div data-reveal><dt>Not your branch’s</dt><dd>A change <code>main</code> already made is listed, and never fails <code>--fail-on</code>.</dd></div>
+        </dl>
+      </div>
+    </section>
+
+    <!-- ───────────── 02 · xf cost ───────────── -->
+    <section class="chapter" id="cost" aria-labelledby="cost-title">
+      <div class="wrap">
+        <div class="rule" aria-hidden="true"><span>02</span><span class="rule-line"></span><span>xf cost</span></div>
+        <div class="chapter-head">
+          <h2 id="cost-title" class="title" data-reveal>Know the bill <em>before</em> you run.</h2>
+          <div class="chapter-text" data-reveal>
+            <p>
+              <code>xf cost</code> dry runs every action your branch changes, which is free and runs nothing, and compares the bytes with the same action at the merge-base with <code>main</code>.
+            </p>
+            <p>
+              It flags a partitioned table read without its partition column. <code>--fail-over</code> fails the job over a size limit, <code>--fail-over-delta</code> over what the branch adds to it, and <code>--json</code> hands the figures to a script or an agent.
+            </p>
+          </div>
+        </div>
+
+        <div class="impact-showcase" data-tabs data-reveal>
+          <div class="impact-tabs" role="tablist" aria-label="xf cost output format">
+            <button type="button" role="tab" id="tab-cost-cli" aria-controls="panel-cost-cli" aria-selected="true">xf cost (CLI)</button>
+            <button type="button" role="tab" id="tab-cost-web" aria-controls="panel-cost-web" aria-selected="false" tabindex="-1">xf cost (web)</button>
+            <span class="example">Example</span>
+          </div>
+
+          <figure class="report term-win" role="tabpanel" id="panel-cost-cli" aria-labelledby="tab-cost-cli" tabindex="0" aria-label="Example xf cost output in a terminal">
+            <figcaption class="report-head">
+              <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
+              <span class="report-meta">analytics — zsh</span>
+            </figcaption>
+            <div class="report-scroll" tabindex="0" aria-label="xf cost output, scrolls sideways">
+<pre class="term"><span class="t-prompt">$</span> xf cost --fail-over 1TB
+<span class="t-bold">4 changed actions</span> in feat/orders-v2 vs origin/main @ 4e1c9a2 (working tree)
+<span class="t-dim">dry run in analytics-prod (US) · compiled with prodCompilerOptions</span>
+
+  <span class="t-dim">marts.</span>                     <span class="t-dim">origin/main</span>       <span class="t-dim">feat/orders-v2</span>                <span class="t-dim">change</span>
+<span class="t-yellow">⚠</span> fct_order_items              <span class="t-dim">—</span>             <span class="t-bold t-yellow">1.42 TiB</span>   <span class="t-dim">$8.87</span>          <span class="t-cyan">new</span>           <span class="t-yellow">[MISSING PARTITION FILTER: order_date on staging.order_lines]</span>
+<span class="t-green">✓</span> fct_orders          <span class="t-dim">310.20 GiB</span>   <span class="t-dim">$1.89</span>   <span class="t-bold">214.08 GiB</span>   <span class="t-dim">$1.31</span>   <span class="t-green">-96.12 GiB</span>  <span class="t-green">-$0.587</span>
+<span class="t-green">✓</span> agg_daily_revenue    <span class="t-dim">25.75 GiB</span>  <span class="t-dim">$0.157</span>    <span class="t-bold">38.50 GiB</span>  <span class="t-dim">$0.235</span>   <span class="t-red">+12.75 GiB</span>  <span class="t-red">+$0.078</span>
+<span class="t-green">✓</span> dim_customers         <span class="t-dim">4.67 GiB</span>  <span class="t-dim">$0.029</span>     <span class="t-bold">4.67 GiB</span>  <span class="t-dim">$0.029</span>          <span class="t-dim">0 B</span>       <span class="t-dim">$0</span>
+<span class="t-dim">───────────────────────────────────────────────────────────────────────────────────</span>
+  <span class="t-bold">total</span>               <span class="t-dim">340.62 GiB</span>   <span class="t-dim">$2.08</span>     <span class="t-bold">1.67 TiB</span>  <span class="t-bold">$10.45</span>    <span class="t-red">+1.34 TiB</span>   <span class="t-red">+$8.37</span>
+<span class="t-bold t-red">✗ Gate failed: 1.67 TiB exceeds the limit of 1.00 TiB</span></pre>
+            </div>
+          </figure>
+
+          <figure class="report imp-web" role="tabpanel" id="panel-cost-web" aria-labelledby="tab-cost-web" tabindex="0" hidden aria-label="Example xf cost report in xf web">
+            <figcaption class="report-head imp-web-head">
+              <span class="imp-web-brand"><span class="imp-web-badge">XF</span> Checks</span>
+              <span class="report-meta">analytics</span>
+              <span class="imp-web-seg" aria-hidden="true"><span><kbd>I</kbd> Column impact</span><span class="on"><kbd>C</kbd> Query cost</span></span>
+              <span class="imp-web-tools" aria-hidden="true">
+                <span class="imp-web-btn"><kbd>b</kbd> vs main</span>
+                <span class="imp-web-seg"><span class="on"><kbd>a</kbd> Working tree</span><span>Pushed branch</span></span>
+                <span class="imp-web-btn"><kbd>y</kbd> Copy Markdown</span>
+                <span class="imp-web-btn"><kbd>c</kbd> Check again</span>
+              </span>
+            </figcaption>
+            <div class="report-scroll" tabindex="0" aria-label="xf web query cost report, scrolls sideways">
+              <div class="imp-web-body cost-web-body">
+                <div class="imp-checked-at">checked at 10:26 · working tree</div>
+                <div class="cost-compared"><strong>feat/orders-v2</strong> vs <code>origin/main</code> @ <code>4e1c9a2</code></div>
+                <div class="imp-dim cost-meta">dry run in <span class="cost-fg">analytics-prod (US)</span> · compiled with prodCompilerOptions</div>
+                <p class="imp-dim cost-explain">The actions came from <code>feat/orders-v2</code> diffed against <code>main</code>, and their queries, on the branch and at the merge-base, were dry run in <code>analytics-prod</code>.</p>
+
+                <table class="imp-grid cost-table">
+                  <thead>
+                    <tr>
+                      <th rowspan="2" class="as-is mono">marts.</th>
+                      <th colspan="2" class="run as-is">origin/main</th>
+                      <th colspan="2" class="run as-is">feat/orders-v2</th>
+                      <th colspan="2" class="run">Change</th>
+                      <th rowspan="2">Notes</th>
+                    </tr>
+                    <tr>
+                      <th class="num">Scans</th><th class="num">Cost</th>
+                      <th class="num">Scans</th><th class="num">Cost</th>
+                      <th class="num">Scans</th><th class="num">Cost</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td class="imp-model"><code>fct_order_items</code></td>
+                      <td class="num imp-dim">—</td><td class="num imp-dim"></td>
+                      <td class="num counted">1.42 TiB</td><td class="num imp-dim">$8.87</td>
+                      <td class="num"><span class="imp-mark m-new">new</span></td><td class="num"></td>
+                      <td class="cost-warn">⚠ no partition filter: <code>order_date</code> on <code>staging.order_lines</code></td>
+                    </tr>
+                    <tr>
+                      <td class="imp-model"><code>fct_orders</code></td>
+                      <td class="num imp-dim">310.20 GiB</td><td class="num imp-dim">$1.89</td>
+                      <td class="num counted">214.08 GiB</td><td class="num imp-dim">$1.31</td>
+                      <td class="num cost-ok">-96.12 GiB</td><td class="num cost-ok">-$0.587</td>
+                      <td class="imp-dim"></td>
+                    </tr>
+                    <tr>
+                      <td class="imp-model"><code>agg_daily_revenue</code></td>
+                      <td class="num imp-dim">25.75 GiB</td><td class="num imp-dim">$0.157</td>
+                      <td class="num counted">38.50 GiB</td><td class="num imp-dim">$0.235</td>
+                      <td class="num cost-err">+12.75 GiB</td><td class="num cost-err">+$0.078</td>
+                      <td class="imp-dim"></td>
+                    </tr>
+                    <tr>
+                      <td class="imp-model"><code>dim_customers</code></td>
+                      <td class="num imp-dim">4.67 GiB</td><td class="num imp-dim">$0.029</td>
+                      <td class="num counted">4.67 GiB</td><td class="num imp-dim">$0.029</td>
+                      <td class="num imp-dim">0 B</td><td class="num imp-dim">$0</td>
+                      <td class="imp-dim"></td>
+                    </tr>
+                  </tbody>
+                  <tfoot>
+                    <tr>
+                      <td>Total</td>
+                      <td class="num imp-dim">340.62 GiB</td><td class="num imp-dim">$2.08</td>
+                      <td class="num counted">1.67 TiB</td><td class="num counted">$10.45</td>
+                      <td class="num cost-err">+1.34 TiB</td><td class="num cost-err">+$8.37</td>
+                      <td></td>
+                    </tr>
+                  </tfoot>
+                </table>
+
+                <p class="imp-foot imp-dim" style="margin-top:12px;">Bytes are BigQuery dry-run estimates of each changed action’s query; nothing was run. Each row counts a table’s run, an incremental table’s incremental run (its full refresh is in the notes when that scans another amount), or its full build while its table isn’t built yet. Change is against the same action at the merge-base. “No partition filter”: the query never names the partition column of a partitioned table it reads.</p>
+              </div>
+            </div>
+          </figure>
+        </div>
+
+        <dl class="facts">
+          <div data-reveal><dt>$0 to check</dt><dd>Dry runs are free in BigQuery, and nothing is run.</dd></div>
+          <div data-reveal><dt>Δ vs <code>main</code></dt><dd>Each action against itself at the merge-base, in bytes and dollars.</dd></div>
+          <div data-reveal><dt>Exit 1 over the limit</dt><dd>On bytes, not dollars, so the price never decides a build.</dd></div>
         </dl>
       </div>
     </section>
