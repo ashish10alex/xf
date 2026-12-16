@@ -445,7 +445,7 @@ Run from inside the project, it:
 It starts a `xf serve` in the background to do the work, which stops a few seconds after `xf impact` exits; there is nothing to start or clean up.
 
 On your own machine, `xf impact --web` opens xf web on the column impact tab of its Checks page, the page `I` (or **Check: column impact of changes** in the palette) opens: the check runs there with its progress, `y` copies the Markdown, `c` checks again, and xf web runs until ctrl+c as `xf web` does.
-It can't be used with `--pushed`, `--fail-on`, `--fail-on-unchecked`, `--output`, `--json` or `--attention`.
+It can't be used with `--pushed`, `--fail-on`, `--fail-on-unchecked`, `--output`, `--json`, `--attention` or `--verbose`.
 
 | Exit code | Meaning |
 |---|---|
@@ -462,6 +462,7 @@ For `--fail-on`, severity order is `low < unknown < warning < critical`: `--fail
 | `--output path` | also write the report to `path`: as Markdown, for a PR comment, or as JSON with `--json` |
 | `--json` | print JSON on stdout instead of text |
 | `--color auto\|always\|never` | colour the text, as `xf cost`'s [`--color`](#query-cost-in-cicd) does |
+| `--verbose`, `-v` | show how the report was generated (diff, schema dry-runs, reader sources and coverage), matching `xf web`'s interactive pipeline strip |
 | `--web` | open xf web on its Checks page, where the check runs as `I` runs it, instead of printing the report |
 | `--default-branch name` | compare with `origin/<name>` rather than `main` (or set `defaultBranch` in `.xf/config.json`) |
 | `--pushed` | check the branch pushed to origin instead of the checked-out files (Dataform only) |

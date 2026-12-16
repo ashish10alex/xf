@@ -1,6 +1,7 @@
 package impact
 
 import (
+	"fmt"
 	"strings"
 	"unicode/utf8"
 
@@ -82,14 +83,32 @@ func plainWithLink(md string) (string, string) {
 	return strings.NewReplacer("`", "", "**", "", `\|`, "|").Replace(out.String()), link
 }
 
+// TextOptions configures how FormatText renders a terminal impact report.
+type TextOptions struct {
+	Color     bool
+	Attention bool
+	Verbose   bool
+}
+
 // Text is the report for a terminal, coloured with ANSI escapes when color
 // is set: the ledger the Markdown is, a line per model with what it changes
 // and, under it, every reader it affects. With attention, only the models
 // that need it (see Ledger.Attention).
 func Text(r *Report, color, attention bool) string {
-	p := textPainter(color)
+	return FormatText(r, TextOptions{Color: color, Attention: attention})
+}
+
+// FormatText renders the terminal impact report according to opts. When
+// opts.Verbose is set, it includes the 4-stage pipeline breakdown showing how
+// the report was generated (diff, schema checks, reader sources and coverage).
+func FormatText(r *Report, opts TextOptions) string {
+	p := textPainter(opts.Color)
 	l := BuildLedger(r)
-	if attention {
+	var steps []PipelineStep
+	if opts.Verbose {
+		steps = BuildPipeline(r, l)
+	}
+	if opts.Attention {
 		l.Attention()
 	}
 	var b strings.Builder
@@ -116,6 +135,9 @@ func Text(r *Report, color, attention bool) string {
 	hint := UnsetHint(r)
 	if hint != "" {
 		b.WriteString(p.paint("⚠ "+plain(hint), ansiYellow) + "\n")
+	}
+	if opts.Verbose {
+		writePipelineText(&b, p, steps)
 	}
 	switch {
 	case len(l.Rows) == 0 && l.Hidden > 0:
@@ -310,3 +332,43 @@ func changeText(p textPainter, change string, muted bool) string {
 }
 
 func isLetter(c byte) bool { return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' }
+
+func writePipelineText(b *strings.Builder, p textPainter, steps []PipelineStep) {
+	if len(steps) == 0 {
+		return
+	}
+	b.WriteString("\n" + p.paint("How this report was generated:", ansiBold) + "\n")
+	titleW := 0
+	for _, s := range steps {
+		titleW = max(titleW, utf8.RuneCountInString(s.Title))
+	}
+	for _, s := range steps {
+		pad := strings.Repeat(" ", titleW-utf8.RuneCountInString(s.Title)+2)
+		statStyles := []string{ansiCyan}
+		switch s.Tone {
+		case "error":
+			statStyles = []string{ansiBold, ansiRed}
+		case "warn":
+			statStyles = []string{ansiYellow}
+		case "ok":
+			statStyles = []string{ansiGreen}
+		case "muted":
+			statStyles = []string{ansiDim}
+		}
+		fmt.Fprintf(b, "  %s %s%s%s\n",
+			p.paint(fmt.Sprintf("%d.", s.Number), ansiDim),
+			p.paint(s.Title, ansiBold),
+			pad,
+			p.paint(s.Stat, statStyles...),
+		)
+		if body := plain(s.BodyMD); body != "" {
+			b.WriteString("     " + body + "\n")
+		}
+		if len(s.Chips) > 0 {
+			b.WriteString("     " + p.paint(strings.Join(s.Chips, " · "), ansiDim) + "\n")
+		}
+		if len(s.NotCovered) > 0 {
+			b.WriteString("     " + p.paint("Not covered: "+strings.Join(s.NotCovered, "; "), ansiDim) + "\n")
+		}
+	}
+}

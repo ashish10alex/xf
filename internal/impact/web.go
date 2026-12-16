@@ -53,6 +53,20 @@ type webReader struct {
 	Row int
 }
 
+// webStep is one stage of xf web's interactive pipeline strip.
+type webStep struct {
+	ID         string
+	Number     int
+	Title      string
+	Stat       string
+	Heading    string
+	Badge      string
+	BodyHTML   string
+	Chips      []string `json:",omitempty"`
+	NotCovered []string `json:",omitempty"`
+	Tone       string   `json:",omitempty"`
+}
+
 // webData is the report as the page lays it out; every string but
 // Verdict is HTML.
 type webData struct {
@@ -60,7 +74,8 @@ type webData struct {
 	// Explain says in a sentence what was compared with what; "" when
 	// no model was.
 	Explain      string
-	Verdict      string // fix, review, unknown or ok
+	Pipeline     []webStep `json:",omitempty"`
+	Verdict      string    // fix, review, unknown or ok
 	Rows         []webRow
 	Readers      []webReader
 	ReadersTotal int
@@ -204,15 +219,25 @@ func pageData(r *Report) webData {
 		Summary:      inlineHTML(l.Summary),
 		Context:      inlineHTML(l.Context),
 		Explain:      inlineHTML(explanation(r, len(l.Rows))),
-		Verdict:      "ok",
+		Verdict:      ledgerVerdict(r, l),
 		ReadersTotal: l.ReadersTotal,
 		MoreReaders:  l.MoreReaders,
 	}
-	if l.HasVerdict {
-		d.Verdict = map[Severity]string{SeverityCritical: "fix", SeverityWarning: "review", SeverityUnknown: "unknown", SeverityLow: "ok"}[l.Verdict]
-	}
-	if (d.Verdict == "ok" || d.Verdict == "") && (len(UncheckedFailures(r)) > 0 || len(PartiallyChecked(r)) > 0) {
-		d.Verdict = "unknown"
+	if len(l.Rows) > 0 {
+		for _, s := range BuildPipeline(r, l) {
+			d.Pipeline = append(d.Pipeline, webStep{
+				ID:         s.ID,
+				Number:     s.Number,
+				Title:      s.Title,
+				Stat:       s.Stat,
+				Heading:    s.Heading,
+				Badge:      s.Badge,
+				BodyHTML:   inlineHTML(s.BodyMD),
+				Chips:      s.Chips,
+				NotCovered: s.NotCovered,
+				Tone:       s.Tone,
+			})
+		}
 	}
 	for _, row := range l.Rows {
 		class, label := rowStyle(row)

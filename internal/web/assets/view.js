@@ -2089,6 +2089,88 @@ function ImpactAffectedItem({ a }) {
   </div>`;
 }
 
+const pipeShortLabel = { diff: 'Diff', schema: 'Dry-run', readers: 'Readers', verdict: 'Risk' };
+
+export function defaultPipeStep(steps) {
+  if (!steps || steps.length === 0) return '';
+  const readers = steps.find((s) => s.ID === 'readers' && s.Tone !== 'muted');
+  if (readers) return readers.ID;
+  const schema = steps.find((s) => s.ID === 'schema');
+  return (schema || steps[0]).ID;
+}
+
+export function nextPipeState(state, clickedId) {
+  if (state.open && state.activeId === clickedId) {
+    return { open: false, activeId: state.activeId };
+  }
+  return { open: true, activeId: clickedId };
+}
+
+export function ImpactPipeline({ steps, signature }) {
+  const [open, setOpen] = useState(false);
+  const [activeId, setActiveId] = useState(() => defaultPipeStep(steps));
+  useEffect(() => {
+    setActiveId(defaultPipeStep(steps));
+  }, [signature]);
+  const current = steps.find((s) => s.ID === activeId) || steps[0];
+  const onStep = (id) => {
+    const next = nextPipeState({ open, activeId: current ? current.ID : activeId }, id);
+    setActiveId(next.activeId);
+    setOpen(next.open);
+  };
+  if (!open) {
+    return html`<div class="imp-pipe imp-pipe-collapsed">
+      <button type="button" class="imp-pipe-summary-lead" aria-expanded="false" onClick=${() => setOpen(true)}>
+        <span class="imp-pipe-caret">▸</span><span>How checked</span>
+      </button>
+      <div class="imp-pipe-summary-flow" role="group" aria-label="How this report was generated">
+        ${steps.map((s, i) => html`${i > 0 && html`<span class="imp-pipe-arrow" aria-hidden="true">→</span>`}<button type="button"
+            class=${'imp-pipe-chip' + (s.Tone ? ' tone-' + s.Tone : '')}
+            title=${s.Heading + ' — click for details'}
+            onClick=${() => onStep(s.ID)}>
+          <span class="imp-pipe-chip-k">${pipeShortLabel[s.ID] || s.Title}</span>
+          <span class="imp-pipe-chip-v">${s.Stat}</span>
+        </button>`)}
+      </div>
+      <button type="button" class="imp-pipe-toggle" aria-expanded="false" onClick=${() => setOpen(true)}>Details ▾</button>
+    </div>`;
+  }
+  const badgeTone = current && current.Tone === 'error' ? ' imp-pill-err'
+    : current && current.Tone === 'warn' ? ' imp-pill-warn'
+    : current && current.Tone === 'ok' ? ' imp-pill-ok'
+    : ' imp-pill-pt';
+  return html`<div class="imp-pipe">
+    <div class="imp-pipe-bar">
+      <span>How this report was generated — click any stage for details</span>
+      <button type="button" class="imp-pipe-toggle" aria-expanded="true" onClick=${() => setOpen(false)}>Hide ▴</button>
+    </div>
+    <div class="imp-pipe-steps" role="group" aria-label="How this report was generated">
+      ${steps.map((s, i) => {
+        const selected = current && current.ID === s.ID;
+        return html`<button type="button" class=${'imp-pipe-step' + (selected ? ' is-active' : '') + (s.Tone ? ' tone-' + s.Tone : '')}
+            aria-expanded=${selected} onClick=${() => onStep(s.ID)}>
+          <div class="imp-pipe-num"><span>STEP ${s.Number}</span><span>${i < steps.length - 1 ? '→' : '✓'}</span></div>
+          <div class="imp-pipe-title">${s.Title}</div>
+          <div class="imp-pipe-stat">${s.Stat}</div>
+        </button>`;
+      })}
+    </div>
+    ${current && html`<div class="imp-pipe-detail">
+      <div class="imp-pipe-detail-head">
+        <span>${current.Heading}</span>
+        ${current.Badge && html`<span class=${'imp-pill' + badgeTone}>${current.Badge}</span>`}
+      </div>
+      <div class="imp-pipe-body">${raw(current.BodyHTML)}</div>
+      ${current.Chips && current.Chips.length > 0 && html`<div class="imp-pipe-chips">
+        ${current.Chips.map((c) => html`<span class="imp-pill">${c}</span>`)}
+      </div>`}
+      ${current.NotCovered && current.NotCovered.length > 0 && html`<div class="imp-pipe-limits dim">
+        <strong>Not covered:</strong> ${current.NotCovered.join(' · ')}
+      </div>`}
+    </div>`}
+  </div>`;
+}
+
 function ImpactReport({ o }) {
   const r = o.report;
   const pg = r && r.page;
@@ -2096,7 +2178,9 @@ function ImpactReport({ o }) {
   return html`<div class=${'report report-impact' + (o.loading ? ' dimmed' : '')}>
       <h2 class="report-title">${raw(pg.Title)}</h2>
       <p class=${'verdict v-' + pg.Verdict}><b>${raw(pg.Summary)}</b> <span class="dim">${raw(pg.Context)}</span></p>
-      ${pg.Explain && html`<p class="explain">${raw(pg.Explain)}</p>`}
+      ${pg.Pipeline && pg.Pipeline.length > 0
+        ? html`<${ImpactPipeline} steps=${pg.Pipeline} signature=${r.signature} />`
+        : pg.Explain && html`<p class="explain">${raw(pg.Explain)}</p>`}
       ${r.unset && html`<p class="warn">${r.unset}</p>`}
       ${r.empty ? html`<p class="dim">No table, view or incremental table changed.</p>` : wrapTable(html`<table class="grid ledger">
         <thead><tr><th>#</th><th></th><th>Model</th><th>What changed</th><th>Who is affected</th></tr></thead>

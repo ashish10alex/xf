@@ -83,7 +83,7 @@ func TestWriteReport(t *testing.T) {
 
 	t.Run("text on stdout", func(t *testing.T) {
 		var buf bytes.Buffer
-		if err := writeReport(&buf, "", report, false, false, false); err != nil {
+		if err := writeReport(&buf, "", report, false, false, false, false); err != nil {
 			t.Fatalf("writeReport failed: %v", err)
 		}
 		if got, want := buf.String(), impact.Text(report, false, false); got != want {
@@ -91,9 +91,23 @@ func TestWriteReport(t *testing.T) {
 		}
 	})
 
+	t.Run("verbose text on stdout with plain Markdown in file", func(t *testing.T) {
+		outPath := filepath.Join(t.TempDir(), "impact.md")
+		var buf bytes.Buffer
+		if err := writeReport(&buf, outPath, report, false, false, false, true); err != nil {
+			t.Fatalf("writeReport failed: %v", err)
+		}
+		if !strings.Contains(buf.String(), "How this report was generated:") {
+			t.Errorf("verbose stdout missing pipeline:\n%s", buf.String())
+		}
+		if data, err := os.ReadFile(outPath); err != nil || string(data) != wantMd {
+			t.Errorf("file got %q (%v), want %q", data, err, wantMd)
+		}
+	})
+
 	t.Run("coloured text on stdout", func(t *testing.T) {
 		var buf bytes.Buffer
-		if err := writeReport(&buf, "", report, false, true, false); err != nil {
+		if err := writeReport(&buf, "", report, false, true, false, false); err != nil {
 			t.Fatalf("writeReport failed: %v", err)
 		}
 		if !strings.Contains(buf.String(), "\x1b[") {
@@ -104,7 +118,7 @@ func TestWriteReport(t *testing.T) {
 	t.Run("text on stdout and Markdown in the file, in new folders", func(t *testing.T) {
 		outPath := filepath.Join(t.TempDir(), "sub", "dir", "impact.md")
 		var buf bytes.Buffer
-		if err := writeReport(&buf, outPath, report, false, true, false); err != nil {
+		if err := writeReport(&buf, outPath, report, false, true, false, false); err != nil {
 			t.Fatalf("writeReport failed: %v", err)
 		}
 		if got, want := buf.String(), impact.Text(report, true, false); got != want {
@@ -118,7 +132,7 @@ func TestWriteReport(t *testing.T) {
 	t.Run("JSON on stdout and in the file", func(t *testing.T) {
 		outPath := filepath.Join(t.TempDir(), "impact.json")
 		var buf bytes.Buffer
-		if err := writeReport(&buf, outPath, report, true, true, false); err != nil {
+		if err := writeReport(&buf, outPath, report, true, true, false, false); err != nil {
 			t.Fatalf("writeReport failed: %v", err)
 		}
 		if data, err := os.ReadFile(outPath); err != nil || string(data) != string(wantJSON) || buf.String() != string(wantJSON) {
@@ -202,6 +216,10 @@ func TestImpactRefusesBadFlagsBeforeLookingForAProject(t *testing.T) {
 		{"--web", "--fail-on", "unknown"},
 		{"--web", "--fail-on-unchecked"},
 		{"--web", "--json"},
+		{"--web", "--verbose"},
+		{"--web", "-v"},
+		{"--verbose", "--json"},
+		{"-v", "--json"},
 		{"--color", "sometimes"},
 		{"--lineage-projects", "bad/parent?x"},
 		{"stray"},
