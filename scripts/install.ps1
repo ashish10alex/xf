@@ -72,7 +72,10 @@ A company proxy or firewall (such as Zscaler) is probably scanning or blocking t
     $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("xf-install-" + [guid]::NewGuid())
     New-Item -ItemType Directory $tmp | Out-Null
     try {
+        $label = if ($env:XF_VERSION) { "xf $env:XF_VERSION" } else { 'xf' }
+        Write-Output "downloading $label (windows/$arch)..."
         Get-File "$base/$zip" (Join-Path $tmp $zip)
+        Write-Output "verifying checksum..."
         Get-File "$base/checksums.txt" (Join-Path $tmp 'checksums.txt')
         $want = Get-Content (Join-Path $tmp 'checksums.txt') | ForEach-Object { $f = $_ -split '\s+'; if ($f[1] -eq $zip) { $f[0] } }
         $got = (Get-FileHash (Join-Path $tmp $zip) -Algorithm SHA256).Hash.ToLower()

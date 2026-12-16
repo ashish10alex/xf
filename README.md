@@ -50,7 +50,7 @@ On macOS, with [Homebrew](https://brew.sh):
 brew install --cask ashish10alex/tap/xf
 ```
 
-On macOS or Linux without Homebrew, the install script puts the latest release in `~/.local/bin` (`XF_INSTALL_DIR` picks another folder), after checking it against the release's checksums:
+On macOS or Linux without Homebrew, the install script puts the latest release in `~/.local/bin` (`XF_INSTALL_DIR` picks another folder) after checking it against the release's checksums, and adds that folder to your shell profile (`XF_NO_MODIFY_PATH=1` skips that):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/ashish10alex/xf/main/scripts/install.sh | sh
