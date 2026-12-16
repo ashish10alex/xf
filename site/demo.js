@@ -1134,8 +1134,33 @@
   // costliest dry run, or the reader whose dry run fails. They show which
   // one is open.
   var callouts = Array.prototype.slice.call(document.querySelectorAll('[data-xfd-show]'));
+  var lastVaneSig = '';
+  function emitVaneState() {
+    var a = sel();
+    if (!a) return;
+    var state = 'pass';
+    var caption = 'Gate open';
+    var dryStr = typeof a.dry === 'string' ? a.dry : (a.dry ? a.dry.incremental : '');
+    var sub = a.name + (dryStr ? ' · ' + dryStr : ' · clean check');
+    if (a.dryError) {
+      state = 'critical';
+      caption = 'Merge blocked';
+      sub = a.name + ' · ' + a.dryError;
+    } else if (a.name === 'fct_order_items' || (dryStr && dryStr.indexOf('TiB') >= 0)) {
+      state = 'warn';
+      caption = 'Cost warning';
+      sub = a.name + ' · ' + dryStr;
+    }
+    var sig = state + '|' + sub;
+    if (sig === lastVaneSig) return;
+    lastVaneSig = sig;
+    var detail = { state: state, caption: caption, sub: sub, name: a.name };
+    window.__xfdLastState = detail;
+    window.dispatchEvent(new CustomEvent('xfd:state', { detail: detail }));
+  }
   function drawCallouts() {
     (callouts || []).forEach(function (b) { b.setAttribute('aria-pressed', String(S.sel === b.getAttribute('data-xfd-show'))); });
+    emitVaneState();
   }
   callouts.forEach(function (b) {
     b.addEventListener('click', function () {

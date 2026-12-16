@@ -134,14 +134,31 @@
         </p>
       </div>
 
-      <ol class="index rise" style="--d:5" aria-label="On this page">
-        <li><a href="#impact"><span class="index-n">01</span><span class="index-t">xf impact</span><span class="index-d">who still reads what it drops</span></a></li>
-        <li><a href="#cost"><span class="index-n">02</span><span class="index-t">xf cost</span><span class="index-d">what a branch will scan, and cost</span></a></li>
-        <li><a href="#ci"><span class="index-n">03</span><span class="index-t">xf check</span><span class="index-d">a report and a gate on each pull request</span></a></li>
-        <li><a href="#agents"><span class="index-n">04</span><span class="index-t">Agents</span><span class="index-d">the same checks, as JSON and a skill</span></a></li>
-        <li><a href="#benchmarks"><span class="index-n">05</span><span class="index-t">Benchmarks</span><span class="index-d">four frontier models, with and without xf</span></a></li>
-        <li><a href="#web"><span class="index-n">06</span><span class="index-t">xf web</span><span class="index-d">the companion UI, to look around</span></a></li>
-      </ol>
+      <div class="hero-aside">
+        <div class="vane-hero rise" style="--d:4" data-vane="hero" data-vane-initial="pass" data-state="pass">
+          <div class="vane-canvas-wrap" role="button" tabindex="0" aria-label="Interactive 3D xf gatekeeper mascot Vane. Drag to orbit or click to cycle gate state.">
+            <img class="vane-poster" src="vane-poster.webp" width="640" height="640" alt="Vane, the 3D xf gatekeeper mascot">
+          </div>
+          <div class="vane-hud">
+            <span class="vane-status"><i class="vane-dot" aria-hidden="true"></i><span data-vane-caption>Gate open</span></span>
+            <div class="vane-pills" role="group" aria-label="Preview gate state">
+              <button type="button" class="vane-pill" data-vane-state="pass" aria-pressed="true">Pass</button>
+              <button type="button" class="vane-pill" data-vane-state="warn" aria-pressed="false">Warn</button>
+              <button type="button" class="vane-pill" data-vane-state="critical" aria-pressed="false">Block</button>
+            </div>
+          </div>
+          <p class="vane-hint" aria-hidden="true">drag to orbit · click to gate</p>
+        </div>
+
+        <ol class="index rise" style="--d:5" aria-label="On this page">
+          <li><a href="#impact"><span class="index-n">01</span><span class="index-t">xf impact</span><span class="index-d">who still reads what it drops</span></a></li>
+          <li><a href="#cost"><span class="index-n">02</span><span class="index-t">xf cost</span><span class="index-d">what a branch will scan, and cost</span></a></li>
+          <li><a href="#ci"><span class="index-n">03</span><span class="index-t">xf check</span><span class="index-d">a report and a gate on each pull request</span></a></li>
+          <li><a href="#agents"><span class="index-n">04</span><span class="index-t">Agents</span><span class="index-d">the same checks, as JSON and a skill</span></a></li>
+          <li><a href="#benchmarks"><span class="index-n">05</span><span class="index-t">Benchmarks</span><span class="index-d">four frontier models, with and without xf</span></a></li>
+          <li><a href="#web"><span class="index-n">06</span><span class="index-t">xf web</span><span class="index-d">the companion UI, to look around</span></a></li>
+        </ol>
+      </div>
     </section>
 
     <!-- ───────────── 01 · xf impact ───────────── -->
@@ -1082,15 +1099,31 @@ exit "$code"</code></pre>
       </div>
 
       <div class="stage wrap-wide">
-        <div class="callouts" data-reveal role="group" aria-label="Show in the demo">
-          <button type="button" class="callout" data-xfd-show="fct_order_items" aria-pressed="true">
-            <span class="callout-k">dry run</span>
-            <span class="callout-v"><code>fct_order_items</code> scans <b>1.42 TiB · $8.89</b></span>
-          </button>
-          <button type="button" class="callout callout-err" data-xfd-show="rpt_promotions" aria-pressed="false">
-            <span class="callout-k">impact</span>
-            <span class="callout-v"><code>rpt_promotions</code> <b>✗ Unrecognized name: discount_code</b></span>
-          </button>
+        <div class="demo-bar" data-reveal>
+          <div class="callouts" role="group" aria-label="Show in the demo">
+            <button type="button" class="callout callout-warn" data-xfd-show="fct_order_items" aria-pressed="true">
+              <span class="callout-k">dry run</span>
+              <span class="callout-v"><code>fct_order_items</code> scans <b>1.42 TiB · $8.89</b></span>
+            </button>
+            <button type="button" class="callout callout-err" data-xfd-show="rpt_promotions" aria-pressed="false">
+              <span class="callout-k">impact</span>
+              <span class="callout-v"><code>rpt_promotions</code> <b>✗ Unrecognized name: discount_code</b></span>
+            </button>
+            <button type="button" class="callout" data-xfd-show="dim_customers" aria-pressed="false">
+              <span class="callout-k">pass</span>
+              <span class="callout-v"><code>dim_customers</code> <b>✓ 4.67 GiB · $0.028</b></span>
+            </button>
+          </div>
+
+          <div class="vane-demo" data-vane="demo" data-vane-initial="warn" data-state="warn">
+            <div class="vane-canvas-wrap" role="button" tabindex="0" aria-label="3D Vane gatekeeper reacting live to the xf web demo">
+              <img class="vane-poster" src="vane-poster.webp" width="240" height="240" alt="Vane reacting to the live xf web check">
+            </div>
+            <div class="vane-demo-meta">
+              <span class="vane-status"><i class="vane-dot" aria-hidden="true"></i><span data-vane-caption>Cost warning</span></span>
+              <span class="vane-demo-sub" data-vane-sub>fct_order_items · 1.42 TiB</span>
+            </div>
+          </div>
         </div>
 
         <figure class="shot" data-reveal="tilt">
@@ -1193,6 +1226,15 @@ exit "$code"</code></pre>
   <p class="sr" aria-live="polite" id="live"></p>
 
   <script src="demo.js" defer></script>
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+    }
+  }
+  </script>
+  <script type="module" src="vane.js"></script>
 
   <script>
     (function () {
