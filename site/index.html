@@ -109,6 +109,7 @@
           <div class="install-tabs" role="tablist" aria-label="Install with">
             <button type="button" role="tab" id="tab-brew" aria-controls="cmd-brew" aria-selected="true">Homebrew</button>
             <button type="button" role="tab" id="tab-curl" aria-controls="cmd-curl" aria-selected="false" tabindex="-1">curl</button>
+            <button type="button" role="tab" id="tab-win" aria-controls="cmd-win" aria-selected="false" tabindex="-1">Windows</button>
             <button type="button" role="tab" id="tab-go" aria-controls="cmd-go" aria-selected="false" tabindex="-1">Go</button>
           </div>
           <div class="install-line">
@@ -116,6 +117,7 @@
             <div class="install-panels">
               <code role="tabpanel" id="cmd-brew" aria-labelledby="tab-brew" tabindex="0">brew install --cask ashish10alex/tap/xf</code>
               <code role="tabpanel" id="cmd-curl" aria-labelledby="tab-curl" tabindex="0" hidden>curl -fsSL https://xf.dataformtools.com/install.sh | sh</code>
+              <code role="tabpanel" id="cmd-win" aria-labelledby="tab-win" tabindex="0" hidden>winget install AshishAlex.xf --scope user</code>
               <code role="tabpanel" id="cmd-go" aria-labelledby="tab-go" tabindex="0" hidden>go install github.com/ashish10alex/xf/cmd/xf@latest</code>
             </div>
             <button type="button" class="copy" data-copy-active>
@@ -199,7 +201,7 @@
               <code>xf impact</code> dry runs each table, view and incremental table your branch changes and compares its columns with the live table. Dataplex Data Lineage names who reads each column it drops or retypes.
             </p>
             <p>
-              A reader your branch also edits is dry run against the new table, so <q>still reads it</q> is BigQuery’s answer, not a guess. <code>--fail-on critical</code> fails the job.
+              A reader your branch also edits is dry run against the new table, so <q>still reads it</q> is BigQuery’s answer, not a guess. <code>--fail-on critical</code> fails the job, and <code>--verbose</code> shows every stage of how the report was built.
             </p>
             <p>
               A dbt project on <a href="https://github.com/ashish10alex/xf/blob/main/docs/dbt.md#databricks">Databricks</a> is checked on its SQL warehouse, with Unity Catalog’s lineage, and its cost is each changed model’s last run. So is one on <a href="https://github.com/ashish10alex/xf/blob/main/docs/dbt.md#snowflake">Snowflake</a>, on its virtual warehouse, with <code>ACCESS_HISTORY</code> for lineage.
@@ -207,46 +209,254 @@
           </div>
         </div>
 
-        <figure class="report pr" data-reveal aria-label="Example xf impact report, as a pull request shows it">
-          <figcaption class="report-head">
-            <span class="report-cmd"><span class="report-glyph" aria-hidden="true">#</span>xf impact</span>
-            <span class="report-meta">Markdown, as a pull request shows it</span>
+        <div class="impact-showcase" data-tabs data-reveal>
+          <div class="impact-tabs" role="tablist" aria-label="xf impact output format">
+            <button type="button" role="tab" id="tab-impact-web" aria-controls="panel-impact-web" aria-selected="true">xf web</button>
+            <button type="button" role="tab" id="tab-impact-cli" aria-controls="panel-impact-cli" aria-selected="false" tabindex="-1">CLI · xf impact --verbose</button>
             <span class="example">Example</span>
-          </figcaption>
-          <div class="report-scroll" tabindex="0" aria-label="Column impact table, scrolls sideways">
-            <div class="md">
-              <h3>Column impact · <code>feat/orders-v2</code> → <code>main</code></h3>
-              <p><strong>1 to fix, 1 to review before merging.</strong> 4 models compared with prod tables in <code>analytics-prod</code> · dataset <code>marts</code> · base <code>4e1c9a2</code></p>
-              <p>The models came from <code>feat/orders-v2</code> diffed against <code>main</code>, and their new columns were checked against the live tables in <code>analytics-prod</code>.</p>
-              <table>
-                <thead>
-                  <tr><th class="num">#</th><th class="mark"><span class="sr">Mark</span></th><th>Model</th><th>What changed</th><th>Who is affected</th></tr>
-                </thead>
-                <tbody>
-                  <tr class="row" style="--i:0"><td class="num">1</td><td class="mark">🚨</td><td><code>fct_orders</code></td><td>drops <code>discount_code</code>; retypes <code>order_total</code> (<code>FLOAT64</code> → <code>NUMERIC</code>)</td><td><strong><code>finance.revenue_dashboard</code> reads <code>discount_code</code> · exact copy · outside the project</strong><br><strong><code>rpt_promotions</code> reads <code>discount_code</code> · derived · changed here, still reads it (dry run fails)</strong><br><strong><code>agg_daily_revenue</code> reads <code>order_total</code> · derived · changed here, still names it</strong><br><code>rpt_weekly_sales</code> reads <code>discount_code</code> · derived · no longer reads it (dry run passes)</td></tr>
-                  <tr class="row" style="--i:1"><td class="num">2</td><td class="mark">⚠️</td><td><code>dim_customers</code></td><td>retypes <code>customer_since</code> (<code>TIMESTAMP</code> → <code>DATE</code>)</td><td><strong><code>rpt_cohorts</code> · derived · not changed here</strong></td></tr>
-                  <tr class="row" style="--i:2"><td class="num">3</td><td class="mark">🆕</td><td><code>fct_order_items</code></td><td>new: nothing reads it yet</td><td>—</td></tr>
-                  <tr class="row" style="--i:3"><td class="num">4</td><td class="mark">✅</td><td><code>agg_daily_revenue</code></td><td>keeps every column; adds <code>net_revenue</code></td><td>—</td></tr>
-                </tbody>
-              </table>
-              <p class="sub">🚨 a column or table something still reads is gone · ⚠️ a column something reads changes type · 🆕 new on this branch · ✅ keeps every column</p>
-              <details>
-                <summary>Every reader (5)</summary>
-                <table>
-                  <thead><tr><th>Reader</th><th>Reads</th><th>Of</th><th>On this branch</th></tr></thead>
+          </div>
+
+          <figure class="report imp-web" role="tabpanel" id="panel-impact-web" aria-labelledby="tab-impact-web" tabindex="0" aria-label="Example xf impact report in xf web">
+            <figcaption class="report-head imp-web-head">
+              <span class="imp-web-brand"><span class="imp-web-badge">XF</span> Checks</span>
+              <span class="report-meta">analytics</span>
+              <span class="imp-web-seg" aria-hidden="true"><span class="on"><kbd>I</kbd> Column impact</span><span><kbd>C</kbd> Query cost</span></span>
+              <span class="imp-web-tools" aria-hidden="true">
+                <span class="imp-web-btn"><kbd>b</kbd> vs main</span>
+                <span class="imp-web-seg"><span class="on"><kbd>a</kbd> Working tree</span><span>Pushed branch</span></span>
+                <span class="imp-web-btn"><kbd>y</kbd> Copy Markdown</span>
+                <span class="imp-web-btn"><kbd>c</kbd> Check again</span>
+              </span>
+            </figcaption>
+            <div class="report-scroll" tabindex="0" aria-label="xf web column impact report, scrolls sideways">
+              <div class="imp-web-body">
+                <div class="imp-checked-at">checked at 10:26 · working tree</div>
+                <h3 class="imp-title">Column impact · <code>feat/orders-v2</code> → <code>main</code></h3>
+                <p class="imp-verdict v-fix"><strong>1 to fix, 1 to review before merging.</strong> <span class="imp-dim">4 models compared with prod tables in <code>analytics-prod</code> · dataset <code>marts</code> · base <code>4e1c9a2</code></span></p>
+
+                <div class="imp-pipe" data-impact-pipe>
+                  <div class="imp-pipe-collapsed" data-pipe-collapsed>
+                    <button type="button" class="imp-pipe-summary-lead" aria-expanded="false" data-pipe-open>
+                      <span class="imp-pipe-caret" aria-hidden="true">▸</span><span>How checked</span>
+                    </button>
+                    <div class="imp-pipe-summary-flow" role="group" aria-label="How this report was generated">
+                      <button type="button" class="imp-pipe-chip" data-pipe-step="diff" title="Step 1 · Diff &amp; compile — click for details"><span class="imp-pipe-chip-k">Diff</span><span class="imp-pipe-chip-v">4 models touched</span></button>
+                      <span class="imp-pipe-arrow" aria-hidden="true">→</span>
+                      <button type="button" class="imp-pipe-chip" data-pipe-step="schema" title="Step 2 · Dry-run vs prod — click for details"><span class="imp-pipe-chip-k">Dry-run</span><span class="imp-pipe-chip-v">3 diffed · 1 new</span></button>
+                      <span class="imp-pipe-arrow" aria-hidden="true">→</span>
+                      <button type="button" class="imp-pipe-chip" data-pipe-step="readers" title="Step 3 · Reader lookup — click for details"><span class="imp-pipe-chip-k">Readers</span><span class="imp-pipe-chip-v">2 models · 4 sources</span></button>
+                      <span class="imp-pipe-arrow" aria-hidden="true">→</span>
+                      <button type="button" class="imp-pipe-chip tone-error" data-pipe-step="verdict" title="Step 4 · Classify risk — click for details"><span class="imp-pipe-chip-k">Risk</span><span class="imp-pipe-chip-v">1 fix · 1 review · 1 new</span></button>
+                    </div>
+                    <button type="button" class="imp-pipe-toggle" aria-expanded="false" data-pipe-open>Details ▾</button>
+                  </div>
+
+                  <div class="imp-pipe-expanded" data-pipe-expanded hidden>
+                    <div class="imp-pipe-bar">
+                      <span>How this report was generated — click any stage for details</span>
+                      <button type="button" class="imp-pipe-toggle" aria-expanded="true" data-pipe-close>Hide ▴</button>
+                    </div>
+                    <div class="imp-pipe-steps" role="group" aria-label="How this report was generated">
+                      <button type="button" class="imp-pipe-step" data-pipe-step="diff" aria-expanded="false">
+                        <div class="imp-pipe-num"><span>STEP 1</span><span>→</span></div>
+                        <div class="imp-pipe-title">Diff &amp; compile</div>
+                        <div class="imp-pipe-stat">4 models touched</div>
+                      </button>
+                      <button type="button" class="imp-pipe-step" data-pipe-step="schema" aria-expanded="false">
+                        <div class="imp-pipe-num"><span>STEP 2</span><span>→</span></div>
+                        <div class="imp-pipe-title">Dry-run vs prod</div>
+                        <div class="imp-pipe-stat">3 diffed · 1 new</div>
+                      </button>
+                      <button type="button" class="imp-pipe-step is-active" data-pipe-step="readers" aria-expanded="true">
+                        <div class="imp-pipe-num"><span>STEP 3</span><span>→</span></div>
+                        <div class="imp-pipe-title">Reader lookup</div>
+                        <div class="imp-pipe-stat">2 models · 4 sources</div>
+                      </button>
+                      <button type="button" class="imp-pipe-step tone-error" data-pipe-step="verdict" aria-expanded="false">
+                        <div class="imp-pipe-num"><span>STEP 4</span><span>✓</span></div>
+                        <div class="imp-pipe-title">Classify risk</div>
+                        <div class="imp-pipe-stat">1 fix · 1 review · 1 new</div>
+                      </button>
+                    </div>
+                    <div class="imp-pipe-detail" data-pipe-detail="diff" hidden>
+                      <div class="imp-pipe-detail-head"><span>Step 1 · Diff &amp; compile</span><span class="imp-pill imp-pill-pt">4 models</span></div>
+                      <div class="imp-pipe-body">Compiled the working tree on <code>feat/orders-v2</code> and diffed against merge-base <code>4e1c9a2</code> on <code>main</code>. Found 4 changed models (1 new).</div>
+                      <div class="imp-pipe-chips"><span class="imp-pill">Head: working tree</span><span class="imp-pill">Base: main (4e1c9a2)</span><span class="imp-pill">1 new</span></div>
+                    </div>
+                    <div class="imp-pipe-detail" data-pipe-detail="schema" hidden>
+                      <div class="imp-pipe-detail-head"><span>Step 2 · Dry-run vs prod</span><span class="imp-pill imp-pill-pt">3 compared · 1 skipped</span></div>
+                      <div class="imp-pipe-body">Ran free BigQuery dry-runs (nothing executed) and compared each model’s output columns against live prod tables in <code>analytics-prod</code>. 1 new model has no table in the warehouse yet, so nothing can break.</div>
+                      <div class="imp-pipe-chips"><span class="imp-pill">Prod tables: analytics-prod</span><span class="imp-pill">Dry-run in: analytics-dev</span><span class="imp-pill">Dry-run: 0 B billed</span><span class="imp-pill">2 models with drops/retypes</span></div>
+                    </div>
+                    <div class="imp-pipe-detail" data-pipe-detail="readers">
+                      <div class="imp-pipe-detail-head"><span>Step 3 · Reader lookup (breaking models only)</span><span class="imp-pill imp-pill-pt">2 models checked · 6 readers</span></div>
+                      <div class="imp-pipe-body">Only models that drop, retype, rename, or delete a table query downstream readers. Checked 2 models and found 6 readers (5 table/view, 1 external <code>SELECT</code>).</div>
+                      <div class="imp-pipe-chips"><span class="imp-pill">Dataplex 30d: 5 readers</span><span class="imp-pill">Query history 14d: 1 external</span><span class="imp-pill">BQ views: ok</span><span class="imp-pill">Repo dry-run verify: 2/2</span><span class="imp-pill">Dataplex lag: ~2 h</span></div>
+                      <div class="imp-pipe-limits imp-dim"><strong>Not covered:</strong> BigQuery views in projects outside views.projects · non-BigQuery consumers · readers two or more hops downstream of a propagated type change</div>
+                    </div>
+                    <div class="imp-pipe-detail" data-pipe-detail="verdict" hidden>
+                      <div class="imp-pipe-detail-head"><span>Step 4 · Risk classification</span><span class="imp-pill imp-pill-err">Fix before merging</span></div>
+                      <div class="imp-pipe-body">Marked <strong>Fix</strong> because a downstream table, view, or incremental run still depends on a dropped column or deleted table.</div>
+                      <div class="imp-pipe-chips"><span class="imp-pill">1 Fix</span><span class="imp-pill">1 Review</span><span class="imp-pill">1 New</span><span class="imp-pill">1 OK</span></div>
+                    </div>
+                  </div>
+                </div>
+
+                <table class="imp-grid imp-ledger">
+                  <thead>
+                    <tr><th class="num">#</th><th class="st"><span class="sr">Status</span></th><th>Model</th><th>What changed</th><th>Who is affected</th></tr>
+                  </thead>
                   <tbody>
-                    <tr><td><code>finance.revenue_dashboard</code></td><td><code>discount_code</code>, as an exact copy</td><td>1 · <code>fct_orders</code></td><td>outside the project</td></tr>
-                    <tr><td><code>rpt_promotions</code></td><td><code>discount_code</code>, derived</td><td>1 · <code>fct_orders</code></td><td>changed here, still reads it (dry run fails)</td></tr>
-                    <tr><td><code>agg_daily_revenue</code></td><td><code>order_total</code>, derived</td><td>1 · <code>fct_orders</code></td><td>changed here, still names it</td></tr>
-                    <tr><td><code>rpt_weekly_sales</code></td><td><code>discount_code</code>, derived</td><td>1 · <code>fct_orders</code></td><td>no longer reads it (dry run passes)</td></tr>
-                    <tr><td><code>rpt_cohorts</code></td><td><code>customer_since</code>, derived</td><td>2 · <code>dim_customers</code></td><td>not changed here</td></tr>
+                    <tr class="row" style="--i:0">
+                      <td class="num imp-dim">1</td>
+                      <td class="st"><span class="imp-mark m-fix">Fix</span></td>
+                      <td class="imp-model"><code>fct_orders</code></td>
+                      <td>
+                        <div class="imp-changes">
+                          <div class="imp-change"><span class="imp-verb imp-verb-drops">Drops</span><span class="imp-change-body"><code>discount_code</code></span></div>
+                          <div class="imp-change"><span class="imp-verb imp-verb-retypes">Retypes</span><span class="imp-change-body"><code>order_total</code> (<code>FLOAT64</code> → <code>NUMERIC</code>)</span></div>
+                        </div>
+                      </td>
+                      <td>
+                        <div class="imp-affected">
+                          <div class="imp-item tofix">
+                            <div class="imp-item-head"><span class="imp-target">finance.revenue_dashboard</span><span class="imp-pill">exact copy</span><span class="imp-status">outside the project</span></div>
+                            <div class="imp-item-cols imp-dim">reads <code>discount_code</code></div>
+                          </div>
+                          <div class="imp-item tofix">
+                            <div class="imp-item-head"><span class="imp-target">rpt_promotions</span><span class="imp-pill">derived</span><span class="imp-status st-error">changed here, still reads it (dry run fails)</span></div>
+                            <div class="imp-item-cols imp-dim">reads <code>discount_code</code></div>
+                          </div>
+                          <div class="imp-item tofix">
+                            <div class="imp-item-head"><span class="imp-target">agg_daily_revenue</span><span class="imp-pill">derived</span><span class="imp-status st-warn">changed here, still names it</span></div>
+                            <div class="imp-item-cols imp-dim">reads <code>order_total</code></div>
+                          </div>
+                          <div class="imp-item tone-ok">
+                            <div class="imp-item-head"><span class="imp-target">rpt_weekly_sales</span><span class="imp-pill">derived</span><span class="imp-status st-ok">no longer reads it (dry run passes)</span></div>
+                            <div class="imp-item-cols imp-dim">reads <code>discount_code</code></div>
+                          </div>
+                        </div>
+                      </td>
+                    </tr>
+                    <tr class="row" style="--i:1">
+                      <td class="num imp-dim">2</td>
+                      <td class="st"><span class="imp-mark m-review">Review</span></td>
+                      <td class="imp-model"><code>dim_customers</code></td>
+                      <td>
+                        <div class="imp-changes">
+                          <div class="imp-change"><span class="imp-verb imp-verb-retypes">Retypes</span><span class="imp-change-body"><code>customer_since</code> (<code>TIMESTAMP</code> → <code>DATE</code>)</span></div>
+                        </div>
+                      </td>
+                      <td>
+                        <div class="imp-affected">
+                          <div class="imp-item tofix">
+                            <div class="imp-item-head"><span class="imp-target">rpt_cohorts</span><span class="imp-pill">derived</span><span class="imp-status">not changed here</span></div>
+                            <div class="imp-item-cols imp-dim">reads <code>customer_since</code></div>
+                          </div>
+                          <div class="imp-item tofix">
+                            <div class="imp-item-head"><span class="imp-target is-ext">Looker (Executive Revenue)</span><span class="imp-pill">reads the table</span><span class="imp-status st-warn">14 queries in 14d · external query</span></div>
+                          </div>
+                        </div>
+                      </td>
+                    </tr>
+                    <tr class="row" style="--i:2">
+                      <td class="num imp-dim">3</td>
+                      <td class="st"><span class="imp-mark m-new">New</span></td>
+                      <td class="imp-model"><code>fct_order_items</code></td>
+                      <td>
+                        <div class="imp-changes">
+                          <div class="imp-change is-muted"><span class="imp-verb imp-verb-new">New</span><span class="imp-change-body">nothing reads it yet</span></div>
+                        </div>
+                      </td>
+                      <td><div class="imp-dim">—</div></td>
+                    </tr>
+                    <tr class="row" style="--i:3">
+                      <td class="num imp-dim">4</td>
+                      <td class="st"><span class="imp-mark m-ok">OK</span></td>
+                      <td class="imp-model"><code>agg_daily_revenue</code></td>
+                      <td>
+                        <div class="imp-changes">
+                          <div class="imp-change is-muted"><span class="imp-verb">Keeps every column</span></div>
+                          <div class="imp-change"><span class="imp-verb imp-verb-adds">Adds</span><span class="imp-change-body"><code>net_revenue</code></span></div>
+                        </div>
+                      </td>
+                      <td><div class="imp-dim">—</div></td>
+                    </tr>
                   </tbody>
                 </table>
-              </details>
-              <p class="sub">Readers come from Dataplex lineage of prod runs in the last 30 days, about 2 h behind. A changed reader that still names a dropped column is dry run against the branch's table: a pass means it no longer reads it.</p>
+
+                <h4 class="imp-subhead">Every reader <span class="imp-dim">(6)</span></h4>
+                <table class="imp-grid imp-readers">
+                  <thead><tr><th>Reader</th><th>Reads</th><th>Of</th><th>On this branch</th></tr></thead>
+                  <tbody>
+                    <tr><td class="imp-model"><code>finance.revenue_dashboard</code></td><td><code>discount_code</code>, as an exact copy</td><td class="imp-model"><span class="imp-dim">1 · </span><code>fct_orders</code></td><td class="imp-dim">outside the project</td></tr>
+                    <tr><td class="imp-model"><code>rpt_promotions</code></td><td><code>discount_code</code>, derived</td><td class="imp-model"><span class="imp-dim">1 · </span><code>fct_orders</code></td><td class="imp-dim">changed here, still reads it (dry run fails)</td></tr>
+                    <tr><td class="imp-model"><code>agg_daily_revenue</code></td><td><code>order_total</code>, derived</td><td class="imp-model"><span class="imp-dim">1 · </span><code>fct_orders</code></td><td class="imp-dim">changed here, still names it</td></tr>
+                    <tr><td class="imp-model"><code>rpt_weekly_sales</code></td><td><code>discount_code</code>, derived</td><td class="imp-model"><span class="imp-dim">1 · </span><code>fct_orders</code></td><td class="imp-dim">no longer reads it (dry run passes)</td></tr>
+                    <tr><td class="imp-model"><code>rpt_cohorts</code></td><td><code>customer_since</code>, derived</td><td class="imp-model"><span class="imp-dim">2 · </span><code>dim_customers</code></td><td class="imp-dim">not changed here</td></tr>
+                    <tr><td>Looker (Executive Revenue)</td><td>the whole table</td><td class="imp-model"><span class="imp-dim">2 · </span><code>dim_customers</code></td><td class="imp-dim">14 queries in 14d · external query</td></tr>
+                  </tbody>
+                </table>
+
+                <div class="imp-legend">
+                  <span><span class="imp-mark m-fix">Fix</span> a column or table something still reads is gone</span>
+                  <span><span class="imp-mark m-review">Review</span> a column something reads changes type, or an external query read it</span>
+                  <span><span class="imp-mark m-new">New</span> new on this branch</span>
+                  <span><span class="imp-mark m-ok">OK</span> keeps every column</span>
+                </div>
+                <p class="imp-foot imp-dim">Readers come from Dataplex lineage of prod runs in the last 30 days, about 2 h behind. A changed reader that still names a dropped column is dry run against the branch’s table: a pass means it no longer reads it.</p>
+                <p class="imp-foot imp-dim">External readers come from recent SELECT queries in warehouse query history.</p>
+              </div>
             </div>
-          </div>
-        </figure>
+          </figure>
+
+          <figure class="report term-win" role="tabpanel" id="panel-impact-cli" aria-labelledby="tab-impact-cli" tabindex="0" hidden aria-label="Example xf impact --verbose output in a terminal">
+            <figcaption class="report-head">
+              <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
+              <span class="report-meta">analytics — zsh</span>
+            </figcaption>
+            <div class="report-scroll" tabindex="0" aria-label="xf impact CLI output, scrolls sideways">
+<pre class="term"><span class="t-prompt">$</span> xf impact --verbose
+<span class="t-bold">Column impact · feat/orders-v2 → main</span>
+<span class="t-bold t-red">1 to fix, 1 to review before merging.</span> <span class="t-dim">4 models compared with prod tables in analytics-prod · dataset marts · base 4e1c9a2</span>
+
+<span class="t-bold">How this report was generated:</span>
+  <span class="t-dim">1.</span> <span class="t-bold">Diff &amp; compile</span>   <span class="t-cyan">4 models touched</span>
+     Compiled the working tree on feat/orders-v2 and diffed against merge-base 4e1c9a2 on main. Found 4 changed models (1 new).
+     <span class="t-dim">Head: working tree · Base: main (4e1c9a2) · 1 new</span>
+  <span class="t-dim">2.</span> <span class="t-bold">Dry-run vs prod</span>  <span class="t-cyan">3 diffed · 1 new</span>
+     Ran free BigQuery dry-runs (nothing executed) and compared each model's output columns
+     against live prod tables in analytics-prod. 1 new model has no table yet.
+     <span class="t-dim">Prod tables: analytics-prod · Dry-run in: analytics-dev · 0 B billed · 2 breaking models</span>
+  <span class="t-dim">3.</span> <span class="t-bold">Reader lookup</span>    <span class="t-cyan">2 models · 4 sources</span>
+     Only models that drop, retype, rename, or delete a table query downstream readers.
+     Checked 2 models and found 6 readers (5 table/view, 1 external SELECT).
+     <span class="t-dim">Dataplex 30d: 5 readers · Query history 14d: 1 external · BQ views: ok · Repo verify: 2/2</span>
+     <span class="t-dim">Not covered: views outside views.projects; non-BigQuery consumers; 2+ hop type changes</span>
+  <span class="t-dim">4.</span> <span class="t-bold">Classify risk</span>    <span class="t-bold t-red">1 fix · 1 review · 1 new</span>
+     Marked Fix because a downstream table, view, or incremental run still depends on a
+     dropped column or deleted table.
+     <span class="t-dim">1 Fix · 1 Review · 1 New · 1 OK</span>
+
+<span class="t-bold t-red">FIX</span>     <span class="t-bold">fct_orders</span>         <span class="t-bold t-red">drops</span> discount_code
+                           <span class="t-bold t-yellow">retypes</span> order_total (FLOAT64 → NUMERIC)
+        <span class="t-dim">↳ </span><span class="t-bold">finance.revenue_dashboard</span>  <span class="t-dim">exact copy</span>  <span class="t-dim">reads discount_code</span>  <span class="t-bold">outside the project</span>
+        <span class="t-dim">↳ </span><span class="t-bold">rpt_promotions</span>             <span class="t-dim">derived</span>     <span class="t-dim">reads discount_code</span>  <span class="t-bold t-red">changed here, still reads it (dry run fails)</span>
+        <span class="t-dim">↳ </span><span class="t-bold">agg_daily_revenue</span>          <span class="t-dim">derived</span>     <span class="t-dim">reads order_total</span>    <span class="t-bold t-yellow">changed here, still names it</span>
+        <span class="t-dim">↳ </span>rpt_weekly_sales           <span class="t-dim">derived</span>     <span class="t-dim">reads discount_code</span>  <span class="t-green">no longer reads it (dry run passes)</span>
+<span class="t-bold t-yellow">REVIEW</span>  <span class="t-bold">dim_customers</span>      <span class="t-bold t-yellow">retypes</span> customer_since (TIMESTAMP → DATE)
+        <span class="t-dim">↳ </span><span class="t-bold">rpt_cohorts</span>                 <span class="t-dim">derived</span>          <span class="t-dim">reads customer_since</span>  <span class="t-bold">not changed here</span>
+        <span class="t-dim">↳ </span><span class="t-bold">Looker (Executive Revenue)</span>  <span class="t-dim">reads the table</span>                        <span class="t-bold t-yellow">14 queries in 14d · external query</span>
+<span class="t-cyan">new</span>     <span class="t-bold">fct_order_items</span>    <span class="t-bold t-cyan">new</span>: nothing reads it yet
+<span class="t-green">ok</span>      <span class="t-bold">agg_daily_revenue</span>  <span class="t-dim">keeps every column</span>
+                           <span class="t-bold t-green">adds</span> net_revenue
+
+<span class="t-dim">FIX: a column or table something still reads is gone · REVIEW: type change or external query</span>
+<span class="t-dim">Readers come from Dataplex lineage of prod runs in the last 30 days (~2 h behind).</span>
+<span class="t-dim">External readers come from recent SELECT queries in warehouse query history.</span></pre>
+            </div>
+          </figure>
+        </div>
 
         <dl class="facts">
           <div data-reveal><dt>🚨 to fix</dt><dd>A dropped column something still reads, in this project or outside it.</dd></div>
@@ -820,6 +1030,11 @@ exit "$code"</code></pre>
             <button type="button" class="copy" data-copy="get-curl" aria-label="Copy the install script command"><span class="copy-label">Copy</span></button>
           </li>
           <li data-reveal>
+            <span class="cmd-label">Windows</span>
+            <code id="get-win">winget install AshishAlex.xf --scope user</code>
+            <button type="button" class="copy" data-copy="get-win" aria-label="Copy the Windows winget command"><span class="copy-label">Copy</span></button>
+          </li>
+          <li data-reveal>
             <span class="cmd-label">Go 1.26+</span>
             <code id="get-go">go install github.com/ashish10alex/xf/cmd/xf@latest</code>
             <button type="button" class="copy" data-copy="get-go" aria-label="Copy the go install command"><span class="copy-label">Copy</span></button>
@@ -828,7 +1043,7 @@ exit "$code"</code></pre>
             On a Mac, <code>xf app install</code> then adds xf web as an app of its own, in <code>~/Applications</code>, with its icon in the Dock, ⌘Tab and Spotlight (<em>xf as a Mac app</em> in the <a href="https://github.com/ashish10alex/xf/blob/main/docs/xf-web.md">xf web guide</a>).
           </li>
           <li class="cmds-more" data-reveal>
-            Windows: <code>winget install AshishAlex.xf</code>, or Scoop, in the <a href="https://github.com/ashish10alex/xf/blob/main/docs/windows.md">Windows guide</a>. Archives for every platform are on <a href="https://github.com/ashish10alex/xf/releases">GitHub Releases</a>.
+            Windows also has Scoop and a PowerShell script in the <a href="https://github.com/ashish10alex/xf/blob/main/docs/windows.md">Windows guide</a> (<code>--scope user</code> installs without admin rights). Archives for every platform are on <a href="https://github.com/ashish10alex/xf/releases">GitHub Releases</a>.
           </li>
         </ul>
       </div>
@@ -945,6 +1160,48 @@ exit "$code"</code></pre>
           var el = panel && (panel.matches("code") ? panel : panel.querySelector("pre code"));
           // A one-line command without its newline, so a paste doesn't run it.
           if (el) copyText(panel === el ? el.textContent.trim() : el.textContent.replace(/\s+$/, "") + "\n", btn);
+        });
+      });
+
+      // Interactive pipeline strip inside the xf web impact example.
+      document.querySelectorAll("[data-impact-pipe]").forEach(function (pipe) {
+        var collapsed = pipe.querySelector("[data-pipe-collapsed]");
+        var expanded = pipe.querySelector("[data-pipe-expanded]");
+        var stepBtns = Array.prototype.slice.call(expanded.querySelectorAll("[data-pipe-step]"));
+        var details = Array.prototype.slice.call(expanded.querySelectorAll("[data-pipe-detail]"));
+        var active = "readers";
+        var open = false;
+        function sync() {
+          collapsed.hidden = open;
+          expanded.hidden = !open;
+          stepBtns.forEach(function (b) {
+            var on = b.getAttribute("data-pipe-step") === active;
+            b.classList.toggle("is-active", on);
+            b.setAttribute("aria-expanded", on ? "true" : "false");
+          });
+          details.forEach(function (d) {
+            d.hidden = d.getAttribute("data-pipe-detail") !== active;
+          });
+        }
+        pipe.querySelectorAll("[data-pipe-open]").forEach(function (b) {
+          b.addEventListener("click", function () { open = true; sync(); });
+        });
+        pipe.querySelectorAll("[data-pipe-close]").forEach(function (b) {
+          b.addEventListener("click", function () { open = false; sync(); });
+        });
+        collapsed.querySelectorAll("[data-pipe-step]").forEach(function (b) {
+          b.addEventListener("click", function () {
+            active = b.getAttribute("data-pipe-step");
+            open = true;
+            sync();
+          });
+        });
+        stepBtns.forEach(function (b) {
+          b.addEventListener("click", function () {
+            var id = b.getAttribute("data-pipe-step");
+            if (open && active === id) { open = false; } else { active = id; open = true; }
+            sync();
+          });
         });
       });
 

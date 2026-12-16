@@ -38,6 +38,12 @@ Site: [xf.dataformtools.com](https://xf.dataformtools.com).
 
 xf is a single executable. On Windows, see [Windows](docs/windows.md#xf-on-windows).
 
+On Windows, with winget (`--scope user` needs no admin rights; Scoop and a PowerShell script are in [Windows](docs/windows.md#xf-on-windows)):
+
+```powershell
+winget install AshishAlex.xf --scope user
+```
+
 On macOS, with [Homebrew](https://brew.sh):
 
 ```bash

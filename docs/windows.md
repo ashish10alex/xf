@@ -5,10 +5,10 @@ Use **Windows Terminal** or **VS Code's integrated terminal**; the old console h
 
 ## Install
 
-With winget (`winget upgrade AshishAlex.xf` updates it):
+With winget (`--scope user` installs into your user profile without administrator rights; `winget upgrade AshishAlex.xf` updates it):
 
 ```powershell
-winget install AshishAlex.xf
+winget install AshishAlex.xf --scope user
 ```
 
 With [Scoop](https://scoop.sh) (`scoop update xf` updates it):
