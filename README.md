@@ -5,6 +5,8 @@ Catch breaking column changes and runaway query costs before you merge, for [Dat
 
 [Website](https://xf.dataformtools.com) · [Live demo](https://xf.dataformtools.com/#web) · [Docs](#docs)
 
+<a href="https://youtu.be/Fail1Eszch8"><img src="docs/images/launch-video.webp" width="560" alt="Watch the xf launch video (0:57)"></a>
+
 ## Install
 
 ```bash
