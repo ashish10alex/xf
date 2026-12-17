@@ -7,6 +7,8 @@
 //     of refs, sources and macros
 //   - completion of the columns of the tables the file refers to, from the
 //     Scratch view's table cards: after alias. only that table's
+//   - after a CTE's or a subquery's alias., completion of the columns it
+//     selects, read from the file's SQL (cte-columns.js)
 //   - K (or the mouse) on a ref shows its table's card, or says why it
 //     has no schema
 //   - K (or the mouse) on a column of a table the file refers to shows its
@@ -44,7 +46,7 @@ import { S, get, post, redraw, hooks, setFocus, say, onMac, tablesSite } from '.
 import { SRC, sourceEditor, goToPlace, isLibraryFile } from './source.js';
 import { wordMarks } from './diff.js';
 import { jumpWithin } from './editor.js';
-import { tableCard, cardDOM, keyedCard, keyOnFocus, cardTip, columnsOf, mergeColumns, quoteIdent, words, NOT_ALIAS, blank, inFromList, byParts, partsResult, afterTable, madeColumns, clearModelsCache, columnWordAt, columnMatches, columnCard, ownColumns, abortGuard } from './scratch-complete.js';
+import { tableCard, cardDOM, keyedCard, keyOnFocus, cardTip, columnsOf, mergeColumns, quoteIdent, words, NOT_ALIAS, blank, inFromList, byParts, partsResult, afterTable, madeColumns, walk, clearModelsCache, columnWordAt, columnMatches, columnCard, ownColumns, abortGuard } from './scratch-complete.js';
 import { loadFunctions, functionOptions, clauseOptions, inPivotAggregate, valueOptions, functionAt, functionCard, functionExtensions, docText } from './scratch-functions.js';
 import { sqlText, inJavaScript } from './sqlx.js';
 import { pathSource, unlessPaths, pathExtensions } from './source-paths.js';
@@ -552,9 +554,10 @@ function inLiteral(state, pos) {
   return /comment|string/.test(node.name) && node.to >= pos && node.from < pos;
 }
 
-export async function columnSource(context) {
-  const dead = abortGuard(context);
-  if (dead()) return null;
+// columnPlace is the column being typed at the cursor, { tok, qual, from }:
+// the names before its last dot, and where the rest begins; or null where
+// no column goes.
+function columnPlace(context) {
   const { state, pos } = context;
   if (!SRC.view || (SRC.view.lang !== 'sqlx' && SRC.view.lang !== 'sql')) return null;
   const tok = context.matchBefore(/[A-Za-z_][\w]*(?:\.[\w]*)*$|[A-Za-z_]?$/);
@@ -568,12 +571,98 @@ export async function columnSource(context) {
   if (fn && fn.values) return null;
   if (clauseSpot(state, tok) || (fn && pivotAggregate(state, tok))) return null;
   if (tok.from === tok.to && !context.explicit) return null;
+  const parts = tok.text.split('.');
+  return { tok, qual: parts.slice(0, -1), from: tok.from + tok.text.length - parts[parts.length - 1].length };
+}
+
+// loadCTEs brings cte-columns.js, which comes with the first editor rather
+// than the page, so it is here before anything is typed.
+let cteLoad = null;
+function loadCTEs() {
+  if (!cteLoad) cteLoad = import('./cte-columns.js').catch(() => { cteLoad = null; return null; });
+  return cteLoad;
+}
+
+// cteAt is the columns of the CTE or subquery that the first name of qual
+// calls at pos (see cte-columns.js), or null.
+async function cteAt(state, pos, qual) {
+  if (inTemplate(state, pos)) return null;
+  const ctes = await loadCTEs();
+  if (!ctes) return null;
+  const text = docText(state.doc);
+  return ctes.cteColumns(blank(sqlOf(state) ?? text), text, pos, qual[0]);
+}
+
+const columnOption = (label, detail) => ({ label, detail, type: 'property', boost: 2, apply: quoteIdent(label) !== label ? quoteIdent(label) : undefined });
+
+// columnSource offers the columns of the tables the file refers to, after
+// `alias.` that table's. A CTE's alias gets the columns its SQL names, with
+// nothing asked of anyone; cteTableSource adds those that need a table.
+export async function columnSource(context) {
+  const dead = abortGuard(context);
+  if (dead()) return null;
+  const at = columnPlace(context);
+  if (!at) return null;
+  const { state, pos } = context;
+  const cte = at.qual.length ? await cteAt(state, pos, at.qual) : null;
+  if (dead()) return null;
+  if (cte) {
+    if (at.qual.length > 1 || !cte.names.length) return null;
+    return { from: at.from, options: cte.names.map((n) => columnOption(n, cte.owner)), validFor: /^\w*$/ };
+  }
+  return fileColumns(state, pos, at.from, at.qual, dead);
+}
+
+// cteTableSource offers, after a CTE's `alias.`, the columns it takes with a
+// * from tables, looking up those tables alone. It is a source of its own so
+// the columns the SQL names show without waiting for it. Where the SQL or a
+// lookup doesn't tell, it offers what a name with no alias gets.
+export async function cteTableSource(context) {
+  const dead = abortGuard(context);
+  if (dead()) return null;
+  const at = columnPlace(context);
+  if (!at) return null;
+  const { state, pos } = context;
+  const cte = at.qual.length ? await cteAt(state, pos, at.qual) : null;
+  if (dead()) return null;
+  if (!cte || (!cte.tables.length && !cte.unknown)) return null;
+  const have = new Set(cte.names.map((n) => n.toLowerCase()));
+  let options = [], unknown = cte.unknown;
+  if (cte.tables.length) {
+    const res = await refsOf(docText(state.doc));
+    if (dead() || !res) return null;
+    const read = await Promise.all(cte.tables.map(async (t) => {
+      const ref = res.refs.find((r) => r.hasTable && r.from >= t.at[0] && r.from < t.at[1]);
+      return { t, ref, cols: ref ? columnsOf(await tableCard(ref)) : [] };
+    }));
+    if (dead()) return null;
+    const tables = [];
+    for (const { t, ref, cols } of read) {
+      if (!cols.length) { unknown = true; continue; }
+      const fields = at.qual.length > 1 ? walk(cols, at.qual.slice(1)) || [] : cols.filter((f) => !t.except || !t.except.has(f.name.toLowerCase()));
+      tables.push({ name: ref.table, aliases: [], owner: ref.table, cols: fields });
+    }
+    options = mergeColumns(tables, true).filter((o) => at.qual.length > 1 || !have.has(o.label.toLowerCase()));
+    for (const o of options) {
+      have.add(o.label.toLowerCase());
+      if (quoteIdent(o.label) !== o.label) o.apply = quoteIdent(o.label);
+    }
+  }
+  if (unknown && at.qual.length === 1) {
+    const rest = await fileColumns(state, pos, at.from, [], dead);
+    if (dead()) return null;
+    if (rest) options.push(...rest.options.filter((o) => !have.has(o.label.toLowerCase())));
+  }
+  return options.length ? { from: at.from, options, validFor: /^\w*$/ } : null;
+}
+
+// fileColumns is the columns of the tables the file refers to, for a name
+// that begins at from: after qual, its table's; with none, every table's,
+// and the other words in the file.
+async function fileColumns(state, pos, from, qual, dead) {
   const text = docText(state.doc);
   const res = await refsOf(text);
   if (dead() || !res || inSpans(res.js, pos)) return null;
-  const parts = tok.text.split('.');
-  const qual = parts.slice(0, -1);
-  const from = tok.from + tok.text.length - parts[parts.length - 1].length;
 
   // Each table once, with the names the file gives it.
   const tables = new Map();
@@ -608,7 +697,7 @@ export async function columnSource(context) {
     for (const c of madeColumns(sql, blank(sql))) {
       if (names.has(c.name.toLowerCase())) continue;
       names.add(c.name.toLowerCase());
-      options.push({ label: c.name, detail: c.by, type: 'property', boost: 2, apply: quoteIdent(c.name) !== c.name ? quoteIdent(c.name) : undefined });
+      options.push(columnOption(c.name, c.by));
     }
   }
   if (!qual.length) {
@@ -966,9 +1055,9 @@ function jumpToSymbol(sym) {
 // ---- wiring ----
 
 // The functions are asked for with the editor, so hover and K know them
-// before any completion.
-hooks.sourceExtensions = () => (loadFunctions(), [
-  cm.autocompletion({ override: [pathSource, ...[serverSource, configSource, columnSource, functionSource, (c) => (isPy() && hooks.pythonComplete ? hooks.pythonComplete(c) : null)].map(unlessPaths)], activateOnTyping: true, icons: false, maxRenderedOptions: 60, selectOnOpen: true, filterStrict: true }),
+// before any completion, and so is what reads CTEs.
+hooks.sourceExtensions = () => (loadFunctions(), loadCTEs(), [
+  cm.autocompletion({ override: [pathSource, ...[serverSource, configSource, columnSource, cteTableSource, functionSource, (c) => (isPy() && hooks.pythonComplete ? hooks.pythonComplete(c) : null)].map(unlessPaths)], activateOnTyping: true, icons: false, maxRenderedOptions: 60, selectOnOpen: true, filterStrict: true }),
   hover,
   cardField,
   refLabelField,

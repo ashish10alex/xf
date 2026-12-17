@@ -341,8 +341,8 @@ export const quoteIdent = (s) => (PLAIN.test(s) ? s : onSf() ? '"' + s.replace(/
 // BigQuery, part by part for Databricks and Snowflake.
 const refText = (r) => onDemand() ? [r.project, r.dataset, r.table].map(quoteIdent).join('.') : '`' + r.project + '.' + r.dataset + '.' + r.table + '`';
 
-// field walks path down the fields of a table's schema.
-function walk(fields, path) {
+// walk follows path down the fields of a table's schema.
+export function walk(fields, path) {
   let cur = fields;
   for (const name of path) {
     const f = (cur || []).find((x) => x.name.toLowerCase() === name.toLowerCase());
