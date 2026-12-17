@@ -184,12 +184,74 @@ function addCursor(view, below) {
   return true;
 }
 
-// ctrl+shift+↑/↓ add a cursor, with ctrl on a Mac too. Without vim only:
-// CodeMirror's own keys for them (select a page on a Mac, to the start or
-// end of the file elsewhere) give way.
-const cursorKeys = [
-  { key: 'Ctrl-Shift-ArrowUp', run: (v) => addCursor(v, false), preventDefault: true },
-  { key: 'Ctrl-Shift-ArrowDown', run: (v) => addCursor(v, true), preventDefault: true },
+// Columns count a tab as running to the next tab stop, so a column is the
+// same place on screen on every line.
+function columnAt(text, offset, tabSize) {
+  let col = 0;
+  for (const c of text.slice(0, offset)) col += c === '\t' ? tabSize - (col % tabSize) : 1;
+  return col;
+}
+function offsetAt(text, column, tabSize) {
+  let col = 0, offset = 0;
+  for (const c of text) {
+    if (col >= column) break;
+    col += c === '\t' ? tabSize - (col % tabSize) : 1;
+    offset += c.length;
+  }
+  return offset;
+}
+
+// columnSelect grows or shrinks a block of text by a line (dLine) or a
+// column (dCol), as VS Code's column select keys: a range per line from the
+// corner it started at to the one that moves. A line too short to reach the
+// block has no range. boxes keeps each editor's corners, as the ranges alone
+// don't say where a skipped line left them; any other change of the
+// selection or the text starts a new block from the main range.
+const boxes = new WeakMap();
+function columnSelect(view, dLine, dCol) {
+  const { doc, selection: sel, tabSize } = view.state;
+  const corner = (pos) => {
+    const line = doc.lineAt(pos);
+    return { line: line.number, col: columnAt(line.text, pos - line.from, tabSize) };
+  };
+  let box = boxes.get(view);
+  if (!box || box.doc !== doc || !box.sel.eq(sel)) box = { anchor: corner(sel.main.anchor), head: corner(sel.main.head) };
+  const { anchor } = box;
+  const headLine = Math.max(1, Math.min(doc.lines, box.head.line + dLine));
+  const lines = [];
+  for (let n = anchor.line, step = headLine < n ? -1 : 1; ; n += step) {
+    const line = doc.line(n);
+    lines.push({ line, width: columnAt(line.text, line.length, tabSize) });
+    if (n === headLine) break;
+  }
+  const widest = Math.max(...lines.map((l) => l.width));
+  const headCol = Math.max(0, dCol ? Math.min(widest, box.head.col + dCol) : box.head.col);
+  const left = Math.min(anchor.col, headCol);
+  const at = ({ from, text }, col) => from + offsetAt(text, col, tabSize);
+  const Selection = sel.constructor;
+  // The anchor's line always reaches the block, so there is a range.
+  const ranges = lines.filter((l) => l.width >= left).map(({ line }) => Selection.range(at(line, anchor.col), at(line, headCol)));
+  const next = Selection.create(ranges, ranges.length - 1);
+  view.dispatch({ selection: next, scrollIntoView: true, userEvent: 'select' });
+  boxes.set(view, { doc, sel: view.state.selection, anchor, head: { line: headLine, col: headCol } });
+  return true;
+}
+
+// VS Code's keys: cmd+option+↑/↓ (ctrl+alt off a Mac) add a cursor, and
+// with shift the arrows select a block. ctrl+shift+↑/↓ add a cursor too,
+// with ctrl on a Mac as well, for the Linux desktops that keep
+// ctrl+alt+arrows to themselves. Without vim only: CodeMirror's own keys
+// for ctrl+shift+↑/↓ (select a page on a Mac, to the start or end of the
+// file elsewhere) give way.
+export const cursorKeys = [
+  ...['Mod-Alt-', 'Ctrl-Shift-'].flatMap((mods) => [
+    { key: mods + 'ArrowUp', run: (v) => addCursor(v, false), preventDefault: true },
+    { key: mods + 'ArrowDown', run: (v) => addCursor(v, true), preventDefault: true },
+  ]),
+  { key: 'Shift-Mod-Alt-ArrowUp', run: (v) => columnSelect(v, -1, 0), preventDefault: true },
+  { key: 'Shift-Mod-Alt-ArrowDown', run: (v) => columnSelect(v, 1, 0), preventDefault: true },
+  { key: 'Shift-Mod-Alt-ArrowLeft', run: (v) => columnSelect(v, 0, -1), preventDefault: true },
+  { key: 'Shift-Mod-Alt-ArrowRight', run: (v) => columnSelect(v, 0, 1), preventDefault: true },
 ];
 
 // vimMode says whether the editors have vim's keys.
