@@ -72,7 +72,7 @@ load() {
 }
 
 need_xf() {
-  [ -n "$xf_bin" ] || { echo "xf isn't on PATH: install it first (README, 'Install')" >&2; exit 1; }
+  [ -n "$xf_bin" ] || { echo "xf isn't on PATH: install it first (docs/install.md)" >&2; exit 1; }
 }
 
 case "$cmd" in
