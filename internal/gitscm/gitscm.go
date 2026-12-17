@@ -17,6 +17,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -139,11 +140,14 @@ func (r *Repo) write(ctx context.Context, c call, args ...string) (string, error
 
 // Change is a changed file: its path from Top, and how it changed: M
 // (modified), A (added), D (deleted), T (its type), U (untracked) or C
-// (in conflict, XY saying how, as git status does: UU, AA, DU…).
+// (in conflict, XY saying how, as git status does: UU, AA, DU…). Add and
+// Del are the lines put in and taken out, once CountLines has read them.
 type Change struct {
 	Path string `json:"path"`
 	Kind string `json:"kind"`
 	XY   string `json:"xy,omitempty"`
+	Add  int    `json:"add,omitempty"`
+	Del  int    `json:"del,omitempty"`
 }
 
 // Status is the work tree's status.
@@ -153,8 +157,11 @@ type Status struct {
 	// Head is HEAD's short SHA, "" before the first commit.
 	Head     string `json:"head"`
 	Upstream string `json:"upstream,omitempty"`
-	Ahead    int    `json:"ahead"`
-	Behind   int    `json:"behind"`
+	// Gone says Upstream no longer exists, as once a merged branch is
+	// deleted on the remote: Ahead and Behind are then unknown, not 0.
+	Gone   bool `json:"gone,omitempty"`
+	Ahead  int  `json:"ahead"`
+	Behind int  `json:"behind"`
 	// Refs is a short digest of the repository's branch, remote and tag refs
 	// so callers can tell when a push, fetch, branch or tag changed what the
 	// commit graph shows.
@@ -201,6 +208,7 @@ func (r *Repo) refsHash(ctx context.Context) string {
 // parseStatus reads git status --porcelain=v2 -z --branch --no-renames.
 func parseStatus(out string) Status {
 	st := Status{Staged: []Change{}, Changes: []Change{}, Conflicts: []Change{}}
+	counted := false // git says ahead and behind only of an upstream that exists
 	for e := range strings.SplitSeq(out, "\x00") {
 		if len(e) < 2 {
 			continue
@@ -224,6 +232,7 @@ func parseStatus(out string) Status {
 				st.Upstream = f[2]
 			case "branch.ab":
 				if len(f) >= 4 {
+					counted = true
 					st.Ahead, _ = strconv.Atoi(strings.TrimPrefix(f[2], "+"))
 					st.Behind, _ = strconv.Atoi(strings.TrimPrefix(f[3], "-"))
 				}
@@ -250,7 +259,81 @@ func parseStatus(out string) Status {
 			st.Changes = append(st.Changes, Change{Path: e[2:], Kind: "U"})
 		}
 	}
+	st.Gone = st.Upstream != "" && st.Head != "" && !counted
 	return st
+}
+
+// An untracked file's lines are counted by reading it, which git doesn't
+// do: files past countMaxBytes, and those after the first countMaxFiles,
+// go without.
+const (
+	countMaxBytes = 1 << 20
+	countMaxFiles = 200
+)
+
+// CountLines fills in the lines put in and taken out of st's staged and
+// changed files. The counts are only shown: a file git can't count (a
+// binary), and every file when git fails or ctx ends, goes without.
+func (r *Repo) CountLines(ctx context.Context, st *Status) {
+	if len(st.Staged) > 0 {
+		r.numstat(ctx, st.Staged, "--cached")
+	}
+	tracked := slices.ContainsFunc(st.Changes, func(c Change) bool { return c.Kind != "U" })
+	if tracked {
+		r.numstat(ctx, st.Changes)
+	}
+	read := 0
+	for i := range st.Changes {
+		c := &st.Changes[i]
+		if c.Kind != "U" {
+			continue
+		}
+		if read++; read > countMaxFiles || ctx.Err() != nil {
+			return
+		}
+		c.Add = fileLines(r.abs(c.Path))
+	}
+}
+
+// numstat puts git diff --numstat's counts in cs, by path.
+func (r *Repo) numstat(ctx context.Context, cs []Change, args ...string) {
+	out, err := r.read(ctx, append([]string{"diff", "--numstat", "-z", "--no-renames", "--no-ext-diff", "--no-textconv"}, args...)...)
+	if err != nil {
+		return
+	}
+	type count struct{ add, del int }
+	by := map[string]count{}
+	for e := range strings.SplitSeq(out, "\x00") {
+		f := strings.SplitN(e, "\t", 3)
+		if len(f) < 3 {
+			continue
+		}
+		// A binary file's counts are "-", which read as 0.
+		add, _ := strconv.Atoi(f[0])
+		del, _ := strconv.Atoi(f[1])
+		by[f[2]] = count{add, del}
+	}
+	for i := range cs {
+		n := by[cs[i].Path]
+		cs[i].Add, cs[i].Del = n.add, n.del
+	}
+}
+
+// fileLines is how many lines the file at p has, as git counts an added
+// one's; 0 for one that isn't a regular text file of at most countMaxBytes.
+func fileLines(p string) int {
+	if fi, err := os.Lstat(p); err != nil || !fi.Mode().IsRegular() || fi.Size() > countMaxBytes {
+		return 0
+	}
+	raw, err := os.ReadFile(p)
+	if err != nil || len(raw) == 0 || bytes.IndexByte(raw, 0) >= 0 {
+		return 0
+	}
+	n := bytes.Count(raw, []byte{'\n'})
+	if raw[len(raw)-1] != '\n' {
+		n++
+	}
+	return n
 }
 
 // opFiles are the files in the git directory that say an operation is in
@@ -578,6 +661,13 @@ func (r *Repo) MergeMessage(ctx context.Context) string {
 }
 
 // ---- remotes ----
+
+// HasOrigin says whether there is a remote to push a branch with no
+// upstream to.
+func (r *Repo) HasOrigin(ctx context.Context) bool {
+	out, err := r.read(ctx, "config", "--get", "remote."+remote+".url")
+	return err == nil && strings.TrimSpace(out) != ""
+}
 
 // Push pushes the branch to its upstream, or with none to origin, which
 // becomes its upstream. It is never forced.

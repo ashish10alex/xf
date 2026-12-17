@@ -92,6 +92,7 @@ const risky = [
   [/remove (this )?worktree|^Remove Worktree/i, 'removes a worktree'],
   [/discard|delete|trash|^Buffers: remove|^Revert Change|undo the last replace/i, 'loses changes or files'],
   [/^Git: (commit|amend|push|pull|sync|stash|abort|continue|create)/, 'changes the repository or its remote'],
+  [/^(Commit|Amend|Push|Publish branch|Pull|Stash every)\b/, 'changes the repository or its remote'],
   [/^Close (project|scratch|checks window|dependency graph window|Project)/, 'closes the project'],
   [/^Terminal: close/, 'stops a shell and what runs in it'],
 ];

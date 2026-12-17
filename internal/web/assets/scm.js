@@ -90,6 +90,7 @@ export const getDraft = () => { restore(); return draft; };
 let draftTimer = 0;
 export function setDraft(text) {
   draft = text;
+  if (box.onDraft) box.onDraft(text);
   clearTimeout(draftTimer);
   draftTimer = setTimeout(keep, 300);
 }
@@ -437,7 +438,7 @@ function matches(f) {
 
 // fileRow is a file's row: git is how it changed (f.kind: M, A, D, U, C).
 function fileRow(key, kind, f, more) {
-  return { key, kind, path: f.path, file: f.file || '', git: f.kind, xy: f.xy || '', name: base(shownPath(f)), dir: dir(shownPath(f)), ...more };
+  return { key, kind, path: f.path, file: f.file || '', git: f.kind, add: f.add || 0, del: f.del || 0, xy: f.xy || '', name: base(shownPath(f)), dir: dir(shownPath(f)), ...more };
 }
 
 export function rows() {
@@ -449,15 +450,15 @@ export function rows() {
   const files = (id, label, list) => {
     if (id !== 'changes' && !list.length) return;
     const shownList = list.filter(matches);
-    out.push({ key: 's:' + id, kind: 'section', id, label, count: list.length, open: !!G.open[id] });
+    out.push({ key: 's:' + id, kind: 'section', id, label, count: list.length, ...lineCounts(list), open: !!G.open[id] });
     if (!G.open[id]) return;
     for (const f of shownList) out.push(fileRow(id + ':' + f.path, 'file', f, { section: id }));
     if (id === 'changes' && !list.length) {
-      out.push({ key: 'n:changes', kind: 'note', text: st.staged.length || st.conflicts.length ? 'no changes to stage' : 'nothing to commit, working tree clean' });
+      out.push({ key: 'n:changes', kind: 'note', section: 'changes', text: st.staged.length || st.conflicts.length ? 'no changes to stage' : 'nothing to commit, working tree clean' });
     }
   };
   files('conflicts', 'Merge Changes', st.conflicts);
-  files('staged', 'Staged Changes', st.staged);
+  files('staged', 'Staged', st.staged);
   files('changes', 'Changes', st.changes);
   if (st.stashes.length) out.push({ key: 's:stashes', kind: 'section', id: 'stashes', label: 'Stashes', count: st.stashes.length, open: !!G.open.stashes });
   if (st.stashes.length && G.open.stashes) {
@@ -756,14 +757,100 @@ async function discard(p) {
 // The commit box's editor, which scm-view.js makes: its text and focus.
 // typeNext asks the box, once it is in the pane, to take the focus in
 // insert mode: the pane is only drawn after ctrl+g shows it.
-export const box = { ed: null, typeNext: false };
+// focusNext is the same without insert mode. onDraft is told the text as
+// it changes, for the count of the subject's characters.
+export const box = { ed: null, typeNext: false, focusNext: false, onDraft: null };
 
-export function focusBox() {
-  if (!box.ed) { say('no commit box'); return; }
-  box.ed.focus();
+// fillBox puts text in the box, whose editor doesn't report a set as a
+// change.
+function fillBox(text) {
+  draft = text;
+  if (box.ed) box.ed.set(text);
+  if (box.onDraft) box.onDraft(text);
 }
 
-// commitState says which of the box's buttons have something to do:
+// boxShown says whether there is a message to write: not on a clean tree,
+// where the card says how the branch stands instead, but a draft always
+// shows.
+export function boxShown(st = G.st, amending = G.amend) {
+  return !!st && (commitState(st, amending).commit || st.conflicts.length > 0 || !!st.op || !!getDraft().trim());
+}
+
+export function focusBox() {
+  if (!G.st) { say('no commit box'); return; }
+  if (!boxShown()) { say('nothing to commit, working tree clean'); return; }
+  box.focusNext = true;
+  redraw();
+}
+
+const plural = (n, one) => n + ' ' + one + (n === 1 ? '' : 's');
+
+// ship is what the card's button does as things stand: {mode, label, run,
+// key, off, title, note}. mode is its colour: 'commit', 'amend', 'push'
+// (to or from the remote), or 'muted' with nothing to do. key is shown
+// only where that key does just what the button does: with nothing staged
+// ⌘↵ asks first, and the button, which says it stages all, doesn't. note
+// is how the branch stands, shown on a clean tree in the box's place.
+export function ship(st = G.st, amending = G.amend) {
+  const off = (label, title, note = '') => ({ mode: 'muted', label, title, note, off: true });
+  if (!st) return off('Nothing to commit', '');
+  const staged = st.staged.length, changed = st.changes.length, left = st.conflicts.length;
+  if (left) return off('Resolve ' + plural(left, 'conflict'), 'resolve and stage every file in conflict first (space)');
+  if (st.op === 'merge') return { mode: 'commit', label: 'Commit merge', key: commitKey, run: () => commit(), title: 'finish the merge, with git\'s message when the box is empty (' + commitKey + ')' };
+  if (st.op) return { mode: 'commit', label: 'Continue ' + st.op, run: continueOp, title: 'continue the ' + st.op };
+  if (amending) return { mode: 'amend', label: staged ? 'Amend with ' + staged + ' staged' : 'Amend message', key: commitKey, run: () => commit(), title: 'amend HEAD with what is staged and this message (' + commitKey + ')' };
+  if (staged) return { mode: 'commit', label: 'Commit ' + staged + ' staged', key: commitKey, run: () => commit(), title: 'commit what is staged (' + commitKey + ')' };
+  if (changed) return { mode: 'commit', label: 'Stage & commit all (' + changed + ')', run: () => commit({ all: true }), title: 'stage every change, the new files too, then commit' };
+  // A clean tree: what is left is the remote's.
+  if (!st.branch) return off('Nothing to commit', 'working tree clean', 'detached HEAD, nothing to commit');
+  if (st.gone) return off('Nothing to commit', 'working tree clean', st.upstream + ' is gone from the remote');
+  if (!st.upstream) {
+    if (!st.canPublish) return off('Nothing to commit', 'working tree clean', 'working tree clean');
+    return { mode: 'push', label: 'Publish branch', key: 'P', run: push, title: 'push ' + st.branch + ' to origin and track it (P)', note: 'this branch has no upstream yet' };
+  }
+  if (st.ahead && st.behind) return off('Diverged', 'a push would be refused and a pull isn\'t a fast-forward: merge or rebase ' + st.upstream + ' first', '↑' + st.ahead + ' ↓' + st.behind + ': merge or rebase ' + st.upstream);
+  if (st.ahead) return { mode: 'push', label: 'Push ' + plural(st.ahead, 'commit'), key: 'P', run: push, title: 'push to ' + st.upstream + ' (P)', note: 'ready to push to ' + st.upstream };
+  if (st.behind) return { mode: 'push', pull: true, label: 'Pull ' + plural(st.behind, 'commit'), run: pull, title: 'pull from ' + st.upstream + ': fast-forward only', note: st.upstream + ' has moved on' };
+  return off('Nothing to commit', 'working tree clean', 'up to date with ' + st.upstream);
+}
+
+// shipMenu is the list beside the button, as ctx-menu.js shows it.
+export function shipMenu(st = G.st, amending = G.amend) {
+  if (!st) return [];
+  const can = commitState(st, amending);
+  const left = st.conflicts.length > 0 && 'files in conflict';
+  const op = st.op && st.op + ' in progress';
+  const none = 'nothing to commit';
+  const detached = !st.branch && 'detached HEAD';
+  const all = plural(st.staged.length + st.changes.length, 'change');
+  return [
+    { label: (amending ? 'Amend' : 'Commit') + ' & push', key: commitPushKey, off: left || (op && st.op !== 'merge' && op) || detached || (!can.commit && none) || '', run: () => commit({ push: true }) },
+    { label: amending ? 'Amend with every change' : 'Commit all changes', key: st.changes.length ? all : '', off: left || op || (!can.all && none) || '', run: () => commit({ all: true }) },
+    { label: amending ? 'Stop amending' : 'Amend last commit', key: 'A', off: op || (!st.head && 'no commits yet') || '', run: amend },
+    '-',
+    { label: st.upstream || !st.canPublish ? 'Push' : 'Publish branch', key: 'P', off: op || detached || '', run: push },
+    { label: 'Pull', key: 'fast-forward', off: op || detached || (!st.upstream && 'no upstream') || '', run: pull },
+    '-',
+    { label: 'Stash every change', key: 's', off: op || (!st.staged.length && !st.changes.length && 'no changes') || '', run: askStash },
+    { label: 'Show the git output', key: '', run: openOutput },
+  ];
+}
+
+// failedLine is the line of git's error the header has room for: the last,
+// but not its advice (a refused push ends in "hint: See the 'Note …").
+export function failedLine(text) {
+  const lines = text.trim().split('\n').filter((l) => l.trim());
+  return lines.filter((l) => !l.startsWith('hint:')).pop() || lines.pop() || text;
+}
+
+// lineCounts is the lines put in and taken out of files, together.
+export function lineCounts(files) {
+  let add = 0, del = 0;
+  for (const f of files) { add += f.add || 0; del += f.del || 0; }
+  return { add, del };
+}
+
+// commitState says which kinds of commit have something to do:
 // commit with anything staged or changed (it asks to stage the changes),
 // when amending, or to finish a merge; commit all with anything staged or
 // changed, or when amending. On a clean tree neither has.
@@ -782,7 +869,7 @@ export async function commit(opts = {}) {
   // Nothing staged but changes waiting: ask to stage them all, as commit
   // all does. The question takes the keys, so the box lets go of them.
   if (!opts.all && !G.amend && !merging && G.st && !G.st.staged.length && G.st.changes.length) {
-    G.prompt = { kind: 'commitAll', count: G.st.changes.length };
+    G.prompt = { kind: 'commitAll', count: G.st.changes.length, push: !!opts.push };
     if (ed && ed.view) ed.view.contentDOM.blur();
     setFocus('tree');
     redraw();
@@ -791,10 +878,14 @@ export async function commit(opts = {}) {
   const ok = await act('/api/scm/commit', { message, amend: G.amend, all: !!opts.all });
   if (ok) {
     G.amend = false;
-    draft = '';
+    fillBox('');
     keep();
-    if (ed) ed.set('');
     if (G.open.commits) loadLog(false);
+    if (!opts.push) return;
+    // The server was done committing before it answered, but the event that
+    // says so may still be on its way, and push would wait for it.
+    if (G.busy === 'committing') G.busy = '';
+    await push();
   }
 }
 
@@ -803,7 +894,7 @@ export async function commit(opts = {}) {
 export async function amend() {
   if (G.amend) {
     G.amend = false;
-    if (box.ed) box.ed.set(draft = '');
+    fillBox('');
     keep();
     say('not amending');
     return;
@@ -812,9 +903,9 @@ export async function amend() {
   try { v = await get('/api/scm/amend'); } catch (e) { say(e.message); return; }
   if (v.pushed) { say('HEAD is pushed: amending it would need a forced push, which xf never does'); return; }
   G.amend = true;
-  if (box.ed) box.ed.set(v.message);
-  setDraft(v.message);
-  say('amending HEAD: ⌘↵ commits, A again stops');
+  fillBox(v.message);
+  keep();
+  say('amending HEAD: ' + commitKey + ' commits, A again stops');
   redraw();
   focusBox();
 }
@@ -888,7 +979,7 @@ function confirmKey(k) {
     return true;
   }
   G.prompt = null;
-  if (p.kind === 'commitAll') { commit({ all: true }); return true; }
+  if (p.kind === 'commitAll') { commit({ all: true, push: p.push }); return true; }
   if (p.kind === 'discard') discard(p);
   else if (p.kind === 'drop') act('/api/scm/stash/drop', { index: p.index });
   else if (p.kind === 'abort') act('/api/scm/abort');
@@ -1195,6 +1286,7 @@ function commands() {
   const show = (f) => () => { if (!shown() && hooks.toggleSCM) hooks.toggleSCM(); f(); };
   const out = [
     ['Git: commit', '', show(() => commit())],
+    ['Git: commit and push', '', show(() => commit({ push: true }))],
     ['Git: commit all (stage every change first)', '', show(() => commit({ all: true }))],
     ['Git: amend the last commit', '', show(amend)],
     ['Git: stage all', '', () => act('/api/scm/stage', { all: true })],
@@ -1280,3 +1372,4 @@ window.addEventListener('focus', () => refresh());
 refresh();
 
 export const commitKey = onMac ? '⌘↵' : 'ctrl+↵';
+export const commitPushKey = onMac ? '⇧⌘↵' : 'ctrl+shift+↵';

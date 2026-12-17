@@ -55,7 +55,10 @@ func TestSCMStatusDiffStageCommit(t *testing.T) {
 	for _, f := range v.Changes {
 		files[f.Path] = f
 	}
-	if f := files["df/definitions/orders.sqlx"]; f.Kind != "M" || f.File != "definitions/orders.sqlx" {
+	if v.CanPublish || v.Gone {
+		t.Errorf("a repository with no remote: %+v", v)
+	}
+	if f := files["df/definitions/orders.sqlx"]; f.Kind != "M" || f.File != "definitions/orders.sqlx" || f.Add != 1 || f.Del != 1 {
 		t.Errorf("orders %+v", f)
 	}
 	if f := files["df/includes/new.js"]; f.Kind != "U" {

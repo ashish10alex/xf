@@ -3,6 +3,7 @@ package gitscm
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -102,6 +103,59 @@ func TestOpenAndStatus(t *testing.T) {
 	}
 	if _, err := Open(ctx, t.TempDir()); !errors.Is(err, ErrNotGit) {
 		t.Errorf("outside a repository: %v", err)
+	}
+}
+
+// CountLines counts each side of a file that is staged and then changed
+// again, an untracked file by reading it, and no binary.
+func TestCountLines(t *testing.T) {
+	clone, _, r := fixture(t)
+	ctx := context.Background()
+	write(t, clone, "sub/a.sqlx", "one\n2\nthree\nfour\n")
+	gitIn(t, clone, "rm", "-q", "top.txt")
+	gitIn(t, clone, "add", "-A")
+	write(t, clone, "sub/a.sqlx", "one\n2\nthree\n")
+	write(t, clone, "sub/new file.js", "x\ny")
+	write(t, clone, "sub/empty.js", "")
+	write(t, clone, "sub/bin", "a\x00\n")
+	st, err := r.Status(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.CountLines(ctx, &st)
+	counts := func(cs []Change) map[string][2]int {
+		m := map[string][2]int{}
+		for _, c := range cs {
+			m[c.Path] = [2]int{c.Add, c.Del}
+		}
+		return m
+	}
+	if got, want := counts(st.Staged), (map[string][2]int{"sub/a.sqlx": {2, 1}, "top.txt": {0, 1}}); !maps.Equal(got, want) {
+		t.Errorf("staged %v, want %v", got, want)
+	}
+	if got, want := counts(st.Changes), (map[string][2]int{"sub/a.sqlx": {0, 1}, "sub/new file.js": {2, 0}, "sub/empty.js": {}, "sub/bin": {}}); !maps.Equal(got, want) {
+		t.Errorf("changes %v, want %v", got, want)
+	}
+}
+
+// A branch whose upstream was deleted is told from one level with it, and
+// one with no upstream can be published where there is an origin.
+func TestUpstreamGoneAndOrigin(t *testing.T) {
+	clone, _, r := fixture(t)
+	ctx := context.Background()
+	if st, _ := r.Status(ctx); st.Gone || st.Ahead != 0 {
+		t.Errorf("level with its upstream: %+v", st)
+	}
+	gitIn(t, clone, "update-ref", "-d", "refs/remotes/origin/main")
+	if st, _ := r.Status(ctx); !st.Gone || st.Upstream != "origin/main" {
+		t.Errorf("upstream deleted: %+v", st)
+	}
+	if !r.HasOrigin(ctx) {
+		t.Error("no origin in a clone")
+	}
+	gitIn(t, clone, "remote", "remove", "origin")
+	if st, _ := r.Status(ctx); st.Gone || r.HasOrigin(ctx) {
+		t.Errorf("origin removed: %+v", st)
 	}
 }
 

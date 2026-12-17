@@ -8,6 +8,8 @@ import { useLayoutEffect, useRef, useState } from './vendor/hooks.mjs';
 import htm from './vendor/htm.mjs';
 import * as cm from './vendor/codemirror.mjs';
 import { S, redraw, setFocus, hooks, pageFindHasKeys } from './state.js';
+import { openBranches } from './branches.js';
+import { showMenu } from './ctx-menu.js';
 import { createEditor } from './editor.js';
 import * as sc from './scm.js';
 import { ForgeRow } from './forge-view.js';
@@ -31,55 +33,80 @@ export function Confirm({ yes, no, danger, onKey }) {
   </div>`;
 }
 
+// The pane's icons: line drawings on a 16px grid, in the text's colour.
+const icon = (...d) => html`<svg class="scm-ico" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">${d.map((p) => html`<path d=${p} />`)}</svg>`;
+const icons = {
+  branch: icon('M4.5 5.5v5', 'M4.5 5.5a1.75 1.75 0 1 0 0-3.5 1.75 1.75 0 0 0 0 3.5z', 'M4.5 14a1.75 1.75 0 1 0 0-3.5 1.75 1.75 0 0 0 0 3.5z', 'M11.5 7.5a1.75 1.75 0 1 0 0-3.5 1.75 1.75 0 0 0 0 3.5z', 'M11.5 7.5c0 2.5-3 2.6-5.6 3.6'),
+  commit: icon('M8 10.75a2.75 2.75 0 1 0 0-5.5 2.75 2.75 0 0 0 0 5.5z', 'M1.5 8h3.75', 'M10.75 8h3.75'),
+  push: icon('M8 10.5v-8', 'M4.75 5.75 8 2.5l3.25 3.25', 'M3 13.5h10'),
+  pull: icon('M8 2.5v8', 'M4.75 7.25 8 10.5l3.25-3.25', 'M3 13.5h10'),
+  sync: icon('M5 13V3', 'M2.5 5.5 5 3l2.5 2.5', 'M11 3v10', 'M8.5 10.5 11 13l2.5-2.5'),
+  fetch: icon('M13.5 8a5.5 5.5 0 1 1-1.4-3.7', 'M13.5 2.5v2.8h-2.8'),
+  down: icon('m4.5 6.5 3.5 3.5 3.5-3.5'),
+  stop: icon('m4.5 4.5 7 7', 'm11.5 4.5-7 7'),
+  plus: icon('M8 3.5v9', 'M3.5 8h9'),
+  minus: icon('M3.5 8h9'),
+  undo: icon('M5.5 3 2.75 5.75 5.5 8.5', 'M3 5.75h6.25a3.75 3.75 0 0 1 0 7.5H6'),
+};
+
+// Counts is the lines put in and taken out; nothing where git has no count.
+function Counts({ add, del }) {
+  if (!add && !del) return null;
+  return html`<span class="scm-lines">${add > 0 && html`<span class="ok">+${add}</span>`}${del > 0 && html`<span class="error">−${del}</span>`}</span>`;
+}
+
 function FileRow({ r, cur, focused }) {
   const g = r.kind === 'file' && r.section === 'conflicts' ? 'C' : r.git;
   const cls = 'scm-row file' + (cur ? ' cur' : '') + (cur && focused ? ' focused' : '') + ' git-' + g + (r.file ? '' : ' outside');
   const why = [r.file || r.path, r.section === 'conflicts' ? conflictWord[r.xy] || 'in conflict' : gitWord[r.git], !r.file && 'outside the project'].filter(Boolean).join(' · ');
   const buttons = [];
   if (r.kind === 'file' && r.section === 'changes') {
-    buttons.push(html`<button title="discard (x)" onMouseDown=${act(() => { G.cursor = r.key; sc.key('x'); })}>↶</button>`);
-    buttons.push(html`<button title="stage (space)" onMouseDown=${act(() => { G.cursor = r.key; sc.key(' '); })}>+</button>`);
+    buttons.push(html`<button class="lose" title="discard (x)" aria-label="discard" onMouseDown=${act(() => { G.cursor = r.key; sc.key('x'); })}>${icons.undo}</button>`);
+    buttons.push(html`<button title="stage (space)" aria-label="stage" onMouseDown=${act(() => { G.cursor = r.key; sc.key(' '); })}>${icons.plus}</button>`);
   } else if (r.kind === 'file' && r.section === 'staged') {
-    buttons.push(html`<button title="unstage (space)" onMouseDown=${act(() => { G.cursor = r.key; sc.key(' '); })}>−</button>`);
+    buttons.push(html`<button title="unstage (space)" aria-label="unstage" onMouseDown=${act(() => { G.cursor = r.key; sc.key(' '); })}>${icons.minus}</button>`);
   } else if (r.kind === 'file' && r.section === 'conflicts') {
-    buttons.push(html`<button title="mark resolved (space)" onMouseDown=${act(() => { G.cursor = r.key; sc.key(' '); })}>+</button>`);
+    buttons.push(html`<button title="mark resolved (space)" aria-label="mark resolved" onMouseDown=${act(() => { G.cursor = r.key; sc.key(' '); })}>${icons.plus}</button>`);
   }
-  const depth = r.kind === 'file' ? 1 : 2;
-  return html`<div class=${cls} title=${why} style=${'padding-left:' + (0.5 + depth * 1.5) + 'ch'}
+  return html`<div class=${cls} title=${why} style=${r.kind === 'file' ? '' : 'padding-left:3.5ch'}
       onMouseDown=${(e) => { e.stopPropagation(); e.preventDefault(); sc.clickRow(r); }}
       ref=${(el) => { if (el && cur) nearest(el); }}>
+    <span class="scm-git">${g}</span>
     <span class="scm-name">${r.name}</span>
     ${r.dir && html`<span class="scm-dir">${r.dir}</span>`}
     <span class="spacer"></span>
-    <span class="scm-buttons">${buttons}</span>
-    <span class="scm-git">${g}</span>
+    <${Counts} add=${r.add} del=${r.del} />
+    ${buttons.length > 0 && html`<span class="scm-buttons">${buttons}</span>`}
   </div>`;
 }
 
 function SectionRow({ r, cur, focused }) {
   const cls = 'scm-row section' + (cur ? ' cur' : '') + (cur && focused ? ' focused' : '');
-  const buttons = [];
+  const buttons = []; // shown on hover, or with the keys
+  let all = null; // the section's own, which always shows
   if (r.id === 'changes') {
     // Stashing is here too, as Stashes isn't listed until there is one.
     if (G.st && (G.st.staged.length || G.st.changes.length)) buttons.push(html`<button title="stash every change (s)" onMouseDown=${act(() => sc.key('s'))}>stash</button>`);
     if (r.count) {
-      buttons.push(html`<button title="discard all (x)" onMouseDown=${act(() => { G.cursor = r.key; sc.key('x'); })}>↶</button>`);
-      buttons.push(html`<button title="stage all (a)" onMouseDown=${act(() => sc.key('a'))}>+</button>`);
+      buttons.push(html`<button class="lose" title="discard all (x)" aria-label="discard all" onMouseDown=${act(() => { G.cursor = r.key; sc.key('x'); })}>${icons.undo}</button>`);
+      all = html`<button class="scm-all" title="stage all (a)" onMouseDown=${act(() => sc.key('a'))}>stage all</button>`;
     }
   } else if (r.id === 'staged' && r.count) {
-    buttons.push(html`<button title="unstage all (space)" onMouseDown=${act(() => { G.cursor = r.key; sc.key(' '); })}>−</button>`);
+    all = html`<button class="scm-all" title="unstage all (space)" onMouseDown=${act(() => { G.cursor = r.key; sc.key(' '); })}>unstage all</button>`;
   } else if (r.id === 'stashes') {
-    buttons.push(html`<button title="stash every change (s)" onMouseDown=${act(() => sc.key('s'))}>+</button>`);
+    buttons.push(html`<button title="stash every change (s)" aria-label="stash every change" onMouseDown=${act(() => sc.key('s'))}>${icons.plus}</button>`);
   }
   return html`<div class=${cls} onMouseDown=${(e) => { e.stopPropagation(); e.preventDefault(); sc.clickRow(r); }}
       ref=${(el) => { if (el && cur) nearest(el); }}>
     <span class="tree-caret">${r.open ? '▾' : '▸'}</span>
     <span class="scm-label">${r.label}</span>
     ${r.sub && html`<span class="scm-section-sub" title=${r.file || r.sub}>${r.sub}</span>`}
-    <span class="spacer"></span>
-    <span class="scm-buttons">${buttons}</span>
-    ${r.meta && html`<span class="scm-section-meta">${r.meta}</span>`}
     ${r.count >= 0 && html`<span class="scm-count">${r.count}</span>`}
+    <${Counts} add=${r.add} del=${r.del} />
+    <span class="spacer"></span>
+    ${buttons.length > 0 && html`<span class="scm-buttons">${buttons}</span>`}
+    ${all}
+    ${r.meta && html`<span class="scm-section-meta">${r.meta}</span>`}
   </div>`;
 }
 
@@ -314,8 +341,9 @@ function boxEditor() {
     doc: sc.getDraft(),
     placeholder: 'message (' + sc.commitKey + ' commits)',
     keys: [
-      // tab goes on to the box's first button, where enter presses it.
+      // tab goes on to the card's button, where enter presses it.
       { key: 'Tab', run: (v) => { const b = v.dom.closest('.scm-commit')?.querySelector('.scm-commit-buttons button:not(:disabled)'); if (!b) return false; b.focus(); return true; }, preventDefault: true },
+      { key: 'Mod-Shift-Enter', run: () => { sc.commit({ push: true }); return true; }, preventDefault: true },
       { key: 'Mod-Enter', run: () => { sc.commit(); return true; }, preventDefault: true },
       { key: 'Ctrl-Enter', run: () => { sc.commit(); return true; }, preventDefault: true },
     ],
@@ -376,33 +404,85 @@ function buttonKeys(e) {
   }
 }
 
-function CommitBox() {
+// MessageBox is the editor, with the subject's length on a hairline under
+// it: green to 50 characters, amber to 72, red past that.
+function MessageBox() {
   const ref = useRef(null);
+  const subject = (text) => text.split('\n', 1)[0].length;
+  const [len, setLen] = useState(() => subject(sc.getDraft()));
   useLayoutEffect(() => {
     const b = boxEditor();
     ref.current.appendChild(b.el);
     b.ed.view.requestMeasure();
-    return () => { if (b.el.parentNode === ref.current) ref.current.removeChild(b.el); };
+    sc.box.onDraft = (text) => setLen(subject(text));
+    return () => {
+      sc.box.onDraft = null;
+      if (b.el.parentNode === ref.current) ref.current.removeChild(b.el);
+    };
   }, []);
   useLayoutEffect(() => {
-    if (!sc.box.typeNext) return;
-    sc.box.typeNext = false;
-    typeInBox(boxEditor().ed);
+    if (sc.box.typeNext) typeInBox(boxEditor().ed);
+    else if (sc.box.focusNext) boxEditor().ed.focus();
+    sc.box.typeNext = sc.box.focusNext = false;
   });
+  const tone = len > 72 ? ' over' : len > 50 ? ' long' : '';
+  return html`<div class=${'scm-message' + tone}>
+    <div class="scm-box" ref=${ref}></div>
+    ${len > 0 && html`<span class="scm-len" title="the subject's characters: 50 reads well everywhere, past 72 is cut short">${len}</span>`}
+    <div class="scm-meter"><span style=${'width:' + Math.min(100, len / 0.72) + '%'}></span></div>
+  </div>`;
+}
+
+// openShipMenu shows the rest of what the card can do, below its button.
+function openShipMenu(e) {
+  const at = e.currentTarget.closest('.scm-ship').getBoundingClientRect();
+  showMenu(sc.shipMenu(), { x: at.left, y: at.bottom + 4 });
+}
+
+// ShipCard is the message box and one button that does what comes next:
+// commit what is staged (or everything), amend, finish a merge, and on a
+// clean tree push or pull (see ship in scm.js). While a git command runs
+// the button says which, and the one beside it stops it.
+function ShipCard() {
   const st = G.st;
-  const op = st && st.op;
-  let main = 'Commit', title = 'commit what is staged (' + sc.commitKey + ')';
-  if (G.amend) { main = 'Amend'; title = 'amend HEAD with what is staged and this message (' + sc.commitKey + ')'; }
-  if (op === 'merge') { main = 'Commit merge'; title = 'finish the merge, with git\'s message when the box is empty (' + sc.commitKey + ')'; }
-  const can = sc.commitState();
-  return html`<div class="scm-commit">
-    <div class=${'scm-box' + (G.amend ? ' amending' : '')} ref=${ref}></div>
+  const open = sc.boxShown();
+  const s = sc.ship();
+  const busy = sc.busyShown();
+  const ref = useRef(null);
+  useLayoutEffect(() => {
+    // With no box to type in, ctrl+g's wish to isn't kept for later; and a
+    // button that has just been dimmed lets go of the keys it would swallow.
+    if (!open) sc.box.typeNext = sc.box.focusNext = false;
+    const el = document.activeElement;
+    if (el && el.disabled && ref.current && ref.current.contains(el)) el.blur();
+  });
+  const staged = st.staged.length, changed = st.changes.length;
+  const scope = G.amend ? ['amend', 'amending HEAD']
+    : st.conflicts.length ? ['conflict', 'in conflict']
+    : st.op ? ['amend', 'finishing the ' + st.op]
+    : staged ? ['staged', staged + ' staged']
+    : changed ? ['all', 'nothing staged']
+    : ['clean', open ? 'clean' : s.note];
+  const canAmend = !st.op && !!st.head;
+  return html`<div class=${'scm-commit scm-mode-' + s.mode} ref=${ref}>
+    <div class="scm-card-top">
+      <span class=${'scm-scope ' + scope[0]} title=${scope[1]}><span>${scope[1]}</span></span>
+      <span class="spacer"></span>
+      ${canAmend && html`<button class=${'scm-amend' + (G.amend ? ' on' : '')} aria-pressed=${G.amend ? 'true' : 'false'}
+        title=${G.amend ? 'stop amending HEAD (A)' : 'amend the last commit, unless it is pushed (A)'} onMouseDown=${act(sc.amend)}>amend</button>`}
+    </div>
+    ${open && html`<${MessageBox} />`}
     <div class="scm-commit-buttons" onKeyDown=${buttonKeys}>
-      ${op && op !== 'merge'
-        ? html`<button class="run-btn" title=${'continue the ' + op} onMouseDown=${act(sc.continueOp)}>Continue ${op}</button>`
-        : html`<button class="run-btn" disabled=${!can.commit} title=${can.commit ? title : 'nothing to commit'} onMouseDown=${act(() => sc.commit())}>${main}</button>`}
-      ${!op && html`<button class="plain" disabled=${!can.all} title=${can.all ? 'stage every change, the new files too, then commit' : 'nothing to commit'} onMouseDown=${act(() => sc.commit({ all: true }))}>Commit all</button>`}
-      ${G.amend && html`<span class="warn">amending HEAD</span>`}
+      <div class="scm-ship">
+        <button class="scm-ship-main" disabled=${!!busy || !!s.off} title=${busy ? busy + '…' : s.title} onMouseDown=${(e) => { if (!busy && !s.off) act(s.run)(e); }}>
+          ${busy ? html`<span class="scm-spin"></span>` : s.off ? null : s.pull ? icons.pull : s.mode === 'push' ? icons.push : icons.commit}
+          <span class="scm-ship-label">${busy ? busy + '…' : s.label}</span>
+          ${!busy && s.key && html`<kbd>${s.key}</kbd>`}
+        </button>
+        ${busy
+          ? html`<button class="scm-ship-more" title="stop it" aria-label="stop it" onMouseDown=${act(sc.cancelGit)}>${icons.stop}</button>`
+          : html`<button class="scm-ship-more" title="commit & push, amend, stash…" aria-label="more" aria-haspopup="menu" onMouseDown=${(e) => { e.stopPropagation(); e.preventDefault(); openShipMenu(e); }}>${icons.down}</button>`}
+      </div>
     </div>
   </div>`;
 }
@@ -433,8 +513,8 @@ function Prompt() {
   if (p.kind === 'commitAll') {
     return html`<div class="tree-prompt confirm">
       <div>nothing staged: stage <b>every change (${p.count} file${p.count === 1 ? '' : 's'})</b> and commit?</div>
-      <div class="dim">the new files too, as Commit all does</div>
-      <${Confirm} yes="stage and commit" no="not now" onKey=${sc.key} />
+      <div class="dim">the new files too${p.push ? '; then push' : ''}</div>
+      <${Confirm} yes=${p.push ? 'stage, commit and push' : 'stage and commit'} no="not now" onKey=${sc.key} />
     </div>`;
   }
   if (p.kind === 'abort') {
@@ -476,22 +556,25 @@ function Filter() {
 
 // ---- the pane ----
 
-// Branch is the header's branch and how it stands with its upstream, and
-// the remote's buttons.
+// Branch is the header's branch, which opens the branch switcher, how it
+// stands with its upstream (a click pushes or pulls), and the remote's
+// buttons.
 function Branch() {
   const st = G.st;
   if (!st || st.notGit) return null;
   const name = st.branch || '(detached ' + st.head + ')';
+  const stands = st.gone ? st.upstream + ' is gone from the remote' : st.upstream ? 'tracks ' + st.upstream : 'no upstream: P pushes it to origin';
+  const busy = !!sc.busyShown();
   return html`<div class="scm-branch">
-    <span class="scm-branch-name" title=${st.upstream ? 'tracks ' + st.upstream : 'no upstream: P pushes it to origin'}>⎇ ${name}</span>
-    ${st.ahead > 0 && html`<span class="scm-ahead" title=${st.ahead + ' to push'}>↑${st.ahead}</span>`}
-    ${st.behind > 0 && html`<span class="scm-behind" title=${st.behind + ' to pull'}>↓${st.behind}</span>`}
+    <button class="scm-branch-name" title=${name + ' · ' + stands + ' · switch branch (B)'} onMouseDown=${act(openBranches)}>${icons.branch}<span>${name}</span></button>
+    ${st.ahead > 0 && html`<button class="scm-ahead" disabled=${busy} title=${'push ' + st.ahead + ' (P)'} onMouseDown=${act(sc.push)}>↑${st.ahead}</button>`}
+    ${st.behind > 0 && html`<button class="scm-behind" disabled=${busy} title=${'pull ' + st.behind + ' (p): fast-forward only'} onMouseDown=${act(sc.pull)}>↓${st.behind}</button>`}
     <span class="spacer"></span>
-    <${Remote} busy="pulling" title="pull (p): fast-forward only" run=${sc.pull} icon="↓" />
-    <${Remote} busy="pushing" title="push (P)" run=${sc.push} icon="↑" />
-    <${Remote} busy="syncing" title="sync: pull, then push" run=${sc.sync} icon="⇅" />
-    <${Remote} busy="fetching" title="fetch origin (f)" run=${sc.fetch} icon="⟳" />
-    <button class="scm-icon" title="the git output: every command xf ran" onMouseDown=${act(sc.openOutput)}>≡</button>
+    <span class="scm-remote">
+      <${Remote} busy="pulling" title="pull (p): fast-forward only" run=${sc.pull} icon=${icons.pull} />
+      <${Remote} busy="syncing" title="sync: pull, then push" run=${sc.sync} icon=${icons.sync} />
+      <${Remote} busy="fetching" title="fetch origin (f)" run=${sc.fetch} icon=${icons.fetch} />
+    </span>
   </div>`;
 }
 
@@ -501,34 +584,26 @@ function Remote({ busy, title, run, icon }) {
   const shown = sc.busyShown();
   const mine = shown === busy;
   return html`<button class=${'scm-icon' + (mine ? ' running' : shown ? ' idle' : '')} disabled=${!!shown}
-    title=${mine ? busy + '…' : title} onMouseDown=${act(run)}>${mine ? html`<span class="scm-spin"></span>` : icon}</button>`;
+    title=${mine ? busy + '…' : title} aria-label=${busy === 'pulling' ? 'pull' : busy === 'syncing' ? 'sync' : 'fetch'} onMouseDown=${act(run)}>${mine ? html`<span class="scm-spin"></span>` : icon}</button>`;
 }
 
-function Status() {
-  const busy = sc.busyShown();
-  if (busy) {
-    return html`<div class="scm-status busy"><span class="scm-spin"></span><span>${busy}…</span><span class="spacer"></span>
-      <button class="scm-icon" title="stop it" onMouseDown=${act(sc.cancelGit)}>✕</button></div>`;
-  }
-  if (G.failed) {
-    const last = G.failed.trim().split('\n').filter(Boolean).pop() || G.failed;
-    return html`<div class="scm-status failed" title="show the git output" onMouseDown=${act(sc.openOutput)}>
-      <span>${last}</span><span class="spacer"></span><span class="dim">output ›</span></div>`;
-  }
-  return null;
+// Failed is the last command's last line of error; the card's button says
+// what runs.
+function Failed() {
+  if (!G.failed || sc.busyShown()) return null;
+  const last = sc.failedLine(G.failed);
+  return html`<div class="scm-status failed" title="show the git output" onMouseDown=${act(sc.openOutput)}>
+    <span>${last}</span><span class="spacer"></span><span class="dim">output ›</span></div>`;
 }
 
+// OpBanner names the operation in progress; the card's button finishes it.
 function OpBanner() {
   const st = G.st;
   if (!st || !st.op) return null;
   const left = st.conflicts.length;
   return html`<div class="scm-op">
-    <div><b>${st.op}</b> in progress${left ? html` · <span class="warn">${left} in conflict</span>` : ' · conflicts resolved'}</div>
-    <div class="scm-op-buttons">
-      <button class="run-btn" disabled=${left > 0} title=${left ? 'resolve and stage every conflict first' : 'finish the ' + st.op}
-        onMouseDown=${act(sc.continueOp)}>${st.op === 'merge' ? 'Commit' : 'Continue'}</button>
-      <button class="plain danger" title=${'abort the ' + st.op} onMouseDown=${act(sc.askAbort)}>Abort</button>
-    </div>
+    <span class="scm-op-what"><b>${st.op}</b> in progress${left ? html` · <span class="warn">${left} in conflict</span>` : ' · conflicts resolved'}</span>
+    <button class="plain danger" title=${'abort the ' + st.op} onMouseDown=${act(sc.askAbort)}>Abort</button>
   </div>`;
 }
 
@@ -594,6 +669,9 @@ function Sash() {
     }}></div>`;
 }
 
+// fileSections are drawn each on a card of its own.
+const fileSections = ['conflicts', 'staged', 'changes'];
+
 export function ScmPane({ header, style }) {
   const focused = S.focus === 'tree';
   let body, dock = null;
@@ -608,7 +686,12 @@ export function ScmPane({ header, style }) {
     const gitRows = rows.filter((r) => !sc.inDock(r));
     body = [];
     for (let i = 0; i < gitRows.length; ) {
-      if (gitRows[i].kind === 'blame') {
+      const sec = gitRows[i].kind === 'section' && fileSections.includes(gitRows[i].id) && gitRows[i];
+      if (sec) {
+        const group = [row(gitRows[i++])];
+        while (i < gitRows.length && gitRows[i].section === sec.id) group.push(row(gitRows[i++]));
+        body.push(html`<div class=${'scm-card ' + sec.id} key=${'card:' + sec.id}>${group}</div>`);
+      } else if (gitRows[i].kind === 'blame') {
         const group = [];
         while (i < gitRows.length && gitRows[i].kind === 'blame') group.push(row(gitRows[i++]));
         body.push(html`<div class="scm-blame-authors" key="bl:authors">${group}</div>`);
@@ -649,9 +732,9 @@ export function ScmPane({ header, style }) {
     ${header}
     <div class="pane-body">
       <${Branch} />
-      <${Status} />
+      <${Failed} />
       <${OpBanner} />
-      ${G.loaded && st && !st.notGit && html`<${CommitBox} />`}
+      ${G.loaded && st && !st.notGit && !st.error && html`<${ShipCard} />`}
       <${Filter} />
       ${G.prompt && html`<${Prompt} />`}
       <div class="tree-list scm-list">${body}</div>

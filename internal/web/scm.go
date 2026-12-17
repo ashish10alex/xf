@@ -70,11 +70,12 @@ const scmOutputMax = 200
 
 // scmTimeout bounds a command that only changes the repository; a
 // command that goes to the network, or runs a commit's hooks, has
-// scmNetTimeout.
+// scmNetTimeout. scmCountTimeout bounds counting the changed lines.
 const (
-	scmTimeout    = 30 * time.Second
-	scmNetTimeout = 3 * time.Minute
-	scmLogPage    = 20
+	scmCountTimeout = 2 * time.Second
+	scmTimeout      = 30 * time.Second
+	scmNetTimeout   = 3 * time.Minute
+	scmLogPage      = 20
 )
 
 // scmEvent is the "scm" event: the page reads the status again.
@@ -147,19 +148,23 @@ type scmView struct {
 	NotGit bool   `json:"notGit,omitempty"`
 	Error  string `json:"error,omitempty"`
 	// Prefix is the project's folder in the repository, "" at its top.
-	Prefix    string     `json:"prefix"`
-	Branch    string     `json:"branch"`
-	Head      string     `json:"head"`
-	Upstream  string     `json:"upstream,omitempty"`
-	Ahead     int        `json:"ahead"`
-	Behind    int        `json:"behind"`
-	Refs      string     `json:"refs,omitempty"`
-	Op        string     `json:"op,omitempty"`
-	Staged    []scmFile  `json:"staged"`
-	Changes   []scmFile  `json:"changes"`
-	Conflicts []scmFile  `json:"conflicts"`
-	Stashes   []stashRow `json:"stashes"`
-	Busy      string     `json:"busy,omitempty"`
+	Prefix   string `json:"prefix"`
+	Branch   string `json:"branch"`
+	Head     string `json:"head"`
+	Upstream string `json:"upstream,omitempty"`
+	// Gone says Upstream was deleted; CanPublish that there is none, and an
+	// origin to push the branch to.
+	Gone       bool       `json:"gone,omitempty"`
+	CanPublish bool       `json:"canPublish,omitempty"`
+	Ahead      int        `json:"ahead"`
+	Behind     int        `json:"behind"`
+	Refs       string     `json:"refs,omitempty"`
+	Op         string     `json:"op,omitempty"`
+	Staged     []scmFile  `json:"staged"`
+	Changes    []scmFile  `json:"changes"`
+	Conflicts  []scmFile  `json:"conflicts"`
+	Stashes    []stashRow `json:"stashes"`
+	Busy       string     `json:"busy,omitempty"`
 }
 
 func filesOf(g *gitscm.Repo, cs []gitscm.Change) []scmFile {
@@ -194,8 +199,13 @@ func (p *projectState) scmStatus(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, empty)
 		return
 	}
-	v := scmView{Prefix: g.Prefix, Branch: st.Branch, Head: st.Head, Upstream: st.Upstream, Ahead: st.Ahead, Behind: st.Behind, Refs: st.Refs, Op: st.Op,
+	// The counts are an extra: a huge difference mustn't hold up the list.
+	countCtx, countDone := context.WithTimeout(ctx, scmCountTimeout)
+	g.CountLines(countCtx, &st)
+	countDone()
+	v := scmView{Prefix: g.Prefix, Branch: st.Branch, Head: st.Head, Upstream: st.Upstream, Gone: st.Gone, Ahead: st.Ahead, Behind: st.Behind, Refs: st.Refs, Op: st.Op,
 		Staged: filesOf(g, st.Staged), Changes: filesOf(g, st.Changes), Conflicts: filesOf(g, st.Conflicts), Stashes: []stashRow{}, Busy: busy}
+	v.CanPublish = st.Branch != "" && st.Head != "" && st.Upstream == "" && g.HasOrigin(ctx)
 	if list, err := g.Stashes(ctx); err == nil {
 		now := p.deps.Now()
 		for _, s := range list {

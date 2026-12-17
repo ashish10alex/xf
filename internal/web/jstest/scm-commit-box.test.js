@@ -1,5 +1,5 @@
-// The commit box's buttons on a clean tree: nothing to commit, so Commit
-// and Commit all are dimmed, and ⌘↵ says so rather than asking git.
+// A commit on a clean tree: nothing to commit, so neither kind can be made,
+// and ⌘↵ says so rather than asking git.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
