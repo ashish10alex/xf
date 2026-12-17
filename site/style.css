@@ -626,6 +626,32 @@ q {
 .install-panels code[hidden] {
   display: none;
 }
+.install-note {
+  margin: 10px 0 0;
+  padding: 9px 12px;
+  font: 400 12.5px/1.55 var(--mono);
+  color: var(--ink-2);
+  background: color-mix(in srgb, var(--imp-amber) 9%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--imp-amber) 34%, var(--rule-2));
+  border-radius: 8px;
+}
+.install-note[hidden] {
+  display: none;
+}
+.install-note strong {
+  font-weight: 400;
+  color: var(--imp-amber);
+}
+.install-note code {
+  font-size: 0.96em;
+  color: var(--ink);
+  background: none;
+  border: 0;
+  padding: 0;
+}
+.install-note a {
+  color: var(--ink);
+}
 .install-then {
   margin: 14px 0 0 2px;
   font: 400 12.5px/1.4 var(--mono);
@@ -2438,6 +2464,9 @@ html:not(.js) .pin {
 .cta-install .install-tabs button[aria-selected="true"],
 .cta-install .install-line {
   background: var(--bg);
+}
+.cta-install .install-note {
+  background: color-mix(in srgb, var(--imp-amber) 9%, var(--bg));
 }
 .cta-foot {
   display: flex;

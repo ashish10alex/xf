@@ -6,6 +6,10 @@
       "destination": "https://raw.githubusercontent.com/ashish10alex/xf/main/scripts/install.sh"
     },
     {
+      "source": "/install.ps1",
+      "destination": "https://raw.githubusercontent.com/ashish10alex/xf/main/scripts/install.ps1"
+    },
+    {
       "source": "/skills/:skill/SKILL.md",
       "destination": "https://raw.githubusercontent.com/ashish10alex/xf/main/skills/:skill/SKILL.md"
     },
@@ -17,6 +21,19 @@
   "headers": [
     {
       "source": "/install.sh",
+      "headers": [
+        {
+          "key": "Content-Type",
+          "value": "text/plain; charset=utf-8"
+        },
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=300"
+        }
+      ]
+    },
+    {
+      "source": "/install.ps1",
       "headers": [
         {
           "key": "Content-Type",

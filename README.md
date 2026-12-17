@@ -38,11 +38,13 @@ Site: [xf.dataformtools.com](https://xf.dataformtools.com).
 
 xf is a single executable. On Windows, see [Windows](docs/windows.md#xf-on-windows).
 
-On Windows, with winget (`--scope user` needs no admin rights; Scoop and a PowerShell script are in [Windows](docs/windows.md#xf-on-windows)):
+On Windows, with PowerShell (no admin rights needed; Scoop and release zips are in [Windows](docs/windows.md#xf-on-windows)):
 
 ```powershell
-winget install AshishAlex.xf --scope user
+irm https://xf.dataformtools.com/install.ps1 | iex
 ```
+
+> **Note:** `winget install AshishAlex.xf --scope user` is pending approval on [`microsoft/winget-pkgs#471827`](https://github.com/microsoft/winget-pkgs/pull/471827) and won't work until that PR merges.
 
 On macOS, with [Homebrew](https://brew.sh):
 

@@ -116,7 +116,7 @@
             <div class="install-panels">
               <code role="tabpanel" id="cmd-brew" aria-labelledby="tab-brew" tabindex="0">brew install --cask ashish10alex/tap/xf</code>
               <code role="tabpanel" id="cmd-curl" aria-labelledby="tab-curl" tabindex="0" hidden>curl -fsSL https://xf.dataformtools.com/install.sh | sh</code>
-              <code role="tabpanel" id="cmd-win" aria-labelledby="tab-win" tabindex="0" hidden>winget install AshishAlex.xf --scope user</code>
+              <code role="tabpanel" id="cmd-win" aria-labelledby="tab-win" tabindex="0" hidden>irm https://xf.dataformtools.com/install.ps1 | iex</code>
               <code role="tabpanel" id="cmd-go" aria-labelledby="tab-go" tabindex="0" hidden>go install github.com/ashish10alex/xf/cmd/xf@latest</code>
             </div>
             <button type="button" class="copy" data-copy-active>
@@ -124,6 +124,9 @@
               <span class="copy-label">Copy</span>
             </button>
           </div>
+          <p class="install-note" data-tab-note="tab-win" hidden>
+            <strong>winget pending approval:</strong> <code>winget install AshishAlex.xf</code> will work once <a href="https://github.com/microsoft/winget-pkgs/pull/471827">winget-pkgs #471827</a> merges. Until then, use this PowerShell script, <a href="https://github.com/ashish10alex/xf/blob/main/docs/windows.md#install">Scoop, or a release zip</a> (no admin rights needed).
+          </p>
           <p class="install-then">then: <code>xf impact</code> · <code>xf cost</code> · <code>xf web</code> · <code>xf app install</code> (Mac app)</p>
         </div>
 
@@ -1175,7 +1178,7 @@ exit "$code"</code></pre>
             <div class="install-panels">
               <code role="tabpanel" id="cmd-cta-brew" aria-labelledby="tab-cta-brew" tabindex="0">brew install --cask ashish10alex/tap/xf</code>
               <code role="tabpanel" id="cmd-cta-curl" aria-labelledby="tab-cta-curl" tabindex="0" hidden>curl -fsSL https://xf.dataformtools.com/install.sh | sh</code>
-              <code role="tabpanel" id="cmd-cta-win" aria-labelledby="tab-cta-win" tabindex="0" hidden>winget install AshishAlex.xf --scope user</code>
+              <code role="tabpanel" id="cmd-cta-win" aria-labelledby="tab-cta-win" tabindex="0" hidden>irm https://xf.dataformtools.com/install.ps1 | iex</code>
               <code role="tabpanel" id="cmd-cta-go" aria-labelledby="tab-cta-go" tabindex="0" hidden>go install github.com/ashish10alex/xf/cmd/xf@latest</code>
             </div>
             <button type="button" class="copy" data-copy-active>
@@ -1183,6 +1186,9 @@ exit "$code"</code></pre>
               <span class="copy-label">Copy</span>
             </button>
           </div>
+          <p class="install-note" data-tab-note="tab-cta-win" hidden>
+            <strong>winget pending approval:</strong> <code>winget install AshishAlex.xf</code> will work once <a href="https://github.com/microsoft/winget-pkgs/pull/471827">winget-pkgs #471827</a> merges. Until then, use this PowerShell script, <a href="https://github.com/ashish10alex/xf/blob/main/docs/windows.md#install">Scoop, or a release zip</a> (no admin rights needed).
+          </p>
         </div>
 
         <div class="cta-foot">
@@ -1264,12 +1270,16 @@ exit "$code"</code></pre>
       // Tabs: the install commands, and the CI snippets.
       document.querySelectorAll("[data-tabs]").forEach(function (box) {
         var tabs = Array.prototype.slice.call(box.querySelectorAll('[role="tab"]'));
+        var notes = Array.prototype.slice.call(box.querySelectorAll("[data-tab-note]"));
         var select = function (tab, focus) {
           tabs.forEach(function (t) {
             var on = t === tab;
             t.setAttribute("aria-selected", on ? "true" : "false");
             t.tabIndex = on ? 0 : -1;
             document.getElementById(t.getAttribute("aria-controls")).hidden = !on;
+          });
+          notes.forEach(function (n) {
+            n.hidden = n.getAttribute("data-tab-note") !== tab.id;
           });
           if (focus) tab.focus();
         };
