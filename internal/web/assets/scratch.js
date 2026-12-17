@@ -2324,6 +2324,7 @@ export function scratchCommands() {
   if (run) toggle('View: results', !SC.hideResults, onMac ? '⌘j' : 'ctrl+j', toggleResults);
   toggle('View: toggle vim mode', vimOn(), '', () => toggleVimMode(say));
   add('View: colour theme', '', () => openThemePicker('theme'), themeLabel());
+  if (hooks.windowCommands) hooks.windowCommands(add);
   if (hooks.openSettings) add('View: settings', 'ctrl+,', () => { flushAllSaves().then(() => { hooks.openSettings(); redraw(); }); });
   if (hooks.checkUpdates) add('xf: check for updates', '', () => { flushAllSaves().then(() => { hooks.checkUpdates(); redraw(); }); });
   if (cur) add('Go to: editor', 'i', focusEditor);

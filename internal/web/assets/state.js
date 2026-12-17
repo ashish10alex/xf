@@ -2637,7 +2637,7 @@ export function checksCommands() {
   add('View: colour theme', '', () => openThemePicker('theme'), T.choice.theme === 'auto' ? 'auto' : themeName(T.choice.theme));
   if (hooks.openSettings) add('View: settings and project info', 'ctrl+,', () => hooks.openSettings());
   if (hooks.checkUpdates) add('xf: check for updates', '', () => hooks.checkUpdates());
-  if (hooks.openWindows) add('View: browser windows', '', hooks.openWindows, (hooks.otherWindows() + 1) + ' open');
+  if (hooks.windowCommands) hooks.windowCommands(add);
   if (S.checksPopout) {
     add('Close checks window', 'ctrl+q', () => closeChecksPopout());
   } else {
@@ -2776,7 +2776,7 @@ function commands() {
   add('Project: switch or add', '', openProjects, S.openIn === 'new-tab' ? 'in a new tab' : 'in this tab');
   const next = nextOpenProject();
   if (next) add('Project: next open project', '', cycleProject, next.name);
-  if (hooks.openWindows) add('View: browser windows', '', hooks.openWindows, (hooks.otherWindows() + 1) + ' open');
+  if (hooks.windowCommands) hooks.windowCommands(add);
   if (S.caps.branches) {
     add('Git: switch branch', 'B', openBranches, 'or make one');
     add('Git: checkout branch', 'B', openBranches, 'or make one');

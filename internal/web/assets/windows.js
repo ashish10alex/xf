@@ -10,10 +10,12 @@
 // numbers them (Window 1 is the oldest). It says hello when it starts,
 // and then what it shows ("here": its project's key and a label) when
 // that changes and when another asks ("who"), and bye when it is closed
-// or xf web has quit. A window the
-// browser froze, discarded or killed can't say bye: it drops out the
-// next time this one asks, which it does when it comes back to the front,
-// when the list opens, and every 15 seconds while it is in view.
+// or xf web has quit. Asking ("who") says what the asker shows too, so
+// every window that answers knows it again. A window the browser froze,
+// discarded or killed can't say bye: it drops out when it hasn't answered
+// twice running (once can be a window the system is keeping slow behind
+// another), and this one asks when it comes back to the front, when the
+// list opens, and every 15 seconds while it is in view.
 
 import { S, redraw, keyName, hooks, selectAction } from './state.js';
 import { importDockedChecks } from './checks.js';
@@ -21,7 +23,8 @@ import { SET } from './settings.js';
 import { SC, scratchSay } from './scratch.js';
 
 export const W = {
-  // peers are the other windows, by id: { id, since, project, label }.
+  // peers are the other windows, by id: { id, since, project, label,
+  // missed }, missed the asks in a row it hasn't answered.
   peers: new Map(),
   // open is whether the list is open, at where it opens (fixed: right,
   // and top or bottom) and cursor its row.
@@ -56,15 +59,13 @@ if (ch) {
     if (!m || typeof m !== 'object' || m.id === me.id) return;
     switch (m.t) {
       case 'hello':
+      case 'who':
         if (alive) announce('here');
         // falls through: it is here too
       case 'here':
-        W.peers.set(m.id, { id: m.id, since: Number(m.since) || 0, project: String(m.project || ''), label: String(m.label || '') });
+        W.peers.set(m.id, { id: m.id, since: Number(m.since) || 0, project: String(m.project || ''), label: String(m.label || ''), missed: 0 });
         if (heard) heard.add(m.id);
         redraw();
-        return;
-      case 'who':
-        if (alive) announce('here');
         return;
       case 'bye':
         if (W.peers.delete(m.id)) redraw();
@@ -133,15 +134,18 @@ if (ch) {
 }
 
 // ask asks every window to answer, and drops those that haven't within a
-// second: they were closed without a word.
+// second twice running: they were closed without a word.
 function ask() {
   if (!alive || heard) return;
   heard = new Set();
-  send({ t: 'who' });
+  announce('who');
   clearTimeout(askTimer);
   askTimer = setTimeout(() => {
     let gone = false;
-    for (const id of W.peers.keys()) if (!heard.has(id)) { W.peers.delete(id); gone = true; }
+    for (const [id, p] of W.peers) {
+      if (heard.has(id)) p.missed = 0;
+      else if (++p.missed >= 2) { W.peers.delete(id); gone = true; }
+    }
     heard = null;
     if (gone) redraw();
   }, 1000);
@@ -219,6 +223,16 @@ export function closeWindows() { W.open = false; redraw(); }
 export function moveWindows(n) {
   const len = windows().length;
   W.cursor = Math.min(Math.max(W.cursor + n, 0), len - 1);
+}
+
+// nextWindow brings forward the window after this one (dir 1) or before
+// it (-1), round from the last to the first: the palette's next and
+// previous window.
+export function nextWindow(dir) {
+  const list = windows();
+  if (list.length < 2) return;
+  const i = list.findIndex((w) => w.self);
+  bringForward(list[(i + dir + list.length) % list.length]);
 }
 
 // The list's keys, ahead of every other while it is open.
@@ -374,6 +388,19 @@ export function openActionInPeer(projectKey, actionId) {
 hooks.otherWindows = others;
 hooks.windowsOn = windowsOn;
 hooks.openWindows = () => openWindows(document.querySelector('.win-pill'));
+// windowCommands adds the palette's window commands with add(title,
+// key, run, state): the list, and the next and previous window while
+// there is another.
+hooks.windowCommands = (add) => {
+  const list = windows();
+  add('View: browser windows', '', hooks.openWindows, list.length + ' open');
+  if (list.length < 2) return;
+  const i = list.findIndex((w) => w.self);
+  const at = (dir) => list[(i + dir + list.length) % list.length];
+  const words = (w) => 'Window ' + w.n + (w.label ? ' · ' + w.label : '');
+  add('View: next window', '', () => nextWindow(1), words(at(1)));
+  add('View: previous window', '', () => nextWindow(-1), words(at(-1)));
+};
 hooks.dockScratchToPeer = dockToPeer;
 hooks.dockChecksToPeer = dockChecksToPeer;
 hooks.dockDepGraphToPeer = dockDepGraphToPeer;
