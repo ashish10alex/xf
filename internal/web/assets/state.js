@@ -8,9 +8,9 @@ import { diagSetup, drew, drawFailed, note, requestStart } from './diag.js';
 import { T, applyTheme, themeHooks, openThemePicker, themeName } from './theme.js';
 import { part, setWorkspaceRoot, saveWorkspace, workspaceOf, restoreParts, unsavedNow, clearSessionWorkspace } from './workspace.js';
 import { baseKey, branchesKey, closeBase, closeMerge, mergeKey, onBase, onBranch, openBase, openBranches, openMerge, openNewWorktree, readBranch } from './branches.js';
-import { answerProd, askDefer, changedKey, checkKey, closeChecks, closeChecksPopout, deferAskKey, deferOn, dockChecks, onProgress, openChanged, openCheck, openChecksPopout, openCost, openImpact, openTags, popoutChecks, recheckShowing, removeProxies, requestChanged, runTags, scrollOverlay, toggleChecksTerm, toggleChecksTermZoom, toggleDefer, toggleTag } from './checks.js';
+import { answerProd, askDefer, changedKey, checkKey, closeChecks, closeChecksPopout, deferAskKey, deferOn, dockChecks, onProgress, openChanged, openCheck, openChecksPopout, openCost, openImpact, openTags, popoutChecks, recheckShowing, removeProxies, requestChanged, runTags, scrollOverlay, toggleDefer, toggleTag } from './checks.js';
 import { errorsTabKey, errorsTabShown, nextSQLTab, pickSQLTab, readErrors, showErrorsTab, sqlTabOn } from './errors-tab.js';
-import { clearHistory, closeTerm, closeWatch, hasTabs, jobsTableKey, loadTerms, logKey, logTabs, newTerm, nextTab, nextTerm, nextTermId, openKept, openURL, openWatch, setTerms, termLabel } from './log-tabs.js';
+import { clearHistory, closeTerm, closeWatch, hasTabs, jobsTableKey, loadTerms, logKey, logTabs, newTerm, nextTab, nextTerm, nextTermId, openKept, openURL, openWatch, setTerms, termLabel, togglePageTerm, togglePageTermZoom } from './log-tabs.js';
 import { askRemoveWorktreeHere, closeScratchPicker, cycleProject, nextOpenProject, openByName, openScratchPicker, readLeftovers, openScratchWarehouse, pickScratchWarehouse, pickerKey, readOpenWorktrees, setPickerQuery, stopFind, switchProject } from './picker.js';
 import { columnsKey, copySQL, searchSQLFromPalette, sqlKey } from './sql-pane.js';
 import { unsavedIn, noteVimMode, vimOn } from './vim-mode.js';
@@ -91,8 +91,10 @@ export const S = {
   checksPopout: false,
   // checksTerm says the Checks page shows the terminal under its report;
   // checksTermFocus gives it the keys at the next draw, and
-  // checksTermZoomed fills the page with it (checks.js).
+  // checksTermZoomed fills the page with it. settingsTerm and the rest
+  // are the settings page's (log-tabs.js termPage).
   checksTerm: false, checksTermFocus: false, checksTermZoomed: false,
+  settingsTerm: false, settingsTermFocus: false, settingsTermZoomed: false,
   // inspector is the dependency inspector's state (inspector.js) while
   // its page shows (ADR 0033), else null.
   inspector: null,
@@ -2605,8 +2607,8 @@ export function checksCommands() {
   }
   if (!S.checksPopout && hasErrors()) add('Check: show errors', 'e', () => checkKey(which, 'e'));
   if (S.caps.terminal) {
-    toggle('View: terminal', S.checksTerm, termKeyLabel, () => toggleChecksTerm(true));
-    toggle('View: zoom terminal', S.checksTerm && S.checksTermZoomed, onMac ? '⌘z' : 'alt+z', toggleChecksTermZoom);
+    toggle('View: terminal', S.checksTerm, termKeyLabel, () => togglePageTerm(true));
+    toggle('View: zoom terminal', S.checksTerm && S.checksTermZoomed, onMac ? '⌘z' : 'alt+z', togglePageTermZoom);
     add(movePanelTitle(), '', togglePanelPosition);
     add('Terminal: new terminal', 'ctrl+shift+`', newTerm);
     const next = nextTermId(1);
@@ -3611,8 +3613,8 @@ export { vim, toggleColumns, toggleIncremental, toggleFlag, startRun, toggleLine
 // What other modules take from here, now kept in modules of their own.
 export { backToMergeList, canConfirmMerge, cancelWorktreeName, closeBase, closeMerge, confirmMerge, fetchBases, fetchBranches, fetchMerge, moveBase, moveBranches, moveMerge, nameWorktree, newBranchName, openBase, openBranches, openMerge, openNewWorktree, openSCMFromMerge, openWorktree, pickBase, selectMergeBranch, setBaseQuery, setBranchesQuery, setMergeQuery, setWorktreeName, switchBranch, toggleMergeRef, worktreeFolder } from './branches.js';
 export { answerDefer, deferGroups, deferOn, toggleDefer } from './checks.js';
-export { answerProd, changedCursorRows, changedListed, changedPreview, checkStale, checksKey, checksTabs, closeChecks, closeChecksPopout, dockChecks, openChanged, openCost, openImpact, openTags, popoutChecks, requestChanged, runTags, scrollOverlay, setTagsQuery, tagsRun, takeChecksTermFocus, toggleChecksTerm, toggleChecksTermZoom, toggleTag } from './checks.js';
+export { answerProd, changedCursorRows, changedListed, changedPreview, checkStale, checksKey, checksTabs, closeChecks, closeChecksPopout, dockChecks, openChanged, openCost, openImpact, openTags, popoutChecks, requestChanged, runTags, scrollOverlay, setTagsQuery, tagsRun, toggleTag } from './checks.js';
 export { actOnErrorRow, errorGroups, errorKinds, errorRows, errorsTabShown, pickSQLTab, runFix, runLogFix, showErrorsTab, sqlTabOn } from './errors-tab.js';
-export { activeTerm, termLabel, clearHistory, closeTerm, closeWatch, JOB_COLS, loadTerms, newTerm, nextTerm, nextTermId, jobsRows, jobsShown, logTabs, nextJobsSort, openURL, scrollLog, setJobsQuery, shownJobs, sortJobsBy, submitWatch } from './log-tabs.js';
+export { activeTerm, termLabel, clearHistory, closeTerm, closeWatch, JOB_COLS, loadTerms, newTerm, nextTerm, nextTermId, jobsRows, jobsShown, logTabs, nextJobsSort, openURL, scrollLog, setJobsQuery, shownJobs, sortJobsBy, submitWatch, takePageTermFocus, termPage, togglePageTerm, togglePageTermZoom } from './log-tabs.js';
 export { addFound, askStopLeftover, leftWords, openLeftover, closeScratchPicker, leaveFind, openScratchPicker, openScratchWarehouse, pickProject, pickScratchWarehouse, pickerKey, setPickerQuery, toggleFound } from './picker.js';
 export { endSQLSearch, setSQLSearchQuery } from './sql-pane.js';

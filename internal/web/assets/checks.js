@@ -245,42 +245,6 @@ export function closeChecks() {
   if (S.focus === 'source' && hooks.sourceReturn) queueMicrotask(hooks.sourceReturn);
 }
 
-// toggleChecksTerm is ctrl+` on the Checks page: it shows the project's
-// shells under the report, with the keys, as the log pane's terminal tab
-// does in the project view; again, while the terminal has the keys, it
-// hides them. ⌘j (panel) hides them whether they have the keys or not.
-// checksTermFocus gives the terminal the keys at its next draw.
-export function toggleChecksTerm(panel) {
-  if (S.checksTerm && (panel || termFocused())) {
-    if (termFocused()) document.activeElement.blur();
-    S.checksTerm = false;
-    S.checksTermZoomed = false;
-    return;
-  }
-  S.checksTerm = true;
-  S.checksTermFocus = true;
-}
-
-// toggleChecksTermZoom is ⌘z (alt+z) in the Checks page's terminal:
-// fill the page with it, or put the report back above it.
-export function toggleChecksTermZoom() {
-  if (S.checksTerm && S.checksTermZoomed) {
-    S.checksTermZoomed = false;
-  } else {
-    S.checksTerm = true;
-    S.checksTermZoomed = true;
-  }
-  S.checksTermFocus = true;
-}
-
-// takeChecksTermFocus says the Checks page's terminal takes the keys
-// this draw, once.
-export function takeChecksTermFocus() {
-  const f = S.checksTermFocus;
-  S.checksTermFocus = false;
-  return !!f;
-}
-
 // checksKey is the Checks page's key k, its buttons' too.
 export function checksKey(k) { if (S.checks) checkKey(S.checks, k); }
 

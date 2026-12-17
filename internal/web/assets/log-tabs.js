@@ -1,7 +1,7 @@
 // The log pane's tabs: the run's log, its jobs, the kept runs, the
 // preview of an action's rows (preview.js) and the terminal's shells.
 
-import { S, copy, get, hooks, openLink, post, redraw, say, setFocus, showTerm, togglePanel } from './state.js';
+import { S, copy, get, hooks, openLink, post, redraw, say, setFocus, showTerm, termFocused, togglePanel } from './state.js';
 
 export const hasTabs = () => S.caps.history;
 
@@ -79,6 +79,53 @@ export function termLabel(id) {
   return n + ' ' + (S.terms.indexOf(id) + 1);
 }
 
+// termPage is the page over the project that shows these shells in a
+// terminal of its own, under what it shows: 'settings' (which opens over
+// Checks too) or 'checks', '' for neither. S has each one's state by its
+// name: checksTerm says it shows, checksTermFocus gives it the keys at
+// the next draw, and checksTermZoomed fills the page with it.
+export const termPage = () => (hooks.settingsOpen && hooks.settingsOpen() ? 'settings' : S.checks ? 'checks' : '');
+
+// showPageTerm shows page's terminal and gives it the keys.
+function showPageTerm(page) {
+  S[page + 'Term'] = true;
+  S[page + 'TermFocus'] = true;
+}
+
+// hidePageTerm hides page's terminal, taking the keys out of it.
+function hidePageTerm(page) {
+  if (termFocused()) document.activeElement.blur();
+  S[page + 'Term'] = false;
+  S[page + 'TermZoomed'] = false;
+}
+
+// togglePageTerm is ctrl+` on such a page: it shows the terminal with the
+// keys, as the log pane's tab does in the project view; again, while the
+// terminal has the keys, it hides it. ⌘j (panel) hides it whether it has
+// the keys or not.
+export function togglePageTerm(panel) {
+  const page = termPage();
+  if (S[page + 'Term'] && (panel || termFocused())) hidePageTerm(page);
+  else showPageTerm(page);
+}
+
+// togglePageTermZoom is ⌘z (alt+z) in the page's terminal: fill the page
+// with it, or put the rest back above it.
+export function togglePageTermZoom() {
+  const page = termPage();
+  S[page + 'TermZoomed'] = !(S[page + 'Term'] && S[page + 'TermZoomed']);
+  showPageTerm(page);
+}
+
+// takePageTermFocus says the page's terminal takes the keys this draw,
+// once.
+export function takePageTermFocus() {
+  const page = termPage();
+  const f = S[page + 'TermFocus'];
+  S[page + 'TermFocus'] = false;
+  return !!f;
+}
+
 // newTerm opens another shell, shows it and gives it the keys.
 export async function newTerm() {
   if (!S.caps.terminal) return;
@@ -86,8 +133,7 @@ export async function newTerm() {
     const v = await post('/api/term/new');
     setTerms(v);
     S.termId = v.id;
-    // On the Checks page the shells show under the report.
-    if (S.checks) { S.checksTerm = true; S.checksTermFocus = true; } else showTerm();
+    if (termPage()) showPageTerm(termPage()); else showTerm();
   } catch (e) { say('terminal: ' + e.message); }
   redraw();
 }
@@ -106,7 +152,7 @@ export function nextTerm(dir = 1) {
   const id = nextTermId(dir);
   if (!id) return false;
   S.termId = id;
-  if (S.checks) { S.checksTerm = true; S.checksTermFocus = true; } else showTerm();
+  if (termPage()) showPageTerm(termPage()); else showTerm();
   return true;
 }
 
@@ -126,7 +172,8 @@ export async function closeTerm(id = activeTerm()) {
   } catch (e) { say('terminal: ' + e.message); redraw(); return; }
   if (shown && v && v.ids && v.ids.length) S.termId = v.ids[Math.max(i - 1, 0)];
   setTerms(v);
-  if (S.checks) { if (last) { S.checksTerm = false; S.checksTermZoomed = false; } else S.checksTermFocus = true; }
+  const page = termPage();
+  if (page) { if (last) hidePageTerm(page); else S[page + 'TermFocus'] = true; }
   else if (last && S.logTab === 'term' && S.showLog) togglePanel();
   else if (S.logTab === 'term' && S.showLog) setFocus('log');
   say('closed ' + (label === 'terminal' ? 'the terminal' : label));

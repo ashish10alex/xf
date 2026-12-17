@@ -4,7 +4,7 @@
 // xterm loads the first time the tab shows.
 
 import { S, hooks, post, redraw, say, setFocus, termReserved, pageFindHasKeys, onMac } from './state.js';
-import { activeTerm } from './log-tabs.js';
+import { activeTerm, termPage } from './log-tabs.js';
 
 let loading = null, Terminal = null, FitAddon = null;
 
@@ -88,8 +88,9 @@ function open(s) {
   });
   term.onData((d) => { if (!s.replaying) type(s, d); });
   s.host.addEventListener('focusin', () => {
-    // The Checks page's terminal leaves the project view's focus alone.
-    if (S.checks) { if (S.termId !== s.id) { S.termId = s.id; redraw(); } return; }
+    // The Settings and Checks pages' terminal leaves the project view's
+    // focus alone.
+    if (termPage()) { if (S.termId !== s.id) { S.termId = s.id; redraw(); } return; }
     if (S.focus !== 'log' || S.termId !== s.id) { S.termId = s.id; setFocus('log'); redraw(); }
   });
   new ResizeObserver(() => fitNow(s)).observe(s.host);

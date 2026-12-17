@@ -9,7 +9,7 @@
 // project reopens, which a banner offers. The gear at the top and , open
 // it; ctrl+q leaves it.
 
-import { S, get, getLines, post, redraw, hooks, fitFocus, pane2Default, say } from './state.js';
+import { S, get, getLines, post, redraw, hooks, fitFocus, pane2Default, say, termFocused } from './state.js';
 import { setVimKeys, setVimMode, setWrap, setLocalClipboard } from './editor.js';
 
 export const GIT = 'Git'; // defaultBranch, diffStyle, the hosts and their tokens (forge-view.js), then forgePollSeconds
@@ -220,7 +220,9 @@ async function readInfo(again) {
 // force leaves without asking (the drafts were saved or discarded).
 export function closeSettings(force) {
   if (!force && hasDraft()) { SET.closing = true; redraw(); return; }
+  if (termFocused()) document.activeElement.blur();
   SET.open = false;
+  S.settingsTermZoomed = false;
   SET.editing = '';
   SET.closing = false;
   if (infoAsk) { infoAsk.abort(); infoAsk = null; }
@@ -573,6 +575,7 @@ export function settingsKey(k) {
     }
     return true;
   }
+  if (k === 'esc' && S.settingsTermZoomed) { S.settingsTermZoomed = false; return true; }
   if (k === 'o' || k === 's') { setView(k === 'o' ? 'overview' : 'settings'); return true; }
   if (viewShown() === 'overview') return overviewKey(k);
   if (SET.mode === 'json') {

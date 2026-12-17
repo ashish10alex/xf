@@ -5,8 +5,8 @@
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { S } from '../assets/state.js';
-import { checkKey, closeChecks, openCheck, takeChecksTermFocus, toggleChecksTerm, toggleChecksTermZoom } from '../assets/checks.js';
-import { closeTerm, setTerms } from '../assets/log-tabs.js';
+import { checkKey, closeChecks, openCheck } from '../assets/checks.js';
+import { closeTerm, setTerms, takePageTermFocus, togglePageTerm, togglePageTermZoom } from '../assets/log-tabs.js';
 
 beforeEach(() => {
   Object.assign(S, {
@@ -18,10 +18,10 @@ beforeEach(() => {
 });
 
 test('ctrl+` shows the terminal with the keys, once, and leaves the log pane alone', () => {
-  toggleChecksTerm();
+  togglePageTerm();
   assert.equal(S.checksTerm, true);
-  assert.equal(takeChecksTermFocus(), true);
-  assert.equal(takeChecksTermFocus(), false);
+  assert.equal(takePageTermFocus(), true);
+  assert.equal(takePageTermFocus(), false);
   assert.equal(S.showLog, false);
   assert.equal(S.logTab, 'log');
   assert.equal(S.focus, 'source');
@@ -29,36 +29,36 @@ test('ctrl+` shows the terminal with the keys, once, and leaves the log pane alo
 
 test('ctrl+` while the terminal shows without the keys gives it them', () => {
   S.checksTerm = true;
-  toggleChecksTerm();
+  togglePageTerm();
   assert.equal(S.checksTerm, true);
-  assert.equal(takeChecksTermFocus(), true);
+  assert.equal(takePageTermFocus(), true);
 });
 
 test('⌘j hides the terminal whether it has the keys or not, and clears its zoom', () => {
   S.checksTerm = true;
   S.checksTermZoomed = true;
-  toggleChecksTerm(true);
+  togglePageTerm(true);
   assert.equal(S.checksTerm, false);
   assert.equal(S.checksTermZoomed, false);
-  toggleChecksTerm(true);
+  togglePageTerm(true);
   assert.equal(S.checksTerm, true);
   assert.equal(S.checksTermZoomed, false);
 });
 
 test('⌘z / alt+z zooms and unzooms the Checks terminal without touching the project view', () => {
   S.checksTerm = true;
-  toggleChecksTermZoom();
+  togglePageTermZoom();
   assert.equal(S.checksTerm, true);
   assert.equal(S.checksTermZoomed, true);
-  assert.equal(takeChecksTermFocus(), true);
+  assert.equal(takePageTermFocus(), true);
   assert.equal(S.zoomed, false);
   assert.equal(S.showLog, false);
   assert.equal(S.focus, 'source');
 
-  toggleChecksTermZoom();
+  togglePageTermZoom();
   assert.equal(S.checksTerm, true);
   assert.equal(S.checksTermZoomed, false);
-  assert.equal(takeChecksTermFocus(), true);
+  assert.equal(takePageTermFocus(), true);
 });
 
 test('leaving Checks, switching tabs or esc unzooms, while rechecking the same tab keeps it zoomed', () => {

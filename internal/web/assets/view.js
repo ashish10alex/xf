@@ -914,13 +914,13 @@ function TermBody({ focused }) {
 // shell, named after the command running in it, else its shell (zsh),
 // and numbered where two share a name (termLabel), × on the one shown,
 // and + for another.
-// On the Checks page (checks) they are its terminal's.
-function termTabs(checks) {
-  const shown = checks || S.logTab === 'term' ? st.activeTerm() : -1;
+// With page ('checks' or 'settings') they are that page's terminal's.
+function termTabs(page) {
+  const shown = page || S.logTab === 'term' ? st.activeTerm() : -1;
   const pick = (id) => (e) => {
     e.stopPropagation();
     S.termId = id;
-    if (checks) S.checksTermFocus = true; else { S.logTab = 'term'; st.setFocus('log'); }
+    if (page) S[page + 'TermFocus'] = true; else { S.logTab = 'term'; st.setFocus('log'); }
     redraw();
   };
   const act = (f) => (e) => { e.stopPropagation(); e.preventDefault(); f(); };
@@ -928,7 +928,7 @@ function termTabs(checks) {
   const out = [];
   ids.forEach((id, i) => {
     if (i) out.push(' │ ');
-    const on = id === shown || (!S.terms.length && (checks || S.logTab === 'term'));
+    const on = id === shown || (!S.terms.length && (page || S.logTab === 'term'));
     out.push(html`<span class=${'tab' + (on ? ' on' : '')} title=${'terminal ' + (i + 1)} onMouseDown=${pick(id)}>${st.termLabel(id)}</span>`);
     if (on && S.terms.length) out.push(html`<span class="tab-btn" title=${'close this terminal (' + st.termCloseLabel + ' in it)'} onMouseDown=${act(() => st.closeTerm(id))}>×</span>`);
   });
@@ -1990,13 +1990,10 @@ function ChecksPage() {
   const standInMode = (prodOnly, label) => html`<button class=${'tab' + (!!S.costProdOnly === prodOnly ? ' on' : '')} title="p switches between sizing missing prod tables from dev vs prod only"
     onClick=${!!S.costProdOnly === prodOnly ? undefined : key('p')}>${label}</button>`;
   const showStandInToggle = which === 'cost' && S.caps.warehouse !== 'databricks' && S.caps.warehouse !== 'snowflake';
-  const zoomed = S.caps.terminal && S.checksTerm && S.checksTermZoomed;
-  const zoomKey = st.onMac ? '⌘z' : 'alt+z';
-  const footerKeys = S.caps.terminal && S.checksTerm && st.termFocused()
-    ? [[zoomKey, zoomed ? 'unzoom' : 'zoom'], [st.logTabLabel, 'next tab'], ['ctrl+shift+`', 'new'], [st.termCloseLabel, 'close'], [st.termKeyLabel, 'hide']]
-    : [[st.commandsKey, 'commands'], ['j/k', 'scroll'], ...(tabs.length > 1 ? [['tab', 'Impact/Cost']] : []),
+  const footerKeys = pageTermKeys()
+    || [[st.commandsKey, 'commands'], ['j/k', 'scroll'], ...(tabs.length > 1 ? [['tab', 'Impact/Cost']] : []),
       ...(S.caps.terminal ? [[st.termKeyLabel, 'terminal']] : []), ['ctrl+q', S.checksPopout ? 'close' : 'back']];
-  return html`<div class=${'app checks-page' + (o.api ? ' api' : '') + (zoomed ? ' checks-term-zoomed' : '')}>
+  return html`<div class=${'app checks-page' + (o.api ? ' api' : '')}>
     <header class=${'set-top' + (canPopout ? ' can-drag' : '')} onPointerDown=${onBarDrag} title=${canPopout ? 'Drag out to move Checks into its own window' : ''}>
       <h1><span class="badge">XF</span> Checks${o.api && html`<span class="gcp"> · GCP</span>`}</h1>
       <span class="dim">${S.boot.name}</span>
@@ -2014,7 +2011,7 @@ function ChecksPage() {
       <${WindowsPill} />
       <button class="link set-close" title=${S.checksPopout ? 'Close window (ctrl+q)' : 'Close (ctrl+q)'} onClick=${() => { if (S.checksPopout) st.closeChecksPopout(); else { st.closeChecks(); redraw(); } }}>× close</button>
     </header>
-    <div class=${'checks-body' + (st.panelRight() && !zoomed ? ' panel-right' : '')}>
+    <${WithTerm}>
       <div class="checks-main">
         <div class="changed-head"><${CheckHeader} which=${which} o=${o} verb=${which === 'impact'
           ? (w) => `checking the column impact of ${w} against ${S.boot.defaultBranch}…`
@@ -2022,9 +2019,7 @@ function ChecksPage() {
         ${which === 'impact' ? html`<${ImpactReport} o=${o} />` : html`<${CostReport} o=${o} />`}
         <${GitLine} verb="check" />
       </div>
-      ${S.caps.terminal && S.checksTerm && st.panelRight() && !zoomed && html`<${PanelVSplitter} id="checksTermRight" paneSelector=".checks-term" containerSelector=".checks-body" />`}
-      ${S.caps.terminal && S.checksTerm && html`<${ChecksTerm} />`}
-    </div>
+    <//>
     <div class="footer set-footer"><${Keys} list=${footerKeys} />
       <span class="spacer"></span>${S.flash && html`<span class="warn">${S.flash}</span>`}</div>
     ${S.overlay === 'palette' && html`<${Palette} />`}
@@ -2034,17 +2029,36 @@ function ChecksPage() {
   </div>`;
 }
 
-// ChecksTerm is the Checks page's terminal, under the report while ctrl+`
-// shows it: the project's shells, the log pane's terminal tab's. A click
-// in it gives it the keys; outlined while it has them.
-function ChecksTerm() {
-  const focus = st.takeChecksTermFocus();
-  const zoomKey = st.onMac ? '⌘z' : 'alt+z';
-  const right = st.panelRight() && !S.checksTermZoomed;
-  return html`<${Pane} cls="checks-term" focused=${st.termFocused()} style=${right ? sizedRight('checksTermRight', false) : ''}
-      title=${html`${termTabs(true)}<span class="dim"> · ${zoomKey} ${S.checksTermZoomed ? 'unzooms' : 'zooms'} · ${st.termKeyLabel} hides</span>`}
-      tabs=${panelPosBtn(S.checksTermZoomed)}>
-    <div class="checks-term-body" onfocusin=${() => redraw()} onfocusout=${() => redraw()}><${TermBody} focused=${focus} /></div><//>`;
+// pageTermShown says the page (the Checks page or the settings) shows its
+// terminal. Settings opens outside a project too, which has no shells.
+const pageTermShown = () => S.mode === 'project' && S.caps.terminal && S[st.termPage() + 'Term'];
+const termZoomKey = () => (st.onMac ? '⌘z' : 'alt+z');
+
+// pageTermKeys are the footer's keys while the page's terminal has the
+// keys, else null.
+export function pageTermKeys() {
+  if (!pageTermShown() || !st.termFocused()) return null;
+  return [[termZoomKey(), S[st.termPage() + 'TermZoomed'] ? 'unzoom' : 'zoom'], [st.logTabLabel, 'next tab'], ['ctrl+shift+`', 'new'], [st.termCloseLabel, 'close'], [st.termKeyLabel, 'hide']];
+}
+
+// WithTerm is what the Checks page or the settings shows (children), and
+// under it, or beside it with the panel on the right, its terminal while
+// ctrl+` shows it: the project's shells, the log pane's terminal tab's. A
+// click in it gives it the keys; outlined while it has them.
+export function WithTerm({ children }) {
+  const page = st.termPage();
+  const shown = pageTermShown();
+  const zoomed = shown && S[page + 'TermZoomed'];
+  const right = st.panelRight() && !zoomed;
+  const size = page + 'TermRight';
+  return html`<div class=${'page-split' + (right ? ' panel-right' : '') + (zoomed ? ' term-zoomed' : '')}>
+    ${children}
+    ${shown && right && html`<${PanelVSplitter} id=${size} paneSelector=".page-term" containerSelector=".page-split" />`}
+    ${shown && html`<${Pane} cls="page-term" focused=${st.termFocused()} style=${right ? sizedRight(size, false) : ''}
+        title=${html`${termTabs(page)}<span class="dim"> · ${termZoomKey()} ${zoomed ? 'unzooms' : 'zooms'} · ${st.termKeyLabel} hides</span>`}
+        tabs=${panelPosBtn(zoomed)}>
+      <div class="page-term-body" onfocusin=${() => redraw()} onfocusout=${() => redraw()}><${TermBody} focused=${st.takePageTermFocus()} /></div><//>`}
+  </div>`;
 }
 
 // A table scrolls sideways in its own box, so the page never does.

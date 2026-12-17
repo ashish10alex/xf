@@ -12,13 +12,14 @@ import { h } from './vendor/preact.mjs';
 import { useState, useEffect, useRef } from './vendor/hooks.mjs';
 import htm from './vendor/htm.mjs';
 import * as cm from './vendor/codemirror.mjs';
-import { S, redraw, copy, openLink, pageFindHasKeys } from './state.js';
+import { S, redraw, copy, openLink, pageFindHasKeys, termKeyLabel } from './state.js';
 import { createEditor } from './editor.js';
 import * as se from './settings.js';
 import { GitHosting } from './forge-view.js';
 import { hostsMatching } from './forge.js';
 import { vimOn, savesWith } from './vim-mode.js';
 import { ProdForm, TargetPick, prodOptionsOf } from './prod-form-view.js';
+import { WithTerm, pageTermKeys } from './view.js';
 
 const html = htm.bind(h);
 const { SET } = se;
@@ -830,11 +831,12 @@ export function SettingsPage() {
     : se.hasDraft() ? html`<span class="warn">unsaved JSON draft</span>`
     : html`<span class="dim" title=${SET.saved}>All changes saved</span>`;
   const other = se.hasInfo() ? [view === 'overview' ? ['s', 'settings'] : ['o', 'overview']] : [];
-  const keys = view === 'overview'
+  if (S.mode === 'project' && S.caps.terminal) other.push([termKeyLabel, 'terminal']);
+  const keys = pageTermKeys() || (view === 'overview'
     ? [...other, ['j/k', 'scroll'], ['r', 'refresh'], ['c', 'changed settings'], ['/', 'search settings'], ...(d && d.pending.length ? [['R', 'reopen']] : []), ['ctrl+q', 'back']]
     : SET.mode === 'json'
       ? [...other, ['enter', 'edit'], ['ctrl+q', 'back'], [savesWith(), 'save'], ...(project ? [['tab', 'Global/Project']] : []), ['ctrl+w', 'leave the editor']]
-      : [...other, ['j/k', 'move'], ['enter', 'edit / next choice'], ['h/l', 'choice'], ['x', 'reset'], ['c', SET.only === 'changed' ? 'all' : 'changed only'], ...(project ? [['tab', 'Global/Project']] : []), ['/', 'search'], ...(d && d.pending.length ? [['R', 'reopen']] : []), ['ctrl+q', 'back']];
+      : [...other, ['j/k', 'move'], ['enter', 'edit / next choice'], ['h/l', 'choice'], ['x', 'reset'], ['c', SET.only === 'changed' ? 'all' : 'changed only'], ...(project ? [['tab', 'Global/Project']] : []), ['/', 'search'], ...(d && d.pending.length ? [['R', 'reopen']] : []), ['ctrl+q', 'back']]);
   return html`<div class="app settings-page">
     <header class="set-top">
       <h1><span class="badge">XF</span> Settings</h1>
@@ -855,6 +857,7 @@ export function SettingsPage() {
       <button class="run-btn" onClick=${() => se.closeSaving()}><kbd>s</kbd> Save</button>
       <button class="run-btn" onClick=${() => se.closeDiscarding()}><kbd>d</kbd> Discard</button>
       <button class="link" onClick=${() => { SET.closing = false; redraw(); }}>cancel</button></div>`}
+    <${WithTerm}><div class="set-content">
     ${SET.error && html`<p class="error">${SET.error}</p>`}
     ${view === 'overview' ? html`<div class="set-body ov-body"><div class="set-main" ref=${main}><${Overview} /></div></div>`
     : !d ? html`<div class="dim pad">reading…</div>` : html`
@@ -877,6 +880,7 @@ export function SettingsPage() {
         <div class="set-main" ref=${main}><${SettingsBody} list=${list} sections=${sections} hosts=${hosts} /></div>
       </div>
     `}
+    </div><//>
     <div class="footer set-footer">${keyList(keys)}<span class="spacer"></span>${status}</div>
   </div>`;
 }

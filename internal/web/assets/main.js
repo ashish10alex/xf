@@ -3,7 +3,7 @@
 import { h, render } from './vendor/preact.mjs';
 import { App, LostNotice } from './view.js';
 import { runScratch, toggleResults, toggleList, flushAllSaves, nextScratchTab, newDraft, closeTab, SC } from './scratch.js';
-import { S, start, onRedraw, handleKey, keyName, redraw, togglePanel, toggleTerm, isTermKey, isNewTermKey, newTerm, nextTerm, isTermCloseKey, closeTerm, toggleTermZoom, termHasKey, termFocused, pageFindKey, toggleChecksTerm, toggleChecksTermZoom, isTermZoomKey, logTabKey, nextTab, toggleRight, openSymbols, isPaletteKey, isCommandsKey, isProjectsKey, isRevealKey, openScratchPalette, setPaletteQuery, isSaveKey, saveAndCompile, onMac, appWindow, newTab, hooks, leaveOverlay, lostShown, openLink, previewShown, isPreviewZoomKey, togglePreviewZoom, zoomLogKey, zoomPane2Key } from './state.js';
+import { S, start, onRedraw, handleKey, keyName, redraw, togglePanel, toggleTerm, isTermKey, isNewTermKey, newTerm, nextTerm, isTermCloseKey, closeTerm, toggleTermZoom, termHasKey, termFocused, pageFindKey, termPage, togglePageTerm, togglePageTermZoom, isTermZoomKey, logTabKey, nextTab, toggleRight, openSymbols, isPaletteKey, isCommandsKey, isProjectsKey, isRevealKey, openScratchPalette, setPaletteQuery, isSaveKey, saveAndCompile, onMac, appWindow, newTab, hooks, leaveOverlay, lostShown, openLink, previewShown, isPreviewZoomKey, togglePreviewZoom, zoomLogKey, zoomPane2Key } from './state.js';
 import { SET, reopenAfterReload, openSettings, closeSettings } from './settings.js';
 import { T, closeThemePicker } from './theme.js';
 import { track } from './windows.js';
@@ -345,6 +345,11 @@ if (globalThis.xfApp) {
   });
 }
 
+// termHere says the terminal's keys work here: in the project view, and on
+// the Checks page and the settings, whatever the settings are over.
+const termHere = () => S.mode === 'project' && S.caps.terminal && !S.overlay &&
+  (SET.open ? !SET.closing : !S.depGraph && !SC.open);
+
 window.addEventListener('keydown', (e) => {
   if (termHasKey(e)) return; // the terminal's own
   const t = e.target;
@@ -365,18 +370,19 @@ window.addEventListener('keydown', (e) => {
   // the terminal's included, while the log pane has the keys: from inside
   // the terminal and the jobs search too (ADR 0023).
   const logDir = logTabKey(e);
-  // In the dependency inspector the same keys go round the rows' results,
-  // from its filter boxes too.
-  if (logDir && S.mode === 'project' && S.inspector && !S.overlay && hooks.inspectorCycle) {
+  // On the Checks page and the settings they go round its terminal's shells.
+  const page = termPage();
+  if (logDir && page && termHere() && S[page + 'Term'] && termFocused()) {
     e.preventDefault();
-    hooks.inspectorCycle(logDir);
+    nextTerm(logDir);
     redraw();
     return;
   }
-  // On the Checks page they go round its terminal's shells.
-  if (logDir && S.mode === 'project' && S.checks && S.checksTerm && termFocused() && !S.overlay) {
+  // In the dependency inspector the same keys go round the rows' results,
+  // from its filter boxes too.
+  if (logDir && S.mode === 'project' && S.inspector && !S.overlay && !SET.open && hooks.inspectorCycle) {
     e.preventDefault();
-    nextTerm(logDir);
+    hooks.inspectorCycle(logDir);
     redraw();
     return;
   }
@@ -408,11 +414,12 @@ window.addEventListener('keydown', (e) => {
     }
   }
   // alt+z (and ⌘z on a Mac) zooms the terminal tab from inside it, where
-  // z is the shell's, on the project view and the Checks page alike.
-  if (isTermZoomKey(e) && S.mode === 'project' && !S.overlay && !SET.open && !SC.open &&
-      ((t instanceof Element && t.closest('.xterm')) || (S.checks && S.caps.terminal && S.checksTerm && S.checksTermZoomed))) {
+  // z is the shell's, on the project view, the Checks page and the settings
+  // alike.
+  if (isTermZoomKey(e) && termHere() &&
+      ((t instanceof Element && t.closest('.xterm')) || (page && S[page + 'Term'] && S[page + 'TermZoomed']))) {
     e.preventDefault();
-    if (S.checks) toggleChecksTermZoom(); else toggleTermZoom();
+    if (page) togglePageTermZoom(); else toggleTermZoom();
     redraw();
     return;
   }
@@ -433,9 +440,10 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   // ctrl+shift+` opens another shell in the terminal tab, from anywhere
-  // in the project view and the Checks page, inside the terminal too.
+  // in the project view, the Checks page and the settings, inside the
+  // terminal too.
   if (isNewTermKey(e)) {
-    if (S.mode === 'project' && S.caps.terminal && !S.overlay && !S.depGraph && !SET.open && !SC.open) {
+    if (termHere()) {
       e.preventDefault();
       newTerm();
     }
@@ -443,11 +451,11 @@ window.addEventListener('keydown', (e) => {
   }
   // ctrl+` (and ⌘` on a Mac that leaves it to the page) shows the terminal tab with the keys, or hides the pane
   // when the terminal has them, from anywhere in the project view; on the
-  // Checks page, its own terminal under the report.
+  // Checks page and the settings, the page's own terminal.
   if (isTermKey(e)) {
-    if (S.mode === 'project' && S.caps.terminal && !S.overlay && !S.depGraph && !SET.open && !SC.open) {
+    if (termHere()) {
       e.preventDefault();
-      if (S.checks) toggleChecksTerm(); else toggleTerm();
+      if (page) togglePageTerm(); else toggleTerm();
       redraw();
     }
     return;
@@ -456,15 +464,15 @@ window.addEventListener('keydown', (e) => {
   // bottom panel in the project view (like VS Code's), on the tab it
   // showed last, even while editing in CodeMirror.
   if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && (letter(e) === 'j' || letter(e) === 'b')) {
-    if (SC.open) {
+    if (SC.open && !SET.open) {
       if (SC.editMeta) return;
       e.preventDefault();
       if (letter(e) === 'j') toggleResults(); else toggleList();
       return;
     }
-    if (letter(e) === 'j' && S.mode === 'project' && !S.overlay && !S.depGraph && !SET.open) {
+    if (letter(e) === 'j' && S.mode === 'project' && !S.overlay && (SET.open ? termHere() : !S.depGraph)) {
       e.preventDefault();
-      if (S.checks) { if (S.caps.terminal) toggleChecksTerm(true); } else togglePanel();
+      if (page) { if (S.caps.terminal) togglePageTerm(true); } else togglePanel();
       redraw();
       return;
     }
