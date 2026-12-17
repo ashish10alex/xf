@@ -724,7 +724,7 @@ export function ScmPane({ header, style }) {
   }
   const inDock = sc.inDock(sc.current());
   const note = !focused ? sc.scmKey + ' hides'
-    : inDock ? 'o open · O pipeline · tab git · ? keys'
+    : inDock ? 'o open · O pipeline · tab git'
     : dock ? 'space stage · c commit · tab ' + fg.word() + ' · ? keys'
     : 'space stage · c commit · ? keys';
   return html`<section class=${'pane tree-pane scm-pane' + (focused ? ' focused' : '')} data-pane="tree" style=${style}

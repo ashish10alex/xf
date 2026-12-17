@@ -1908,8 +1908,10 @@ body.sc-dragging { user-select: none; cursor: grabbing !important; }
    note sits in its bottom border, 9px below the row: clip, not hidden,
    since a hidden box still scrolls when code asks it to (CodeMirror
    scrolling its cursor into view, a focus()), and that shifted the
-   whole row up by those 9px, cutting off the pane titles. */
-.main-row { flex: 1; min-height: 0; display: flex; flex-direction: row; overflow: clip; overflow-clip-margin: 9px; }
+   whole row up by those 9px, cutting off the pane titles. Padding, taken
+   back by the margin, leaves the note its room: Safari and xf.app have no
+   overflow-clip-margin, and cut the note in half. */
+.main-row { flex: 1; min-height: 0; display: flex; flex-direction: row; overflow: clip; padding: 0 9px 9px; margin: 0 -9px -9px; }
 .main-row > .body { flex: 1 1 0; min-width: 0; }
 /* The rail (ADR 0035): the column's views, the terminal and the
    settings as icons, muted until the mouse comes near, the one showing
@@ -1946,6 +1948,8 @@ body.sc-dragging { user-select: none; cursor: grabbing !important; }
 .proj-row.proj-found:not(.cur) .proj-name { opacity: 0.6; }
 .proj-mark { flex: none; font-size: 11px; }
 .tree-pane .pane-body { padding: 4px 0 2px; }
+/* One line in the pane's border, however narrow the column. */
+.tree-pane > .pane-note { max-width: calc(100% - 24px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tree-list { flex: 1; min-height: 0; overflow: auto; outline: none; user-select: none; padding-bottom: 24px; }
 .tree-row {
   display: flex; align-items: center; gap: 0.6ch; padding-right: 8px;
@@ -2100,8 +2104,6 @@ body.sc-dragging { user-select: none; cursor: grabbing !important; }
   font: 13px/16px var(--mono); padding: 0 3px; border-radius: 3px;
 }
 .ps-tool:hover { color: var(--fg); background: var(--bg-2); }
-/* One line under the pane, however narrow the column. */
-.ps-pane > .pane-note { max-width: calc(100% - 24px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ps-summary { display: flex; align-items: center; gap: 0.6ch; padding: 0 8px 2px; min-height: var(--lh); font-size: 12px; white-space: nowrap; overflow: hidden; }
 .ps-summary .spacer { flex: 1; }
 .ps-file .tree-name { font-weight: 600; }
@@ -2407,7 +2409,9 @@ body.sc-dragging { user-select: none; cursor: grabbing !important; }
 .scm-sash::after { content: ""; position: absolute; left: 0; right: 0; top: 2px; height: 1px; background: var(--rule); transition: background 0.15s, height 0.15s, top 0.15s; }
 .scm-sash:hover::after, body.resizing .scm-sash::after { background: var(--focus); height: 3px; top: 1px; }
 .scm-dock { flex: none; display: flex; flex-direction: column; min-height: 0; max-height: 60%; background: color-mix(in srgb, var(--bg) 55%, var(--panel)); }
-.scm-dock.folded { border-top: 1px solid var(--rule); }
+/* Folded, its header is the pane's last row: kept clear of the note in the
+   pane's border. */
+.scm-dock.folded { border-top: 1px solid var(--rule); padding-bottom: 7px; }
 .scm-dock-list { flex: 1; min-height: 0; }
 .scm-row.scm-dock-head { flex: none; padding-left: 0.5ch; gap: 0.8ch; user-select: none; }
 .gl-mark, .gh-mark { width: 9px; height: 9px; flex: none; }
@@ -2450,7 +2454,6 @@ body.sc-dragging { user-select: none; cursor: grabbing !important; }
 }
 .cm-diff-inline .cm-peek-old { max-height: none; overflow: visible; }
 .scm-pane .tree-prompt { overflow-wrap: anywhere; }
-.scm-pane .pane-note { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* Side by side, every line keeps one line's height, so the two sides line
    up: an error's message stays on its line. */
 .diff-pane.side .cm-lens { white-space: nowrap; }
