@@ -511,6 +511,68 @@ q {
   color: var(--dim);
 }
 
+/* Launch video: a chip on the mascot card swaps Vane for the player. */
+.vane-watch {
+  position: absolute;
+  top: 12px;
+  right: 14px;
+  z-index: 2;
+  appearance: none;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: 400 11px/1 var(--mono);
+  color: var(--ink);
+  background: var(--bg-lift);
+  border: 1px solid var(--rule-2);
+  border-radius: 7px;
+  padding: 6px 9px;
+  transition: color 0.18s, border-color 0.18s;
+}
+.vane-watch svg {
+  color: var(--accent);
+}
+.vane-watch:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.vane-hero[data-video] .vane-watch svg {
+  display: none;
+}
+.vane-hero[data-video] .vane-canvas-wrap,
+.vane-hero[data-video] .vane-status,
+.vane-hero[data-video] .vane-pills,
+.vane-hero[data-video] .vane-hint {
+  visibility: hidden;
+}
+.vane-video {
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  top: 10px;
+  height: 290px;
+  display: grid;
+  place-items: center;
+  animation: vane-video-in 0.35s var(--ease);
+}
+.vane-video[hidden] {
+  display: none;
+}
+.vane-video iframe {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border: 0;
+  border-radius: 9px;
+  background: #000;
+}
+@keyframes vane-video-in {
+  from {
+    opacity: 0;
+    transform: scale(0.98);
+  }
+}
+
 .kicker {
   display: inline-flex;
   flex-wrap: wrap;

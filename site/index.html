@@ -139,6 +139,10 @@
 
       <div class="hero-aside">
         <div class="vane-hero rise" style="--d:4" data-vane="hero" data-vane-initial="pass" data-state="pass">
+          <button type="button" class="vane-watch" data-video-toggle aria-pressed="false">
+            <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M4 2.5v11l9-5.5z" fill="currentColor"/></svg>
+            <span data-video-label>Launch video 0:57</span>
+          </button>
           <div class="vane-canvas-wrap" role="button" tabindex="0" aria-label="Interactive 3D xf gatekeeper mascot Vane. Drag to orbit or click to cycle gate state.">
             <img class="vane-poster" src="vane-poster.webp" width="640" height="640" alt="Vane, the 3D xf gatekeeper mascot">
           </div>
@@ -151,6 +155,7 @@
             </div>
           </div>
           <p class="vane-hint" aria-hidden="true">drag to orbit · click to gate</p>
+          <div class="vane-video" hidden></div>
         </div>
       </div>
 
@@ -1387,6 +1392,31 @@ exit "$code"</code></pre>
         });
       }, { rootMargin: "0px 0px -8% 0px", threshold: 0.08 });
       items.forEach(function (el) { io.observe(el); });
+    })();
+
+    // Launch video: the mascot card swaps Vane for the YouTube player, and back.
+    (function () {
+      var card = document.querySelector(".vane-hero");
+      var btn = card && card.querySelector("[data-video-toggle]");
+      if (!btn) return;
+      var slot = card.querySelector(".vane-video");
+      var label = btn.querySelector("[data-video-label]");
+      btn.addEventListener("click", function () {
+        var on = !card.hasAttribute("data-video");
+        card.toggleAttribute("data-video", on);
+        btn.setAttribute("aria-pressed", on ? "true" : "false");
+        label.textContent = on ? "Back to Vane" : "Launch video 0:57";
+        slot.hidden = !on;
+        slot.textContent = "";
+        if (on) {
+          var f = document.createElement("iframe");
+          f.src = "https://www.youtube-nocookie.com/embed/Fail1Eszch8?autoplay=1&rel=0&modestbranding=1&playsinline=1";
+          f.title = "xf launch video";
+          f.allow = "autoplay; encrypted-media; picture-in-picture; fullscreen";
+          f.allowFullscreen = true;
+          slot.appendChild(f);
+        }
+      });
     })();
   </script>
 </body>
