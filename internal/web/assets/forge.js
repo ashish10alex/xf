@@ -2,8 +2,8 @@
 // (ADR 0020): the status line's pill, the region docked at the bottom of Source
 // Control, the palette's commands and Create MR. The server asks the host
 // and sends what it found as the "forge" event; the page asks it to ask
-// again on focus and on Refresh MR. Settings › Git hosting lists the
-// hosts and their tokens.
+// again on focus and on Refresh MR. Settings › Git lists the hosts and
+// their tokens, and the connect dialog (forge-connect.js) adds one.
 
 import { S, get, post, redraw, hooks, copy, say } from './state.js';
 import { openURL } from './log-tabs.js';
@@ -13,10 +13,12 @@ export const F = {
   // ask is Create MR's question, while it shows: push first?
   ask: null,
   open: {},      // a stage's or trigger job's row key → open, when toggled
-  hosts: null,   // Settings › Git hosting: hostsView
+  hosts: null,   // the hosts xf knows: hostsView
   hostsError: '',
-  // add is the host being added or changed: {host, kind, token, test}.
-  add: null,
+  found: [],     // the hosts the user's projects push to: {host, projects}
+  // who is what a host last said of its token, by the host's name:
+  // {state, user, message, at}.
+  who: {},
 };
 
 // ---- reading ----
@@ -39,7 +41,8 @@ export const on = () => !!(F.v && F.v.state && F.v.state !== 'off');
 
 const github = () => !!(F.v && F.v.kind === 'github');
 // site is the host's product name when known, '' otherwise.
-export const site = () => (on() ? (github() ? 'GitHub' : 'GitLab') : '');
+export const site = () => (on() && F.v.kind ? kindName(F.v.kind) : '');
+export const kindName = (k) => (k === 'github' ? 'GitHub' : 'GitLab');
 // word is what the host calls a merge request, short and long.
 export const word = () => (github() ? 'PR' : 'MR');
 export const longWord = () => (github() ? 'pull request' : 'merge request');
@@ -50,6 +53,9 @@ export const mrName = (m) => sigil() + m.number;
 // without the "Draft:" (or [Draft], (Draft), WIP:) its draft pill says.
 export const shownTitle = (m) => (m.draft ? m.title.replace(/^\s*(?:\[draft\]|\(draft\)|draft:|wip:)[\s:]*/i, '') || m.title : m.title);
 const hostName = () => (F.v && F.v.host) || 'the host';
+// unconnected says the branch's host has no token yet: "unknown" is a host
+// xf only has from the remote, "connect" one it knows.
+export const unconnected = () => !!F.v && (F.v.state === 'unknown' || F.v.state === 'connect');
 
 export const going = (s) => s === 'pending' || s === 'running';
 export const statusIcon = { pending: '●', running: '●', success: '✓', failed: '✗', canceled: '⊘', skipped: '»', manual: '▶' };
@@ -79,10 +85,10 @@ export function pill() {
   if (!on()) return null;
   const where = v.host + (v.path ? '/' + v.path : '');
   switch (v.state) {
-    case 'connect':
-      return { text: '⚿ connect', tone: 'dim', title: 'no token for ' + v.host + ': add one in Settings › Git', run: openHosts };
+    case 'unknown': case 'connect':
+      return { text: '⚿ connect ' + v.host, tone: 'ask', title: 'connect ' + v.host + ' to see this branch\'s ' + longWord() + ' and pipeline here', run: connectThis };
     case 'token':
-      return { text: '⚿ token', tone: 'warn', title: v.host + ' refused the token: change it in Settings › Git', run: openHosts };
+      return { text: '⚿ token', tone: 'warn', title: v.host + ' refused the token\nclick: replace it', run: connectThis };
     case 'error':
       return { text: '⚠ ' + word(), tone: 'warn', title: v.error + '\nclick: Source Control', run: showSection };
   }
@@ -122,10 +128,24 @@ export function openHosts() {
   setTimeout(go, 100);
 }
 
+// connect opens the dialog that connects a host, loaded the first time
+// (forge-connect.js, whose open takes the options).
+export async function connect(opts) {
+  let m;
+  try { [m] = await Promise.all([import('./forge-connect.js'), import('./forge-connect-view.js')]); } catch (e) { say('can\'t open the connect dialog: ' + e.message); redraw(); return; }
+  m.open(opts);
+}
+
+// connectThis connects the host the branch is on.
+export const connectThis = () => connect({ host: F.v.host, kind: F.v.kind });
+
 // ---- acting ----
+
+const notConnected = () => { say(hostName() + ' isn\'t connected yet: m in Source Control connects it'); };
 
 export function openMR() {
   const m = mr();
+  if (unconnected()) { notConnected(); return; }
   if (!on()) { say('no merge request here: the branch\'s remote isn\'t on a host xf knows (Settings › Git)'); return; }
   if (!m) { say('no ' + longWord() + ' for ' + (F.v.branch || 'this branch') + ': m creates one'); return; }
   openURL(m.url, mrName(m));
@@ -133,6 +153,7 @@ export function openMR() {
 
 export function openPipeline() {
   const p = F.v && F.v.state === 'ok' ? F.v.pipeline : null;
+  if (unconnected()) { notConnected(); return; }
   if (!p) { say(on() ? 'no pipeline for ' + (F.v.branch || 'this branch') + ' on ' + hostName() : 'no pipeline: the branch\'s remote isn\'t on a host xf knows'); return; }
   openURL(p.url, 'the pipeline');
 }
@@ -145,6 +166,7 @@ export function copyLink() {
 
 export function refresh() {
   if (!on()) { say('no merge request here: the branch\'s remote isn\'t on a host xf knows (Settings › Git)'); load(); return; }
+  if (unconnected()) { notConnected(); return; }
   check(false);
   say('asking ' + hostName() + ' again');
 }
@@ -176,7 +198,7 @@ export async function openFileInRemote(file) {
 // create is Create MR: the host's page for a new merge request, once the
 // branch is pushed; skip opens it without pushing.
 export async function create(skip) {
-  if (F.v && F.v.state === 'connect') { openHosts(); say('add a token for ' + F.v.host + ' first'); return; }
+  if (unconnected()) { connectThis(); return; }
   let r;
   try { r = await post('/api/forge/create', { skip: !!skip }); } catch (e) { say(e.message); return; }
   if (r.push) {
@@ -223,7 +245,7 @@ export async function useTarget() {
 
 // rows are the section's rows below its header: kind 'mr' the merge
 // request, 'mrnote' a line about it, 'mrbase' the target ≠ base hint,
-// 'mrcreate' Create MR, 'pipe' the pipeline, 'stage' and 'job', each
+// 'mrcreate' Create MR (or connecting the host it would be on), 'pipe' the pipeline, 'stage' and 'job', each
 // with its depth: 1 for the stages and jobs of a pipeline a trigger job
 // started, and so on.
 export function rows() {
@@ -231,12 +253,14 @@ export function rows() {
   const out = [];
   const note = (key, text, tone, more) => out.push({ key: 'f:' + key, kind: 'mrnote', text, tone: tone || 'dim', ...more });
   if (F.ask) out.push({ key: 'f:ask', kind: 'mrask', ask: F.ask });
-  if (v.state === 'connect') {
-    out.push({ key: 'f:hosts', kind: 'mrcreate', text: 'add a token for ' + v.host, run: openHosts });
+  if (unconnected()) {
+    note('why', 'this branch\'s ' + longWord() + ' and pipeline can show here', 'dim', { wrap: true });
+    out.push({ key: 'f:hosts', kind: 'mrcreate', sign: '⚿', text: 'connect ' + v.host, run: connectThis });
+    if (v.state === 'unknown') out.push({ key: 'f:ignore', kind: 'mrcreate', sign: '', keyless: true, tone: 'dim', text: 'don\'t ask for this host', run: () => ignoreHost(v.host) });
     return out;
   }
   if (v.state === 'token') {
-    out.push({ key: 'f:hosts', kind: 'mrcreate', text: v.host + ' refused the token: change it', run: openHosts, tone: 'warn' });
+    out.push({ key: 'f:hosts', kind: 'mrcreate', sign: '⚿', text: v.host + ' refused the token: replace it', run: connectThis, tone: 'warn' });
     return out;
   }
   if (v.state === 'error') {
@@ -319,7 +343,7 @@ export function key(k, r) {
       else openMR();
       return true;
     case 'O': openPipeline(); return true;
-    case 'm': if (!on()) return false; if (openOne()) say(mrName(openOne()) + ' is open: o opens it'); else create(false); return true;
+    case 'm': if (!on()) return false; if (F.v.state === 'token') connectThis(); else if (openOne()) say(mrName(openOne()) + ' is open: o opens it'); else create(false); return true;
     case 'enter': if (!isRow(r) || r.kind === 'mrnote') return false; act(r); return true;
     case 'l': case 'right': if (opens(r) && !r.open) { act(r); return true; } return false;
     case 'h': case 'left': if (opens(r) && r.open) { act(r); return true; } return false;
@@ -332,42 +356,100 @@ export function key(k, r) {
 function commands() {
   const out = [];
   const file = activeFile();
-  if (on()) {
+  const git = !!(S.caps && S.caps.branches);
+  if (on() && !unconnected()) {
     const w = word();
-    const v = F.v;
-    if (v.state === 'connect' || v.state === 'token') out.push(['Git: connect ' + v.host + ' (Settings › Git)', '', openHosts]);
     if (!openOne() && !onBase()) out.push(['Git: create ' + w, '', () => create(false)]);
     if (mr()) {
       out.push(['Git: open ' + w, '', openMR]);
       out.push(['Git: copy ' + w + ' link', '', copyLink]);
     }
-    if (file) out.push(['Git: open file on remote (' + site() + ')', '', () => openFileInRemote(), v.host]);
     out.push(['Git: open last pipeline', '', openPipeline]);
     out.push(['Git: refresh ' + w, '', refresh]);
-  } else if (file && S.caps && S.caps.branches) {
-    out.push(['Git: open file on remote', '', () => openFileInRemote()]);
+  }
+  if (file && (on() || git)) out.push(['Git: open file on remote' + (site() ? ' (' + site() + ')' : ''), '', () => openFileInRemote(), on() ? F.v.host : undefined]);
+  if (on() || git) {
+    out.push(['Git: connect a host', '', () => connect(), unconnected() ? F.v.host + ' isn\'t connected' : 'GitLab or GitHub']);
+    out.push(['Git: replace a host\'s token', '', () => connect({ replace: true }), on() && F.v.state === 'token' ? F.v.host + ' refused it' : '']);
+    out.push(['Git: hosts and tokens (Settings › Git)', '', openHosts]);
   }
   return out;
 }
 
-// ---- Settings › Git ----
+// ---- the hosts (Settings › Git and the connect dialog list them) ----
+
+// bare is a host's name as it is compared: an entry may keep its http://.
+const bare = (h) => (h || '').toLowerCase().replace(/^https?:\/\//, '');
+export const sameHost = (a, b) => bare(a) === bare(b);
+
+// hostOf is the host in what the user typed or pasted (a host, a page's
+// address, a repository's URL), '' for none. It is to show: the server
+// reads what was typed itself, SSH's aliases too (forge.HostName).
+export function hostOf(text) {
+  const t = (text || '').trim().toLowerCase();
+  const url = /^[a-z][a-z+.-]*:\/\/(?:[^@/\s]*@)?([a-z0-9][\w.-]*)(:\d+)?(?:[/?#]|$)/.exec(t);
+  if (url) return url[1] + (t.startsWith('http') ? url[2] || '' : '');
+  const scp = /^[\w.-]+@([a-z0-9][\w.-]*):/.exec(t);
+  if (scp) return scp[1];
+  const name = /^((?:[a-z0-9][\w-]*\.)+[a-z0-9][\w-]*(?::\d+)?)(?:\/\S*)?$/.exec(t);
+  return name ? name[1] : '';
+}
+
+const isHere = (h) => on() && sameHost(F.v.host, h.host);
+
+// allHosts are the hosts xf knows and those the projects push to: first
+// the ones to connect (this project's, then by how many use it), then the
+// connected, then the rest.
+export function allHosts() {
+  const out = ((F.hosts && F.hosts.hosts) || []).map((h) => ({ ...h, projects: 0 }));
+  const add = (host, projects) => {
+    const h = out.find((x) => sameHost(x.host, host));
+    if (h) h.projects = Math.max(h.projects, projects);
+    else out.push({ host, kind: '', token: '', from: '', projects });
+  };
+  for (const f of F.found) add(f.host, f.projects);
+  if (on()) add(F.v.host, 1);
+  const rank = (h) => (h.token ? 2 : h.projects ? (isHere(h) ? 0 : 1) : 3);
+  return out.map((h, i) => [h, i]).sort(([a, i], [b, j]) => rank(a) - rank(b) || b.projects - a.projects || i - j).map(([h]) => h);
+}
+
+const usedBy = (h) => (isHere(h) && h.projects < 2 ? 'this project\'s host' : h.projects ? 'used by ' + h.projects + ' of your projects' : '');
+
+// hostStatus is how host h stands: { text, tone }.
+export function hostStatus(h) {
+  const used = usedBy(h);
+  const and = used ? ' · ' + used : '';
+  if (!h.token) return { text: 'not connected' + and, tone: 'dim' };
+  const w = F.who[h.host];
+  switch (w && w.state) {
+    case 'ok': return { text: '✓ signed in as ' + w.user + and, tone: 'ok' };
+    case 'token': return { text: 'refused the token: replace it' + and, tone: 'error' };
+    case 'unreachable': return { text: 'couldn\'t reach it: is your VPN on?' + and, tone: 'warn' };
+    case 'error': return { text: w.message + and, tone: 'warn' };
+    case 'checking': return { text: 'checking the token…' + and, tone: 'dim' };
+  }
+  return { text: 'has a token' + and, tone: 'dim' };
+}
 
 // hostWords are what the hosts list is about, which a search of the
 // Settings finds it by.
-const hostWords = 'git hosting hosts tokens gitlab github merge requests pipelines';
+const hostWords = 'git hosting hosts tokens gitlab github merge requests pipelines connect';
 
 // hostsMatching are the hosts a search of the Settings shows, q
 // lowercase: all of them when q is empty or in hostWords (e.g. "git
 // hosting", "token"), else those whose name or kind has q; null when
 // none does, and the list stays hidden.
 export function hostsMatching(q) {
-  const hs = (F.hosts && F.hosts.hosts) || [];
+  const hs = allHosts();
   if (!q || hostWords.includes(q)) return hs;
   const m = hs.filter((h) => (h.host + ' ' + h.kind).toLowerCase().includes(q));
   return m.length ? m : null;
 }
 
+// loadHosts reads the hosts, and those the projects push to, which takes
+// git longer.
 export async function loadHosts() {
+  get('/api/forge/hosts/found').then((l) => { F.found = l || []; redraw(); }, () => { /* only the known ones list */ });
   try {
     F.hosts = await get('/api/forge/hosts');
     F.hostsError = F.hosts.error || '';
@@ -375,39 +457,36 @@ export async function loadHosts() {
   redraw();
 }
 
-export function startAdd(h) {
-  F.add = h ? { host: h.host, kind: h.kind, token: '', test: '', known: true } : { host: '', kind: 'gitlab', token: '', test: '', known: false };
+// checkHosts asks each host with a token who it signs in as, unless it
+// said so in the last whoFor.
+const whoFor = 5 * 60 * 1000;
+export function checkHosts() {
+  for (const h of (F.hosts && F.hosts.hosts) || []) {
+    const w = F.who[h.host];
+    if (!h.token || (w && (w.state === 'checking' || (w.state === 'ok' && Date.now() - w.at < whoFor)))) continue;
+    const mine = F.who[h.host] = { state: 'checking', at: Date.now() };
+    const done = (r) => { if (F.who[h.host] === mine) F.who[h.host] = { ...r, at: Date.now() }; redraw(); };
+    post('/api/forge/hosts/test', { host: h.host }).then(done, (e) => done({ state: 'error', message: e.message }));
+  }
   redraw();
 }
 
-export async function saveHost() {
-  const a = F.add;
-  if (!a || !a.host.trim()) { F.hostsError = 'type the host, e.g. gitlab.example.com'; redraw(); return; }
+async function changeHost(path, host) {
   try {
-    F.hosts = await post('/api/forge/hosts', { host: a.host, kind: a.kind, token: a.token });
+    F.hosts = await post(path, { host });
     F.hostsError = '';
-    F.add = null;
-  } catch (e) { F.hostsError = e.message; }
-  redraw();
+    delete F.who[host];
+    return true;
+  } catch (e) { F.hostsError = e.message; say(e.message); return false; } finally { redraw(); }
 }
 
-export async function deleteHost(h) {
-  try {
-    F.hosts = await post('/api/forge/hosts/delete', { host: h.host });
-    F.hostsError = '';
-  } catch (e) { F.hostsError = e.message; }
-  redraw();
-}
+export const deleteHost = (h) => changeHost('/api/forge/hosts/delete', h.host);
 
-// testHost says who a token signs in as: the one typed, else the saved.
-export async function testHost(h, typed) {
-  const target = typed || h;
-  target.test = 'testing…';
-  redraw();
-  try {
-    const r = await post('/api/forge/hosts/test', { host: (typed || h).host, kind: (typed || h).kind, token: typed ? typed.token : '' });
-    target.test = (r.ok ? '✓ ' : '✗ ') + r.message;
-  } catch (e) { target.test = '✗ ' + e.message; }
+// ignoreHost stops xf offering to connect the host.
+export async function ignoreHost(host) {
+  if (!await changeHost('/api/forge/hosts/ignore', host)) return;
+  F.found = F.found.filter((f) => !sameHost(f.host, host));
+  say('xf won\'t ask about ' + host + ' again: the palette\'s "Git: connect a host" still connects it');
   redraw();
 }
 

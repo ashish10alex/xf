@@ -627,15 +627,15 @@ function DockHead({ r, cur, focused }) {
   return html`<div class=${'scm-row scm-dock-head' + (cur ? ' cur' : '') + (cur && focused ? ' focused' : '')} title=${where}
       onMouseDown=${(e) => { e.stopPropagation(); e.preventDefault(); sc.clickRow(r); }}>
     <span class="tree-caret">${r.open ? '▾' : '▸'}</span>
-    <span class=${gh ? 'gh-mark' : 'gl-mark'}></span>
-    <span class="scm-dock-host">${gh ? 'GitHub' : 'GitLab'}</span>
-    <span class="scm-dock-proj">${v.path || v.host}</span>
+    ${v.kind && html`<span class=${gh ? 'gh-mark' : 'gl-mark'}></span>
+    <span class="scm-dock-host">${gh ? 'GitHub' : 'GitLab'}</span>`}
+    <span class="scm-dock-proj">${v.kind && v.path ? v.path : where}</span>
     <span class="spacer"></span>
     ${r.open
-      ? html`<span class="scm-dock-btns">
+      ? !fg.unconnected() && html`<span class="scm-dock-btns">
           <button title=${'open the ' + fg.longWord() + ' (o)'} onMouseDown=${act(fg.openMR)}>↗</button>
           <button title=${'ask the host again (Git: refresh ' + fg.word() + ')'} onMouseDown=${act(fg.refresh)}>⟳</button></span>`
-      : p && html`<span class=${'scm-dock-pill ' + p.tone + (p.stale ? ' stale' : '') + (p.going ? ' going' : '')} title=${p.title}>${p.text}</span>`}
+      : p && html`<span class=${'scm-dock-pill ' + p.tone + (p.stale ? ' stale' : '') + (p.going ? ' going' : '')} title=${p.title}>${fg.unconnected() ? '⚿ connect' : p.text}</span>`}
   </div>`;
 }
 
@@ -724,6 +724,7 @@ export function ScmPane({ header, style }) {
   }
   const inDock = sc.inDock(sc.current());
   const note = !focused ? sc.scmKey + ' hides'
+    : inDock && fg.unconnected() ? 'm connect · tab git · ? keys'
     : inDock ? 'o open · O pipeline · tab git'
     : dock ? 'space stage · c commit · tab ' + fg.word() + ' · ? keys'
     : 'space stage · c commit · ? keys';

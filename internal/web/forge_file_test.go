@@ -86,7 +86,7 @@ func TestForgeFile(t *testing.T) {
 	git("remote", "set-url", "upstream", "https://git.unknown.example/g/p.git")
 	v = fileURLView{}
 	getJSON(t, c, ts.URL+"/api/forge/file?file=a.sqlx", &v)
-	if v.URL != "" || !strings.Contains(v.Message, "Settings › Git") {
+	if v.URL != "" || !strings.Contains(v.Message, "Git: connect a host") {
 		t.Errorf("unknown host = %+v", v)
 	}
 

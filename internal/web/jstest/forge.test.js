@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { F, rows, pill, key, shownTitle, hostsMatching, openFileInRemote } from '../assets/forge.js';
+import { F, rows, pill, key, shownTitle, hostsMatching, openFileInRemote, allHosts, hostOf, hostStatus, connectThis } from '../assets/forge.js';
 
 const view = (pipeline, mr) => ({ state: 'ok', kind: 'gitlab', host: 'gitlab.example.com', path: 'g/p', branch: 'feat', base: 'develop',
   mr: mr || { number: 42, title: 'Feat', state: 'open', source: 'feat', target: 'develop', approvals: 0, required: 1, unresolved: 0, blockers: null },
@@ -253,4 +253,50 @@ test('openFileInRemote requests /api/forge/file and opens the URL', async () => 
     window.open = origOpen;
     hooks.sourceFile = prevSourceFile;
   }
+});
+
+// A branch on a host xf doesn't know said nothing at all: no pill, no
+// region, and no command to connect it.
+test('a host with no token offers to connect it, in the pill, Source Control and the palette', async () => {
+  const { S, hooks } = await import('../assets/state.js');
+  const prevCaps = S.caps;
+  S.caps = { ...(S.caps || {}), branches: true };
+  try {
+    F.v = { state: 'unknown', kind: '', host: 'git.example.com', path: 'g/p', branch: 'feat', base: 'main' };
+    assert.equal(pill().text, '⚿ connect git.example.com');
+    assert.equal(pill().run, connectThis);
+    assert.deepEqual(rows().map((r) => r.key), ['f:why', 'f:hosts', 'f:ignore']);
+    assert.equal(hooks.remoteSite(), 'Remote', 'what it runs isn\'t known yet');
+    const hint = () => hooks.forgeCommands().find(([t]) => t === 'Git: connect a host')[3];
+    assert.equal(hint(), 'git.example.com isn\'t connected');
+    assert.equal(hooks.forgeCommands().some(([t]) => t.startsWith('Git: create')), false);
+
+    F.v = { ...F.v, state: 'connect', kind: 'gitlab' };
+    assert.deepEqual(rows().map((r) => r.key), ['f:why', 'f:hosts'], 'a host xf knows isn\'t ignored');
+
+    F.v = { state: 'off' };
+    assert.equal(hint(), 'GitLab or GitHub', 'with no remote the palette still connects one');
+  } finally { F.v = null; S.caps = prevCaps; }
+});
+
+test('the hosts to connect list first, this project\'s before the rest, then the connected', () => {
+  F.hosts = { hosts: [{ host: 'gitlab.com', kind: 'gitlab', builtin: true }, { host: 'github.com', kind: 'github', builtin: true, token: 'ghp…1234', from: 'file' }] };
+  F.found = [{ host: 'git.busy.example', projects: 5 }, { host: 'github.com', projects: 3 }, { host: 'git.example.com', projects: 1 }];
+  F.v = { state: 'unknown', host: 'git.example.com' };
+  try {
+    assert.deepEqual(allHosts().map((h) => h.host), ['git.example.com', 'git.busy.example', 'github.com', 'gitlab.com']);
+    assert.equal(hostStatus(allHosts()[0]).text, 'not connected · this project\'s host');
+    assert.equal(hostStatus(allHosts()[2]).text, 'has a token · used by 3 of your projects');
+    F.who = { 'github.com': { state: 'ok', user: 'sam' } };
+    assert.match(hostStatus(allHosts()[2]).text, /^✓ signed in as sam/);
+  } finally { F.hosts = null; F.found = []; F.who = {}; F.v = null; }
+});
+
+test('hostOf finds the host in a URL, a remote or a bare name', () => {
+  for (const [typed, want] of [
+    ['gitlab.example.com', 'gitlab.example.com'], ['GitLab.example.com/group/repo', 'gitlab.example.com'],
+    ['https://user:pw@gitlab.example.com/g/r.git', 'gitlab.example.com'], ['http://127.0.0.1:8080/g/r', '127.0.0.1:8080'],
+    ['git@gitlab.example.com:g/r.git', 'gitlab.example.com'], ['ssh://git@gitlab.example.com:2222/g/r.git', 'gitlab.example.com'],
+    ['gitlab', ''], ['two words', ''], ['', ''],
+  ]) assert.equal(hostOf(typed), want, typed);
 });

@@ -2379,6 +2379,7 @@ body.sc-dragging { user-select: none; cursor: grabbing !important; }
 /* The branch's merge request and pipeline (forge.js, ADR 0019). */
 .forge-pill { white-space: nowrap; }
 .forge-pill.stale { opacity: 0.55; }
+.forge-pill.ask { color: var(--blue); max-width: 34ch; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
 .forge-pill.going, .forge-st.going { animation: forge-pulse 1.6s ease-in-out infinite; }
 @keyframes forge-pulse { 50% { opacity: 0.45; } }
 @media (prefers-reduced-motion: reduce) { .forge-pill.going, .forge-st.going { animation: none; } }
@@ -2395,14 +2396,31 @@ body.sc-dragging { user-select: none; cursor: grabbing !important; }
 .forge-took { min-width: 6ch; text-align: right; }
 .forge-ran.shrink { flex: 0 10 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .scm-row.forge-note { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
+.scm-row.forge-note.wrap { white-space: normal; height: auto; }
 .scm-row.forge-create .scm-name { color: var(--blue); }
 .scm-row.forge-create.warn .scm-name { color: var(--amber); }
+.scm-row.forge-create.dim .scm-name { color: var(--dim); }
 .forge-ask { margin: 2px 0 4px; white-space: normal; min-width: 0; max-width: 100%; box-sizing: border-box; }
 .forge-hosts { margin-bottom: 4px; }
 .forge-hosts .set-doc code { font: 12px/1.45 var(--mono); color: var(--fg); }
 .forge-hosts .set-src.ok { color: var(--green); }
 .forge-hosts .set-src.error { color: var(--red); }
-.forge-add-row { padding: 10px 12px 8px 16px; }
+.forge-hosts .set-doc.ok { color: var(--green); }
+.forge-hosts .set-doc.warn { color: var(--amber); }
+.forge-hosts .set-doc.error { color: var(--red); }
+.forge-add { display: flex; gap: 8px; align-items: center; padding: 8px 12px 10px 16px; }
+.forge-add .set-input { flex: 1; min-width: 0; max-width: 480px; }
+.forge-where { padding: 10px 12px 8px 16px; color: var(--dim); font: 13px/1.45 var(--sans); }
+.forge-where summary { cursor: pointer; width: max-content; }
+.forge-where p { margin: 6px 0 0; }
+.forge-where code { font: 12px/1.45 var(--mono); color: var(--fg); }
+/* The connect dialog (forge-connect-view.js). */
+.forge-connect { width: min(580px, 94vw); }
+.fc-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.fc-host { overflow-wrap: anywhere; }
+.fc-page { display: flex; flex-direction: column; gap: 6px; min-height: 0; outline: none; }
+.fc-body { padding: 2px 4px 6px; font: 13px/1.5 var(--sans); overflow-wrap: anywhere; }
+.fc-body .link.blue { color: var(--blue); }
 
 /* The merge request's region, docked below git's behind a sash. */
 .scm-sash { flex: none; height: 5px; cursor: row-resize; position: relative; touch-action: none; }
@@ -2423,6 +2441,7 @@ body.sc-dragging { user-select: none; cursor: grabbing !important; }
 .scm-dock-btns button { border: 0; background: transparent; color: var(--dim); font: 12px/1 var(--mono); cursor: pointer; padding: 1px 4px; border-radius: 3px; }
 .scm-dock-btns button:hover { color: var(--fg); background: color-mix(in srgb, var(--bg) 60%, transparent); }
 .scm-dock-pill { flex: none; font-size: 11px; padding: 0 6px; border-radius: 8px; line-height: 16px; background: color-mix(in srgb, currentColor 14%, transparent); }
+.scm-dock-pill.ask { color: var(--blue); }
 .scm-dock-pill.stale { opacity: 0.55; }
 .scm-dock-pill.going { animation: forge-pulse 1.6s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) { .scm-dock-pill.going { animation: none; } }

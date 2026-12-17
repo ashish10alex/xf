@@ -3,10 +3,13 @@ package forge
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
+	"net"
 	"net/url"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 
@@ -60,6 +63,47 @@ func Remotes(ctx context.Context, dir string) []string {
 	return names
 }
 
+// RemoteHosts are the hosts dir's remotes push to, each once, as the store
+// names the ones xf knows; an SSH alias is the host it stands for.
+func RemoteHosts(ctx context.Context, s *Store, dir string) []string {
+	out, err := cmdrun.Git(ctx, dir, "remote", "-v").Output()
+	if err != nil {
+		return nil
+	}
+	var hosts []string
+	for line := range strings.SplitSeq(string(out), "\n") {
+		// origin<tab>git@host:path (push)
+		_, u, _ := strings.Cut(strings.TrimSpace(line), "\t")
+		u, ok := strings.CutSuffix(u, " (push)")
+		if !ok {
+			continue
+		}
+		r, ok := ParseRemote(u)
+		if !ok {
+			continue
+		}
+		host := RemoteHost(ctx, r)
+		if a, ok := Match(ctx, s, r); ok {
+			host = a.Name
+		}
+		if !slices.Contains(hosts, host) {
+			hosts = append(hosts, host)
+		}
+	}
+	return hosts
+}
+
+// RemoteHost is r's host, the real one for an SSH alias; not its IP
+// address, which its web pages seldom answer at.
+func RemoteHost(ctx context.Context, r Remote) string {
+	if r.SSH {
+		if h := SSHHost(ctx, r.Host); net.ParseIP(h) == nil {
+			return h
+		}
+	}
+	return r.Host
+}
+
 // Remote is a remote's URL in parts: its host, the project's path on it,
 // and whether it goes over SSH, where the host may be an alias of
 // ~/.ssh/config.
@@ -109,6 +153,9 @@ func ParseRemote(raw string) (Remote, bool) {
 	return r, true
 }
 
+// sshFronts are the hosts that take SSH on port 443 for another.
+var sshFronts = map[string]string{"ssh.github.com": "github.com", "altssh.gitlab.com": "gitlab.com"}
+
 // sshHosts are the real hosts of the SSH aliases asked about so far.
 var sshHosts sync.Map
 
@@ -116,6 +163,9 @@ var sshHosts sync.Map
 // from ~/.ssh/config; the alias itself when ssh says nothing else or
 // isn't there.
 func SSHHost(ctx context.Context, alias string) string {
+	if strings.HasPrefix(alias, "-") {
+		return alias // an option to ssh, not a host
+	}
 	if v, ok := sshHosts.Load(alias); ok {
 		return v.(string)
 	}
@@ -128,9 +178,9 @@ func SSHHost(ctx context.Context, alias string) string {
 				break
 			}
 		}
-		sshHosts.Store(alias, host)
+		sshHosts.Store(alias, cmp.Or(sshFronts[host], host))
 	}
-	return host
+	return cmp.Or(sshFronts[host], host)
 }
 
 // Match is the host xf knows that a remote is on, trying an SSH alias's

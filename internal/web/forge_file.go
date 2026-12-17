@@ -76,7 +76,7 @@ func (p *projectState) forgeFile(w http.ResponseWriter, r *http.Request) {
 	}
 	a, ok := forge.Match(ctx, p.forgeCfg.Hosts, rm)
 	if !ok {
-		writeJSON(w, fileURLView{Message: rm.Host + " isn't a host xf knows: add it in Settings › Git"})
+		writeJSON(w, fileURLView{Message: rm.Host + " isn't connected: the palette's \"Git: connect a host\" adds it"})
 		return
 	}
 	ref, note, errMsg := p.remoteFileRef(ctx, g, st, remote)

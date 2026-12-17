@@ -14,18 +14,32 @@ import (
 // host and the merge request that brought it in. The host is asked when a
 // card first shows a commit, and its answer kept a while.
 
-// forgeRepo is the project's repository on its host, through the
-// branch's push remote ("" for a detached HEAD, which uses origin), and
-// the host as xf knows it; ok is false with no repository, no remote, or
-// a host xf doesn't know.
+// forgeRepo is the project's repository on its host, and the host as xf
+// knows it; ok is false with no remote (see forgeRemote) or a host xf
+// doesn't know.
 func (p *projectState) forgeRepo(ctx context.Context) (branch string, repo forge.Repo, a forge.Access, ok bool) {
+	branch, rm, ok := p.forgeRemote(ctx)
+	if !ok {
+		return "", repo, a, false
+	}
+	a, ok = forge.Match(ctx, p.forgeCfg.Hosts, rm)
+	if !ok {
+		return "", repo, a, false
+	}
+	return branch, forge.RepoAt(a.Kind, a.Name, rm.Path), a, true
+}
+
+// forgeRemote is the checked-out branch ("" for a detached HEAD) and the
+// remote it pushes to (origin for a detached HEAD); ok is false with no
+// repository, no remote, or one whose URL names no host.
+func (p *projectState) forgeRemote(ctx context.Context) (branch string, rm forge.Remote, ok bool) {
 	g, err := gitscm.Open(ctx, p.deps.Root)
 	if err != nil {
-		return "", repo, a, false
+		return "", rm, false
 	}
 	st, err := g.Status(ctx)
 	if err != nil {
-		return "", repo, a, false
+		return "", rm, false
 	}
 	remote := "origin"
 	if st.Branch != "" {
@@ -33,17 +47,10 @@ func (p *projectState) forgeRepo(ctx context.Context) (branch string, repo forge
 	}
 	raw, err := forge.RemoteURL(ctx, g.Top, remote)
 	if err != nil {
-		return "", repo, a, false
+		return "", rm, false
 	}
-	r, ok := forge.ParseRemote(raw)
-	if !ok {
-		return "", repo, a, false
-	}
-	a, ok = forge.Match(ctx, p.forgeCfg.Hosts, r)
-	if !ok {
-		return "", repo, a, false
-	}
-	return st.Branch, forge.RepoAt(a.Kind, a.Name, r.Path), a, true
+	rm, ok = forge.ParseRemote(raw)
+	return st.Branch, rm, ok
 }
 
 // commitView is GET /api/forge/commit's answer.

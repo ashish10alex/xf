@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -28,6 +29,8 @@ type fakeHost struct {
 	// commitMRs are CommitMR's answers, by SHA.
 	commitMRs   map[string]*forge.MR
 	commitCalls int
+	// whoErr is Whoami's answer, nil for ada.
+	whoErr error
 }
 
 func (f *fakeHost) Find(_ context.Context, repo forge.Repo, branch, base string) (forge.Found, error) {
@@ -38,7 +41,14 @@ func (f *fakeHost) Find(_ context.Context, repo forge.Repo, branch, base string)
 	return f.found, f.err
 }
 
-func (f *fakeHost) Whoami(context.Context, forge.Repo) (string, error) { return "ada", nil }
+func (f *fakeHost) Whoami(context.Context, forge.Repo) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.whoErr != nil {
+		return "", f.whoErr
+	}
+	return "ada", nil
+}
 
 func (f *fakeHost) CommitMR(_ context.Context, _ forge.Repo, sha string) (*forge.MR, error) {
 	f.mu.Lock()
@@ -209,39 +219,121 @@ func TestForgeStates(t *testing.T) {
 	if !strings.Contains(v.TokenPage, "gitlab.example.com/-/user_settings/personal_access_tokens") {
 		t.Errorf("token page %q", v.TokenPage)
 	}
-	// A host xf doesn't know shows nothing.
+	// A host xf doesn't know is named, for the page to offer it, until the
+	// user says not to.
 	git("remote", "set-url", "origin", "https://git.unknown.example/group/proj.git")
 	postJSON(t, c, ts.URL+"/api/forge/check", map[string]any{}, nil)
+	waitFor(t, func() bool { v = forgeNow(t, c, ts); return v.State == "unknown" })
+	if v.Host != "git.unknown.example" || v.Path != "group/proj" || v.Kind != "" || v.Branch != "feat" {
+		t.Errorf("unknown: %+v", v)
+	}
+	postJSON(t, c, ts.URL+"/api/forge/hosts/ignore", map[string]any{"host": "git.unknown.example"}, nil)
 	waitFor(t, func() bool { v = forgeNow(t, c, ts); return v.State == "off" })
+	// One that runs something else is never offered.
+	git("remote", "set-url", "origin", "git@bitbucket.org:group/proj.git")
+	postJSON(t, c, ts.URL+"/api/forge/check", map[string]any{}, nil)
+	waitFor(t, func() bool { v = forgeNow(t, c, ts); return v.State == "off" && !v.Checking })
 }
 
 func TestForgeHosts(t *testing.T) {
-	_, ts, c, _, _, _ := forgeTest(t)
+	_, ts, c, host, store, git := forgeTest(t)
 	var hv hostsView
 	getJSON(t, c, ts.URL+"/api/forge/hosts", &hv)
 	if len(hv.Hosts) != 3 || hv.Hosts[0].Host != "gitlab.example.com" || hv.Hosts[0].Token != "••••1234" || hv.Hosts[0].From != "file" {
 		t.Fatalf("hosts %+v", hv)
 	}
-	postJSON(t, c, ts.URL+"/api/forge/hosts", map[string]any{"host": "https://GHE.example.com/", "kind": "github", "token": "ghp_0123456789"}, &hv)
-	if len(hv.Hosts) != 4 || hv.Hosts[1].Host != "ghe.example.com" || hv.Hosts[1].Kind != forge.GitHub || !strings.Contains(hv.Hosts[1].TokenPage, "ghe.example.com/settings/tokens/new") {
-		t.Fatalf("added %+v", hv)
+	connect := func(host, kind, token string) (a hostAnswer) {
+		t.Helper()
+		postJSON(t, c, ts.URL+"/api/forge/hosts", map[string]any{"host": host, "kind": kind, "token": token}, &a)
+		return a
 	}
-	var ok okView
-	postJSON(t, c, ts.URL+"/api/forge/hosts/test", map[string]any{"host": "ghe.example.com"}, &ok)
-	if !ok.OK || ok.Message != "signed in to ghe.example.com as ada" {
-		t.Errorf("test %+v", ok)
+	a := connect("https://GHE.example.com/", "github", "ghp_0123456789")
+	if a.State != "ok" || a.User != "ada" || a.Hosts == nil || len(a.Hosts.Hosts) != 4 {
+		t.Fatalf("connected %+v", a)
 	}
+	if h := a.Hosts.Hosts[1]; h.Host != "ghe.example.com" || h.Kind != forge.GitHub || !strings.Contains(h.TokenPage, "ghe.example.com/settings/tokens/new") {
+		t.Errorf("added %+v", h)
+	}
+	var tested hostAnswer
+	postJSON(t, c, ts.URL+"/api/forge/hosts/test", map[string]any{"host": "ghe.example.com"}, &tested)
+	if tested.State != "ok" || tested.User != "ada" {
+		t.Errorf("test %+v", tested)
+	}
+
+	// Nothing is saved until the host takes the token, and the one there
+	// stays.
+	host.mu.Lock()
+	host.whoErr = forge.ErrToken
+	host.mu.Unlock()
+	if a := connect("ghe.example.com", "github", "ghp_wrong"); a.State != "token" || a.Hosts != nil {
+		t.Errorf("a refused token: %+v", a)
+	}
+	if k, _ := store.Lookup("ghe.example.com"); k.Token != "ghp_0123456789" {
+		t.Errorf("a refused token was saved: %+v", k)
+	}
+	host.mu.Lock()
+	host.whoErr = &forge.UnreachableError{Host: "new.example.com", Err: errors.New("no route")}
+	host.mu.Unlock()
+	if a := connect("new.example.com", "gitlab", "glpat-x"); a.State != "unreachable" {
+		t.Errorf("unreachable: %+v", a)
+	}
+	if a := connect("new.example.com", "bitbucket", "x"); a.State != "kind" {
+		t.Errorf("a bad kind: %+v", a)
+	}
+	if a := connect("new.example.com", "gitlab", " "); a.State != "token" {
+		t.Errorf("no token: %+v", a)
+	}
+	if _, ok := store.Lookup("new.example.com"); ok {
+		t.Error("a host xf couldn't check was saved")
+	}
+
 	postJSON(t, c, ts.URL+"/api/forge/hosts/delete", map[string]any{"host": "ghe.example.com"}, &hv)
 	if len(hv.Hosts) != 3 {
 		t.Errorf("deleted %+v", hv)
 	}
-	res, err := c.Post(ts.URL+"/api/forge/hosts", "application/json", strings.NewReader(`{"host":"x","kind":"bitbucket"}`))
-	if err != nil {
-		t.Fatal(err)
+
+	// The hosts the projects push to.
+	git("remote", "add", "other", "https://git.unknown.example/group/proj.git")
+	git("remote", "add", "bb", "git@bitbucket.org:group/proj.git")
+	var found []foundHost
+	getJSON(t, c, ts.URL+"/api/forge/hosts/found", &found)
+	if want := []foundHost{{"git.unknown.example", 1}, {"gitlab.example.com", 1}}; !slices.Equal(found, want) {
+		t.Errorf("found %+v, want %+v", found, want)
 	}
-	res.Body.Close()
-	if res.StatusCode != http.StatusUnprocessableEntity {
-		t.Errorf("a bad kind: %s", res.Status)
+}
+
+func TestForgeDetect(t *testing.T) {
+	_, ts, c, _, _, _ := forgeTest(t)
+	lab := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v4/version" {
+			http.NotFound(w, r)
+			return
+		}
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"message":"401 Unauthorized"}`))
+	}))
+	defer lab.Close()
+	other := httptest.NewServer(http.NotFoundHandler())
+	defer other.Close()
+	down := httptest.NewServer(http.NotFoundHandler())
+	down.Close()
+	for _, tc := range []struct {
+		host, kind, state string
+		want              forge.Kind
+	}{
+		{lab.URL + "/group/proj", "", "ok", forge.GitLab},
+		{"git@gitlab.example.com:g/p.git", "", "ok", forge.GitLab}, // known: not asked
+		{"github.com", "", "ok", forge.GitHub},
+		{other.URL, "", "kind", ""},
+		{other.URL, "github", "ok", forge.GitHub}, // as the user said
+		{down.URL, "", "unreachable", ""},
+		{"not a host", "", "host", ""},
+	} {
+		var a hostAnswer
+		postJSON(t, c, ts.URL+"/api/forge/hosts/detect", map[string]any{"host": tc.host, "kind": tc.kind}, &a)
+		if a.State != tc.state || a.Kind != tc.want || (a.State == "ok") != (a.TokenPage != "") {
+			t.Errorf("detect %s (%s): %+v", tc.host, tc.kind, a)
+		}
 	}
 }
 

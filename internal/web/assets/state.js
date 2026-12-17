@@ -3194,6 +3194,8 @@ export function handleKey(k) {
   if (vimSeqHeld.length && (S.mode !== 'project' || S.overlay || S.checks || S.inspector || S.depGraph || S.sqlSearch.typing ||
       (hooks.settingsOpen && hooks.settingsOpen()) || (hooks.scratchOpen && hooks.scratchOpen()) ||
       k === 'palette' || k === 'commands' || k === 'ctrl+c')) clearVimSeq();
+  // The connect dialog is over any page, the Settings included.
+  if (S.overlay === 'forgeConnect') return hooks.forgeConnectKey(k);
   if (hooks.settingsOpen && hooks.settingsOpen()) return hooks.settingsKey(k);
   if (S.mode === 'picker') return pickerKey(k);
   if (S.mode !== 'project') return false;
@@ -3413,6 +3415,7 @@ export function closeOverlay() {
   if (S.overlay === 'palette') { cancelPalette(); return; }
   if (S.overlay === 'base') { closeBase(); return; }
   if (S.overlay === 'merge') { closeMerge(); return; }
+  if (S.overlay === 'forgeConnect') { hooks.forgeConnectClose(); return; }
   if (S.overlay === 'projects') S.scratchPick = null;
   S.overlay = null;
 }
@@ -3421,6 +3424,7 @@ export function closeOverlay() {
 // your changes and a confirm says no; one whose esc only clears its box is
 // closed anyway.
 export function leaveOverlay() {
+  if (S.overlay === 'forgeConnect') { closeOverlay(); return; }
   if (!S.overlay || S.mode !== 'project') return;
   if (S.overlay === 'palette') { closeOverlay(); return; }
   handleKey('esc');

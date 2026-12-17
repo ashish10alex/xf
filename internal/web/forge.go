@@ -55,8 +55,10 @@ func (f *Forge) poll() time.Duration {
 // forgeView is the "forge" event, and GET /api/forge's answer.
 type forgeView struct {
 	// State is "off" (nothing to show: no repository, no remote, or a
-	// host xf doesn't know), "connect" (no token for the host), "token"
-	// (the host refused it), "ok" or "error".
+	// host xf can't read or isn't to ask about), "unknown" (a host xf
+	// doesn't know, which it offers to connect; Kind is then empty),
+	// "connect" (no token for the host), "token" (the host refused it),
+	// "ok" or "error".
 	State string     `json:"state"`
 	Kind  forge.Kind `json:"kind,omitempty"`
 	Host  string     `json:"host,omitempty"`
@@ -201,10 +203,19 @@ func (p *projectState) forgeTimed() {
 // reached.
 func (p *projectState) lookForge(ctx context.Context, was forgeView) (v forgeView, unreachable bool) {
 	off := forgeView{State: "off"}
-	branch, repo, a, ok := p.forgeRepo(ctx)
+	branch, rm, ok := p.forgeRemote(ctx)
 	if !ok || branch == "" {
 		return off, false
 	}
+	a, ok := forge.Match(ctx, p.forgeCfg.Hosts, rm)
+	if !ok {
+		host := forge.RemoteHost(ctx, rm)
+		if !p.forgeCfg.Hosts.Offer(host) {
+			return off, false
+		}
+		return forgeView{State: "unknown", Host: host, Path: rm.Path, Branch: branch, Base: p.baseBranch()}, false
+	}
+	repo := forge.RepoAt(a.Kind, a.Name, rm.Path)
 	v = forgeView{Kind: a.Kind, Host: repo.Host, Path: repo.Path, Web: repo.Web, Branch: branch, Base: p.baseBranch(),
 		TokenPage: forge.TokenPage(a.Kind, a.Name)}
 	if a.Token == "" {
@@ -383,7 +394,7 @@ func (p *projectState) forgeCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	a, ok := forge.Match(ctx, p.forgeCfg.Hosts, rm)
 	if !ok {
-		writeJSON(w, createView{Message: rm.Host + " isn't a host xf knows: add it in Settings › Git"})
+		writeJSON(w, createView{Message: rm.Host + " isn't connected: the palette's \"Git: connect a host\" adds it"})
 		return
 	}
 	title, _ := g.HeadMessage(ctx)
@@ -406,143 +417,6 @@ func mrSigil(k forge.Kind) string {
 		return "#"
 	}
 	return "!"
-}
-
-// ---- hosts (Settings › Git) ----
-
-func (s *Server) forgeRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /api/forge/hosts", s.forgeHosts)
-	mux.HandleFunc("POST /api/forge/hosts", s.forgeSetHost)
-	mux.HandleFunc("POST /api/forge/hosts/delete", s.forgeDeleteHost)
-	mux.HandleFunc("POST /api/forge/hosts/test", s.forgeTestHost)
-}
-
-// hostView is a host as Settings › Git lists it: its token
-// masked, and where the token comes from ("file", an environment
-// variable's name, or "" for none).
-type hostView struct {
-	Host      string     `json:"host"`
-	Kind      forge.Kind `json:"kind"`
-	Token     string     `json:"token"`
-	From      string     `json:"from"`
-	Builtin   bool       `json:"builtin,omitempty"`
-	Entry     bool       `json:"entry,omitempty"`
-	TokenPage string     `json:"tokenPage"`
-}
-
-type hostsView struct {
-	// Path is tokens.json's.
-	Path  string     `json:"path"`
-	Hosts []hostView `json:"hosts"`
-	Error string     `json:"error,omitempty"`
-}
-
-func (s *Server) hostsView() hostsView {
-	f := s.cfg.Forge
-	if f == nil || f.Hosts == nil {
-		return hostsView{Hosts: []hostView{}, Error: "Git hosting isn't available here"}
-	}
-	v := hostsView{Path: f.Hosts.Path, Hosts: []hostView{}}
-	all, err := f.Hosts.Hosts()
-	if err != nil {
-		v.Error = err.Error()
-	}
-	for _, a := range all {
-		v.Hosts = append(v.Hosts, hostView{Host: a.Name, Kind: a.Kind, Token: forge.Mask(a.Token), From: a.From,
-			Builtin: a.Builtin, Entry: a.Entry, TokenPage: forge.TokenPage(a.Kind, a.Name)})
-	}
-	return v
-}
-
-func (s *Server) forgeHosts(w http.ResponseWriter, r *http.Request) { writeJSON(w, s.hostsView()) }
-
-// hostReq is a host to add, change, take out or test. An empty Token
-// keeps the one saved, unless Clear.
-type hostReq struct {
-	Host  string     `json:"host"`
-	Kind  forge.Kind `json:"kind"`
-	Token string     `json:"token"`
-	Clear bool       `json:"clear"`
-}
-
-func (s *Server) forgeSetHost(w http.ResponseWriter, r *http.Request) {
-	var req hostReq
-	if !readJSON(w, r, &req) {
-		return
-	}
-	if s.cfg.Forge == nil || s.cfg.Forge.Hosts == nil {
-		writeError(w, errors.New("Git hosting isn't available here"))
-		return
-	}
-	if err := s.cfg.Forge.Hosts.Set(forge.Host{Name: req.Host, Kind: req.Kind, Token: req.Token}, req.Clear); err != nil {
-		writeError(w, err)
-		return
-	}
-	s.forgeAll()
-	writeJSON(w, s.hostsView())
-}
-
-func (s *Server) forgeDeleteHost(w http.ResponseWriter, r *http.Request) {
-	var req hostReq
-	if !readJSON(w, r, &req) {
-		return
-	}
-	if s.cfg.Forge == nil || s.cfg.Forge.Hosts == nil {
-		writeError(w, errors.New("Git hosting isn't available here"))
-		return
-	}
-	if err := s.cfg.Forge.Hosts.Delete(req.Host); err != nil {
-		writeError(w, err)
-		return
-	}
-	s.forgeAll()
-	writeJSON(w, s.hostsView())
-}
-
-// forgeTestHost says who a host's token signs in as: the token given, or
-// with none the one xf has.
-func (s *Server) forgeTestHost(w http.ResponseWriter, r *http.Request) {
-	var req hostReq
-	if !readJSON(w, r, &req) {
-		return
-	}
-	f := s.cfg.Forge
-	if f == nil || f.Hosts == nil {
-		writeJSON(w, okView{Message: "Git hosting isn't available here"})
-		return
-	}
-	name := forge.CleanName(req.Host)
-	kind, token := req.Kind, strings.TrimSpace(req.Token)
-	if a, ok := f.Hosts.Lookup(name); ok {
-		if !kind.Valid() {
-			kind = a.Kind
-		}
-		if token == "" {
-			token = a.Token
-		}
-	}
-	switch {
-	case name == "":
-		writeJSON(w, okView{Message: "no host"})
-		return
-	case !kind.Valid():
-		writeJSON(w, okView{Message: "pick what " + name + " runs: GitLab or GitHub"})
-		return
-	case token == "":
-		writeJSON(w, okView{Message: "no token for " + name})
-		return
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
-	defer cancel()
-	who, err := f.client(kind, token).Whoami(ctx, forge.RepoAt(kind, name, ""))
-	switch {
-	case errors.Is(err, forge.ErrToken):
-		writeJSON(w, okView{Message: name + " refused the token"})
-	case err != nil:
-		writeJSON(w, okView{Message: err.Error()})
-	default:
-		writeJSON(w, okView{OK: true, Message: "signed in to " + forge.RepoAt(kind, name, "").Host + " as " + who})
-	}
 }
 
 // forgeAll asks every open project's host again: the hosts changed.

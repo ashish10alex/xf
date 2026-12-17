@@ -3120,7 +3120,7 @@ st.hooks.paletteOverlay = () => html`<${Palette} />`;
 st.hooks.quitOverlay = () => html`<${Confirm} />`;
 
 export function App() {
-  return html`<${Page} /><${ThemePicker} /><${WindowsList} />`;
+  return html`<${Page} /><${ThemePicker} /><${WindowsList} />${st.hooks.forgeConnectOverlay && st.hooks.forgeConnectOverlay()}`;
 }
 
 // LostNotice covers the page while xf web can't be reached (st.lostShown):

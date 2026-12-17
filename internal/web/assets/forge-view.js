@@ -1,5 +1,5 @@
 // What forge.js draws: the status line's merge request pill, the rows of
-// its section in Source Control, and Settings › Git hosting.
+// its section in Source Control, and the hosts in Settings › Git.
 
 import { h } from './vendor/preact.mjs';
 import { useEffect } from './vendor/hooks.mjs';
@@ -10,7 +10,7 @@ import * as fg from './forge.js';
 const html = htm.bind(h);
 const F = fg.F;
 
-// ForgePill is the status line's: "!42 ✓", "+ MR", "⚿ connect"…; a
+// ForgePill is the status line's: "!42 ✓", "+ MR", "⚿ connect <host>"…; a
 // click opens Source Control at the section.
 export function ForgePill() {
   const p = fg.pill();
@@ -68,10 +68,10 @@ export function ForgeRow({ r, cur, focused, onClick, refEl }) {
       </div>`;
     }
     case 'mrnote':
-      return html`<div class=${'scm-row note forge-note ' + r.tone} style="padding-left:3.5ch" title=${r.text}>${r.text}</div>`;
+      return html`<div class=${'scm-row note forge-note ' + r.tone + (r.wrap ? ' wrap' : '')} style="padding-left:3.5ch" title=${r.text}>${r.text}</div>`;
     case 'mrcreate':
       return html`<div class=${cls('forge-create' + (r.tone ? ' ' + r.tone : ''))} style="padding-left:3.5ch" onMouseDown=${down} ref=${refEl}>
-        <span class="scm-name">+ ${r.text}</span><span class="spacer"></span><kbd class="forge-key">m</kbd></div>`;
+        <span class="scm-name">${r.sign === undefined ? '+ ' : r.sign && r.sign + ' '}${r.text}</span><span class="spacer"></span>${!r.keyless && html`<kbd class="forge-key">m</kbd>`}</div>`;
     case 'mr': {
       const m = r.mr;
       const state = m.state !== 'open' ? m.state : m.draft ? 'draft' : '';
@@ -136,77 +136,63 @@ export function ForgeRow({ r, cur, focused, onClick, refEl }) {
 
 // ---- Settings › Git ----
 
-const kinds = [['gitlab', 'GitLab'], ['github', 'GitHub']];
-const kindName = (k) => (k === 'github' ? 'GitHub' : 'GitLab');
+// typed is what the connect box holds.
+let typed = '';
 
-// HostForm adds a host, or changes one's token, as a settings row.
-function HostForm() {
-  const a = F.add;
-  const keys = (e) => {
-    if (e.key === 'Enter') { e.preventDefault(); fg.saveHost(); }
-    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); F.add = null; redraw(); }
-    e.stopPropagation();
-  };
-  const scopes = a.kind === 'github' ? 'repo, or read access to pull requests, actions and checks' : 'read_api';
-  return html`<div class="set-row sel forge-form">
-    <div class="set-row-text">
-      <div class="set-title"><span class="set-name">${a.known ? 'Token for ' + a.host : 'Add a host'}</span></div>
-      <div class="set-doc">${a.known ? 'A token with ' + scopes + '.' : 'A GitLab or GitHub host, e.g. gitlab.example.com, and a token with ' + scopes + '.'}</div>
-      ${a.test && html`<div class=${'set-src ' + (a.test.startsWith('✓') ? 'ok' : a.test.startsWith('✗') ? 'error' : '')}>${a.test}</div>`}
-    </div>
-    <div class="set-ctl">
-      ${!a.known && html`<input class="set-input" placeholder="host" value=${a.host} spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off"
-        ref=${(e) => { if (e && !a.focused) { a.focused = true; e.focus(); } }}
-        onInput=${(e) => { a.host = e.currentTarget.value; }} onKeyDown=${keys} />`}
-      ${!a.known && html`<div class="set-field">${kinds.map(([k, label]) => html`<button class=${'chip' + (a.kind === k ? ' on' : '')} onClick=${() => { a.kind = k; redraw(); }}>${label}</button>`)}</div>`}
-      <input class="set-input" type="password" placeholder="token" value=${a.token}
-        spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" ref=${(e) => { if (e && a.known && !a.focused) { a.focused = true; e.focus(); } }}
-        onInput=${(e) => { a.token = e.currentTarget.value; }} onKeyDown=${keys} />
-      <div class="set-field">
-        <button class="chip on" onClick=${() => fg.saveHost()}>save</button>
-        <button class="chip" disabled=${!a.host.trim() || !a.token.trim()} onClick=${() => fg.testHost(null, a)}>test</button>
-        <button class="link" onClick=${() => { F.add = null; redraw(); }}>cancel</button>
-      </div>
-    </div>
+// ConnectBox takes a repository's URL or a host to the connect dialog.
+function ConnectBox() {
+  const go = () => { const t = typed.trim(); typed = ''; fg.connect(t ? { typed: t } : undefined); redraw(); };
+  return html`<div class="forge-add">
+    <input class="set-input" placeholder="repository URL or host, e.g. gitlab.example.com" aria-label="Repository URL or host" value=${typed}
+      spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off"
+      onInput=${(e) => { typed = e.currentTarget.value; }}
+      onKeyDown=${(e) => {
+        if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); e.currentTarget.blur(); go(); }
+        if (e.key === 'Escape') { e.preventDefault(); e.currentTarget.blur(); }
+        e.stopPropagation();
+      }} />
+    <button class="chip on" onClick=${go}>connect</button>
   </div>`;
 }
 
-// HostCard is a host as a settings row: its kind and token on the left,
-// what to do and where the token comes from on the right.
+// HostCard is a host as a settings row: how it stands on the left, what to
+// do and where its token comes from on the right.
 function HostCard({ hv }) {
-  const from = hv.from === 'file' ? 'tokens.json' : hv.from ? '$' + hv.from : '';
+  const st = fg.hostStatus(hv);
+  const env = hv.from && hv.from !== 'file';
   return html`<div class=${'set-row forge-host' + (hv.from === 'file' ? ' chg' : '')}>
     <div class="set-row-text">
       <div class="set-title">
         <span class="set-name">${hv.host}</span>
-        <span class="set-tag">${kindName(hv.kind)}</span>
-        ${hv.builtin && !hv.entry && html`<span class="set-tag">built in</span>`}
+        ${hv.kind && html`<span class="set-tag">${fg.kindName(hv.kind)}</span>`}
       </div>
-      <div class="set-doc">${hv.token ? html`token <code>${hv.token}</code>` : html`<span class="warn">no token</span>`}
-        · <a class="link" href=${hv.tokenPage} target="_blank" rel="noopener" title="the host's page for making a token">make a token ↗</a></div>
-      ${hv.test && html`<div class=${'set-src ' + (hv.test.startsWith('✓') ? 'ok' : hv.test.startsWith('✗') ? 'error' : '')}>${hv.test}</div>`}
+      <div class=${'set-doc ' + st.tone}>${st.text}</div>
     </div>
     <div class="set-ctl">
       <div class="set-field">
-        <button class="chip" onClick=${() => fg.startAdd(hv)}>${hv.token && hv.from === 'file' ? 'change token' : 'set token'}</button>
-        <button class="chip" disabled=${!hv.token} onClick=${() => fg.testHost(hv)}>test</button>
+        ${!hv.token ? html`<button class=${'chip' + (hv.projects ? ' on' : '')} onClick=${() => fg.connect({ host: hv.host, kind: hv.kind })}>connect</button>`
+          : !(env && hv.builtin) && html`<button class="chip" onClick=${() => fg.connect({ host: hv.host, kind: hv.kind })}>replace token</button>`}
+        ${hv.entry && html`<button class="link dim" title="take it and its token out of tokens.json" onClick=${() => fg.deleteHost(hv)}>remove</button>`}
       </div>
-      <div class="set-src">${from ? html`<span class=${hv.from === 'file' ? 'set-src-file' : ''}>${hv.from === 'file' ? '● ' : ''}${from}</span>` : 'no token'}
-        ${hv.entry && html`<span> · </span><button class="link" title="take it out of tokens.json" onClick=${() => fg.deleteHost(hv)}>remove</button>`}</div>
+      ${hv.token && html`<div class="set-src">${env ? html`from <code>$${hv.from}</code>` : html`token <code>${hv.token}</code>`}</div>`}
     </div>
   </div>`;
 }
 
-// GitHosting is the hosts xf reads merge requests and pipelines from,
-// each with its token (ADR 0020); only those in shown when given, as a
-// search of the Settings finds them.
+// GitHosting is the hosts xf reads merge requests and pipelines from, and
+// those to connect (ADR 0020); only those in shown when given, as a search
+// of the Settings finds them.
 export function GitHosting({ shown }) {
-  useEffect(() => { fg.loadHosts(); }, []);
-  const v = F.hosts && shown ? { ...F.hosts, hosts: shown } : F.hosts;
+  useEffect(() => { fg.loadHosts().then(fg.checkHosts); }, []);
+  const v = F.hosts;
   return html`<div class="forge-hosts" id="set-git-hosts">
-    <p class="dim set-file">The hosts xf web shows the branch's merge request and pipeline from, read-only, each with a token of xf's own${v && v.path ? html` in <button class="link" title="Copy the path" onClick=${() => copy(v.path, 'copied: ' + v.path)}>${v.path}</button>` : ''}. $GITLAB_TOKEN and $GITHUB_TOKEN win for gitlab.com and github.com, and stand in for a host of their kind with no token here.</p>
+    <p class="dim set-file">Connect a host to show its merge requests and pipelines in xf. xf only reads from it.</p>
+    ${!shown && html`<${ConnectBox} />`}
     ${F.hostsError && html`<div class="set-err set-block">${F.hostsError}</div>`}
-    ${!v ? html`<div class="dim pad">reading…</div>` : v.hosts.map((hv) => html`<${HostCard} key=${hv.host} hv=${hv} />`)}
-    ${F.add ? html`<${HostForm} />` : html`<div class="forge-add-row"><button class="chip forge-add" onClick=${() => fg.startAdd(null)}>+ add a host</button></div>`}
+    ${!v ? html`<div class="dim pad">reading…</div>` : (shown || fg.allHosts()).map((hv) => html`<${HostCard} key=${hv.host} hv=${hv} />`)}
+    ${v && v.path && html`<details class="forge-where"><summary>where tokens are kept</summary>
+      <p>In <button class="link" title="Copy the path" onClick=${() => copy(v.path, 'copied: ' + v.path)}>${v.path}</button>, which only you can read.</p>
+      <p><code>$GITLAB_TOKEN</code> and <code>$GITHUB_TOKEN</code>, when set, win for gitlab.com and github.com, and stand in for another host of their kind with no token here.</p>
+    </details>`}
   </div>`;
 }

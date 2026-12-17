@@ -17,23 +17,28 @@ A read-only token is enough: `read_api` on GitLab; on GitHub a fine-grained toke
 The tokens are in `tokens.json` beside the user's config.json (`$XDG_CONFIG_HOME/xf`, else `~/.config/xf`), written with mode 0600. They never go in config.json, a project's config or the Settings page's JSON view.
 `GITLAB_TOKEN` and `GITHUB_TOKEN` in xf's environment win over the file for gitlab.com and github.com, and stand in for a self-hosted host of their kind that has no token in the file (a company's token isn't overridden by one for the public host).
 
-Settings gets a **Git hosting** section: a list of hosts, each with its kind (GitLab or GitHub) and a masked token, a link to the host's page for making a token with the right scopes, and a Test button that says who the token signs in as. github.com and gitlab.com are known without an entry; a self-hosted host, such as a company's GitLab, needs one, since its name doesn't say what it runs.
+One **connect dialog** connects a host or replaces its token; the status line's pill, Source Control, the palette and Settings › Git all open it.
+It lists the hosts xf knows and those the user's projects push to, and takes a host, a page's address or a repository's URL.
+xf asks the host what it runs, without a token (GitLab's `/api/v4/version`, GitHub's `/api/v3/meta`), and asks the user when it doesn't say; it links to the host's page for making a token, and saves the token only once the host says who it signs in as.
+A host that only speaks http is asked only once the user agrees, as the token would travel unencrypted.
+Settings › Git lists the hosts with who each token signs in as (asked when the page opens) and how many projects use each, the ones to connect first.
+github.com and gitlab.com are known without an entry.
 GitHub Enterprise is an entry of kind GitHub.
 
 The repository is the current branch's push remote (`branch.<name>.pushRemote`, `remote.pushDefault`, the branch's remote, else origin).
 An SSH alias in its URL is resolved with `ssh -G`, and the host is matched against the entries.
-A host with no match shows nothing.
+A host with no match is offered: the pill and Source Control ask to connect it, until the user says not to ("don't ask for this host", kept in `tokens.json`). Hosts known to run something else (Bitbucket, Azure DevOps, Codeberg…) show nothing.
 Only branches in the same project count: a merge request from a fork into another project isn't found.
 
 ## The status line
 
 A pill beside `⎇ branch` says where the branch is:
 
-- `⚿ connect`: the host is known but has no token. It opens Settings at Git hosting.
+- `⚿ connect <host>`: the host has no token. It opens the connect dialog.
 - `+ MR` (`+ PR` on GitHub): the branch has no open merge request. It isn't shown on the base branch.
 - `!42 ●` while its pipeline is pending or running, `!42 ✓` when it passed, `!42 ✗` when it failed, `!42 draft` for a draft; `!42 merged` or `!42 closed` for the branch's last merge request once it is no longer open.
   On GitHub it is `#42`.
-- `⚿ token` when the host refuses the token. It opens Settings.
+- `⚿ token` when the host refuses the token. It opens the connect dialog.
 
 A finished pipeline shows as ✓, ✗, ⊘ (cancelled) or ▶ (waiting on a manual job).
 When the host can't be reached (a VPN that is off), the pill keeps the last state it knew, dimmed, with "couldn't reach <host> · last checked <when>" as its tooltip.
@@ -66,8 +71,8 @@ The new merge request shows on the next check.
 
 ## Keys
 
-The palette has Create MR, Open MR, Open last pipeline, Copy MR link and Refresh MR.
-In the merge request's section, `o` opens the merge request, `O` the pipeline and `m` creates one.
+The palette has Create MR, Open MR, Open last pipeline, Copy MR link and Refresh MR, and on any git project Connect a host, Replace a host's token and Hosts and tokens (Settings › Git).
+In the merge request's section, `o` opens the merge request, `O` the pipeline and `m` creates one, or connects the host when it has no token.
 There is no new global key.
 Open last pipeline with no pipeline says so.
 
@@ -96,6 +101,7 @@ VS Code's extensions show both beside Source Control; xf web had Source Control 
 - **The OS keychain.** Encrypted, but WSL and a headless Linux often have no secret service, so a file is needed anyway.
 - **Only environment variables.** Nothing stored, but xf web started from Raycast or the app window may not see the shell's environment.
 - **A form in xf to create the merge request.** You'd never leave xf, but reviewers, labels and templates are the host's.
+- **A host added in a form in Settings.** It was the first design: the user had to know it was there, name the host and its kind, and find the token page, and a wrong token was saved all the same.
 - **Job logs, retry and cancel in xf.** The most useful when living in pipelines, but they need a token that writes and a log view; the host's page has them.
 - **A toast or a system notification when a pipeline finishes.** The user wants the pill alone.
 - **Checking all the time, or every open project.** Catches pipelines others start, but the calls grow with what is open rather than what is looked at.
@@ -107,6 +113,7 @@ VS Code's extensions show both beside Source Control; xf web had Source Control 
 ## Consequences
 
 - xf keeps secrets for the first time, in a file of their own, in plain text as glab and gh keep theirs.
-- A self-hosted host needs an entry in Settings before xf shows anything for it.
+- A self-hosted host needs a token before xf shows its merge requests; until then xf offers to connect it.
+- Opening the connect dialog on a host, or Settings › Git, makes xf ask hosts outside the checks above.
 - Without a token that writes, the section can show manual jobs but not start them.
 - ADR 0040 amends "never writes": `xf check --comment` posts and edits one comment on a pull request in CI. xf web still never writes to the host.

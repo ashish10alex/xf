@@ -1,9 +1,11 @@
 package forge
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -21,6 +23,8 @@ type Host struct {
 // tokensFile is the file's shape.
 type tokensFile struct {
 	Hosts []Host `json:"hosts"`
+	// Ignored are the hosts xf doesn't offer to connect.
+	Ignored []string `json:"ignored,omitempty"`
 }
 
 // FileName is the tokens' file, in the user's config folder.
@@ -51,27 +55,27 @@ func NewStore(dir string) *Store {
 	return &Store{Path: filepath.Join(dir, FileName), Getenv: os.Getenv}
 }
 
-// Load reads the entries; no file is none.
-func (s *Store) Load() ([]Host, error) {
+// load reads the file; no file is an empty one.
+func (s *Store) load() (tokensFile, error) {
 	b, err := os.ReadFile(s.Path)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
+		return tokensFile{}, nil
 	}
 	if err != nil {
-		return nil, err
+		return tokensFile{}, err
 	}
 	var f tokensFile
 	if err := json.Unmarshal(b, &f); err != nil {
-		return nil, fmt.Errorf("%s: %w", s.Path, err)
+		return tokensFile{}, fmt.Errorf("%s: %w", s.Path, err)
 	}
-	return f.Hosts, nil
+	return f, nil
 }
 
-func (s *Store) save(hosts []Host) error {
-	if hosts == nil {
-		hosts = []Host{}
+func (s *Store) save(f tokensFile) error {
+	if f.Hosts == nil {
+		f.Hosts = []Host{}
 	}
-	b, err := json.MarshalIndent(tokensFile{Hosts: hosts}, "", "  ")
+	b, err := json.MarshalIndent(f, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -113,11 +117,40 @@ func CleanName(name string) string {
 	return name
 }
 
+// HostName is the host in what a user types or pastes to name one: the
+// host itself, its page's address, or a repository's URL as git has it,
+// whose SSH alias is resolved. A user name and password in a URL are
+// dropped. It is "" when there is no host in it.
+func HostName(ctx context.Context, raw string) string {
+	raw = strings.TrimSpace(raw)
+	scheme, rest, hasScheme := strings.Cut(raw, "://")
+	switch {
+	case hasScheme && (strings.EqualFold(scheme, "https") || strings.EqualFold(scheme, "http")):
+		rest, _, _ = strings.Cut(rest, "/")
+		raw = scheme + "://" + rest[strings.LastIndex(rest, "@")+1:]
+	default:
+		r, ok := ParseRemote(raw)
+		// gitlab.example.com:8443 is a host and its port, not a path.
+		switch {
+		case ok && r.SSH && (hasScheme || strings.Trim(r.Path, "0123456789") != ""):
+			raw = RemoteHost(ctx, r)
+		case hasScheme:
+			return ""
+		}
+	}
+	name := CleanName(raw)
+	if u, err := url.Parse("https://" + bareName(name)); err != nil || u.Host == "" || u.Host != bareName(name) || strings.ContainsAny(name, " @?#") {
+		return ""
+	}
+	return name
+}
+
 // bareName is a host's name without http://, as a remote's URL has it.
 func bareName(name string) string { return strings.TrimPrefix(name, "http://") }
 
-// Set adds an entry or changes one. An empty token keeps the token the
-// entry had, unless clear is set.
+// Set adds an entry or changes one, and xf offers the host again if it was
+// ignored. An empty token keeps the token the entry had, unless clear is
+// set.
 func (s *Store) Set(h Host, clear bool) error {
 	h.Name = CleanName(h.Name)
 	if h.Name == "" {
@@ -127,30 +160,73 @@ func (s *Store) Set(h Host, clear bool) error {
 		return fmt.Errorf("a host runs gitlab or github, not %q", h.Kind)
 	}
 	h.Token = strings.TrimSpace(h.Token)
-	hosts, err := s.Load()
+	f, err := s.load()
 	if err != nil {
 		return err
 	}
-	if i := slices.IndexFunc(hosts, func(x Host) bool { return x.Name == h.Name }); i >= 0 {
+	if i := slices.IndexFunc(f.Hosts, func(x Host) bool { return x.Name == h.Name }); i >= 0 {
 		if h.Token == "" && !clear {
-			h.Token = hosts[i].Token
+			h.Token = f.Hosts[i].Token
 		}
-		hosts[i] = h
+		f.Hosts[i] = h
 	} else {
-		hosts = append(hosts, h)
+		f.Hosts = append(f.Hosts, h)
 	}
-	return s.save(hosts)
+	f.Ignored = slices.DeleteFunc(f.Ignored, func(x string) bool { return bareName(x) == bareName(h.Name) })
+	return s.save(f)
 }
 
 // Delete takes an entry out.
 func (s *Store) Delete(name string) error {
 	name = CleanName(name)
-	hosts, err := s.Load()
+	f, err := s.load()
 	if err != nil {
 		return err
 	}
-	out := slices.DeleteFunc(hosts, func(x Host) bool { return x.Name == name })
-	return s.save(out)
+	f.Hosts = slices.DeleteFunc(f.Hosts, func(x Host) bool { return x.Name == name })
+	return s.save(f)
+}
+
+// Ignore stops xf offering to connect the host named name.
+func (s *Store) Ignore(name string) error {
+	name = bareName(CleanName(name))
+	if name == "" {
+		return errors.New("no host")
+	}
+	f, err := s.load()
+	if err != nil {
+		return err
+	}
+	if slices.Contains(f.Ignored, name) {
+		return nil
+	}
+	f.Ignored = append(f.Ignored, name)
+	return s.save(f)
+}
+
+// Offer says xf may offer to connect the host named name, one it doesn't
+// know: not when the user said not to, nor a host known to run something
+// xf can't read.
+func (s *Store) Offer(name string) bool {
+	name = bareName(CleanName(name))
+	// A Windows path's drive (C:\repo) reads as a host of one letter.
+	if len(name) < 2 || Unsupported(name) {
+		return false
+	}
+	f, err := s.load()
+	return err == nil && !slices.Contains(f.Ignored, name)
+}
+
+// unsupported are public hosts that run neither GitLab nor GitHub, each
+// with the hosts below it.
+var unsupported = []string{"bitbucket.org", "dev.azure.com", "visualstudio.com", "codeberg.org", "gitea.com", "git.sr.ht",
+	"source.developers.google.com"}
+
+// Unsupported says the host named name runs something xf can't read.
+func Unsupported(name string) bool {
+	name = bareName(CleanName(name))
+	// AWS CodeCommit's are git-codecommit.<region>.amazonaws.com.
+	return strings.HasPrefix(name, "git-codecommit.") || slices.ContainsFunc(unsupported, func(u string) bool { return name == u || strings.HasSuffix(name, "."+u) })
 }
 
 // Access is what xf has for a host: its kind, its token and where the
@@ -169,10 +245,10 @@ type Access struct {
 // Hosts are every host xf knows: the entries, then the built-in ones
 // with none.
 func (s *Store) Hosts() ([]Access, error) {
-	hosts, err := s.Load()
+	f, err := s.load()
 	var out []Access
 	seen := map[string]bool{}
-	for _, h := range hosts {
+	for _, h := range f.Hosts {
 		if h.Name == "" || seen[h.Name] {
 			continue
 		}
