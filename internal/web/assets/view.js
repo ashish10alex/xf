@@ -9,6 +9,7 @@ import { ScratchPage, NewBox } from './scratch-view.js';
 import './scratch.js';
 import { PreviewBody, previewTitle, previewKeyLabel } from './preview-view.js';
 import { PV } from './preview.js';
+import { cardHints, pressCard } from './scratch-complete.js';
 import * as src from './source.js';
 import './source-smart.js';
 import { sourceEditorDOM } from './source-editor.js';
@@ -1106,10 +1107,11 @@ function BranchIndicator() {
 }
 
 // Keys is a bar of keys and what they do. A tap on a key presses it, for
-// a phone, which has no keyboard but the one that types into a box.
-export function Keys({ list }) {
+// a phone, which has no keyboard but the one that types into a box; onPress
+// takes it in place of handleKey, the focus left where it is.
+export function Keys({ list, onPress }) {
   return html`<span class="keys">${list.map(([k, d]) => html`<span class="key">${chipKeys(k).map((c, i) => html`${i ? '/' : ''}<kbd
-    class=${c.seq ? 'tap' : ''} onClick=${c.seq && ((e) => { e.preventDefault(); press(c.seq); })}>${c.label}</kbd>`)} ${d}</span>`)}</span>`;
+    class=${c.seq ? 'tap' : ''} onMouseDown=${onPress && ((e) => e.preventDefault())} onClick=${c.seq && ((e) => { e.preventDefault(); if (onPress) c.seq.forEach(onPress); else press(c.seq); })}>${c.label}</kbd>`)} ${d}</span>`)}</span>`;
 }
 
 const keyAlias = { '⌫': 'backspace', '↑': 'up', '↓': 'down', '←': 'left', '→': 'right', del: 'Delete' };
@@ -1122,7 +1124,7 @@ function chipKeys(label) {
   return parts.map((p) => {
     p = p.trim();
     if (p === st.paletteKey) return { label: p, seq: ['palette'] };
-    if (!p || p === 'ctrl+c' || p === st.saveKey || /\s|-./.test(p)) return { label: p };
+    if (!p || p === 'click' || p === 'ctrl+c' || p === st.saveKey || /\s|-./.test(p)) return { label: p };
     if (/^(.)\1$/.test(p)) return { label: p, seq: [p[0], p[0]] };
     return { label: p, seq: [keyAlias[p] || p] };
   });
@@ -1135,6 +1137,9 @@ function press(seq) {
 
 function Footer() {
   if (S.flash) return html`<div class="footer warn">${S.flash}</div>`;
+  // A card over the source has keys of its own, and the panes' do nothing on it.
+  const card = cardHints();
+  if (card) return html`<div class="footer"><${Keys} list=${card} onPress=${pressCard} /></div>`;
   const b = S.buf;
   let list = [];
   const target = (ref) => {

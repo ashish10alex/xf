@@ -11,7 +11,7 @@
 // waits twice for the same answer.
 
 import * as cm from './vendor/codemirror.mjs';
-import { S, hooks, get, post, say, copy, openLink } from './state.js';
+import { S, hooks, get, post, say, copy, openLink, redraw } from './state.js';
 import { SC, fmtBytes, onClearMeta, onDbx, onSf, onDemand, site } from './scratch.js';
 import { functionOptions, clauseOptions, inPivotAggregate, valueOptions, isFunctionName, functionAt, functionCard, functionExtensions, docText, loadedFunctions } from './scratch-functions.js';
 
@@ -1261,6 +1261,60 @@ export function keyOnFocus(dom, keep) {
   return dom;
 }
 
+// ---- the footer's keys for a card ----
+
+// tips are the cards up now, for the footer to show what their keys do.
+const tips = new Set();
+
+// cardTip is dom, a card, as a tooltip whose keys the footer shows while it
+// is up. A click makes the mouse's card K's, the same dom in another
+// tooltip, so each is a tip of its own.
+export function cardTip(dom) {
+  const tip = { dom };
+  dom.addEventListener('focusin', redraw); // into the filter, and out of it
+  return {
+    dom,
+    mount() { tips.add(tip); redraw(); },
+    destroy() { tips.delete(tip); redraw(); },
+  };
+}
+
+// shownCard is the card up now, the one with the keys before the mouse's.
+function shownCard() {
+  const up = [...tips].map((t) => t.dom).filter((d) => d.isConnected);
+  return up.find((d) => d.classList.contains('sc-card-keyed')) || up[up.length - 1] || null;
+}
+
+// cardHints are the footer's keys while a card is up, only those that do
+// something on it (keyedCard's); null when none is, or when it is the
+// mouse's and has nothing to press. The mouse's card gets the keys with a
+// click, which its hints say first.
+export function cardHints() {
+  const dom = shownCard();
+  if (!dom) return null;
+  const find = dom.querySelector('.sc-card-find');
+  if (find && find === document.activeElement) return [['esc/enter', 'back to the card, filter kept']];
+  const query = dom.querySelector('.sc-card-query'), open = dom.querySelector('.sc-card-open');
+  const acts = [];
+  if (query) acts.push(['q', 'query']);
+  if (find) acts.push(['f', 'filter columns']);
+  if (open) acts.push(['u', open.textContent.replace(/^↗\s*/, '')]);
+  if (dom.querySelector('.sc-card-copyname')) acts.push(['y', 'copy name']);
+  const keyed = dom.classList.contains('sc-card-keyed');
+  if (!keyed && !acts.length) return null;
+  const box = dom.classList.contains('sc-card') ? dom : dom.querySelector('.sc-card') || dom;
+  if (box.scrollHeight > box.clientHeight + 1) acts.push(['j/k', 'scroll']);
+  return [...(keyed ? [] : [['click', 'the card, then']]), ...acts, ['esc', 'close']];
+}
+
+// pressCard presses a key of the footer's on the card, for a tap on it.
+export function pressCard(key) {
+  const dom = shownCard();
+  if (!dom) return;
+  const at = dom.contains(document.activeElement) ? document.activeElement : dom;
+  at.dispatchEvent(new KeyboardEvent('keydown', { key: { esc: 'Escape', enter: 'Enter' }[key] || key, cancelable: true }));
+}
+
 // ---- column hover ----
 
 // columnWordAt is the column name clean (blank's text) has at pos, read
@@ -1398,13 +1452,13 @@ const hover = cm.hoverTooltip(async (view, pos) => {
   const hit = refAt(view, pos);
   if (!hit) {
     const fn = functionAt(view.state, pos);
-    if (fn) return { pos: fn.from, end: fn.to, above: true, create: () => ({ dom: pinHover(view, fn.from, fn.to, functionCard(fn.fn)) }) };
+    if (fn) return { pos: fn.from, end: fn.to, above: true, create: () => cardTip(pinHover(view, fn.from, fn.to, functionCard(fn.fn))) };
     const col = await scratchColumnAt(view.state, pos);
-    return col ? { pos: col.from, end: col.to, above: true, create: () => ({ dom: pinHover(view, col.from, col.to, col.make()) }) } : null;
+    return col ? { pos: col.from, end: col.to, above: true, create: () => cardTip(pinHover(view, col.from, col.to, col.make())) } : null;
   }
   const card = await tableCard(hit.t, true);
   if (!card) return null;
-  return { pos: hit.ref.start, end: hit.ref.end, above: true, create: () => ({ dom: pinHover(view, hit.ref.start, hit.ref.end, cardDOM(card)) }) };
+  return { pos: hit.ref.start, end: hit.ref.end, above: true, create: () => cardTip(pinHover(view, hit.ref.start, hit.ref.end, cardDOM(card))) };
 }, { hoverTime: 350 });
 
 // The card K shows, kept until the cursor moves, the text changes or esc.
@@ -1417,7 +1471,7 @@ const cardField = cm.StateField.define({
   },
   provide: (f) => cm.showTooltip.compute([f], (state) => {
     const v = state.field(f);
-    return v ? { pos: v.pos, end: v.end, above: true, create: () => ({ dom: v.make() }) } : null;
+    return v ? { pos: v.pos, end: v.end, above: true, create: () => cardTip(v.make()) } : null;
   }),
 });
 const closeCard = (view) => () => { if (view.state.field(cardField, false)) view.dispatch({ effects: setCard.of(null) }); };

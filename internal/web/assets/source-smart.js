@@ -44,7 +44,7 @@ import { S, get, post, redraw, hooks, setFocus, say, onMac, tablesSite } from '.
 import { SRC, sourceEditor, goToPlace, isLibraryFile } from './source.js';
 import { wordMarks } from './diff.js';
 import { jumpWithin } from './editor.js';
-import { tableCard, cardDOM, keyedCard, keyOnFocus, columnsOf, mergeColumns, quoteIdent, words, NOT_ALIAS, blank, inFromList, byParts, partsResult, afterTable, madeColumns, clearModelsCache, columnWordAt, columnMatches, columnCard, ownColumns, abortGuard } from './scratch-complete.js';
+import { tableCard, cardDOM, keyedCard, keyOnFocus, cardTip, columnsOf, mergeColumns, quoteIdent, words, NOT_ALIAS, blank, inFromList, byParts, partsResult, afterTable, madeColumns, clearModelsCache, columnWordAt, columnMatches, columnCard, ownColumns, abortGuard } from './scratch-complete.js';
 import { loadFunctions, functionOptions, clauseOptions, inPivotAggregate, valueOptions, functionAt, functionCard, functionExtensions, docText } from './scratch-functions.js';
 import { sqlText, inJavaScript } from './sqlx.js';
 import { pathSource, unlessPaths, pathExtensions } from './source-paths.js';
@@ -169,7 +169,7 @@ const cardField = cm.StateField.define({
   },
   provide: (f) => cm.showTooltip.compute([f], (state) => {
     const v = state.field(f);
-    return v ? { pos: v.pos, end: v.end, above: true, create: () => ({ dom: v.make() }) } : null;
+    return v ? { pos: v.pos, end: v.end, above: true, create: () => cardTip(v.make()) } : null;
   }),
 });
 const closeCard = (view) => () => { if (view.state.field(cardField, false)) view.dispatch({ effects: setCard.of(null) }); };
@@ -427,21 +427,21 @@ const hover = cm.hoverTooltip(async (view, pos, side) => {
   const lab = side > 0 && labelAt(view.state, pos);
   if (lab) return { pos, above: true, create: () => ({ dom: deferCard(lab) }) };
   const fn = functionAt(view.state, pos, sqlOf);
-  if (fn) return { pos: fn.from, end: fn.to, above: true, create: () => ({ dom: pinHover(view, fn.from, fn.to, functionCard(fn.fn)) }) };
+  if (fn) return { pos: fn.from, end: fn.to, above: true, create: () => cardTip(pinHover(view, fn.from, fn.to, functionCard(fn.fn))) };
   const ask = includeAt(view.state, pos);
   if (ask) {
     const inc = await ask;
-    return inc ? { pos: inc.from, end: inc.to, above: true, create: () => ({ dom: pinHover(view, inc.from, inc.to, includeCard(inc)) }) } : null;
+    return inc ? { pos: inc.from, end: inc.to, above: true, create: () => cardTip(pinHover(view, inc.from, inc.to, includeCard(inc))) } : null;
   }
   const askKey = configKeyAt(view.state, pos);
   if (askKey) {
     const k = await askKey;
-    if (k) return { pos: k.from, end: k.to, above: true, create: () => ({ dom: pinHover(view, k.from, k.to, configKeyCard(k)) }) };
+    if (k) return { pos: k.from, end: k.to, above: true, create: () => cardTip(pinHover(view, k.from, k.to, configKeyCard(k))) };
   }
   const r = await refAt(view.state, pos);
-  if (r.hit) return { pos: r.hit.from, end: r.hit.to, above: true, create: () => ({ dom: pinHover(view, r.hit.from, r.hit.to, r.make()) }) };
+  if (r.hit) return { pos: r.hit.from, end: r.hit.to, above: true, create: () => cardTip(pinHover(view, r.hit.from, r.hit.to, r.make())) };
   const col = await columnAt(view.state, pos);
-  return col ? { pos: col.from, end: col.to, above: true, create: () => ({ dom: pinHover(view, col.from, col.to, col.make()) }) } : null;
+  return col ? { pos: col.from, end: col.to, above: true, create: () => cardTip(pinHover(view, col.from, col.to, col.make())) } : null;
 }, { hoverTime: 350 });
 
 // ---- go to definition ----

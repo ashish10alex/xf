@@ -9,6 +9,7 @@ import { ThemeButton } from './theme-view.js';
 import { WindowsPill, startTearDrag, wasDragged } from './windows-view.js';
 import * as sc from './scratch.js';
 import { mountEditor, mountRunSQL } from './scratch-editor.js';
+import { cardHints } from './scratch-complete.js';
 import { savesWith } from './vim-mode.js';
 import { showMenu, menuOpen, closeMenu } from './ctx-menu.js';
 
@@ -858,6 +859,7 @@ export function ScratchPage() {
   }, [SC.standalone, SC.popout, S.boot && S.boot.name, S.caps && S.caps.warehouse]);
   const k = (list) => list.map(([a, b]) => html`<span class="key"><kbd>${a}</kbd> ${b}</span>`);
   const focus = SC.focus;
+  const card = cardHints();
   const canSwitchWh = SC.standalone && S.scratchWarehouses && S.scratchWarehouses.length > 1;
   const canPopout = !SC.standalone && !SC.popout;
   const onBarDrag = canPopout ? (e) => {
@@ -923,7 +925,7 @@ export function ScratchPage() {
       </main>
     </div>
     ${SC.flash ? html`<div class="footer warn">${SC.flash}</div>`
-      : html`<div class="footer">${focus === 'editor'
+      : html`<div class="footer">${card ? k(card) : focus === 'editor'
         ? k([[commandsKey, 'commands'], ['ctrl+w', 'leave editor'], ['⌘↵', 'run selection or file'], [savesWith(), 'save'], [/Mac|iPhone|iPad/.test(navigator.userAgent) ? '⌥t/⌥w' : 'alt+t/w', 'new/close tab'], [/Mac|iPhone|iPad/.test(navigator.userAgent) ? '⌥⌘←/→' : 'ctrl+alt+←/→', 'tabs'], ['⌘J', 'results'], ['⌘B', 'scratches'], ['ctrl+q', SC.standalone || SC.popout ? 'close' : 'back']])
         : k([[commandsKey, 'commands'], ['i', 'edit'], ['⌘↵/r', 'run'], ['ctrl+c', 'cancel run'], ['t/x', 'new/close tab'], ['[/]', 'tabs'], ['↑/↓', 'switch scratch'], ['h', 'recent results'], ['⌘J', 'results'], ['⌘B/b', 'scratches'], ['n', 'new'], ['d', 'delete'], ['y/Y', 'copy cell/row'], ['ctrl+q', SC.standalone || SC.popout ? 'close' : 'back']])}</div>`}
     <${NewBox} />
