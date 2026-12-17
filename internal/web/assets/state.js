@@ -1955,12 +1955,15 @@ export function filteredColumns() {
 }
 
 // filterColumns are the fields whose name or description has name and
-// whose type has type, as the columns tab's two boxes filter them.
+// whose type has type, as the columns tab's two boxes filter them: those
+// whose name has it first, then those only described by it.
 export function filterColumns(fields, name, type) {
   name = (name || '').trim().toLowerCase();
   type = (type || '').trim().toLowerCase();
   if (!name && !type) return fields;
-  return fields.filter((f) => (f.name.toLowerCase().includes(name) || (f.description || '').toLowerCase().includes(name)) && f.type.toLowerCase().includes(type));
+  const typed = fields.filter((f) => f.type.toLowerCase().includes(type));
+  const named = (f) => f.name.toLowerCase().includes(name);
+  return [...typed.filter(named), ...typed.filter((f) => !named(f) && (f.description || '').toLowerCase().includes(name))];
 }
 
 // ---- runs ----

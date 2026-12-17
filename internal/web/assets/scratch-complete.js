@@ -1127,25 +1127,18 @@ export function cardDOM(card) {
         if (key) type.append(el('span', 'sc-card-tag ' + key[1], key[0]));
         row.append(name, type, descSpan);
         table.append(row);
-        const r = { row, parent, text: (f.name + '\n' + colDesc).toLowerCase() };
+        const r = { row, parent, name: f.name.toLowerCase(), desc: colDesc.toLowerCase() };
         rows.push(r);
         if (f.fields && f.fields.length) addRows(f.fields, depth + 1, r);
       }
     };
     addRows(cols, 0, null);
     root.append(table);
-    // A row shows when it matches, or a field in it does (so the path to a
-    // field stays), or the record it is in does (so a record shows whole).
     find.addEventListener('input', () => {
-      const q = find.value.trim().toLowerCase();
-      const hit = new Set(rows.filter((r) => !q || r.text.includes(q)));
-      const onPath = new Set();
-      for (const r of hit) for (let a = r.parent; a && !onPath.has(a); a = a.parent) onPath.add(a);
-      for (const r of rows) {
-        let shown = hit.has(r) || onPath.has(r);
-        for (let a = r.parent; !shown && a; a = a.parent) shown = hit.has(a);
-        r.row.hidden = !shown;
-      }
+      const shown = filterCardRows(rows, find.value);
+      const on = new Set(shown);
+      for (const r of rows) r.row.hidden = !on.has(r);
+      table.append(...shown.map((r) => r.row)); // moves them into their order
     });
     find.addEventListener('keydown', (e) => e.stopPropagation()); // typing here is not the editor's
     // While the filter shows, the card keeps the size and the columns'
@@ -1177,6 +1170,41 @@ export function cardDOM(card) {
     });
   }
   return root;
+}
+
+// filterCardRows are the card's rows ({name, desc, parent}, both lower case,
+// a record before its fields) that q leaves, in the order to show them.
+// A row shows when it matches, or a field in it does (so the path to a
+// field stays), or the record it is in does (so a record shows whole).
+// Names matching come before descriptions matching, a record going by the
+// best match in it, its fields staying under it; the rest is as it was.
+export function filterCardRows(rows, q) {
+  q = q.trim().toLowerCase();
+  if (!q) return rows;
+  const own = (r) => (r.name.includes(q) ? 0 : r.desc.includes(q) ? 1 : 2);
+  const best = new Map(rows.map((r) => [r, own(r)]));
+  const fields = new Map();
+  for (const r of rows) {
+    if (!fields.has(r.parent)) fields.set(r.parent, []);
+    fields.get(r.parent).push(r);
+  }
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const r = rows[i];
+    if (r.parent) best.set(r.parent, Math.min(best.get(r.parent), best.get(r)));
+  }
+  const out = [];
+  const add = (parent, whole) => {
+    const of = fields.get(parent) || [];
+    for (const rank of whole ? [0, 1, 2] : [0, 1]) {
+      for (const r of of) {
+        if (best.get(r) !== rank) continue;
+        out.push(r);
+        add(r, whole || own(r) < 2);
+      }
+    }
+  };
+  add(null, false);
+  return out;
 }
 
 // keyedCard gives the keys to a card K showed, as a language server's

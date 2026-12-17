@@ -99,6 +99,8 @@ test('the columns panel filters as pane 2\'s columns tab does: name or descripti
     { name: 'placed_at', type: 'TIMESTAMP', description: '' },
   ];
   assert.deepEqual(filterColumns(fields, 'order', '').map((f) => f.name), ['order_id', 'amount']);
+  // A name matching comes before a description matching, whatever the schema's order.
+  assert.deepEqual(filterColumns([...fields].reverse(), 'order', '').map((f) => f.name), ['order_id', 'amount']);
   assert.deepEqual(filterColumns(fields, '', 'time').map((f) => f.name), ['placed_at']);
   assert.equal(filterColumns(fields, '  ', '').length, 3);
 });
