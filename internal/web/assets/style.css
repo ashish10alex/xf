@@ -1598,8 +1598,8 @@ body.sc-dragging { user-select: none; cursor: grabbing !important; }
 .sc-card-row > span { padding: 1px 0; }
 .sc-card-colname { color: var(--fg); white-space: nowrap; }
 .sc-card-coltype { color: var(--t-fn); font-size: 11px; white-space: nowrap; }
-/* Up to two lines, then cut; the whole text is its title. */
-.sc-card-coldesc { color: var(--dim); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; max-width: 44ch; }
+/* Whole, however many lines it takes: the card scrolls. */
+.sc-card-coldesc { color: var(--dim); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; overflow-wrap: anywhere; max-width: 44ch; }
 .sc-card code { font: 11.5px var(--mono); background: var(--bg-2); padding: 0 3px; border-radius: 3px; }
 .sc-fn { min-width: 0; max-width: min(64ch, 80vw); overflow-y: auto; }
 .sc-fn-compact { padding: 0; max-width: 52ch; white-space: normal; }

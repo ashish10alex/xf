@@ -1119,7 +1119,6 @@ export function cardDOM(card) {
         const row = el('div', depth ? 'sc-card-row sc-card-sub' : 'sc-card-row');
         const colDesc = f.description || (depth ? '' : modelDoc[f.name]) || '';
         const descSpan = el('span', 'sc-card-coldesc', colDesc);
-        if (colDesc) descSpan.title = colDesc;
         const name = el('span', 'sc-card-colname', f.name);
         if (depth) name.style.paddingLeft = 2 * depth + 'ch';
         const type = el('span', 'sc-card-coltype', typeText(f));
