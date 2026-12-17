@@ -1470,7 +1470,7 @@ export function yank(text, lines, linewise) {
   let msg;
   if (linewise || lines > 1) msg = `copied ${lines} line${lines === 1 ? '' : 's'}`;
   else { const n = Array.from(text).length; msg = `copied ${n} character${n === 1 ? '' : 's'}`; }
-  copy(text, msg);
+  return copy(text, msg);
 }
 
 function copyTarget(ref) {
@@ -1873,6 +1873,19 @@ export function logTabKey(e) {
 export function termHasKey(e) {
   return e.target instanceof Element && !!e.target.closest('.xterm') && !termReserved(e);
 }
+
+// termCopyKey says a key copies the terminal's selection off a Mac, where
+// ⌘c does: ctrl+shift+c always, as in Linux's terminals, and ctrl+c while
+// text is selected, else it is the shell's interrupt. Read by keyCode, as
+// xterm reads ctrl+c, so a keyboard in another script has it too.
+export function termCopyKey(e, selected, mac = onMac) {
+  return !mac && e.keyCode === 67 && e.ctrlKey && !e.metaKey && !e.altKey && (e.shiftKey || selected);
+}
+
+// termLinkClick says a click on a link in the terminal opens it: ⌘ held on
+// a Mac (ctrl+click is its right click), ctrl elsewhere, as in VS Code. A
+// plain click only selects or gives the terminal the keys.
+export const termLinkClick = (e, mac = onMac) => (mac ? e.metaKey : e.ctrlKey);
 
 // termFocused says the terminal has the keys.
 export const termFocused = () => typeof document !== 'undefined' && typeof Element !== 'undefined' && document.activeElement instanceof Element && !!document.activeElement.closest('.xterm');
@@ -3031,6 +3044,8 @@ export const onMac = /Mac|iPhone|iPad/.test(navigator.platform);
 export const logTabLabel = onMac ? '⌥⌘→' : 'ctrl+alt+→';
 // termCloseLabel names alt+w, which closes the terminal shown.
 export const termCloseLabel = onMac ? '⌥w' : 'alt+w';
+// termLinkLabel names the click that opens a link in the terminal.
+export const termLinkLabel = onMac ? '⌘+click' : 'ctrl+click';
 
 // termKeyLabel names the terminal's key.
 // ctrl+` on a Mac too: macOS keeps ⌘` for its next window unless that

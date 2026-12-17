@@ -3,10 +3,10 @@
 // WebSocket of its own; keys and the size go as POSTs, naming the shell.
 // xterm loads the first time the tab shows.
 
-import { S, hooks, post, redraw, say, setFocus, termReserved, pageFindHasKeys, onMac } from './state.js';
+import { S, hooks, post, redraw, say, setFocus, termReserved, termCopyKey, termLinkClick, termLinkLabel, openLink, yank, pageFindHasKeys, onMac } from './state.js';
 import { activeTerm, termPage } from './log-tabs.js';
 
-let loading = null, Terminal = null, FitAddon = null;
+let loading = null, Terminal = null, FitAddon = null, WebLinksAddon = null;
 
 // sessions are the shells this page has shown or streamed, by id: the
 // stream and keys of each, and its xterm once xterm has loaded.
@@ -24,6 +24,9 @@ function session(id) {
       // answered when they were new: answering again would type the
       // replies at the shell's prompt.
       replaying: false,
+      // copied is set from a ctrl+c that copied until the next key press:
+      // the key held down repeats, and must not interrupt the shell.
+      copied: false,
     };
     sessions.set(id, s);
   }
@@ -50,7 +53,7 @@ async function load() {
   css.rel = 'stylesheet';
   css.href = 'vendor/xterm.css';
   document.head.appendChild(css);
-  ({ Terminal, FitAddon } = await import('./vendor/xterm.mjs'));
+  ({ Terminal, FitAddon, WebLinksAddon } = await import('./vendor/xterm.mjs'));
   // Each terminal takes on each theme shown: one picked, one the picker
   // previews, or auto's other one.
   new MutationObserver(() => { for (const s of sessions.values()) if (s.term) s.term.options.theme = termTheme(); })
@@ -62,14 +65,23 @@ async function load() {
 function open(s) {
   const term = new Terminal({
     fontFamily: cssVar('--mono') || 'monospace', fontSize: 13, cursorBlink: true, scrollback: 5000,
-    macOptionIsMeta: true, theme: termTheme(),
+    macOptionIsMeta: true, theme: termTheme(), linkHandler: links(s),
   });
   s.term = term;
   s.fit = new FitAddon();
   term.loadAddon(s.fit);
   s.host = document.createElement('div');
   s.host.className = 'term-screen';
+  // Links: a URL printed as text, over several rows too, and (linkHandler
+  // above) one a program put behind other text.
+  const { activate, ...hover } = links(s);
+  term.loadAddon(new WebLinksAddon(activate, hover));
   term.open(s.host);
+  // ⌥ and drag selects on a Mac while a program has the mouse, as shift
+  // does elsewhere. Only then: at the prompt ⌥ and drag selects columns.
+  s.host.addEventListener('mousedown', () => {
+    term.options.macOptionClickForcesSelection = term.modes.mouseTrackingMode !== 'none';
+  }, true);
   // xterm's hidden textarea takes the keys. Password managers (iCloud
   // Passwords' "Enable Password AutoFill" bubble, 1Password, LastPass,
   // Bitwarden) look for a field to fill: tell them this is not one.
@@ -84,6 +96,14 @@ function open(s) {
       if (e.type === 'keydown') { e.preventDefault(); type(s, '\x15'); }
       return false;
     }
+    if (e.type === 'keydown') {
+      if (!e.repeat) s.copied = false;
+      if (s.copied || termCopyKey(e, term.hasSelection())) {
+        e.preventDefault();
+        if (!s.copied) copySelection(s, !e.shiftKey);
+        return false;
+      }
+    }
     return true;
   });
   term.onData((d) => { if (!s.replaying) type(s, d); });
@@ -94,6 +114,33 @@ function open(s) {
     if (S.focus !== 'log' || S.termId !== s.id) { S.termId = s.id; setFocus('log'); redraw(); }
   });
   new ResizeObserver(() => fitNow(s)).observe(s.host);
+}
+
+// copySelection copies what is selected in s. ctrl+c lets go of it (clear),
+// so that pressed again it interrupts.
+function copySelection(s, clear) {
+  s.copied = true;
+  const text = s.term.getSelection();
+  if (!text) return;
+  if (clear) s.term.clearSelection();
+  // Where the page can't write the clipboard itself, copying takes the
+  // keys for a moment.
+  yank(text, text.split('\n').length).then(() => { if (s.host.isConnected && !s.host.contains(document.activeElement)) s.term.focus(); });
+}
+
+// links is what xterm does with a link under the mouse: say where it goes
+// and how to open it, and open it.
+function links(s) {
+  return {
+    activate: (e, url) => {
+      if (!termLinkClick(e)) return;
+      // Once the click is over: a browser opens a tab asked for during a
+      // ⌘ or ctrl click behind this one.
+      setTimeout(() => openLink(url), 0);
+    },
+    hover: (_, url) => { s.host.title = url + '\n' + termLinkLabel + ' to open'; },
+    leave: () => { s.host.removeAttribute('title'); },
+  };
 }
 
 // prune lets go of the shells that were closed, here or in another page.
