@@ -94,10 +94,11 @@ a { color: var(--blue); }
   opacity: 0; transition: opacity 0.3s;
   background: linear-gradient(90deg, var(--blue), var(--purple), var(--pink), var(--amber), var(--green), var(--blue));
   background-size: 200% 100%;
-  animation: ramp 1.6s linear infinite;
   z-index: 50;
 }
-.compile-bar.on { opacity: 1; }
+/* Only while on: the bar is always in the page, and an endless animation
+   at opacity 0 still costs a style pass every frame. */
+.compile-bar.on { opacity: 1; animation: ramp 1.6s linear infinite; }
 .ramp {
   height: 3px; width: 220px; border-radius: 2px;
   background: linear-gradient(90deg, var(--blue), var(--purple), var(--pink), var(--amber), var(--green), var(--blue));
