@@ -3,7 +3,7 @@
 
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { S, hooks, panelRight, togglePanelPosition, paletteCommands } from '../assets/state.js';
+import { S, hooks, panelRight, togglePanelPosition, paletteCommands, checksCommands, openPalette, setPaletteQuery, matchedCommands } from '../assets/state.js';
 import '../assets/settings.js';
 
 let posted = [];
@@ -42,11 +42,32 @@ test('togglePanelPosition flips position and saves to user settings', async () =
 test('palette lists move panel command matching current position', () => {
   const titles = () => paletteCommands().map((c) => c.title);
   assert.ok(titles().includes('View: bottom panel'));
-  assert.ok(titles().includes('View: move panel to right'));
-  assert.ok(!titles().includes('View: move panel to bottom'));
+  assert.ok(titles().includes('View: move panel / terminal to right'));
+  assert.ok(!titles().includes('View: move panel / terminal to bottom'));
+  assert.ok(checksCommands().map((c) => c.title).includes('View: move panel / terminal to right'));
 
   S.boot.panelPosition = 'right';
   assert.ok(titles().includes('View: panel (right)'));
+  assert.ok(titles().includes('View: move panel / terminal to bottom'));
+  assert.ok(!titles().includes('View: move panel / terminal to right'));
+  assert.ok(checksCommands().map((c) => c.title).includes('View: move panel / terminal to bottom'));
+
+  S.caps.terminal = false;
   assert.ok(titles().includes('View: move panel to bottom'));
-  assert.ok(!titles().includes('View: move panel to right'));
+  S.boot.panelPosition = 'bottom';
+  assert.ok(titles().includes('View: move panel to right'));
+});
+
+test('palette search finds move panel command by panel or terminal', () => {
+  openPalette('>');
+  setPaletteQuery('>move terminal right');
+  assert.deepEqual(matchedCommands().map((c) => c.title), ['View: move panel / terminal to right']);
+
+  setPaletteQuery('>move panel right');
+  assert.deepEqual(matchedCommands().map((c) => c.title), ['View: move panel / terminal to right']);
+
+  S.boot.panelPosition = 'right';
+  openPalette('>');
+  setPaletteQuery('>move terminal bottom');
+  assert.deepEqual(matchedCommands().map((c) => c.title), ['View: move panel / terminal to bottom']);
 });

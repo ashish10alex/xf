@@ -2579,6 +2579,8 @@ function countUse(title) {
   post('/api/command', { title }).then((r) => { if (r) S.commandUses = r; }).catch(() => {});
 }
 
+const movePanelTitle = () => `View: move ${S.caps && S.caps.terminal ? 'panel / terminal' : 'panel'} to ${panelRight() ? 'bottom' : 'right'}`;
+
 // checksCommands are what the palette lists on the Checks page (cmd+shift+p):
 // Checks' own actions, window pop-out / dock, terminal, theme and settings.
 export function checksCommands() {
@@ -2605,7 +2607,7 @@ export function checksCommands() {
   if (S.caps.terminal) {
     toggle('View: terminal', S.checksTerm, termKeyLabel, () => toggleChecksTerm(true));
     toggle('View: zoom terminal', S.checksTerm && S.checksTermZoomed, onMac ? '⌘z' : 'alt+z', toggleChecksTermZoom);
-    add(panelRight() ? 'View: move panel to bottom' : 'View: move panel to right', '', togglePanelPosition);
+    add(movePanelTitle(), '', togglePanelPosition);
     add('Terminal: new terminal', 'ctrl+shift+`', newTerm);
     const next = nextTermId(1);
     if (next) {
@@ -2725,7 +2727,7 @@ function commands() {
   if (v && v.hasIncremental) toggle('View: incremental SQL', S.incremental, 'i', toggleIncremental);
   toggle('View: columns', S.cols.shown, 'c', toggleColumns);
   toggle(panelRight() ? 'View: panel (right)' : 'View: bottom panel', S.showLog, onMac ? '⌘j' : 'ctrl+j', togglePanel);
-  add(panelRight() ? 'View: move panel to bottom' : 'View: move panel to right', '', togglePanelPosition);
+  add(movePanelTitle(), '', togglePanelPosition);
   toggle('View: log', S.showLog && S.logTab !== 'term', 'L', toggleLog);
   if (S.caps.terminal) {
     toggle('View: terminal', S.showLog && S.logTab === 'term', termKeyLabel, toggleTerm);
