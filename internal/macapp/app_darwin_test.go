@@ -5,18 +5,30 @@ package macapp
 import (
 	"fmt"
 	"os"
+	"runtime"
 	"testing"
 
 	"github.com/ebitengine/purego"
 	"github.com/ebitengine/purego/objc"
 )
 
+// autoreleasePool makes a pool for the objects a test makes and returns what
+// drains it. A pool belongs to the thread that made it, and draining it on
+// another crashes, so the test stays on this one until then.
+func autoreleasePool() func() {
+	runtime.LockOSThread()
+	pool := send(send(class("NSAutoreleasePool"), "alloc"), "init")
+	return func() {
+		send(pool, "drain")
+		runtime.UnlockOSThread()
+	}
+}
+
 func TestDisableTextSubstitutions(t *testing.T) {
 	if _, err := purego.Dlopen("/System/Library/Frameworks/Foundation.framework/Foundation", purego.RTLD_GLOBAL|purego.RTLD_LAZY); err != nil {
 		t.Fatalf("load Foundation: %v", err)
 	}
-	pool := send(send(class("NSAutoreleasePool"), "alloc"), "init")
-	defer send(pool, "drain")
+	defer autoreleasePool()()
 
 	suite := fmt.Sprintf("dev.xf.macapp.test.%d", os.Getpid())
 	suiteNS := nsString(suite)
@@ -47,8 +59,7 @@ func TestDisableKeyBindingPrefixes(t *testing.T) {
 	if _, err := purego.Dlopen("/System/Library/Frameworks/Foundation.framework/Foundation", purego.RTLD_GLOBAL|purego.RTLD_LAZY); err != nil {
 		t.Fatalf("load Foundation: %v", err)
 	}
-	pool := send(send(class("NSAutoreleasePool"), "alloc"), "init")
-	defer send(pool, "drain")
+	defer autoreleasePool()()
 
 	suite := fmt.Sprintf("dev.xf.macapp.test.keys.%d", os.Getpid())
 	suiteNS := nsString(suite)
@@ -84,8 +95,7 @@ func TestMenuHasFindSubmenu(t *testing.T) {
 	if _, err := purego.Dlopen("/System/Library/Frameworks/AppKit.framework/AppKit", purego.RTLD_GLOBAL|purego.RTLD_LAZY); err != nil {
 		t.Fatalf("load AppKit: %v", err)
 	}
-	pool := send(send(class("NSAutoreleasePool"), "alloc"), "init")
-	defer send(pool, "drain")
+	defer autoreleasePool()()
 
 	delegate := send(send(class("NSObject"), "alloc"), "init")
 	defer send(delegate, "release")
