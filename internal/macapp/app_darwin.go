@@ -353,6 +353,12 @@ func registerDelegate() error {
 			the.setTitle(wv, goString(send(wv, "title")))
 		}},
 		{Cmd: sel("userContentController:didReceiveScriptMessage:"), Fn: func(self objc.ID, _ objc.SEL, _, msg objc.ID) {
+			if goString(send(msg, "name")) == "xfFocus" {
+				// Another window asked this page to come forward (see
+				// windows.js); WebKit's window.focus() can't raise it.
+				the.bringForward(send(msg, "webView"))
+				return
+			}
 			// The title script (titleScript) says each new title.
 			body := send(msg, "body")
 			if body != 0 && objc.Send[bool](body, sel("isKindOfClass:"), class("NSString")) {
@@ -445,6 +451,20 @@ func (a *app) checkUpdates() {
 		return
 	}
 	send(wv, "evaluateJavaScript:completionHandler:", nsString("window.xfCheckUpdates && window.xfCheckUpdates()"), objc.ID(0))
+}
+
+// bringForward raises wv's window, restored if it was minimized, and
+// makes it the key window.
+func (a *app) bringForward(wv objc.ID) {
+	win := a.windowOf(wv)
+	if win == 0 {
+		return
+	}
+	if objc.Send[bool](win, sel("isMiniaturized")) {
+		send(win, "deminiaturize:", objc.ID(0))
+	}
+	send(win, "makeKeyAndOrderFront:", objc.ID(0))
+	activate()
 }
 
 func (a *app) setTitle(wv objc.ID, title string) {
@@ -619,6 +639,7 @@ func (a *app) newConfig() objc.ID {
 	script := send(send(class("WKUserScript"), "alloc"), "initWithSource:injectionTime:forMainFrameOnly:", nsString(titleScript), int64(0), true)
 	send(ucc, "addUserScript:", script)
 	send(ucc, "addScriptMessageHandler:name:", a.delegate, nsString("xfTitle"))
+	send(ucc, "addScriptMessageHandler:name:", a.delegate, nsString("xfFocus"))
 	send(cfg, "setApplicationNameForUserAgent:", nsString("xf"))
 	prefs := send(cfg, "preferences")
 	send(prefs, "setJavaScriptCanOpenWindowsAutomatically:", true)

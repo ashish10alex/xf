@@ -72,9 +72,6 @@ if (ch) {
       case 'focus':
         if (m.to === me.id && alive) comeForward(m.id);
         return;
-      case 'heard':
-        if (m.to === me.id) heardBy(m.id);
-        return;
       case 'focused':
         if (m.to === me.id) answered(m.id, !!m.ok);
         return;
@@ -275,11 +272,14 @@ function answered(id, ok) {
 }
 
 // comeForward is what a window does when another asks it to come
-// forward. Browsers mostly refuse window.focus() to a tab that wasn't
-// just clicked, so when it doesn't take the window flashes its title
-// until it is looked at, and pulses its page when it is.
+// forward. In the Mac app (xf app) the app raises its window, as
+// WebKit's window.focus() can't. Browsers mostly refuse window.focus()
+// to a tab that wasn't just clicked, so when it doesn't take the window
+// flashes its title until it is looked at, and pulses its page when it
+// is.
 function comeForward(from) {
-  try { window.focus(); } catch { /* refused */ }
+  const app = globalThis.webkit && webkit.messageHandlers && webkit.messageHandlers.xfFocus;
+  try { if (app) app.postMessage(''); else window.focus(); } catch { /* refused */ }
   setTimeout(() => {
     const ok = !document.hidden && document.hasFocus();
     send({ t: 'focused', to: from, ok });
