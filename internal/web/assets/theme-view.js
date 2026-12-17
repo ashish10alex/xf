@@ -9,10 +9,19 @@ import * as th from './theme.js';
 const html = htm.bind(h);
 const { T } = th;
 
-// ThemeButton is ◐ and the theme shown; a click opens the picker.
-export function ThemeButton() {
+const themeIcon = html`<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="2"/><path fill="currentColor" d="M12 3.5a8.5 8.5 0 0 0 0 17Z"/></svg>`;
+
+// ThemeButton is ◐ and the theme shown; a click opens the picker. iconOnly
+// shows just the icon, matching the gear beside it, with the theme's name
+// in the tooltip: in a page header the name would compete with the title.
+export function ThemeButton({ iconOnly } = {}) {
+  const open = () => { th.openThemePicker('theme'); redraw(); };
+  if (iconOnly) {
+    const label = `Colour theme: ${th.themeLabel()} · click to change`;
+    return html`<button class="gear theme-icon" title=${label} aria-label=${label} onClick=${open}>${themeIcon}</button>`;
+  }
   return html`<button class="link theme-toggle" title="Colour theme · click to pick (View: colour theme)"
-    onClick=${() => { th.openThemePicker('theme'); redraw(); }}>◐ ${th.themeLabel()}</button>`;
+    onClick=${open}>◐ ${th.themeLabel()}</button>`;
 }
 
 // keepInView scrolls the list so row shows, never the page.

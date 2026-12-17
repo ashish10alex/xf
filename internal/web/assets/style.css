@@ -1713,6 +1713,7 @@ body.sc-dragging { user-select: none; cursor: grabbing !important; }
 .gear { border: 0; background: none; color: var(--dim); cursor: pointer; padding: 2px 4px; display: inline-flex; align-items: center; border-radius: 4px; }
 .gear:hover { color: var(--fg); background: var(--bg-2); }
 .picker h1 .gear { margin-left: 8px; }
+.picker h1 .theme-icon { margin-left: 12px; }
 .app { position: relative; }
 
 /* A sidebar of sections that follows the scroll, a card per setting with

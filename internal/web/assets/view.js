@@ -2907,7 +2907,7 @@ function Picker({ overlay }) {
   }
   return html`<div class="app picker-page">
     <div class="picker">
-      <h1><span class="badge">XF</span> pick a project<span class="spacer"></span>${scratchBtn}<${WindowsPill} /><${ThemeButton} /><${GearButton} /></h1>
+      <h1><span class="badge">XF</span> pick a project<span class="spacer"></span>${scratchBtn}<${WindowsPill} /><${ThemeButton} iconOnly /><${GearButton} /></h1>
       <p class="dim">${f
         ? html`Ticked projects join this list, ready to open; xf doesn't open them yet.`
         : sp
