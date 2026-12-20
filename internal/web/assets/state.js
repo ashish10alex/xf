@@ -1804,8 +1804,8 @@ function zoomTerm() {
 
 // zoomLogKey zooms the log pane, or puts it back, on ⌘z, ctrl+z or alt+z
 // while it has the keys, on any tab (log, jobs, history, preview, the
-// terminal's outside the shell), as ⌘z zooms the terminal from inside it
-// and z zooms a pane. A box, an editor and the shell keep the key: there
+// terminal's outside the shell), as ⌘z zooms the terminal from inside it.
+// A box, an editor and the shell keep the key: there
 // it undoes or is the shell's. It says whether it took the key.
 export function zoomLogKey(e) {
   if (!(isTermZoomKey(e) || isPreviewZoomKey(e))) return false;
@@ -1818,8 +1818,8 @@ export function zoomLogKey(e) {
 
 // zoomPane2Key zooms the whole preview panel (pane 2), or puts it back, on
 // ⌘z or ctrl+z while one of its sections has the keys (actions, lineage,
-// run, defer, sql, columns, errors, preview); z zooms the section alone,
-// and ⌘z over a zoomed section zooms the panel. S.zoomed is then 'pane2'.
+// run, defer, sql, columns, errors, preview); the palette's "View: zoom
+// pane" zooms the section alone, and ⌘z over that zooms the panel. S.zoomed is then 'pane2'.
 // A box, an editor and the shell keep the key: there it undoes or is the
 // shell's. It says whether it took the key.
 export function zoomPane2Key(e) {
@@ -1854,7 +1854,7 @@ export function toggleTermZoom() {
 }
 
 // isTermZoomKey is alt+z everywhere (⌥z on a Mac) and ⌘z on a Mac too,
-// which zooms the terminal as z zooms a pane. A terminal never sees ⌘, so
+// which zooms the terminal. A terminal never sees ⌘, so
 // ⌘z costs the shell nothing; ctrl+z stays the shell's (it suspends a
 // command). Read by code: option changes the key a Mac reports.
 export const isTermZoomKey = (e) => e.code === 'KeyZ' && !e.ctrlKey && !e.shiftKey &&
@@ -2767,7 +2767,7 @@ function commands() {
   if (hooks.searchCommands) for (const [label, key, f] of hooks.searchCommands()) add(label, key, f);
   toggle('View: preview panel', rightShown(), rightKey(), toggleRight);
   toggle('View: lineage', S.lineageOpen, 'O', toggleLineage);
-  toggle('View: zoom pane', S.zoomed, 'z', () => { S.zoomed = !S.zoomed; });
+  toggle('View: zoom pane', S.zoomed, '', () => { S.zoomed = !S.zoomed; });
   if (S.caps.follow) toggle('View: follow editor', S.following, 'F', toggleFollow);
   toggle('View: toggle vim mode', vimOn(), '', toggleVimMode);
   add('View: colour theme', '', () => openThemePicker('theme'), T.choice.theme === 'auto' ? 'auto' : themeName(T.choice.theme));
@@ -3368,7 +3368,6 @@ export function handleKey(k) {
     case '/': say(`/ searches the SQL, columns or source: ${paletteKey} then # goes to an action`); return true;
     case ']': cycleInFile(1); return true;
     case '[': cycleInFile(-1); return true;
-    case 'z': S.zoomed = !S.zoomed; return true;
     case 'L': toggleLog(); return true;
     case 'ctrl+j': togglePanel(); return true;
     case 'ctrl+`': if (S.caps.terminal) toggleTerm(); return true;
@@ -3461,7 +3460,6 @@ function actionsKey(k) {
     case 'j': case 'down': case 'ctrl+n': moveInActions(1); return true;
     case 'g': case 'home': moveInActions(-2); return true;
     case 'G': case 'end': moveInActions(2); return true;
-    case 'enter': S.focus = 'sql'; S.zoomed = false; return true;
   }
   return false;
 }

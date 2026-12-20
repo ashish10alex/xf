@@ -1068,12 +1068,12 @@
     var list = [], find = [];
     if (S.focus === 'sql' && S.tab === 'columns') { list = [['y', 'copy name'], ['Y', 'name and type']]; find = [['/', 'filter']]; }
     else if (S.focus === 'source') { list = [['enter', 'edit'], ['E', 'hide source']]; find = [['/', 'search']]; }
-    else if (S.focus === 'actions') list = [['enter', 'show its sql']].concat(t);
+    else if (S.focus === 'actions') list = t;
     else if (S.focus === 'lineage') list = t.concat([['⌫', 'back'], ['tab', 'next tab'], ['O', 'sql']]);
     else if (S.focus === 'run') list = [['R', 'run changed actions'], ['T', 'run tags'], ['d', 'deps'], ['D', 'dependents'], ['f', 'full refresh'], ['a', 'run via Dataform API']];
     else if (S.focus === 'sql') find = [['/', 'search']];
     var right = ['actions', 'lineage', 'run', 'target', 'sql'].indexOf(S.focus) >= 0;
-    return [['⌘p', 'find']].concat(find, list, [['z', 'zoom'], ['r', 'run'], ['?', 'help']], right ? [['esc', 'projects']] : []);
+    return [['⌘p', 'find']].concat(find, list, [['r', 'run'], ['?', 'help']], right ? [['esc', 'projects']] : []);
   }
 
   function drawFooter() {
@@ -1606,7 +1606,6 @@
         return true;
       case 'enter':
         if (S.focus === 'lineage') { jump(S.lin); return true; }
-        if (S.focus === 'actions' && a) { S.tab = 'sql'; pickTab('sql'); return true; }
         return false;
       case '⌫': case 'backspace':
         if (S.focus === 'lineage') { back(); return true; }

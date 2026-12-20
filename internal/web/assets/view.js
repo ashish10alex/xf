@@ -1161,7 +1161,7 @@ function Footer() {
   else if (S.focus === 'sql' && b.hlHits) list = [['esc', 'clear search']];
   else if (S.focus === 'source' && SRC.editing) list = [['ctrl+w', 'leave editor'], [st.saveKey, 'save'], ...(S.caps.scratch ? [[previewKeyLabel, 'preview']] : []), ['ctrl+shift+o', 'symbols'], ['right-click', 'menu']];
   else if (S.focus === 'source') list = [['enter', 'edit'], ...(S.caps.scratch ? [[previewKeyLabel, 'preview']] : []), ['E', 'hide source']];
-  else if (S.focus === 'actions') list = [['enter', 'show its sql'], ...target(S.view)];
+  else if (S.focus === 'actions') list = target(S.view);
   else if (S.focus === 'lineage') {
     const rows = st.lineageRows();
     const r = rows[S.lineageCursor];
@@ -1202,7 +1202,7 @@ function Footer() {
     return html`<div class="footer"><${Keys} list=${[[st.paletteKey, 'find'], [st.commandsKey, 'commands'],
       [st.onMac ? '⌘z' : 'alt+z', S.zoomed ? 'unzoom' : 'zoom'], [st.logTabLabel, 'next tab'], ['ctrl+shift+`', 'new'], [st.termCloseLabel, 'close'], ['ctrl+j', 'hide'], ['ctrl+1', 'source']]} /></div>`;
   }
-  list = [[st.paletteKey, 'find'], ...find, ...list, ['z', S.zoomed ? 'unzoom' : 'zoom'], ['r', 'run'], ['?', 'help'], ...(['actions', 'lineage', 'run', 'defer', 'sql'].includes(S.focus) && !S.zoomed ? [['esc', 'projects']] : [])];
+  list = [[st.paletteKey, 'find'], ...find, ...list, ['r', 'run'], ['?', 'help'], ...(S.zoomed ? [['esc', 'unzoom']] : ['actions', 'lineage', 'run', 'defer', 'sql'].includes(S.focus) ? [['esc', 'projects']] : [])];
   return html`<div class="footer"><${Keys} list=${list} /></div>`;
 }
 
@@ -1425,14 +1425,14 @@ function helpSections() {
   if (c.run) run.push(['d', 'deps'], ['D', 'dependents'], ['f', 'full refresh']);
   if (c.api) run.push(['a', 'run via Dataform API']);
   const panes = [[st.onMac ? '⌘b' : 'ctrl+b', 'show/hide the file tree'], ['ctrl+g', 'show/hide source control'], [st.projectsKey, 'show/hide open projects'], [st.revealKey, 'show the open file in the file tree'], [search.searchKey + (st.onMac ? '/ctrl+shift+f' : ''), 'search in files'], ['F4/shift+F4', 'next/prev search match'], ...(globalThis.xfApp ? [['⌘f/ctrl+f', 'find in page (⌘g / ⇧⌘g: next/prev, ⌘e: use selection)']] : []), ['ctrl+0', 'file tree / source control / search'], ['ctrl+1', 'source (left)'], ['ctrl+2', 'inspector / sql (right)'], ['ctrl+3', st.panelRight() ? 'panel (right)' : 'log (bottom)'], [st.rightKey(), 'show/hide the preview panel (right)'],
-    ['z', 'zoom pane'], [st.onMac ? '⌘z/ctrl+z' : 'ctrl+z', 'zoom the whole preview panel, from any of its sections'], ['esc', 'unzoom'], ['O', 'lineage tab (again: the sql)'], ['M', 'dependency graph of the action (a page)'], ...(c.terminal ? [['ctrl+j/⌘j', 'show/hide the panel (bottom or right), on its last tab'], [st.termKeyLabel, 'show/hide terminal'], ['ctrl+shift+`', 'new terminal, in a tab of its own'], [st.termCloseLabel + ' in it', 'close that terminal'], [st.onMac ? '⌘z/⌥z in it' : 'alt+z in it', 'zoom terminal'], ['L', 'show/hide log']] : [['ctrl+j/⌘j', 'show/hide log']])];
+    [st.onMac ? '⌘z/ctrl+z' : 'ctrl+z', 'zoom the whole preview panel, from any of its sections'], ['esc', 'unzoom'], ['O', 'lineage tab (again: the sql)'], ['M', 'dependency graph of the action (a page)'], ...(c.terminal ? [['ctrl+j/⌘j', 'show/hide the panel (bottom or right), on its last tab'], [st.termKeyLabel, 'show/hide terminal'], ['ctrl+shift+`', 'new terminal, in a tab of its own'], [st.termCloseLabel + ' in it', 'close that terminal'], [st.onMac ? '⌘z/⌥z in it' : 'alt+z in it', 'zoom terminal'], ['L', 'show/hide log']] : [['ctrl+j/⌘j', 'show/hide log']])];
   const target = [['u', 'open in ' + st.tablesSite()], ['y', 'copy `table` name'], ['Y', 'copy file path (again: absolute)']];
-  const log = [['g', 'top'], ['G', 'bottom'], ['u', 'open run in browser (or its title\'s workflow ↗)'], ['z, ' + (st.onMac ? '⌘z/ctrl+z' : 'ctrl+z/alt+z'), 'zoom the log pane, on any tab'], ['y', 'copy the run\'s command for a terminal']];
+  const log = [['g', 'top'], ['G', 'bottom'], ['u', 'open run in browser (or its title\'s workflow ↗)'], [st.onMac ? '⌘z/ctrl+z' : 'ctrl+z/alt+z', 'zoom the log pane, on any tab'], ['y', 'copy the run\'s command for a terminal']];
   if (c.history || c.terminal) log.push([(st.onMac ? '⌥⌘→/t' : 'ctrl+alt+→/t'), 'next tab: ' + [...(c.history ? ['log', 'jobs', 'history'] : ['log']), ...(c.terminal ? ['each terminal'] : [])].join(', ') + (st.onMac ? ' (⌥⌘← back; from the terminal too)' : ' (ctrl+alt+← back; from the terminal too)')]);
   if (c.history) log.push(['enter', 'open BigQuery job'], ['/', 'search the jobs (esc clears)'], ['S', 'sort the jobs by the next column'], ['X', 'clear history']);
   const right = [
     ['move', [['j/↓', 'down'], ['k/↑', 'up'], ...(st.ctrlNMoves ? [['ctrl+n/p', 'down/up, in boxes too']] : []), ['g', 'top'], ['G', 'bottom'], ['ctrl+d', 'page down'], ['ctrl+u', 'page up']]],
-    ['actions', [['enter', 'show its sql'], ...target]],
+    ['actions', target],
     ['sql, columns, lineage, errors', [['tab', 'next tab (shift+tab back)'], ['c', 'sql, columns, lineage in turn, and go there (from any pane but source and tree)'], ['O', 'the lineage tab, and again the sql']]],
     ['target', [['enter', 'in a field: save it and reopen the project'], ['esc', 'in a field: put it back'], ['▾', 'fold the section']]],
     ['lineage', [['double-click', 'jump'], ['backspace', 'back'], ...target]],
@@ -2772,8 +2772,8 @@ function Project() {
   <//>`;
   const logRight = st.panelRight();
   let body;
-  // ⌘z zooms the whole preview panel (S.zoomed 'pane2'), z the section
-  // with the keys.
+  // ⌘z zooms the whole preview panel (S.zoomed 'pane2'), the palette's
+  // "View: zoom pane" the section with the keys.
   if (S.zoomed === 'pane2' && ['actions', 'lineage', 'run', 'defer', 'sql'].includes(S.focus) && st.rightShown()) {
     body = html`<div class="body zoomed">${rightPane}</div>`;
   } else if (S.zoomed && panes[S.focus]) {

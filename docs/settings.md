@@ -27,7 +27,7 @@ Once the run has actions, the log pane (`4`) shows them as a table, as the exten
 A line over the table tells how far the run has got and its totals so far, which grow as each job finishes: `2/3 done ▶ 1 running elapsed 1m 15s slot 1m 05s billed 3.01 GiB est. $0.0184`.
 On a narrow pane the times go first, then the bytes, before the cost.
 `t` swaps the table and the log, `enter` opens the BigQuery job of the action under the cursor and `u` the workflow invocation.
-A wide pane (`z` zooms) adds why a failed action failed.
+A wide pane (`ctrl+z` zooms) adds why a failed action failed.
 
 | Target | State | Duration | Slot time | Billed | Est. cost |
 |---|---|---|---|---|---|

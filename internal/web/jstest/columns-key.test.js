@@ -64,12 +64,15 @@ test('c from a zoomed log unzooms so the columns show', () => {
   assert.equal(S.focus, 'sql');
 });
 
-test('c then z zooms the columns', () => {
+test('plain z zooms no pane, and enter on the actions goes nowhere', () => {
+  for (const focus of ['actions', 'sql', 'lineage', 'run', 'log']) {
+    S.focus = focus;
+    handleKey('z');
+    assert.equal(S.zoomed, false, focus);
+  }
   S.focus = 'actions';
-  handleKey('c');
-  handleKey('z');
-  assert.equal(S.zoomed, true);
-  assert.equal(S.focus, 'sql');
+  assert.equal(handleKey('enter'), false);
+  assert.equal(S.focus, 'actions');
 });
 
 test('c in the file tree does nothing', () => {

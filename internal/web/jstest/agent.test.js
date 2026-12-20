@@ -91,11 +91,11 @@ test('a key spec reads into the fields a KeyboardEvent has', () => {
 });
 
 test('a key goes through handleKey where there is no browser', async () => {
-  const r = await act('key', 'z');
+  const r = await act('key', '?');
   assert.equal(r.ok, true);
   assert.equal(r.used, true);
-  assert.equal(S.zoomed, true);
-  assert.equal(r.snapshot.panes.zoomed, true);
+  assert.equal(S.overlay, 'help');
+  assert.equal(r.snapshot.overlay, 'help');
 });
 
 test('keys that close, quit, run or answer a confirm are refused', async () => {

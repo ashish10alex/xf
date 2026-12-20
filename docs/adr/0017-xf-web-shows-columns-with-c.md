@@ -52,3 +52,7 @@ This is the option above that was turned down: browsing every action's columns w
 `c` now goes round three tabs, `sql`, `columns`, `lineage` and back to `sql`, because switching between two left the lineage to `O` or `tab`.
 From the `errors` tab it still goes to the columns.
 It gives the lineage the keys as it does the other two.
+
+## Amended 2026-12-20: `z` no longer zooms a pane
+
+The project view's plain `z` goes, so `z` after `c` does nothing: `⌘z` / `ctrl+z` zooms the whole preview panel or the log pane, and the palette's *View: zoom pane* still zooms one section.

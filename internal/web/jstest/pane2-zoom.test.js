@@ -29,7 +29,7 @@ test('ctrl+z zooms the whole panel from every section in pane 2', () => {
   }
 });
 
-test('ctrl+z over a section zoomed with z zooms the whole panel', () => {
+test('ctrl+z over a section zoomed alone zooms the whole panel', () => {
   S.zoomed = true;
   assert.equal(zoomPane2Key(z({ ctrlKey: true })), true);
   assert.equal(S.zoomed, 'pane2');
