@@ -139,6 +139,25 @@ function Waiting() {
 
 // ---- 1 actions ----
 
+// actionsTitle is the actions pane's title. It names the file the actions
+// are from only where the source pane doesn't: that pane is hidden or
+// zoomed away, or shows another file (one with no action, beside which the
+// list of the file before stays).
+export function actionsTitle() {
+  const v = S.view;
+  // A file of declarations is the source pane's: the table names what it lists.
+  if (v && v.externals) return 'declarations';
+  const file = v ? v.file : S.lastPane && S.plainFile ? S.lastPane.file : '';
+  if (!file) return 'actions';
+  if (SRC.shown && !S.zoomed) {
+    // While a picked action's view is on its way the source pane may have
+    // its file already: the old one's name would only flash by.
+    const coming = v && S.sel && v.id !== S.sel;
+    if (coming || SRC.file === file) return 'actions';
+  }
+  return 'actions · ' + file;
+}
+
 function ActionsPane({ fill }) {
   const v = S.view, st0 = S.state;
   let body;
@@ -168,10 +187,7 @@ function ActionsPane({ fill }) {
         : v && v.auth && html`<div class="warn pad">${v.auth}</div>`}
     </div>`;
   }
-  const paneFile = v ? v.file : S.lastPane && S.plainFile ? S.lastPane.file : '';
-  // A file of declarations is the source pane's: the table names what it lists.
-  const title = v && v.externals ? 'declarations' : 'actions' + (paneFile ? ' · ' + paneFile : '');
-  return html`<${Pane} id="actions" title=${title} focused=${S.focus === 'actions'} cls="actions-pane" style=${sized('actions', fill)}
+  return html`<${Pane} id="actions" title=${actionsTitle()} focused=${S.focus === 'actions'} cls="actions-pane" style=${sized('actions', fill)}
     busy=${compilingOver() ? 'elapsed' : null} old=${oldness()}>${body}<//>`;
 }
 
@@ -2738,7 +2754,8 @@ function DeferSection() {
 
 // RightPane wraps the right-hand side (actions, lineage, run, compiled SQL)
 // as pane 2 when the source pane is on the left. Its title is the number
-// alone: the actions pane inside says which action and file it shows.
+// alone: the actions pane inside says which action it shows, and its file
+// when the source pane doesn't (actionsTitle).
 // Zoomed, the way out is at the right end of its top border, clear of the
 // title of the pane inside (the body clips a note in the bottom border).
 function RightPane({ children }) {
