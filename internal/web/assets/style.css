@@ -850,14 +850,15 @@ kbd.tap:hover { border-color: var(--focus); }
   padding: 0 6px; border-radius: 3px; border: 1px solid currentColor; white-space: nowrap;
 }
 .pal-row { display: flex; gap: 8px; align-items: baseline; padding: 0 6px; cursor: pointer; border-radius: 3px; }
-.pal-row .lead { width: 1ch; color: var(--focus); }
+.pal-row .lead { flex: none; width: 1ch; color: var(--focus); }
 .pal-row .pal-name { flex: 0 1 auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pal-row.two .pal-name { flex: none; }
-.pal-row.cmd .pal-name { flex: 1; }
+.pal-row.cmd .pal-name { flex: 1 1 auto; }
 .pal-row.sel { background: var(--sel); }
 .pal-row.cmd.sel { font-weight: 600; }
 .pal-row.ext .pal-name { color: var(--dim); }
-.pal-row .state { min-width: 3ch; font-size: 12px; }
+/* A long state (a window's name) gives way before the command's name does. */
+.pal-row .state { flex: 0 1000000 auto; min-width: 3ch; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* A symbol's row is one line: its kind as a tinted chip, its name (a
    ref's in its ref('...')), its line number on the right. */
 .pal-row.sym { align-items: center; gap: 12px; padding: 0 10px; height: 30px; margin: 1px 0; border-radius: 4px; }

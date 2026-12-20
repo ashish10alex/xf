@@ -1365,7 +1365,7 @@ export function Palette() {
               onMouseMove=${() => { if (p.cursor !== i) { p.cursor = i; redraw(); } }}
               onMouseDown=${(e) => { e.preventDefault(); st.pickFromPalette(i); redraw(); }}>
             <span class="lead">${i === p.cursor ? '▸' : ''}</span><span class="pal-name">${it.title}</span>
-            <span class=${'state ' + (it.state === 'on' ? 'ok' : 'dim')}>${it.state || ''}</span>${st.paletteKeyHint(it) && html`<kbd>${st.paletteKeyHint(it)}</kbd>`}</div>`
+            <span class=${'state ' + (it.state === 'on' ? 'ok' : 'dim')} title=${it.state || ''}>${it.state || ''}</span>${st.paletteKeyHint(it) && html`<kbd>${st.paletteKeyHint(it)}</kbd>`}</div>`
         : files
         ? html`<div class=${'pal-row two file' + (i === p.cursor ? ' sel' : '') + (it.git ? ' git-' + it.git : '') + (it.errors ? ' has-errors' : '')}
               key=${it.path} title=${fileWhy(it)}
