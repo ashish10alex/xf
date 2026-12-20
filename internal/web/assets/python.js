@@ -20,6 +20,7 @@ import * as cm from './vendor/codemirror.mjs';
 import { S, get, post, redraw, hooks, commandsKey, say } from './state.js';
 import { SRC, sourceEditor, goToPlace } from './source.js';
 import { jumpWithin } from './editor.js';
+import { cardClosesHover, unlessCarded } from './scratch-complete.js';
 
 export const PY = {
   file: '',      // the Python file the pane shows, '' for none
@@ -187,22 +188,23 @@ const cardField = cm.StateField.define({
 });
 
 // hoverAt is pyrefly's hover at pos: {from, to, make} for its card, or
-// null for nothing.
+// null for nothing. Without a range of its own it is the word's at pos.
 async function hoverAt(view, pos) {
   let res;
   try { res = await send('/api/python/hover', pos); } catch { return null; }
   if (!res || !res.markdown) return null;
   const doc = view.state.doc;
-  const from = res.range ? offsetOf(doc, res.range.start) : pos;
-  const to = res.range ? offsetOf(doc, res.range.end) : pos;
+  const word = res.range ? null : view.state.wordAt(pos);
+  const from = res.range ? offsetOf(doc, res.range.start) : word ? word.from : pos;
+  const to = res.range ? offsetOf(doc, res.range.end) : word ? word.to : pos;
   return { from, to, make: () => hoverCard(res.markdown, res.links || {}) };
 }
 
-const hover = cm.hoverTooltip(async (view, pos) => {
+const hover = cm.hoverTooltip(unlessCarded(cardField, async (view, pos) => {
   if (!isPy()) return null;
   const h = await hoverAt(view, pos);
   return h ? { pos: h.from, end: h.to, above: true, create: () => ({ dom: h.make() }) } : null;
-}, { hoverTime: 350 });
+}), { hoverTime: 350 });
 
 // pythonCard is K: the hover at the cursor in a card, or off again.
 export async function pythonCard(view) {
@@ -426,6 +428,7 @@ export function pythonExtensions() {
   return [
     hover,
     cardField,
+    cardClosesHover(setCard),
     sigField,
     sigPlugin,
     cm.EditorView.domEventHandlers({

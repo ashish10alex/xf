@@ -1306,6 +1306,22 @@ export function cardTip(dom) {
   };
 }
 
+// cardClosesHover closes the mouse's hover cards as a card of K's (one that
+// setCard sets) comes up, so one thing never has two cards.
+export const cardClosesHover = (setCard) => cm.EditorState.transactionExtender.of((tr) =>
+  (tr.effects.some((e) => e.is(setCard) && e.value) ? { effects: cm.closeHoverTooltips } : null));
+
+// unlessCarded is the hover source without what K's card (cardField's) is
+// already on: the mouse resting there would bring up the same card again. It
+// looks once the source has answered, as K may be pressed while it asks.
+export const unlessCarded = (cardField, source) => async (view, pos, side) => {
+  const tip = await source(view, pos, side);
+  const card = tip && view.state.field(cardField, false);
+  if (!card) return tip;
+  const end = tip.end ?? tip.pos;
+  return tip.pos === card.pos || (tip.pos < card.end && card.pos < end) ? null : tip;
+};
+
 // shownCard is the card up now, the one with the keys before the mouse's.
 function shownCard() {
   const up = [...tips].map((t) => t.dom).filter((d) => d.isConnected);
@@ -1475,7 +1491,7 @@ function refAt(view, pos) {
   return t ? { ref, t } : null;
 }
 
-const hover = cm.hoverTooltip(async (view, pos) => {
+const hoverSource = async (view, pos) => {
   const hit = refAt(view, pos);
   if (!hit) {
     const fn = functionAt(view.state, pos);
@@ -1486,7 +1502,7 @@ const hover = cm.hoverTooltip(async (view, pos) => {
   const card = await tableCard(hit.t, true);
   if (!card) return null;
   return { pos: hit.ref.start, end: hit.ref.end, above: true, create: () => cardTip(pinHover(view, hit.ref.start, hit.ref.end, cardDOM(card))) };
-}, { hoverTime: 350 });
+};
 
 // The card K shows, kept until the cursor moves, the text changes or esc.
 const setCard = cm.StateEffect.define();
@@ -1501,10 +1517,11 @@ const cardField = cm.StateField.define({
     return v ? { pos: v.pos, end: v.end, above: true, create: () => cardTip(v.make()) } : null;
   }),
 });
+const hover = cm.hoverTooltip(unlessCarded(cardField, hoverSource), { hoverTime: 350 });
 const closeCard = (view) => () => { if (view.state.field(cardField, false)) view.dispatch({ effects: setCard.of(null) }); };
 
 // pinHover is a card the mouse showed, which a click in it makes K's.
-const pinHover = (view, pos, end, dom) => keyOnFocus(dom, (d) => view.dispatch({ effects: [cm.closeHoverTooltips, setCard.of({ pos, end, make: () => keyedCard(d, view, closeCard(view)) })] }));
+const pinHover = (view, pos, end, dom) => keyOnFocus(dom, (d) => view.dispatch({ effects: setCard.of({ pos, end, make: () => keyedCard(d, view, closeCard(view)) }) }));
 
 // hoverAtCursor is vim's K: the card of the table, function or column the
 // cursor is on, or off again when it is showing. It says whether there was one to show.
@@ -1532,6 +1549,7 @@ export function completionExtensions() {
     cm.autocompletion({ override: [source], activateOnTyping: true, icons: false, maxRenderedOptions: 60, selectOnOpen: true, filterStrict: true }),
     hover,
     cardField,
+    cardClosesHover(setCard),
     ...functionExtensions(),
     cm.EditorView.domEventHandlers({
       keydown(e, view) {

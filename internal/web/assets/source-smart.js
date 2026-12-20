@@ -46,7 +46,7 @@ import { S, get, post, redraw, hooks, setFocus, say, onMac, tablesSite } from '.
 import { SRC, sourceEditor, goToPlace, isLibraryFile } from './source.js';
 import { wordMarks } from './diff.js';
 import { jumpWithin } from './editor.js';
-import { tableCard, cardDOM, keyedCard, keyOnFocus, cardTip, columnsOf, mergeColumns, quoteIdent, words, NOT_ALIAS, blank, inFromList, byParts, partsResult, afterTable, madeColumns, walk, clearModelsCache, columnWordAt, columnMatches, columnCard, ownColumns, abortGuard } from './scratch-complete.js';
+import { tableCard, cardDOM, keyedCard, keyOnFocus, cardTip, cardClosesHover, unlessCarded, columnsOf, mergeColumns, quoteIdent, words, NOT_ALIAS, blank, inFromList, byParts, partsResult, afterTable, madeColumns, walk, clearModelsCache, columnWordAt, columnMatches, columnCard, ownColumns, abortGuard } from './scratch-complete.js';
 import { loadFunctions, functionOptions, clauseOptions, inPivotAggregate, valueOptions, functionAt, functionCard, functionExtensions, docText } from './scratch-functions.js';
 import { sqlText, inJavaScript } from './sqlx.js';
 import { pathSource, unlessPaths, pathExtensions } from './source-paths.js';
@@ -178,7 +178,7 @@ const closeCard = (view) => () => { if (view.state.field(cardField, false)) view
 
 // pinHover is a card the mouse showed, which a click in it makes K's,
 // with K's keys (f filters its columns, …).
-const pinHover = (view, pos, end, dom) => keyOnFocus(dom, (d) => view.dispatch({ effects: [cm.closeHoverTooltips, setCard.of({ pos, end, make: () => keyedCard(d, view, closeCard(view)) })] }));
+const pinHover = (view, pos, end, dom) => keyOnFocus(dom, (d) => view.dispatch({ effects: setCard.of({ pos, end, make: () => keyedCard(d, view, closeCard(view)) }) }));
 
 // noSchema is why a ref's table has no schema to show: an operation
 // without hasOutput, an ephemeral model and the like build no table.
@@ -424,7 +424,7 @@ async function cardAtCursor(view) {
   view.dispatch({ effects: setCard.of({ pos: r.hit.from, end: r.hit.to, make: keyed(r.make) }) });
 }
 
-const hover = cm.hoverTooltip(async (view, pos, side) => {
+const hover = cm.hoverTooltip(unlessCarded(cardField, async (view, pos, side) => {
   if (isPy()) return null; // python.js's own
   const lab = side > 0 && labelAt(view.state, pos);
   if (lab) return { pos, above: true, create: () => ({ dom: deferCard(lab) }) };
@@ -444,7 +444,7 @@ const hover = cm.hoverTooltip(async (view, pos, side) => {
   if (r.hit) return { pos: r.hit.from, end: r.hit.to, above: true, create: () => cardTip(pinHover(view, r.hit.from, r.hit.to, r.make())) };
   const col = await columnAt(view.state, pos);
   return col ? { pos: col.from, end: col.to, above: true, create: () => cardTip(pinHover(view, col.from, col.to, col.make())) } : null;
-}, { hoverTime: 350 });
+}), { hoverTime: 350 });
 
 // ---- go to definition ----
 
@@ -1060,6 +1060,7 @@ hooks.sourceExtensions = () => (loadFunctions(), loadCTEs(), [
   cm.autocompletion({ override: [pathSource, ...[serverSource, configSource, columnSource, cteTableSource, functionSource, (c) => (isPy() && hooks.pythonComplete ? hooks.pythonComplete(c) : null)].map(unlessPaths)], activateOnTyping: true, icons: false, maxRenderedOptions: 60, selectOnOpen: true, filterStrict: true }),
   hover,
   cardField,
+  cardClosesHover(setCard),
   refLabelField,
   ...pathExtensions(),
   ...functionExtensions(sqlOf),
