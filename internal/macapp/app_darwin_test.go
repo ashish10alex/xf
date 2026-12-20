@@ -141,3 +141,32 @@ func TestMenuHasFindSubmenu(t *testing.T) {
 		}
 	}
 }
+
+func TestMatchFrame(t *testing.T) {
+	vis := nsRect{Origin: nsPoint{X: 0, Y: 80}, Size: nsSize{W: 1600, H: 900}}
+	for _, c := range []struct {
+		name         string
+		opener, want nsRect
+	}{
+		{"fills the screen", vis, vis},
+		{
+			"has room",
+			nsRect{Origin: nsPoint{X: 100, Y: 200}, Size: nsSize{W: 800, H: 600}},
+			nsRect{Origin: nsPoint{X: 122, Y: 178}, Size: nsSize{W: 800, H: 600}},
+		},
+		{
+			"near the corner",
+			nsRect{Origin: nsPoint{X: 795, Y: 90}, Size: nsSize{W: 800, H: 600}},
+			nsRect{Origin: nsPoint{X: 800, Y: 80}, Size: nsSize{W: 800, H: 600}},
+		},
+		{
+			"past the corner",
+			nsRect{Origin: nsPoint{X: 1000, Y: 0}, Size: nsSize{W: 800, H: 600}},
+			nsRect{Origin: nsPoint{X: 1000, Y: 0}, Size: nsSize{W: 800, H: 600}},
+		},
+	} {
+		if got := matchFrame(c.opener, vis); got != c.want {
+			t.Errorf("%s: matchFrame = %+v, want %+v", c.name, got, c.want)
+		}
+	}
+}

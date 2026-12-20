@@ -378,7 +378,8 @@ export const depGraphPopoutURL = (key, handoff, opts = {}) => projectURL(key) + 
 // popoutFeatures builds the window.open feature string for a popped-out window
 // (Scratch or Checks): placed at dropPos when dragged outside the current window
 // (preserving multi-monitor coordinates), or side-by-side beside the current
-// window otherwise.
+// window otherwise. In the Mac app it asks for no size unless dropped outside:
+// the app then matches the current window, full screen too.
 export function popoutFeatures(dropPos, env = {}) {
   const scr = env.screen || (typeof screen !== 'undefined' ? screen : {});
   const win = env.window || (typeof window !== 'undefined' ? window : {});
@@ -407,6 +408,8 @@ export function popoutFeatures(dropPos, env = {}) {
       left = Math.min(Math.max(left, availLeft), availLeft + Math.max(availW - width, 0));
       top = Math.min(Math.max(top, availTop), availTop + Math.max(availH - height, 0));
     }
+  } else if (env.app ?? globalThis.xfApp) {
+    return 'popup';
   } else {
     top = Math.min(Math.max(winY, availTop), availTop + Math.max(availH - height, 0));
     if (winX + winW + 420 <= availLeft + availW) {

@@ -85,6 +85,7 @@ It holds a copy of the `xf` that installed it, and when that `xf` changes (`brew
 - `⌘N` opens another window on the page the app started on (the list of projects, from the Dock), `⌘W` closes one, `⌘Q` quits, `⌘=` / `⌘-` / `⌘0` zoom every window (kept for the next start), and `⌘R` reloads.
   `⌘F` (or `ctrl+f` outside inputs and the terminal, and inside editors when `vimMode` is off) opens the floating find bar to search and highlight across the entire window (editors, results, settings, previews), with `⌘G` / `⇧⌘G` for next/previous match and `⌘E` for Use Selection for Find (also under **Edit → Find**).
   A project or Scratch opened "in a new tab" opens in a new window.
+  That window, and a popped-out Scratch, Checks or Dependency graph, matches the one it came from: the same size, and full screen if that is. Drag a tab or top bar out and drop it outside the window for a smaller one there.
 - **xf → Check for Updates…** in the menu bar (or **Settings → Overview**, or `>` *xf: check for updates*) checks GitHub for a newer release, updates the underlying `xf` binary (release archive, Homebrew, or `go install`) and refreshes `xf.app`, then offers **Restart now** to relaunch onto the new version (confirming first if anything is unsaved or running).
 - Closing a window, or quitting, with an unsaved file or setting asks first, as a browser's tab does.
 - Links to other sites (a merge request, a pipeline, a BigQuery job) open in your browser, and an exported CSV goes to Downloads.

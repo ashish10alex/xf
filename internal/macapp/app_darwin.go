@@ -81,6 +81,8 @@ const (
 	navigationDownload      = 2
 	eventApplicationDefined = 15
 	collectionFullScreen    = 1 << 7
+	styleMaskFullScreen     = 1 << 14
+	matchStep               = 22 // about a title bar
 	alertFirstButton        = 1000
 )
 
@@ -329,7 +331,7 @@ func registerDelegate() error {
 		{Cmd: sel("download:didFailWithError:resumeData:"), Fn: func(self objc.ID, _ objc.SEL, _, err, _ objc.ID) {
 			the.log("download failed: " + goString(send(err, "localizedDescription")))
 		}},
-		{Cmd: sel("webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:"), Fn: func(self objc.ID, _ objc.SEL, _, cfg, action, features objc.ID) objc.ID {
+		{Cmd: sel("webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:"), Fn: func(self objc.ID, _ objc.SEL, wv, cfg, action, features objc.ID) objc.ID {
 			// window.open: a page of xf web gets a window of its own, as
 			// a tab or a popped-out Scratch does in a browser; anything
 			// else goes to the system's browser.
@@ -338,7 +340,7 @@ func registerDelegate() error {
 				the.openOutside(u)
 				return 0
 			}
-			return the.newWindow("", &opened{config: cfg, features: features})
+			return the.newWindow("", &opened{opener: the.windowOf(wv), config: cfg, features: features})
 		}},
 		{Cmd: sel("webViewDidClose:"), Fn: func(self objc.ID, _ objc.SEL, wv objc.ID) {
 			if win := the.windowOf(wv); win != 0 {
@@ -617,10 +619,11 @@ func confirmLose() bool {
 	return r == alertFirstButton+1
 }
 
-// opened is a window a page opened: WebKit's configuration for it, which
-// it must have, and the size and place the page asked for.
+// opened is a window a page opened: the window that page is in, WebKit's
+// configuration for the new one, which it must have, and the size and place
+// the page asked for.
 type opened struct {
-	config, features objc.ID
+	opener, config, features objc.ID
 }
 
 // titleScript tells the app each title the page sets, for its window's
@@ -664,9 +667,14 @@ func (a *app) newWindow(u string, from *opened) objc.ID {
 	}
 	frame := vis
 	cfg := objc.ID(0)
+	fullScreen := false
 	if from != nil {
 		cfg = from.config
-		frame = popupFrame(from.features, vis, full)
+		if from.opener != 0 && !asksSize(from.features) {
+			frame, fullScreen = likeOpener(from.opener, vis)
+		} else {
+			frame = popupFrame(from.features, vis, full)
+		}
 	} else {
 		if a.config == 0 {
 			a.config = a.newConfig()
@@ -714,15 +722,52 @@ func (a *app) newWindow(u string, from *opened) objc.ID {
 		send(wv, "loadRequest:", req)
 	}
 	send(win, "makeKeyAndOrderFront:", objc.ID(0))
+	if fullScreen && !isFullScreen(win) {
+		send(win, "toggleFullScreen:", objc.ID(0))
+	}
 	return wv
+}
+
+func isFullScreen(win objc.ID) bool {
+	return objc.Send[uint64](win, sel("styleMask"))&styleMaskFullScreen != 0
+}
+
+// likeOpener is the content rectangle of a window that matches opener, and
+// whether it goes full screen as opener is. Left full screen, it fills the
+// screen: AppKit doesn't say what size opener goes back to.
+func likeOpener(opener objc.ID, vis nsRect) (nsRect, bool) {
+	if screen := send(opener, "screen"); screen != 0 {
+		vis = objc.Send[nsRect](screen, sel("visibleFrame"))
+	}
+	frame, fullScreen := vis, isFullScreen(opener)
+	if !fullScreen {
+		frame = matchFrame(objc.Send[nsRect](opener, sel("frame")), vis)
+	}
+	return objc.Send[nsRect](class("NSWindow"), sel("contentRectForFrameRect:styleMask:"), frame, uint64(windowStyle)), fullScreen
+}
+
+// matchFrame is opener's size, a step down and right of it so both show,
+// or less where the screen has no room: over a window that fills the
+// screen, the new one covers it.
+func matchFrame(opener, vis nsRect) nsRect {
+	right := vis.Origin.X + vis.Size.W - (opener.Origin.X + opener.Size.W)
+	below := opener.Origin.Y - vis.Origin.Y
+	opener.Origin.X += min(max(right, 0), matchStep)
+	opener.Origin.Y -= min(max(below, 0), matchStep)
+	return opener
+}
+
+// asksSize is whether window.open's features name a size.
+func asksSize(features objc.ID) bool {
+	return features != 0 && (send(features, "width") != 0 || send(features, "height") != 0)
 }
 
 func topLeft(r nsRect) nsPoint {
 	return nsPoint{X: r.Origin.X, Y: r.Origin.Y + r.Size.H}
 }
 
-// popupFrame is where a window a page opened goes: the size and place it
-// asked for (window.open's features, top-left based), else a window
+// popupFrame is where a window goes whose page asked for a size: that size
+// and place (window.open's features, top-left based), else a window
 // a little smaller than the screen. AppKit's y runs up from the bottom.
 func popupFrame(features objc.ID, vis, full nsRect) nsRect {
 	num := func(name string) (float64, bool) {

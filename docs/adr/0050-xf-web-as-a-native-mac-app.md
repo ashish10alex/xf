@@ -20,6 +20,7 @@ It is macOS only. Linux and Windows keep `--app` (ADR 0013).
   Closing every window starts xf web's auto-exit; xf web stopping, however it stopped, quits the app; quitting the app stops xf web as ctrl+c does.
   The page sees `window.xfApp` and counts it an app window, so links out go through `/api/open-url` to the system's browser and ctrl+n moves.
   `window.open` to xf web opens another app window (a project "in a new tab", a popped-out Scratch or Checks page); anywhere else opens in the system's browser.
+  A window whose page asks for no size matches the one it came from, full screen too; the page asks for one only for a tab dropped outside its window.
   A download (the CSV export) goes to Downloads.
 - **The menu bar** has what a browser's window would: ⌘N new window, ⌘W close, ⌘Q quit, ⌘R reload, ⌘= / ⌘- / ⌘0 zoom (every window, kept in the app's defaults), full screen, and Edit's cut, copy, paste and select all, without which a web view's boxes have no ⌘C or ⌘V.
   WebKit hands a key to the page first, so the page's own ⌘ keys (⌘P, ⌘S) win.

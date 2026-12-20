@@ -260,6 +260,17 @@ test('popoutFeatures places side-by-side by default and preserves multi-monitor 
   assert.match(otherMonitor, /left=1816,top=176/);
 });
 
+test('popoutFeatures leaves the size to the Mac app, unless dropped outside the window', () => {
+  const env = {
+    app: true,
+    screen: { availLeft: 0, availTop: 0, availWidth: 1600, availHeight: 1000 },
+    window: { screenX: 0, screenY: 0, outerWidth: 800, outerHeight: 900 },
+  };
+  assert.equal(popoutFeatures(null, env), 'popup');
+  assert.equal(popoutFeatures({ screenX: 400, screenY: 300 }, env), 'popup');
+  assert.match(popoutFeatures({ screenX: 1200, screenY: 200 }, env), /^popup,width=768,height=900,/);
+});
+
 test('palette lists pop-out commands in project Scratch and dock command in pop-out Scratch', async () => {
   await openScratchView('scratch_a');
   openScratchPalette();
