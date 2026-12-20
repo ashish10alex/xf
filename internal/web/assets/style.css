@@ -2217,10 +2217,10 @@ body.sc-dragging { user-select: none; cursor: grabbing !important; }
 }
 .scm-box .cm-activeLine { background: transparent; }
 .scm-long { color: var(--amber); }
-.scm-commit-buttons { padding: 7px; }
+.scm-commit-buttons { padding: 6px; }
 .scm-ship { display: flex; border-radius: 6px; }
 .scm-ship button {
-  border: 0; height: 28px; cursor: pointer; background: var(--c);
+  border: 0; height: 24px; cursor: pointer; background: var(--c);
   /* Black or white, whichever reads on the theme's colour. */
   color: var(--bg); color: oklch(from var(--c) clamp(0, (0.58 - l) * 1000, 1) 0 0);
   transition: filter 0.12s;
