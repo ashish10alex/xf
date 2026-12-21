@@ -24,6 +24,7 @@ import { TargetSection } from './target-view.js';
 import { ProdForm, prodOptionsOf } from './prod-form-view.js';
 import { vimKey } from './editor.js';
 import { vimOn } from './vim-mode.js';
+import { notePress, openActionMenu } from './actions-menu.js';
 
 // vimPair is the keys of the editor's next and previous Hunk or Error,
 // as the help shows them: ]g/[g. The settings page's Vim tab sets them.
@@ -171,7 +172,8 @@ function ActionsPane({ fill }) {
     body = html`<div class="actions">
       ${v && v.externals && html`<${ExternalsHost} />`}
       ${!(v && v.externals) && list.map((a) => html`<div class=${'action' + (a.id === S.sel ? ' sel' : '')} key=${a.id}
-          onMouseDown=${(e) => { e.stopPropagation(); st.clickAction(a.id); }}
+          onMouseDown=${(e) => { e.stopPropagation(); notePress(); st.clickAction(a.id); }}
+          onContextMenu=${(e) => openActionMenu(e, a)}
           ref=${(el) => { if (el && a.id === S.sel) scrollNearest(el); }}>
         <div class="action-row">
           <span class="marker">${a.id === S.sel ? '▸' : ''}</span>
@@ -179,7 +181,7 @@ function ActionsPane({ fill }) {
           <span class="name">${a.id}</span>
           ${a.disabled && html`<span class="warn"> disabled</span>`}
         </div>
-        ${a.details.map((d) => html`<div class="detail"><span class="dlabel">${d.label}</span>${d.dry && compilingOver()
+        ${a.details.map((d) => html`<div class="detail" onContextMenu=${(e) => openActionMenu(e, a, { detail: d })}><span class="dlabel">${d.label}</span>${d.dry && compilingOver()
           ? html`<span class="dvalue warn" title=${'before this compile: ' + d.value}><${Busy} label="waiting for compile…" /></span>`
           : html`<span class=${'dvalue ' + (d.tone || '')}>${d.value}</span>`}</div>`)}
       </div>`)}
@@ -1448,7 +1450,7 @@ function helpSections() {
   if (c.history) log.push(['enter', 'open BigQuery job'], ['/', 'search the jobs (esc clears)'], ['S', 'sort the jobs by the next column'], ['X', 'clear history']);
   const right = [
     ['move', [['j/↓', 'down'], ['k/↑', 'up'], ...(st.ctrlNMoves ? [['ctrl+n/p', 'down/up, in boxes too']] : []), ['g', 'top'], ['G', 'bottom'], ['ctrl+d', 'page down'], ['ctrl+u', 'page up']]],
-    ['actions', target],
+    ['actions', [...target, ['right-click', 'menu: open, dependency graph, scratch query, copy (shift+right-click: the browser\'s)']]],
     ['sql, columns, lineage, errors', [['tab', 'next tab (shift+tab back)'], ['c', 'sql, columns, lineage in turn, and go there (from any pane but source and tree)'], ['O', 'the lineage tab, and again the sql']]],
     ['target', [['enter', 'in a field: save it and reopen the project'], ['esc', 'in a field: put it back'], ['▾', 'fold the section']]],
     ['lineage', [['double-click', 'jump'], ['backspace', 'back'], ...target]],

@@ -1502,6 +1502,13 @@ function copyPath(ref) {
 // Snowflake's Snowsight, or the BigQuery console.
 export const tablesSite = () => S.caps.warehouse === 'databricks' ? 'Catalog Explorer' : S.caps.warehouse === 'snowflake' ? 'Snowsight' : 'BigQuery';
 
+// noTable is why an action of kind has no table to open, on its dimmed
+// row in a right-click menu.
+export function noTable(kind) {
+  if (kind === 'operation') return 'operation without output';
+  return kind ? 'no table for ' + kind : 'no table to open';
+}
+
 function openTable(ref) {
   if (!ref) { say('no action selected'); return; }
   if (!ref.consoleUrl) { say('u opens a table or view in ' + tablesSite() + '; ' + ref.id + ' has none'); return; }

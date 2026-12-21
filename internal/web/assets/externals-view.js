@@ -9,6 +9,7 @@ import htm from './vendor/htm.mjs';
 import { S, copyTarget, openTable, redraw, toggleLineage } from './state.js';
 import { EXT, clickExternal, externalRows, freshness, groupOf, moveInExternals, previewExternal, setFilter, toggleCollapsed } from './externals.js';
 import { scrollNearest } from './view.js';
+import { notePress, openActionMenu } from './actions-menu.js';
 
 const html = htm.bind(h);
 
@@ -31,6 +32,13 @@ function filterKey(e) {
 }
 
 const noMouse = (f) => (e) => { e.stopPropagation(); e.preventDefault(); f(); };
+
+// openMenu is a right-click on a declaration: the card's buttons, then
+// what any action has.
+const openMenu = (e, row) => openActionMenu(e, row, { first: [
+  ...(row.at ? [{ label: 'Go to Line', run: () => clickExternal(row) }] : []),
+  ...(row.consoleUrl && S.caps.scratch ? [{ label: 'Preview in Scratch', run: () => previewExternal(row) }] : []),
+] });
 
 function RowActions({ row }) {
   const act = (f) => (e) => { e.stopPropagation(); e.preventDefault(); f(row); };
@@ -60,7 +68,7 @@ function ExternalCard({ row }) {
   const users = v ? v.lineage.down.length : null;
   const preview = row.consoleUrl && S.caps.scratch;
   const btn = (label, title, act) => html`<button class="ext-btn" title=${title} onMouseDown=${noMouse(act)}>${label}</button>`;
-  return html`<div class="ext-card">
+  return html`<div class="ext-card" onMouseDown=${notePress} onContextMenu=${(e) => openMenu(e, row)}>
     <div class="ext-card-head">
       <span class="ext-card-name">${row.name}</span>
       ${v && v.tableType && html`<span class="ext-kind">${v.tableType.toLowerCase().replace(/_/g, ' ')}</span>`}
@@ -103,7 +111,8 @@ export function ExternalsTable() {
           const sel = r.id === S.sel, f = freshness(r.updated);
           return html`<tr key=${r.id} class=${(sel ? 'sel' : '') + (r.at ? '' : ' noline')}
               title=${r.at ? r.id : 'no line names it (a loop builds the name), so the editor can\'t go to it'}
-              onMouseDown=${(e) => { e.stopPropagation(); e.preventDefault(); clickExternal(r); }}
+              onMouseDown=${(e) => { e.stopPropagation(); e.preventDefault(); notePress(); clickExternal(r); }}
+              onContextMenu=${(e) => openMenu(e, r)}
               ref=${(el) => { if (el && sel) scrollNearest(el); }}>
             <td class="marker">${sel ? '▸' : ''}</td>
             <td class="ext-dot"><span class=${'fdot ' + f.tone} title=${f.tone === 'none' ? 'not looked up yet: select it' : ''}></span></td>

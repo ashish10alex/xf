@@ -146,6 +146,13 @@ In a dbt project the section lists the targets of the profile in `profiles.yml` 
 The settings page edits the same keys.
 See [ADR 0022](adr/0022-xf-web-pane-2-has-a-target-section.md).
 
+**The actions' right-click menu (xf web only).**
+A right-click on an action in the Actions pane, or on a line of its details, selects it and shows a menu: open its table in BigQuery (`u`), its file in your editor (`o`) or on GitHub/GitLab (or Remote), its dependency graph (`M`), a new scratch query from it (`s`), and copy its full name (`y`), model name, compiled SQL or path (`Y`).
+On a line of the details it copies that line's value too, such as the partition column or a failed dry run's error, and on selected text the selection.
+In a file's declarations table the menu has Go to Line and Preview in Scratch as well.
+It has no Run, as `r` runs every action the pane lists.
+Shift+right-click gives the browser's own menu.
+
 **A file's declarations (xf web only).**
 A file that declares only external tables, two or more (a `sources.js` of `declare()`s, a dbt `sources.yml`), lists them in a table in the Actions pane, in the order the file names them, with when the selected one's table was last updated (only the selected declaration is looked up; a row keeps what an earlier selection found).
 Moving the source pane's cursor onto a name selects its row; a click on a row puts the cursor on its name, and `j`/`k` move through the rows without moving the cursor.

@@ -10,7 +10,7 @@
 // state.js doesn't import it: M, the palette, or a workspace that kept
 // the page, loads it.
 
-import { S, get, post, redraw, hooks, say, copy, absPath, openTable, selectAction, projectURL, depGraphPopoutURL, popoutFeatures, openProjects, tablesSite } from './state.js';
+import { S, get, post, redraw, hooks, say, copy, absPath, openTable, selectAction, projectURL, depGraphPopoutURL, popoutFeatures, openProjects, tablesSite, noTable } from './state.js';
 import { T, openThemePicker, themeName } from './theme.js';
 import { showMenu, closeMenu } from './ctx-menu.js';
 
@@ -619,11 +619,6 @@ export function copyPath(id = GR.sel) {
 }
 
 export function openInWarehouse(id = GR.sel) { openTable(nodeOf(id)); }
-
-function noTable(kind) {
-  if (kind === 'operation') return 'operation without output';
-  return kind ? 'no table for ' + kind : 'no table to open';
-}
 
 // nodeMenu opens a right-click context menu for node id at xy (client px),
 // selecting the node first so its lineage and details match the menu.
