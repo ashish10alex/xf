@@ -23,7 +23,7 @@ vim.lsp.enable("xf")
 The plugin:
 
 - registers the `sqlx` filetype,
-- adds the `xf` language server (`xf lsp`), which gives go-to-definition on `ref()`, hovers with table details, completion and diagnostics (including dry-run errors).
+- adds the `xf` language server (`xf lsp`), which gives go-to-definition on `ref()`, references of one (`grr` in Neovim 0.11 and later: everywhere the project refers to its table), hovers with table details, completion and diagnostics (including dry-run errors).
   It attaches to `.sqlx` and JavaScript files only inside a Dataform project, and to SQL files only inside a dbt project (see [dbt projects](dbt.md#dbt-projects)), so your usual JavaScript and SQL servers are left alone elsewhere.
 - tells `xf web` which buffer is active, so `xf web` can follow your editor.
 

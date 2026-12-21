@@ -837,6 +837,9 @@ const vimCommands = {
   // a language server goes to the first use of the word, as vim's own gd
   // does.
   vimDefinition: { keys: 'gd', run: (a, o) => (o && o.definition ? o.definition(a.cm6) : firstUse(a.cm6)) },
+  // Everywhere the project refers to the table of the ref under the
+  // cursor (peek-refs.js), on the keys Neovim has for a language server's.
+  vimReferences: { keys: 'grr', run: (a, o) => (o && o.references ? o.references(a.cm6) : say(o, 'no references here')) },
   // The editor's context menu at the cursor, as a right-click opens it
   // at the pointer (the source pane's: source-menu.js).
   vimMenu: { keys: 'gm', run: (a, o) => (o && o.menu ? o.menu(a.cm6) : say(o, 'no menu here')) },

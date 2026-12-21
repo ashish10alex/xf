@@ -70,6 +70,7 @@ hooks.sourceCommands = () => {
     ['Go to: next error in file', '', () => jumpToError(v, 1, say)],
     ['Go to: previous error in file', '', () => jumpToError(v, -1, say)],
     ['Go to: file named under the cursor', '', () => goToFile(v, false)],
+    ['Peek: references of the ref under the cursor', '', () => hooks.sourceReferences && hooks.sourceReferences(v)],
     ['Open: link under the cursor in browser', '', () => openLinkAtCursor(v, say)],
   ];
   if (SRC.view.image && SRC.view.image.source) out.push(['Image: preview SVG', '', toggleImageSource]);
@@ -306,6 +307,7 @@ function mountSourceEditor(parent) {
     leave: () => { SRC.editing = false; redraw(); },
     hover: (view) => (hooks.sourceHover ? hooks.sourceHover(view) : say('no table under the cursor')),
     definition: (view) => (hooks.sourceDefinition ? hooks.sourceDefinition(view) : say('no definition under the cursor')),
+    references: (view) => { if (hooks.sourceReferences) hooks.sourceReferences(view); },
     hunk: (view, dir) => jumpToHunk(view, dir, say),
     undoHunk: (view) => undoHunk(view, say),
     stageHunk: (view) => stageHunk(view, say),

@@ -178,8 +178,8 @@ const (
 	KeyVimMode = "vimMode"
 	// The vim keys of xf web's editor (the source pane and the Scratch
 	// view), in normal mode: the next and previous git change (hunk),
-	// undoing and staging the change under the cursor, the next and previous error, the documentation of what is under the cursor, and going to
-	// its definition, the source pane's context menu, and the source
+	// undoing and staging the change under the cursor, the next and previous error, the documentation of what is under the cursor, going to
+	// its definition, peeking a ref's references, the source pane's context menu, and the source
 	// pane's buffers: the previous and next one and their list. Each is a
 	// key sequence as vim writes one, e.g. ]g or <C-k>, where <leader>
 	// stands for vimLeader's keys, and the user's to set; they have no
@@ -192,6 +192,7 @@ const (
 	KeyVimPrevError    = "vimPrevError"
 	KeyVimHover        = "vimHover"
 	KeyVimDefinition   = "vimDefinition"
+	KeyVimReferences   = "vimReferences"
 	KeyVimMenu         = "vimMenu"
 	KeyVimLeader       = "vimLeader"
 	KeyVimBufferPrev   = "vimBufferPrev"
@@ -209,10 +210,10 @@ const (
 // VimKeys are the vim keys, in the order they are documented, and
 // VimKeyDefaults their keys when nothing sets them.
 var (
-	VimKeys        = []string{KeyVimNextHunk, KeyVimPrevHunk, KeyVimUndoHunk, KeyVimStageHunk, KeyVimNextError, KeyVimPrevError, KeyVimHover, KeyVimDefinition, KeyVimMenu, KeyVimLeader, KeyVimBufferPrev, KeyVimBufferNext, KeyVimBuffers, KeyVimBufferDelete, KeyVimFiles, KeyVimFileTree, KeyVimFormat}
+	VimKeys        = []string{KeyVimNextHunk, KeyVimPrevHunk, KeyVimUndoHunk, KeyVimStageHunk, KeyVimNextError, KeyVimPrevError, KeyVimHover, KeyVimDefinition, KeyVimReferences, KeyVimMenu, KeyVimLeader, KeyVimBufferPrev, KeyVimBufferNext, KeyVimBuffers, KeyVimBufferDelete, KeyVimFiles, KeyVimFileTree, KeyVimFormat}
 	VimKeyDefaults = map[string]string{
 		KeyVimNextHunk: "]g", KeyVimPrevHunk: "[g", KeyVimUndoHunk: "guh", KeyVimStageHunk: "gsh", KeyVimNextError: "]e", KeyVimPrevError: "[e",
-		KeyVimHover: "K", KeyVimDefinition: "gd", KeyVimMenu: "gm",
+		KeyVimHover: "K", KeyVimDefinition: "gd", KeyVimReferences: "grr", KeyVimMenu: "gm",
 		KeyVimLeader: "<Space>", KeyVimBufferPrev: "<leader>[", KeyVimBufferNext: "<leader>]", KeyVimBuffers: "<leader>b",
 		KeyVimBufferDelete: "<leader>x", KeyVimFiles: "<leader>f", KeyVimFileTree: "<leader>nt",
 	}
@@ -321,6 +322,7 @@ var Titles = map[string]string{
 	KeyVimPrevError:           "Previous error",
 	KeyVimHover:               "Documentation",
 	KeyVimDefinition:          "Go to definition",
+	KeyVimReferences:          "Peek references",
 	KeyVimMenu:                "Context menu",
 	KeyVimLeader:              "Leader",
 	KeyVimBufferPrev:          "Previous buffer",
@@ -397,11 +399,11 @@ var Defaults = func() map[string]string {
 
 // Keys lists every key in the order they are documented.
 var Keys = []string{KeyDataformBin, KeyDbtBin, KeyDbtTarget, KeyDbtProdTarget, KeyDbtCompileWithHooks, KeyDbtColumnLineage, KeyDatabricksWarehouse, KeyDatabricksProfile, KeyDatabricksSystemTables, KeySnowflakeWarehouse, KeySnowflakeConnection, KeyRunMode, KeyDataformLocation, KeyDataformRepo, KeyDefaultBranch, KeyTablePrefix, KeySchemaSuffix, KeyDatabaseSuffix, KeyDevCompilerOptions, KeyProdCompilerOptions, KeyDisableDryRunPreOps, KeyLineageProjects, KeyQueryHistoryProjects, KeyQueryHistoryDays, KeyQueryHistoryMaxGB, KeyDeferToProd, KeyUSDPerTiB, KeyEditor, KeyWebTheme, KeyWebThemeLight, KeyWebThemeDark, KeyScratchWarnGB, KeyScratchConfirmGB, KeySourceAutosaveMs, KeyDiffStyle, KeyPythonLanguageServer, KeySqlfluffBin, KeySqlfluffConfig, KeyAutoHidePane2, KeyPane2Tab, KeyPanelPosition, KeyWrapLines, KeyShowHiddenFiles, KeyWebAutoExitSeconds, KeyWebOpenProjectIn, KeyWebBrowser, KeyWebBrowserProfile, KeyForgePollSeconds,
-	KeyVimMode, KeyVimNextHunk, KeyVimPrevHunk, KeyVimUndoHunk, KeyVimStageHunk, KeyVimNextError, KeyVimPrevError, KeyVimHover, KeyVimDefinition, KeyVimMenu, KeyVimLeader, KeyVimBufferPrev, KeyVimBufferNext, KeyVimBuffers, KeyVimBufferDelete, KeyVimFiles, KeyVimFileTree, KeyVimFormat}
+	KeyVimMode, KeyVimNextHunk, KeyVimPrevHunk, KeyVimUndoHunk, KeyVimStageHunk, KeyVimNextError, KeyVimPrevError, KeyVimHover, KeyVimDefinition, KeyVimReferences, KeyVimMenu, KeyVimLeader, KeyVimBufferPrev, KeyVimBufferNext, KeyVimBuffers, KeyVimBufferDelete, KeyVimFiles, KeyVimFileTree, KeyVimFormat}
 
 // userKeys are the keys only the user's config file sets.
 var userKeys = []string{KeyPane2Tab, KeyPanelPosition, KeyWrapLines, KeyShowHiddenFiles, KeyWebAutoExitSeconds, KeyWebOpenProjectIn, KeyWebBrowser, KeyWebBrowserProfile, KeyForgePollSeconds,
-	KeyVimMode, KeyVimNextHunk, KeyVimPrevHunk, KeyVimUndoHunk, KeyVimStageHunk, KeyVimNextError, KeyVimPrevError, KeyVimHover, KeyVimDefinition, KeyVimMenu, KeyVimLeader, KeyVimBufferPrev, KeyVimBufferNext, KeyVimBuffers, KeyVimBufferDelete, KeyVimFiles, KeyVimFileTree, KeyVimFormat}
+	KeyVimMode, KeyVimNextHunk, KeyVimPrevHunk, KeyVimUndoHunk, KeyVimStageHunk, KeyVimNextError, KeyVimPrevError, KeyVimHover, KeyVimDefinition, KeyVimReferences, KeyVimMenu, KeyVimLeader, KeyVimBufferPrev, KeyVimBufferNext, KeyVimBuffers, KeyVimBufferDelete, KeyVimFiles, KeyVimFileTree, KeyVimFormat}
 
 // Flags maps each key to the flag that sets it; the vim keys, the
 // themes of xf web's auto and diffStyle have none.
@@ -571,7 +573,7 @@ type Settings struct {
 	// ForgePollSeconds is seconds, as a whole number
 	ForgePollSeconds string
 	// VimNextHunk and the rest are key sequences as vim writes them
-	VimNextHunk, VimPrevHunk, VimUndoHunk, VimStageHunk, VimNextError, VimPrevError, VimHover, VimDefinition, VimMenu string
+	VimNextHunk, VimPrevHunk, VimUndoHunk, VimStageHunk, VimNextError, VimPrevError, VimHover, VimDefinition, VimReferences, VimMenu string
 	// VimLeader is the keys <leader> stands for in the others
 	VimLeader, VimBufferPrev, VimBufferNext, VimBuffers, VimBufferDelete, VimFiles, VimFileTree string
 	// VimFormat is the key that formats the SQL, "" for none
@@ -756,6 +758,8 @@ func (s *Settings) field(key string) *string {
 		return &s.VimHover
 	case KeyVimDefinition:
 		return &s.VimDefinition
+	case KeyVimReferences:
+		return &s.VimReferences
 	case KeyVimMenu:
 		return &s.VimMenu
 	case KeyVimLeader:

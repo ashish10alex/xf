@@ -59,6 +59,13 @@ type TextDocumentPositionParams struct {
 	Position     Position               `json:"position"`
 }
 
+type ReferenceParams struct {
+	TextDocumentPositionParams
+	Context struct {
+		IncludeDeclaration bool `json:"includeDeclaration"`
+	} `json:"context"`
+}
+
 type InitializeParams struct {
 	RootURI          string `json:"rootUri"`
 	WorkspaceFolders []struct {
@@ -87,6 +94,7 @@ type ServerCapabilities struct {
 	PositionEncoding       string `json:"positionEncoding"`
 	TextDocumentSync       int    `json:"textDocumentSync"`
 	DefinitionProvider     bool   `json:"definitionProvider"`
+	ReferencesProvider     bool   `json:"referencesProvider"`
 	DocumentSymbolProvider bool   `json:"documentSymbolProvider"`
 	HoverProvider          bool   `json:"hoverProvider"`
 	// CompletionProvider is a pointer so it is left out when nil.

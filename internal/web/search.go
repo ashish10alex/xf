@@ -193,6 +193,20 @@ func lineAt(text string, i, from, line int) (start, end, n int) {
 	return start, end, n
 }
 
+// around is a match's line before and after it as a list shows them: the
+// line's indent left out, and long ones cut.
+func around(before, after string) (b, a string) {
+	if r := []rune(before); len(r) > snippetBefore {
+		before = "…" + strings.TrimLeft(string(r[len(r)-snippetBefore:]), " \t")
+	} else {
+		before = strings.TrimLeft(before, " \t")
+	}
+	if r := []rune(after); len(r) > snippetAfter {
+		after = string(r[:snippetAfter]) + "…"
+	}
+	return before, after
+}
+
 // matchesIn lists text's matches as the page shows them.
 func (m *matcher) matchesIn(text string, limit int) []searchMatch {
 	spans := m.find(text, limit)
@@ -203,17 +217,7 @@ func (m *matcher) matchesIn(text string, limit int) []searchMatch {
 		from, line = ls, n
 		lineText := text[ls:le]
 		end := min(s.end, le)
-		before, after := []rune(text[ls:s.start]), []rune(text[end:le])
-		b := string(before)
-		if len(before) > snippetBefore {
-			b = "…" + strings.TrimLeft(string(before[len(before)-snippetBefore:]), " \t")
-		} else {
-			b = strings.TrimLeft(b, " \t")
-		}
-		a := string(after)
-		if len(after) > snippetAfter {
-			a = string(after[:snippetAfter]) + "…"
-		}
+		b, a := around(text[ls:s.start], text[end:le])
 		out = append(out, searchMatch{
 			Line: n, Col: unitsAt(text[ls:s.start], s.start-ls), Len: unitsAt(text[s.start:s.end], s.end-s.start),
 			Text: text[s.start:s.end], With: m.with(text, s), Before: b, After: a,

@@ -1,6 +1,6 @@
 // Package lsp is a small Language Server Protocol server for Dataform and
-// dbt projects, run as `xf lsp`. It offers go-to-definition (see package
-// navigate), hovers, completion and diagnostics, over a project engine (see
+// dbt projects, run as `xf lsp`. It offers go-to-definition and references
+// (see package navigate), hovers, completion and diagnostics, over a project engine (see
 // package engine) that compiles on start and whenever project files change.
 package lsp
 
@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -229,6 +230,24 @@ func (s *server) handle(ctx context.Context, m *message) error {
 			return s.conn.reply(m.ID, nil, &rpcError{Code: codeInvalidParams, Message: err.Error()})
 		}
 		return s.conn.reply(m.ID, s.definition(ctx, p), nil)
+	case "textDocument/references":
+		var p ReferenceParams
+		if err := json.Unmarshal(m.Params, &p); err != nil {
+			return s.conn.reply(m.ID, nil, &rpcError{Code: codeInvalidParams, Message: err.Error()})
+		}
+		path := uriPath(p.TextDocument.URI)
+		text, err := s.readFile(path)
+		if path == "" || err != nil {
+			return s.conn.reply(m.ID, nil, nil)
+		}
+		// It reads the project's files, so answer off the message loop, with
+		// the open buffers as they are now, while only the loop touches docs.
+		docs := maps.Clone(s.docs)
+		go func() {
+			if err := s.conn.reply(m.ID, s.references(ctx, path, text, docs, p), nil); err != nil {
+				s.log.Printf("references reply: %v", err)
+			}
+		}()
 	case "textDocument/hover":
 		var p TextDocumentPositionParams
 		if err := json.Unmarshal(m.Params, &p); err != nil {
@@ -343,6 +362,7 @@ func (s *server) initialize(p InitializeParams) InitializeResult {
 	s.dbt = s.cfg.Dbt != nil && s.cfg.Dbt(root)
 	res.Capabilities.TextDocumentSync = syncFull
 	res.Capabilities.DefinitionProvider = true
+	res.Capabilities.ReferencesProvider = true
 	res.Capabilities.DocumentSymbolProvider = true
 	res.Capabilities.HoverProvider = true
 	res.Capabilities.DocumentFormattingProvider = s.cfg.Format != nil && !s.dbt
@@ -391,16 +411,50 @@ func (s *server) definition(ctx context.Context, p TextDocumentPositionParams) [
 	}
 	s.awaitFirstCompile(ctx)
 	proj := navigate.Project{Root: s.root, Graph: s.currentGraph(), ReadFile: s.readFile, Dbt: s.dbt}
+	return s.definitionIn(proj, path, text, p.Position)
+}
+
+// definitionIn is definition's answer for proj, whose files it reads.
+func (s *server) definitionIn(proj navigate.Project, path string, text []byte, at Position) []Location {
 	var out []Location
-	for _, l := range navigate.Definition(proj, path, text, byteOffset(text, p.Position, s.utf16)) {
+	for _, l := range navigate.Definition(proj, path, text, byteOffset(text, at, s.utf16)) {
 		pos := Position{Line: l.Line}
 		if l.Col > 0 {
-			target, err := s.readFile(l.File)
+			target, err := proj.ReadFile(l.File)
 			if err == nil {
 				pos.Character = character(lineAt(target, l.Line), l.Col, s.utf16)
 			}
 		}
 		out = append(out, Location{URI: pathURI(l.File), Range: Range{Start: pos, End: pos}})
+	}
+	return out
+}
+
+// references answers textDocument/references with everywhere the project
+// refers to the table referred to at the cursor, and, when asked to, where
+// that is defined, first. A nil result encodes as null, for no table there.
+// It runs on its own goroutine: it reads docs, a copy of the open buffers.
+func (s *server) references(ctx context.Context, path string, text []byte, docs map[string][]byte, p ReferenceParams) []Location {
+	s.awaitFirstCompile(ctx)
+	proj := navigate.Project{Root: s.root, Graph: s.currentGraph(), Dbt: s.dbt, ReadFile: func(path string) ([]byte, error) {
+		if text, ok := docs[path]; ok {
+			return text, nil
+		}
+		return os.ReadFile(path)
+	}}
+	at, files := navigate.References(proj, path, text, byteOffset(text, p.Position, s.utf16))
+	if len(at) == 0 {
+		return nil
+	}
+	out := []Location{}
+	if p.Context.IncludeDeclaration {
+		out = append(out, s.definitionIn(proj, path, text, p.Position)...)
+	}
+	for _, f := range files {
+		uri := pathURI(f.File)
+		for _, r := range f.Refs {
+			out = append(out, Location{URI: uri, Range: Range{Start: positionAt(f.Text, r.Start, s.utf16), End: positionAt(f.Text, r.End, s.utf16)}})
+		}
 	}
 	return out
 }

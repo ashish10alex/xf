@@ -302,6 +302,48 @@ func TestServeDefinition(t *testing.T) {
 	}
 }
 
+// References come from the project's files and, for one that is open, its
+// unsaved text; the definition comes first when it is asked for.
+func TestServeReferences(t *testing.T) {
+	root := testdata(t, "projects", "navigation")
+	report := filepath.Join(root, "definitions", "marts", "report.sqlx")
+	staging := filepath.Join(root, "definitions", "staging", "stg_events.sqlx")
+	c := startServer(t, fixtureConfig(t))
+	if caps := c.initialize(root); !caps.ReferencesProvider {
+		t.Fatalf("capabilities %+v", caps)
+	}
+	c.open(report, "SELECT 'é😀' AS x FROM ${ref(\"stg_events\")}")
+	c.open(staging, "SELECT 1\n-- none\nFROM ${self()}")
+	ask := func(pos Position, declaration bool) []Location {
+		t.Helper()
+		resp := c.request("textDocument/references", map[string]any{
+			"textDocument": map[string]any{"uri": pathURI(report)}, "position": pos,
+			"context": map[string]any{"includeDeclaration": declaration},
+		})
+		if resp.Error != nil {
+			t.Fatal(resp.Error)
+		}
+		var got []Location
+		if err := json.Unmarshal(resp.Result, &got); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	refs := []Location{
+		{URI: pathURI(report), Range: Range{Start: Position{0, 25}, End: Position{0, 42}}},
+		{URI: pathURI(staging), Range: Range{Start: Position{2, 7}, End: Position{2, 13}}},
+	}
+	if got := ask(Position{0, 32}, false); !slices.Equal(got, refs) {
+		t.Errorf("got %+v, want %+v", got, refs)
+	}
+	if got, want := ask(Position{0, 32}, true), append([]Location{{URI: pathURI(staging)}}, refs...); !slices.Equal(got, want) {
+		t.Errorf("with the declaration: got %+v, want %+v", got, want)
+	}
+	if got := ask(Position{0, 2}, true); got != nil {
+		t.Errorf("on no table: %+v", got)
+	}
+}
+
 func TestServeDocumentSymbols(t *testing.T) {
 	root := testdata(t, "projects", "navigation")
 	file := filepath.Join(root, "definitions", "marts", "report.sqlx")

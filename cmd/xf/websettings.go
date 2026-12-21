@@ -115,6 +115,7 @@ var settingMetas = map[string]settingMeta{
 	config.KeyVimPrevError:           {"Vim", "text", nil, true},
 	config.KeyVimHover:               {"Vim", "text", nil, true},
 	config.KeyVimDefinition:          {"Vim", "text", nil, true},
+	config.KeyVimReferences:          {"Vim", "text", nil, true},
 	config.KeyVimMenu:                {"Vim", "text", nil, true},
 	config.KeyVimLeader:              {"Vim", "text", nil, true},
 	config.KeyVimBufferPrev:          {"Vim", "text", nil, true},

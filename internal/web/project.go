@@ -853,6 +853,7 @@ func (s *Server) projectRoutes(mux *http.ServeMux) {
 	route("POST /api/source/complete", (*projectState).sourceComplete)
 	route("POST /api/source/refs", (*projectState).sourceRefs)
 	route("POST /api/source/definition", (*projectState).sourceDefinition)
+	route("POST /api/source/references", (*projectState).sourceReferences)
 	route("POST /api/source/include", (*projectState).sourceInclude)
 	route("POST /api/source/configkey", (*projectState).sourceConfigKey)
 	route("POST /api/source/yaml", (*projectState).sourceYAML)

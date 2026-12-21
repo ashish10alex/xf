@@ -102,6 +102,7 @@ async function itemsFor(view, range, wasInsert) {
 
   const nav = [
     { label: 'Go to Definition', key: vimKey('vimDefinition'), off: plain && !python ? "needs an action's file" : '', run: () => hooks.sourceDefinition && hooks.sourceDefinition(view), stay: true },
+    { label: 'Peek References', key: vimKey('vimReferences'), off: plain ? "needs an action's file" : '', run: () => hooks.sourceReferences && hooks.sourceReferences(view), stay: true },
     { label: 'Show Card', key: vimKey('vimHover'), run: () => hooks.sourceHover && hooks.sourceHover(view), stay: true },
   ];
 

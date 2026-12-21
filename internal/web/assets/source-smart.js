@@ -28,6 +28,8 @@
 //   - gd goes to where what is under the cursor is defined, as xf lsp's
 //     go-to-definition does: a ref's action (its file shown in the pane),
 //     an includes name, a require()'s file, a CTE
+//   - grr on a ref shows everywhere the project refers to its table, in a
+//     box under the line (peek-refs.js)
 //   - in a .sqlx file's or a dbt model's SQL, the warehouse's functions
 //     (BigQuery's, or Databricks') as in the Scratch view
 //     (scratch-functions.js): completion below the columns, the values an
@@ -470,6 +472,31 @@ async function goToDefinition(view) {
   if (l.outside) { say('defined in ' + l.file + ':' + (l.line + 1) + ', outside the project'); return; }
   goToPlace({ file: l.file, action: l.action || '', line: l.line, col: l.col });
   if (more) say(l.file + more);
+}
+
+// ---- peek references ----
+
+const peekSlot = new cm.Compartment(); // peek-refs.js's extensions, once it is here
+let peekLoad = null;
+
+// peekReferences is grr: everywhere the project refers to the table of the
+// ref under the cursor, in a box under its line (peek-refs.js).
+async function peekReferences(view) {
+  if (S.plainFile) { say('references need an action\'s file: ' + S.plainFile + ' has no action'); return; }
+  const file = SRC.file, doc = view.state.doc;
+  if (!peekLoad) {
+    peekLoad = import('./peek-refs.js');
+    peekLoad.catch(() => { peekLoad = null; });
+  }
+  let res, mod;
+  try {
+    [res, mod] = await Promise.all([post('/api/source/references', { file, text: docText(doc), offset: view.state.selection.main.head }), peekLoad]);
+  } catch (e) { say(e.message); return; }
+  if (file !== SRC.file || doc !== view.state.doc) return; // it is about a text that is gone
+  if (!res.tables.length) { say('no ref to a table xf knows under the cursor'); return; }
+  const slot = peekSlot.get(view.state);
+  if (Array.isArray(slot) && !slot.length) view.dispatch({ effects: peekSlot.reconfigure(mod.peekExtensions()) });
+  mod.showPeek(view, res);
 }
 
 // ---- completion ----
@@ -1065,6 +1092,7 @@ hooks.sourceExtensions = () => (loadFunctions(), loadCTEs(), [
   ...pathExtensions(),
   ...functionExtensions(sqlOf),
   pyExtensions.of([]),
+  peekSlot.of([]),
   cm.EditorView.domEventHandlers({
     keydown(e, view) {
       if (e.key === 'Escape' && view.state.field(cardField, false)) view.dispatch({ effects: setCard.of(null) });
@@ -1086,6 +1114,7 @@ hooks.sourceExtensions = () => (loadFunctions(), loadCTEs(), [
 ]);
 hooks.sourceHover = (view) => { cardAtCursor(view); };
 hooks.sourceDefinition = (view) => { goToDefinition(view); };
+hooks.sourceReferences = (view) => { peekReferences(view); };
 hooks.sourceUpdate = (u) => {
   if (!u.docChanged) return;
   if (sinceSave) sinceSave = sinceSave.compose(u.changes);

@@ -395,7 +395,7 @@ func defaultSetting(key string, l config.Loaded, root string) (value, from strin
 		return defaultEditor(os.Getenv)
 	case config.KeyVimFormat:
 		return "(none)", "default: no key; :format and the palette format"
-	case config.KeyVimNextHunk, config.KeyVimPrevHunk, config.KeyVimUndoHunk, config.KeyVimStageHunk, config.KeyVimNextError, config.KeyVimPrevError, config.KeyVimHover, config.KeyVimDefinition, config.KeyVimMenu,
+	case config.KeyVimNextHunk, config.KeyVimPrevHunk, config.KeyVimUndoHunk, config.KeyVimStageHunk, config.KeyVimNextError, config.KeyVimPrevError, config.KeyVimHover, config.KeyVimDefinition, config.KeyVimReferences, config.KeyVimMenu,
 		config.KeyVimLeader, config.KeyVimBufferPrev, config.KeyVimBufferNext, config.KeyVimBuffers, config.KeyVimBufferDelete, config.KeyVimFiles:
 		return config.VimKeyDefaults[key], "default"
 	case config.KeyTablePrefix, config.KeySchemaSuffix, config.KeyDatabaseSuffix:
