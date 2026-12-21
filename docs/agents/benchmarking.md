@@ -16,8 +16,9 @@ just bench <model> <effort> [trials] [extra runner.py flags...]
 ```
 
 Examples:
-- `just bench claude-opus-5-5 high`
-- `just bench claude-sonnet-5-5 high 3`
+- `just bench claude-opus-5-6 medium`
+- `just bench claude-opus-5-6 high`
+- `just bench claude-sonnet-5-6 high 3`
 - `just bench gemini-4-hydrogen high`
 - `just bench gemini-4-neon high`
 - `just bench-xf` (deterministic `xf impact` CLI baseline alone into `.work/results_arm0_xf/`)
@@ -25,6 +26,7 @@ Examples:
 Provider auto-detection in `bench/impact/runner.py`:
 - `claude*` / `opus` / `sonnet` / `haiku` → `claude -p`
 - `gemini*` / `hydrogen` / `neon` / `carbon` → `agy -p` (requires prior `agy` login; override with `--provider claude|agy`)
+- Effort levels don't map across models: run a new model at `medium` as well as `high` before comparing it with an older one's results.
 - Keep `--workers 1` (default) for exact per-trial BigQuery byte attribution.
 
 ## 3. T3 `delegate_task` Path (Parallel / Unauthenticated Standalone CLI Fallback)

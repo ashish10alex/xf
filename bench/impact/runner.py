@@ -659,7 +659,7 @@ def main() -> None:
     ap.add_argument("--modes", default="mode1", help="Comma-separated: mode1,mode2_unprompted,mode2_prompted")
     ap.add_argument("--scenarios", help="Comma-separated scenario IDs (default: all)")
     ap.add_argument("--trials", type=int, default=1, help="Number of trials per cell (use 5 for full eval)")
-    ap.add_argument("--model", default="claude-sonnet-5-5", help="Model ID (e.g. claude-opus-5-5, claude-sonnet-5-5, gemini-4-hydrogen, gemini-4-neon)")
+    ap.add_argument("--model", default="claude-sonnet-5-6", help="Model ID (e.g. claude-opus-5-6, claude-sonnet-5-6, gemini-4-hydrogen, gemini-4-neon)")
     ap.add_argument("--effort", default="high", help="Reasoning effort level (low, medium, high, xhigh)")
     ap.add_argument("--provider", default="auto", choices=["auto", "claude", "agy"], help="Agent CLI provider (default: auto-detected from model)")
     ap.add_argument("--results-dir", type=Path, help="Output directory for trials/, summary.json, report.md (default: .work/results_<model>_<effort>)")

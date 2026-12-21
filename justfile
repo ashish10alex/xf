@@ -229,9 +229,9 @@ bench-xf *args:
     python3 bench/impact/runner.py --arms arm0_xf --modes mode1 --trials 1 --score {{args}}
 
 # Run the xf impact Mode 1 benchmark for a model and score into bench/impact/.work/results_<model>_<effort>/
-# Examples: just bench claude-opus-5-5 high | just bench gemini-4-neon high 1 --workers 1
+# Examples: just bench claude-opus-5-6 high | just bench gemini-4-neon high 1 --workers 1
 [unix]
-bench model="claude-sonnet-5-5" effort="high" trials="1" *args:
+bench model="claude-sonnet-5-6" effort="high" trials="1" *args:
     #!/usr/bin/env bash
     set -euo pipefail
     model="{{model}}"; model="${model#model=}"
