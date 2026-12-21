@@ -5,6 +5,8 @@ Verify the xf impact benchmark environment:
   2. Dataplex column-level lineage is ingested for P1 (in-repo) and P4 (external).
   3. Prod INFORMATION_SCHEMA.JOBS contains the seeded Looker BI query (P5).
   4. Arm 0 smoke test: xf impact --json works cleanly under bench-agent credentials.
+
+Exits 1 when any check prints [FAIL].
 """
 
 from __future__ import annotations
@@ -12,6 +14,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import urllib.request
 from datetime import datetime, timezone
@@ -86,6 +89,13 @@ def main() -> None:
     else:
         print("[warn] No last_prod_refresh.txt found — run scripts/refresh_prod.sh first.")
 
+    failures = 0
+
+    def fail(msg: str) -> None:
+        nonlocal failures
+        failures += 1
+        print(f"[FAIL] {msg}")
+
     with tempfile.TemporaryDirectory() as tmpcfg:
         env = agent_env(cfg, tmpcfg)
 
@@ -99,11 +109,12 @@ def main() -> None:
             env=env, capture_output=True, text=True,
         )
         if r.returncode == 0:
-            print("[FAIL] bench-agent was able to write to prod! Fix IAM immediately.")
+            fail("bench-agent was able to write to prod! Fix IAM immediately.")
         else:
             print("[OK]   bench-agent is read-only on prod (write rejected as expected)")
 
-        # 2. Check BI query history in prod INFORMATION_SCHEMA.JOBS
+        # 2. Check BI query history in prod INFORMATION_SCHEMA.JOBS. 14 days is xf's default
+        #    lookback: with no BI queries in it, P5's only reader is invisible to every arm.
         sql = (
             f"SELECT user_email, COUNT(*) AS cnt "
             f"FROM `{prod}`.`region-{loc.lower()}`.INFORMATION_SCHEMA.JOBS "
@@ -117,9 +128,17 @@ def main() -> None:
         )
         if r.returncode == 0:
             rows = json.loads(r.stdout or "[]")
-            print(f"[OK]   BI query history visible in prod JOBS: {rows}")
+            seen = {row["user_email"] for row in rows}
+            missing = [sa for sa in (cfg["BENCH_LOOKER_SA"], cfg["BENCH_TABLEAU_SA"]) if sa not in seen]
+            if missing:
+                fail(
+                    f"No BI queries in prod JOBS in the last 14 days from {', '.join(missing)}: "
+                    "run bench/impact/scripts/refresh_prod.sh (it writes to BigQuery)."
+                )
+            else:
+                print(f"[OK]   BI query history visible in prod JOBS: {rows}")
         else:
-            print(f"[FAIL] Cannot read prod INFORMATION_SCHEMA.JOBS: {r.stderr.strip()}")
+            fail(f"Cannot read prod INFORMATION_SCHEMA.JOBS: {r.stderr.strip()}")
 
         # 3. Check Dataplex lineage ingestion for P1 (fct_orders) and P4 (dim_customers)
         token = get_access_token(env)
@@ -134,7 +153,11 @@ def main() -> None:
                 status = "OK  " if links else "WAIT"
                 print(f"[{status}] Dataplex lineage {label}: {len(links)} links -> {targets[:5]}")
             except Exception as exc:
-                print(f"[FAIL] Dataplex API error for {label}: {exc}")
+                fail(f"Dataplex API error for {label}: {exc}")
+
+    if failures:
+        print(f"{failures} check(s) failed: fix them before running the benchmark.")
+        sys.exit(1)
 
 
 if __name__ == "__main__":
