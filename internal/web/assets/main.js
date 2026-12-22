@@ -6,6 +6,7 @@ import { runScratch, toggleResults, toggleList, flushAllSaves, nextScratchTab, n
 import { S, start, onRedraw, handleKey, keyName, redraw, togglePanel, toggleTerm, isTermKey, isNewTermKey, newTerm, nextTerm, isTermCloseKey, closeTerm, toggleTermZoom, termHasKey, termFocused, pageFindKey, termPage, togglePageTerm, togglePageTermZoom, isTermZoomKey, logTabKey, nextTab, toggleRight, openSymbols, isPaletteKey, isCommandsKey, isProjectsKey, isRevealKey, openScratchPalette, setPaletteQuery, isSaveKey, saveAndCompile, onMac, appWindow, newTab, hooks, leaveOverlay, lostShown, openLink, previewShown, isPreviewZoomKey, togglePreviewZoom, zoomLogKey, zoomPane2Key } from './state.js';
 import { SET, reopenAfterReload, openSettings, closeSettings } from './settings.js';
 import { T, closeThemePicker } from './theme.js';
+import { menuOpen } from './ctx-menu.js';
 import { track } from './windows.js';
 import { isSearchKey } from './search.js';
 import { keyStart, keyUsed, keyEnd } from './diag.js';
@@ -226,6 +227,21 @@ window.addEventListener('keydown', (e) => {
   redraw();
 }, true);
 
+// alt+t (⌥t on a Mac) opens a new scratch tab, and alt+w (⌥w) closes the
+// active one, from anywhere in Scratch, the editor included: it is caught
+// before vim, whose normal mode takes every key that types a character, as
+// option's † and ∑ do. Read by code for the same reason. An open menu
+// keeps its keys.
+window.addEventListener('keydown', (e) => {
+  const opens = e.code === 'KeyT' && e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey;
+  if (!opens && !isTermCloseKey(e)) return;
+  if (S.mode !== 'project' || !SC.open || S.overlay || SET.open || T.pick || menuOpen()) return;
+  if (SC.confirm || SC.delAsk || SC.recentOpen || SC.whOpen || SC.editMeta) return;
+  e.preventDefault();
+  e.stopPropagation();
+  if (opens) newDraft(); else closeTab();
+}, true);
+
 // cmd+shift+e (ctrl+shift+e off a Mac) shows the open file in the file
 // tree and gives it the keys, or gives them back to the editor, as VS
 // Code's Show Explorer does, from anywhere, the editors included.
@@ -398,20 +414,6 @@ window.addEventListener('keydown', (e) => {
     nextTab(logDir);
     redraw();
     return;
-  }
-  // alt+t (⌥t on a Mac) opens a new scratch tab, and alt+w (⌥w) closes the
-  // active scratch tab, from anywhere in Scratch including inside the editor.
-  if (S.mode === 'project' && SC.open && !S.overlay && !SET.open && !SC.confirm && !SC.delAsk && !SC.recentOpen && !SC.whOpen && !SC.editMeta) {
-    if (e.code === 'KeyT' && e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
-      e.preventDefault();
-      newDraft();
-      return;
-    }
-    if (isTermCloseKey(e)) {
-      e.preventDefault();
-      closeTab();
-      return;
-    }
   }
   // alt+z (and ⌘z on a Mac) zooms the terminal tab from inside it, where
   // z is the shell's, on the project view, the Checks page and the settings
