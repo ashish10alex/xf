@@ -147,14 +147,14 @@ func TestWorktreeCompilesCoalesceAndInvalidateBySignature(t *testing.T) {
 
 func TestProgressPrinterDeduplicatesPerCheck(t *testing.T) {
 	var buf bytes.Buffer
-	p := &progressPrinter{w: &buf, phases: map[string]string{}}
-	p.say("Column impact: Dry running 1/4")
-	p.say("Query cost: Dry running 1/4")
-	p.say("Column impact: Dry running 2/4")
-	p.say("Query cost: Dry running 2/4")
-	p.say("Column impact: Looking up readers 1/2")
+	p := phaseLines{&progressPrinter{w: &buf}}
+	p.step(impactGroup, "Dry running", 1, 4)
+	p.step(costGroup, "Dry running", 1, 4)
+	p.step(impactGroup, "Dry running", 2, 4)
+	p.step(costGroup, "Dry running", 2, 4)
+	p.step(impactGroup, "Looking up readers", 1, 2)
 	lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
-	if len(lines) != 3 {
+	if len(lines) != 3 || lines[0] != "Column impact: Dry running 1/4…" {
 		t.Fatalf("got %d lines, want 3:\n%s", len(lines), buf.String())
 	}
 }

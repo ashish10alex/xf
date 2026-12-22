@@ -112,7 +112,7 @@ when the check could not be made.`)
 	}
 	if err == nil {
 		var code int
-		if code, err = checkImpact(pf, sf, *pushed, gate, threshold, *failOnUnchecked, *output, *asJSON, useColour, *attention, *verbose); err == nil {
+		if code, err = checkImpact(pf, sf, *pushed, gate, threshold, *failOnUnchecked, *output, *asJSON, *color, impact.TextOptions{Color: useColour, Attention: *attention, Verbose: *verbose}); err == nil {
 			return code
 		}
 	}
@@ -120,7 +120,7 @@ when the check could not be made.`)
 	return impactFailed
 }
 
-func checkImpact(pf projectFlags, sf *settingFlags, pushed, gate bool, threshold impact.Severity, failOnUnchecked bool, output string, asJSON, color, attention, verbose bool) (int, error) {
+func checkImpact(pf projectFlags, sf *settingFlags, pushed, gate bool, threshold impact.Severity, failOnUnchecked bool, output string, asJSON bool, color string, text impact.TextOptions) (int, error) {
 	root, name, err := pf.find()
 	if err != nil {
 		return 0, err
@@ -138,13 +138,21 @@ func checkImpact(pf projectFlags, sf *settingFlags, pushed, gate bool, threshold
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	base := cmp.Or(settings.DefaultBranch, config.DefaultBranch)
+	progressColour, err := useColor(color, os.Stderr, os.Getenv)
+	if err != nil {
+		return 0, err
+	}
+	pr := newCheckProgress(os.Stderr, progressColour, stepGroup{words: impactStep, ahead: impactAhead})
+	defer pr.done()
+	pr.step(rootGroup, findingPhase+base, 0, 0) // before connect, which may have to start xf serve
 	client, err := connect(ctx, root, b, nil)
 	if err != nil {
 		return 0, err
 	}
 	defer client.Close()
 
-	req := engine.ImpactRequest{DefaultBranch: cmp.Or(settings.DefaultBranch, config.DefaultBranch), Head: changes.HeadWorktree, Refresh: true,
+	req := engine.ImpactRequest{DefaultBranch: base, Head: changes.HeadWorktree, Refresh: true,
 		DevCompilerOptions: settings.DevCompilerOptions, ProdCompilerOptions: settings.ProdCompilerOptions, LineageProjects: settings.LineageProjects,
 		QueryHistoryProjects: settings.QueryHistoryProjects, QueryHistoryDays: settings.QueryHistoryDays, QueryHistoryMaxGB: settings.QueryHistoryMaxGB,
 		Unset: unsetProdOptions(settings), DisableDryRunPreOps: name == backend.Dataform && settings.DisableDryRunPreOps == "true"}
@@ -156,20 +164,14 @@ func checkImpact(pf projectFlags, sf *settingFlags, pushed, gate bool, threshold
 	if pushed {
 		req.Head = changes.HeadPushed
 	}
-	pr := newProgressPrinter(os.Stderr)
-	pr.say("Working out the changed actions against " + req.DefaultBranch)
-	report, err := client.ColumnImpact(ctx, req, func(p impact.Progress) {
-		if p.Total == 0 {
-			pr.say(p.Phase)
-			return
-		}
-		pr.say(fmt.Sprintf("%s %d/%d", p.Phase, p.Done, p.Total))
-	})
+	report, err := client.ColumnImpact(ctx, req, func(p impact.Progress) { pr.step(rootGroup, p.Phase, p.Done, p.Total) })
 	pr.done()
 	if err != nil {
 		return 0, explainCompile(ctx, client, err)
 	}
-	if err := writeReport(os.Stdout, output, report, asJSON, color, attention, verbose); err != nil {
+	text.Width = terminalWidth(os.Stdout)
+	text.Links = text.Color && text.Width > 0 && hasHyperlinks(os.Getenv)
+	if err := writeReport(os.Stdout, output, report, asJSON, text); err != nil {
 		return 0, err
 	}
 
@@ -190,13 +192,28 @@ func checkImpact(pf projectFlags, sf *settingFlags, pushed, gate bool, threshold
 	return impactOK, nil
 }
 
-// writeReport writes the impact report to w as text, coloured with color,
+// hasHyperlinks says the terminal is known to make OSC 8 links clickable.
+// Others, and tmux, which may drop them, are shown the URL.
+func hasHyperlinks(getenv func(string) string) bool {
+	switch getenv("TERM_PROGRAM") {
+	case "iTerm.app", "WezTerm", "ghostty", "vscode", "rio", "WarpTerminal":
+		return true
+	case "tmux", "screen":
+		return false
+	}
+	switch getenv("TERM") {
+	case "xterm-kitty", "xterm-ghostty", "alacritty":
+		return true
+	}
+	return getenv("WT_SESSION") != ""
+}
+
+// writeReport writes the impact report to w as text, laid out as opts says,
 // and to output when given as Markdown for a pull request comment; with
-// asJSON, as JSON to both. attention lists only the models that need it, and
-// verbose includes the 4-stage pipeline breakdown in the terminal text.
-func writeReport(w io.Writer, output string, report *impact.Report, asJSON, color, attention, verbose bool) error {
-	text, file := impact.FormatText(report, impact.TextOptions{Color: color, Attention: attention, Verbose: verbose}), impact.Markdown(report)+"\n"
-	if attention {
+// asJSON, as JSON to both. opts.Attention goes for the Markdown too.
+func writeReport(w io.Writer, output string, report *impact.Report, asJSON bool, opts impact.TextOptions) error {
+	text, file := impact.FormatText(report, opts), impact.Markdown(report)+"\n"
+	if opts.Attention {
 		file = impact.AttentionMarkdown(report) + "\n"
 	}
 	if asJSON {

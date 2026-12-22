@@ -649,3 +649,16 @@ func TestPastRunsUnfilteredWorthVerdictAndNotes(t *testing.T) {
 		t.Errorf("gated Notes = %+v, want Error", gn)
 	}
 }
+
+// On a terminal the report is the two checks' own text, no Markdown.
+func TestTextIsBothReports(t *testing.T) {
+	r := &Report{Impact: &impact.Report{}, CostError: "no credentials"}
+	text := Text(r, Options{}, impact.TextOptions{})
+	if want := impact.Text(r.Impact, false, false) + "\n\nQuery cost\nCouldn't be checked: no credentials\n"; text != want {
+		t.Errorf("got:\n%s\nwant:\n%s", text, want)
+	}
+	r = &Report{ImpactError: "denied", Cost: &cost.Report{}}
+	if text := Text(r, Options{}, impact.TextOptions{Color: true}); !strings.HasPrefix(text, "\x1b[1mColumn impact\x1b[0m\n\x1b[1;33mCouldn't be checked: denied\x1b[0m\n\n\n\x1b[1mQuery cost\x1b[0m\n") {
+		t.Errorf("got:\n%q", text)
+	}
+}

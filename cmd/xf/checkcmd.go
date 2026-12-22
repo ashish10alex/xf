@@ -71,18 +71,19 @@ func runCheck(args []string) int {
 	quietUnder := fs.String("quiet-under", "1GiB", "a run that grows by less than this `size` isn't worth a comment on cost alone")
 	output := fs.String("output", "", "write the report to `path` instead of stdout")
 	fs.StringVar(output, "o", "", "")
-	asJSON := fs.Bool("json", false, "print the report as JSON instead of Markdown")
+	asJSON := fs.Bool("json", false, "print the report as JSON")
 	comment := fs.Bool("comment", false, "post the report on the pull request (merge request) as one comment, edited on each push; in GitHub Actions or GitLab CI")
 	codequality := fs.String("codequality", "", "also write the findings as a GitLab Code Quality report to `path`")
 	attention := fs.Bool("attention", false, "list only the models and actions that need a look in the Markdown it prints or writes to --output, as xf impact --attention and xf cost --attention do (a run growing by --quiet-under or more needs one); the --comment stays whole")
 	preflight := fs.Bool("preflight", false, "only probe what the checks need (tools, git history, prod settings, Google access, the token), print the checklist, and exit 0, or 2 when something stops them")
 	commandUsage(fs, "xf check [flags]", `Checks the column impact and the query cost of the actions this branch
 changes, as xf impact and xf cost do, in one report for a pull request:
-Markdown, or JSON with --json. With --comment it posts the report on the
-pull request (GitHub Actions) or merge request (GitLab CI) as one comment,
-edited on each push, and only when there is something to say. In GitHub
-Actions the findings also go on the changed lines; --codequality writes them
-for GitLab. Progress goes to stderr.
+Markdown, or JSON with --json. On a terminal it prints the two reports as
+text instead, unless --output is given (- is stdout, as Markdown). With
+--comment it posts the report on the pull request (GitHub Actions) or merge
+request (GitLab CI) as one comment, edited on each push, and only when there
+is something to say. In GitHub Actions the findings also go on the changed
+lines; --codequality writes them for GitLab. Progress goes to stderr.
 
 It first probes, in seconds, what the checks need, and prints the checklist
 on stderr; a probe that makes a check impossible stops it there. Exits 0, 1
@@ -206,11 +207,22 @@ func checkBranch(pf projectFlags, sf *settingFlags, cf checkFlags) (int, error) 
 	base := cmp.Or(settings.DefaultBranch, config.DefaultBranch)
 	prefix := gitPrefix(root)
 	r := &check.Report{Project: cmp.Or(prefix, ".")}
+	colour, err := useColor("auto", os.Stderr, os.Getenv)
+	if err != nil {
+		return 0, err
+	}
+	stopProbing := func() {}
+	if isLiveTerminal(os.Stderr) { // a log has the checklist soon enough
+		p := newCheckProgress(os.Stderr, colour, stepGroup{words: func(phase string) stepWords { return stepWords{label: phase} }})
+		p.step(rootGroup, "Check the tools, settings and access the checks need", 0, 0)
+		stopProbing = p.done
+	}
 	r.Preflight = runPreflight(ctx, preflightProbes(name, root, base, settings, cf.comment, pr, prErr))
+	stopProbing()
 	if ctx.Err() != nil {
 		return 0, ctx.Err()
 	}
-	fmt.Fprint(os.Stderr, r.Preflight.Text())
+	fmt.Fprint(os.Stderr, r.Preflight.FormatText(colour, terminalWidth(os.Stderr)))
 	if cf.preflight {
 		if cf.asJSON {
 			data, err := json.MarshalIndent(r.Preflight, "", "  ")
@@ -244,6 +256,11 @@ func checkBranch(pf projectFlags, sf *settingFlags, cf checkFlags) (int, error) 
 	if err != nil {
 		return 0, err
 	}
+	steps := newCheckProgress(os.Stderr, colour, stepGroup{words: impactStep},
+		stepGroup{name: impactGroup, words: impactStep, ahead: impactAhead},
+		stepGroup{name: costGroup, words: costStep, ahead: costStepsAhead(name)})
+	defer steps.done()
+	steps.step(rootGroup, findingPhase+base, 0, 0) // before connect, which may have to start xf serve
 	client, err := connect(ctx, root, b, nil)
 	if err != nil {
 		return 0, err
@@ -255,8 +272,6 @@ func checkBranch(pf projectFlags, sf *settingFlags, cf checkFlags) (int, error) 
 		head = changes.HeadPushed
 	}
 
-	pr0 := newProgressPrinter(os.Stderr)
-	pr0.say("Working out the changed actions against " + base)
 	disablePreOps := name == backend.Dataform && settings.DisableDryRunPreOps == "true"
 	ireq := engine.ImpactRequest{DefaultBranch: base, Head: head, Refresh: true,
 		DevCompilerOptions: settings.DevCompilerOptions, ProdCompilerOptions: settings.ProdCompilerOptions, LineageProjects: settings.LineageProjects,
@@ -273,14 +288,15 @@ func checkBranch(pf projectFlags, sf *settingFlags, cf checkFlags) (int, error) 
 	var impactErr, costErr error
 	var wg sync.WaitGroup
 	wg.Go(func() {
-		r.Impact, impactErr = client.ColumnImpact(ctx, ireq, func(p impact.Progress) { pr0.say(progressText("Column impact", p.Phase, p.Done, p.Total)) })
+		r.Impact, impactErr = client.ColumnImpact(ctx, ireq, func(p impact.Progress) { steps.step(impactGroup, p.Phase, p.Done, p.Total) })
+		steps.finish(impactGroup, impactErr == nil)
 	})
 	wg.Go(func() {
-		r.Cost, costErr = client.QueryCost(ctx, creq, func(p cost.Progress) { pr0.say(progressText("Query cost", p.Phase, p.Done, p.Total)) })
+		r.Cost, costErr = client.QueryCost(ctx, creq, func(p cost.Progress) { steps.step(costGroup, p.Phase, p.Done, p.Total) })
+		steps.finish(costGroup, costErr == nil)
 	})
 	wg.Wait()
 	if ctx.Err() != nil {
-		pr0.done()
 		return 0, ctx.Err()
 	}
 	if impactErr != nil {
@@ -289,16 +305,20 @@ func checkBranch(pf projectFlags, sf *settingFlags, cf checkFlags) (int, error) 
 	if costErr != nil {
 		r.CostError = explainCompile(ctx, client, costErr).Error()
 	}
-	pr0.done()
+	steps.done()
 
-	if r.ImpactError != "" {
-		fmt.Fprintln(os.Stderr, "xf check: column impact couldn't be checked:", r.ImpactError)
-	} else if hint := impact.UnsetHint(r.Impact); hint != "" {
-		fmt.Fprintln(os.Stderr, "xf check:", strings.ReplaceAll(hint, "`", ""))
+	// On a terminal the report is text, which says these itself.
+	asText := !cf.asJSON && cf.output == "" && isLiveTerminal(os.Stdout) && !r.Neither()
+	if !asText {
+		if r.ImpactError != "" {
+			fmt.Fprintln(os.Stderr, "xf check: column impact couldn't be checked:", r.ImpactError)
+		} else if hint := impact.UnsetHint(r.Impact); hint != "" {
+			fmt.Fprintln(os.Stderr, "xf check:", strings.ReplaceAll(hint, "`", ""))
+		}
 	}
-	if r.CostError != "" {
+	if r.CostError != "" && !asText {
 		fmt.Fprintln(os.Stderr, "xf check: query cost couldn't be checked:", r.CostError)
-	} else if r.Cost.BaseError != "" {
+	} else if r.Cost != nil && r.Cost.BaseError != "" {
 		suffix := ""
 		if cf.opts.Cost.DeltaThreshold > 0 {
 			suffix = " (--fail-over-delta counted the total as growth)"
@@ -307,7 +327,14 @@ func checkBranch(pf projectFlags, sf *settingFlags, cf checkFlags) (int, error) 
 	}
 
 	if !r.Neither() {
-		if err := writeCheck(os.Stdout, cf.output, r, cf.printed(), cf.asJSON); err != nil {
+		if asText {
+			text := impact.TextOptions{Width: terminalWidth(os.Stdout)}
+			if text.Color, err = useColor("auto", os.Stdout, os.Getenv); err != nil {
+				return 0, err
+			}
+			text.Links = text.Color && hasHyperlinks(os.Getenv)
+			fmt.Fprint(os.Stdout, "\n"+check.Text(r, cf.printed(), text))
+		} else if err := writeCheck(os.Stdout, cf.output, r, cf.printed(), cf.asJSON); err != nil {
 			return 0, err
 		}
 		notes := check.Notes(r, cf.opts, gitSource{root: root, mergeBase: mergeBase(r)}, prefix)
@@ -338,14 +365,6 @@ func checkBranch(pf projectFlags, sf *settingFlags, cf checkFlags) (int, error) 
 		return 0, fmt.Errorf("--comment: the checks ran, but %w", tokenErr)
 	}
 	return r.Code(cf.opts), nil
-}
-
-// progressText is a check's progress, for the progress line.
-func progressText(check, phase string, done, total int) string {
-	if total == 0 {
-		return check + ": " + phase
-	}
-	return fmt.Sprintf("%s: %s %d/%d", check, phase, done, total)
 }
 
 // postComment posts, edits or leaves the project's comment on pr.

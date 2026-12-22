@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/ashish10alex/xf/internal/ansi"
 	"github.com/ashish10alex/xf/internal/cost"
 	"github.com/ashish10alex/xf/internal/impact"
 	"github.com/ashish10alex/xf/internal/warehouse"
@@ -368,6 +369,32 @@ func Markdown(r *Report, o Options) string {
 		lines = append(lines, "❔ Query cost couldn't be checked: "+oneLine(r.CostError), "")
 	}
 	return strings.Join(lines, "\n")
+}
+
+// Text is the report for a terminal: xf impact's text and xf cost's, laid
+// out as text says, or why one couldn't be made.
+func Text(r *Report, o Options, text impact.TextOptions) string {
+	text.Attention = o.Attention
+	co := o.Cost
+	co.Color, co.Width, co.Attention, co.GrowthOver = text.Color, text.Width, o.Attention, o.QuietUnder
+	failed := func(title, err string) string {
+		if text.Color {
+			title = "\x1b[1m" + title + "\x1b[0m"
+		}
+		err = "Couldn't be checked: " + strings.TrimSpace(err)
+		if text.Color {
+			err = "\x1b[1;33m" + err + "\x1b[0m"
+		}
+		return title + "\n" + ansi.Wrap(err, min(text.Width, ansi.ProseWidth), 0, "") + "\n"
+	}
+	im, c := failed("Column impact", r.ImpactError), failed("Query cost", r.CostError)
+	if r.Impact != nil {
+		im = impact.FormatText(r.Impact, text)
+	}
+	if r.Cost != nil {
+		c = cost.Text(r.Cost, co)
+	}
+	return im + "\n\n" + c
 }
 
 // demote turns a report's ### title into ####, under the check's own.

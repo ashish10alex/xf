@@ -31,7 +31,7 @@ func TestPastRunsReport(t *testing.T) {
 	}
 	text := Text(r, Options{Threshold: 1 << 40})
 	for _, want := range []string{
-		"3 changed models in",
+		"3 changed models · working tree",
 		"Last runs from Databricks Query History, target prod, in the last 30 days",
 		"main.shop.orders   ran Nov 17 06:00 · 2m 31s · read 4.00 GiB, 1,234,567 rows · on Prod jobs",
 		"main.shop.daily    no run in the last 30 days",
@@ -138,7 +138,7 @@ func TestPastRunsEnrichedMetadataAndUnfiltered(t *testing.T) {
 		t.Errorf("GateLine = %q", line)
 	}
 	text := Text(r, Options{})
-	for _, want := range []string{"PROD_WH (Large)", "0.250 credits", "≥6 runs, median 40s / 3.00 GiB", "2 statements", "MISSING PARTITION/CLUSTER FILTER: event_date on raw.events"} {
+	for _, want := range []string{"PROD_WH (Large)", "0.250 credits", "≥6 runs, median 40s / 3.00 GiB", "2 statements", "missing partition/cluster filter: event_date on raw.events"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("text missing %q:\n%s", want, text)
 		}

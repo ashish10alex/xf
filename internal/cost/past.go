@@ -6,7 +6,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
+	"github.com/ashish10alex/xf/internal/ansi"
 	"github.com/ashish10alex/xf/internal/impact"
 	"github.com/ashish10alex/xf/internal/warehouse"
 )
@@ -238,72 +240,71 @@ func pastUnsetHint(r *Report) string {
 	return "These are runs of the default target of your dbt profile, which may be dev runs. Set `" + r.Unset + "` to show prod's."
 }
 
+// pastText is Text for past runs: a line per changed model with what its
+// last run took and read.
 func pastText(r *Report, o Options) string {
 	var b strings.Builder
 	p := r.PastRuns
-	what := o.paint(plural(len(p.Runs), "changed model", "changed models"), ansiBold)
-	if c := r.Comparison; c != nil {
-		fmt.Fprintf(&b, "%s in %s\n", what, heading(c))
-	} else {
-		fmt.Fprintf(&b, "%s\n", what)
+	summary, styles := PastTotalLine(r), []string{ansiBold}
+	switch {
+	case len(p.Runs) == 0:
+		summary = "Nothing to show: the branch changes no model."
+	case r.GateTripped(o):
+		styles = append(styles, ansiRed)
+	case p.UnfilteredCount() > 0:
+		styles = append(styles, ansiYellow)
 	}
-	b.WriteString(o.paint(PastLine(r, func(s string) string { return s })+".", ansiDim) + "\n")
+	textHead(&b, r, o, summary, styles, plural(len(p.Runs), "changed model", "changed models"))
+	b.WriteString(o.paint(o.prose(PastLine(r, func(s string) string { return s })+".", ""), ansiDim) + "\n")
 	if hint := pastUnsetHint(r); hint != "" {
-		b.WriteString(o.paint("⚠ "+strings.ReplaceAll(hint, "`", ""), ansiYellow) + "\n")
+		b.WriteString(o.paint(o.prose("⚠ "+strings.ReplaceAll(hint, "`", ""), "  "), ansiYellow) + "\n")
 	}
 	if p.Why != "" {
-		b.WriteString(o.paint("⚠ "+p.Why, ansiYellow) + "\n")
+		b.WriteString(o.paint(o.prose("⚠ "+p.Why, "  "), ansiYellow) + "\n")
 	}
 	width := 0
 	for _, run := range p.Runs {
-		width = max(width, len(run.Name))
+		width = max(width, utf8.RuneCountInString(run.Name))
 	}
 	if len(p.Runs) > 0 {
 		b.WriteString("\n")
 	}
-	for _, run := range p.Runs {
-		name := run.Name + strings.Repeat(" ", width-len(run.Name))
-		var extra []string
-		if cr := run.CreditsText(); cr != "" {
-			extra = append(extra, cr)
-		}
-		if cad := run.CadenceText(); cad != "" {
-			extra = append(extra, cad)
-		}
-		if run.StatementCount > 1 {
-			extra = append(extra, fmt.Sprintf("%d statements", run.StatementCount))
-		}
-		suffix := ""
-		if len(extra) > 0 {
-			suffix = " · " + strings.Join(extra, " · ")
-		}
-		var warnParts []string
-		for _, u := range run.Unfiltered {
-			warnParts = append(warnParts, o.paint(fmt.Sprintf("[MISSING PARTITION/CLUSTER FILTER: %s on %s]", u.Column, impact.ShortTable(u.Table)), ansiYellow))
-		}
-		warnSuffix := ""
-		if len(warnParts) > 0 {
-			warnSuffix = "  " + strings.Join(warnParts, "  ")
-		}
-		if !run.Ran {
-			fmt.Fprintf(&b, "  %s  %s%s\n", name, o.paint(run.NoRunText(p), ansiDim), warnSuffix)
-			continue
-		}
-		if p.NoReadRows {
-			fmt.Fprintf(&b, "  %s  ran %s · %s · read %s · on %s%s%s\n", name, run.When(), run.Took(),
-				warehouse.FormatBytes(run.ReadBytes), run.WarehouseLabel(), suffix, warnSuffix)
-			continue
-		}
-		fmt.Fprintf(&b, "  %s  ran %s · %s · read %s, %s rows · on %s%s%s\n", name, run.When(), run.Took(),
-			warehouse.FormatBytes(run.ReadBytes), RowsText(run.ReadRows), run.WarehouseLabel(), suffix, warnSuffix)
+	hang := width + 4
+	if o.Width-hang < 30 {
+		hang = 4
 	}
-	if len(p.Runs) == 0 {
-		b.WriteString(o.paint("Nothing to show: the branch changes no model.", ansiDim) + "\n")
-	} else {
-		b.WriteString("\n" + o.paint(PastTotalLine(r), ansiBold) + "\n")
+	for _, run := range p.Runs {
+		text := o.paint(run.NoRunText(p), ansiDim)
+		if run.Ran {
+			read := "read " + warehouse.FormatBytes(run.ReadBytes)
+			if !p.NoReadRows {
+				read += ", " + RowsText(run.ReadRows) + " rows"
+			}
+			parts := []string{"ran " + run.When(), run.Took(), read, "on " + run.WarehouseLabel()}
+			if cr := run.CreditsText(); cr != "" {
+				parts = append(parts, cr)
+			}
+			if cad := run.CadenceText(); cad != "" {
+				parts = append(parts, cad)
+			}
+			if run.StatementCount > 1 {
+				parts = append(parts, fmt.Sprintf("%d statements", run.StatementCount))
+			}
+			text = strings.Join(parts, " · ")
+		}
+		b.WriteString(ansi.Wrap("  "+pad(run.Name, width)+"  "+text, o.Width, 0, strings.Repeat(" ", hang)))
+		var notes []string
+		for _, u := range run.Unfiltered {
+			notes = append(notes, o.paint("missing partition/cluster filter: "+u.Column+" on "+impact.ShortTable(u.Table), ansiYellow))
+		}
+		b.WriteString(textNotes(notes, o) + "\n")
 	}
 	if line := GateLine(r, o); line != "" {
-		b.WriteString(line + "\n")
+		var styles []string
+		if r.GateTripped(o) {
+			styles = []string{ansiBold, ansiRed}
+		}
+		b.WriteString("\n" + o.paint(o.prose(line, "  "), styles...) + "\n")
 	}
 	return b.String()
 }

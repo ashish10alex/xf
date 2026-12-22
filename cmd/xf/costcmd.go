@@ -113,7 +113,7 @@ cost gate trips (--fail-over, --fail-over-delta, --fail-on-unfiltered or
 	}
 	if err == nil {
 		var code int
-		if code, err = checkCost(pf, sf, *pushed, *devStandIns, opts, *output, *asJSON); err == nil {
+		if code, err = checkCost(pf, sf, *pushed, *devStandIns, opts, *output, *asJSON, *color); err == nil {
 			return code
 		}
 	}
@@ -121,7 +121,7 @@ cost gate trips (--fail-over, --fail-over-delta, --fail-on-unfiltered or
 	return costFailed
 }
 
-func checkCost(pf projectFlags, sf *settingFlags, pushed, standIns bool, opts cost.Options, output string, asJSON bool) (int, error) {
+func checkCost(pf projectFlags, sf *settingFlags, pushed, standIns bool, opts cost.Options, output string, asJSON bool, color string) (int, error) {
 	root, name, err := pf.find()
 	if err != nil {
 		return 0, err
@@ -142,13 +142,21 @@ func checkCost(pf projectFlags, sf *settingFlags, pushed, standIns bool, opts co
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	base := cmp.Or(settings.DefaultBranch, config.DefaultBranch)
+	progressColour, err := useColor(color, os.Stderr, os.Getenv)
+	if err != nil {
+		return 0, err
+	}
+	pr := newCheckProgress(os.Stderr, progressColour, stepGroup{words: costStep, ahead: costStepsAhead(name)})
+	defer pr.done()
+	pr.step(rootGroup, findingPhase+base, 0, 0) // before connect, which may have to start xf serve
 	client, err := connect(ctx, root, b, nil)
 	if err != nil {
 		return 0, err
 	}
 	defer client.Close()
 
-	req := engine.CostRequest{DefaultBranch: cmp.Or(settings.DefaultBranch, config.DefaultBranch), Head: changes.HeadWorktree, Refresh: true,
+	req := engine.CostRequest{DefaultBranch: base, Head: changes.HeadWorktree, Refresh: true,
 		ProdCompilerOptions: settings.ProdCompilerOptions, Unset: unsetProdOptions(settings), StandIns: standIns,
 		DisableDryRunPreOps: name == backend.Dataform && settings.DisableDryRunPreOps == "true"}
 	if name == backend.DBT {
@@ -157,20 +165,13 @@ func checkCost(pf projectFlags, sf *settingFlags, pushed, standIns bool, opts co
 	if pushed {
 		req.Head = changes.HeadPushed
 	}
-	pr := newProgressPrinter(os.Stderr)
-	pr.say("Working out the changed actions against " + req.DefaultBranch)
-	report, err := client.QueryCost(ctx, req, func(p cost.Progress) {
-		if p.Total == 0 {
-			pr.say(p.Phase)
-			return
-		}
-		pr.say(fmt.Sprintf("%s %d/%d", p.Phase, p.Done, p.Total))
-	})
+	report, err := client.QueryCost(ctx, req, func(p cost.Progress) { pr.step(rootGroup, p.Phase, p.Done, p.Total) })
 	pr.done()
 	if err != nil {
 		return 0, explainCompile(ctx, client, err)
 	}
 
+	opts.Width = terminalWidth(os.Stdout)
 	if asJSON {
 		data, err := cost.JSON(report, opts)
 		if err != nil {
@@ -214,6 +215,16 @@ func checkCost(pf projectFlags, sf *settingFlags, pushed, standIns bool, opts co
 		return costFailOver, nil
 	}
 	return costOK, nil
+}
+
+// costStepsAhead are the steps a query cost check of a project of the named
+// backend is known to have: a dbt project's may read past runs instead of
+// dry running anything.
+func costStepsAhead(name string) []string {
+	if name == backend.DBT {
+		return nil
+	}
+	return costAhead
 }
 
 // writeCostReport writes the report to path, making its folders: as JSON

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ashish10alex/xf/internal/ansi"
 	"github.com/ashish10alex/xf/internal/backend/dataform"
 	"github.com/ashish10alex/xf/internal/forge"
 	"github.com/ashish10alex/xf/internal/gcpauth"
@@ -68,17 +69,32 @@ var textMarks = map[Status]string{Pass: "ok  ", Warn: "warn", Fail: "FAIL", Skip
 
 // Text is the checklist for the terminal, a fix under each line that
 // needs one.
-func (p *Preflight) Text() string {
-	width := 0
+func (p *Preflight) Text() string { return p.FormatText(false, 0) }
+
+// FormatText is Text, its marks coloured with color, wrapped to width
+// columns when that isn't 0.
+func (p *Preflight) FormatText(color bool, width int) string {
+	paint := func(s, style string) string {
+		if !color || style == "" {
+			return s
+		}
+		return "\x1b[" + style + "m" + s + "\x1b[0m"
+	}
+	styles := map[Status]string{Pass: "32", Warn: "33", Fail: "1;31", Skip: "2"}
+	nameW := 0
 	for _, l := range p.Lines {
-		width = max(width, len(l.Name))
+		nameW = max(nameW, len(l.Name))
+	}
+	indent := strings.Repeat(" ", 2+4+2+nameW+2)
+	if width > 0 {
+		width = max(min(width, ansi.ProseWidth), len(indent)+30)
 	}
 	var b strings.Builder
-	b.WriteString("xf check: preflight\n")
+	b.WriteString(paint("xf check: preflight", "1") + "\n")
 	for _, l := range p.Lines {
-		fmt.Fprintf(&b, "  %s  %-*s  %s\n", textMarks[l.Status], width, l.Name, l.Detail)
+		fmt.Fprintf(&b, "  %s  %-*s  %s\n", paint(textMarks[l.Status], styles[l.Status]), nameW, l.Name, ansi.Wrap(l.Detail, width, len(indent), indent))
 		if l.Fix != "" && (l.Status == Warn || l.Status == Fail) {
-			fmt.Fprintf(&b, "  %s  %-*s  → %s\n", "    ", width, "", l.Fix)
+			b.WriteString(indent + "→ " + ansi.Wrap(l.Fix, width, len(indent)+2, indent+"  ") + "\n")
 		}
 	}
 	return b.String()

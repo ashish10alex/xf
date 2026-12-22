@@ -3,24 +3,28 @@ package impact
 import (
 	"strings"
 	"testing"
+	"unicode/utf8"
+
+	"github.com/ashish10alex/xf/internal/ansi"
+	"github.com/ashish10alex/xf/internal/lineage"
 )
 
 func TestTextIsTheLedgerWithEveryReaderUnderItsRow(t *testing.T) {
 	text := Text(markdownReport(), false, false)
 	for _, want := range []string{
 		"Column impact · feat/x → main\n" +
-			"1 to fix before merging. 4 models compared with production schemas · 1 not checked · dataset marts · base 52863aa\n\n",
+			"1 to fix before merging.\n4 models compared with production schemas · 1 not checked · dataset marts · base 52863aa\n\n",
 		// A word for each mark, the models lined up, no Markdown.
 		// A line per change, and the readers under it in columns.
 		"FIX  orders     drops discount, note\n" +
 			"                retypes amount (FLOAT64 → NUMERIC)\n" +
-			"     ↳ fin.margins  exact copy  reads discount          outside the project\n",
+			"     ├─ fin.margins  exact copy  reads discount          outside the project\n",
 		// Past the five a pull request's table names.
-		"     ↳ rep.r6       exact copy  reads discount          not changed here\n",
-		"     ↳ daily        derived     reads discount, amount  not changed here\n",
-		"     ↳ readers couldn't be looked up: No access | denied\n" +
+		"     ├─ rep.r6       exact copy  reads discount          not changed here\n",
+		"     ├─ daily        derived     reads discount, amount  not changed here\n",
+		"     └─ readers couldn't be looked up: No access | denied\n\n" +
 			"low  customers  deleted\n" +
-			"     ↳ revenue  reads the table  probably updated\n" +
+			"     └─ revenue  reads the table  probably updated\n\n" +
 			"?    ops        not checked: operation: a dry run of a script has no schema\n" +
 			"ok   daily      keeps every column\n" +
 			"ok   weekly     keeps every column\n" +
@@ -44,7 +48,7 @@ func TestTextIsTheLedgerWithEveryReaderUnderItsRow(t *testing.T) {
 
 func TestTextColoursOnlyWhenAsked(t *testing.T) {
 	text := Text(markdownReport(), true, false)
-	for _, want := range []string{"\x1b[1;31mFIX\x1b[0m", "\x1b[1;31m1 to fix before merging.\x1b[0m", "\x1b[1mfin.margins\x1b[0m  \x1b[2mexact copy\x1b[0m", "\x1b[32mprobably updated\x1b[0m",
+	for _, want := range []string{"\x1b[1;31mFIX\x1b[0m", "\x1b[1;31m1 to fix before merging.\x1b[0m", "\x1b[1mfin.margins\x1b[0m  exact copy  reads discount          \x1b[1;31moutside the project\x1b[0m", "\x1b[32mprobably updated\x1b[0m",
 		"\x1b[1;31mdrops\x1b[0m discount, note\n", "\x1b[1;33mretypes\x1b[0m amount", "\x1b[2mdeleted\x1b[0m\n", "\x1b[1;32madds\x1b[0m channel, region", "\x1b[2mkeeps every column\x1b[0m"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("no %q in\n%q", want, text)
@@ -70,7 +74,7 @@ func TestTextOfNewModelsSaysWhoReadsThem(t *testing.T) {
 			{Table: "acme-prod.marts.offsets", Type: "table", New: true},
 		}}
 	want := "Column impact · feat → develop\n" +
-		"Nothing to fix. 2 models compared with prod tables in acme-prod · dataset marts · base e3b606e\n\n" +
+		"Nothing to fix.\n2 models compared with prod tables in acme-prod · dataset marts · base e3b606e\n\n" +
 		"new  cleaned  new: read by offsets on this branch\n" +
 		"new  offsets  new: nothing reads it yet\n"
 	if got := Text(r, false, false); got != want {
@@ -83,7 +87,7 @@ func TestTextSaysTheDefaultTargetsWereComparedUnderTheSummary(t *testing.T) {
 		New: []Table{{Table: "acme-dev.marts.fresh", Type: "table", New: true}}}
 	text := Text(r, false, false)
 	lines := strings.Split(text, "\n")
-	if len(lines) < 3 || !strings.HasPrefix(lines[2], "⚠ Compared with the project's default targets (acme-dev)") {
+	if len(lines) < 4 || !strings.HasPrefix(lines[3], "⚠ Compared with the project's default targets (acme-dev)") {
 		t.Errorf("no hint under the summary:\n%s", text)
 	}
 	if strings.Count(text, "default targets (") != 1 {
@@ -109,11 +113,12 @@ func TestTextNamesAnUncheckedOldTableOnce(t *testing.T) {
 func TestTextWithAttentionKeepsWhatNeedsIt(t *testing.T) {
 	text := Text(markdownReport(), false, true)
 	for _, want := range []string{
-		"1 to fix before merging. 4 models compared with production schemas",
+		"1 to fix before merging.\n4 models compared with production schemas",
 		"FIX  orders  drops discount, note\n             retypes amount (FLOAT64 → NUMERIC)\n",
 		"?    ops     not checked: operation: a dry run of a script has no schema\n\n",
 		"Not shown: 3 more models, which keep their columns, are new, or change only what nothing reads or the base branch already changes.\n" +
-			"FIX: a column or table something still reads is gone · ?: not checked",
+			"FIX: a column or table something still reads is gone\n" +
+			"?: not checked",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("no %q in\n%s", want, text)
@@ -173,5 +178,44 @@ func TestTextGivesARenamesChangesALineEach(t *testing.T) {
 	}
 	if text := Text(r, true, false); !strings.Contains(text, "\x1b[1;31mdrops\x1b[0m month") || !strings.Contains(text, "\x1b[1;32madds\x1b[0m week") {
 		t.Errorf("verbs not coloured:\n%q", text)
+	}
+}
+
+// consumerReport is a dropped column with a long-named pass-through reader
+// and a person whose query has a job to open.
+func consumerReport() (*Report, string) {
+	url := "https://console.cloud.google.com/bigquery?project=acme&j=bq:EU:job_1&page=queryresults"
+	return &Report{ChangedCount: 1, Against: []string{"acme-prod"}, AtRisk: []Table{{Table: "p.marts.orders", Type: "table", Columns: []Column{{
+		Column: "platform", Change: ColumnChange{Kind: Dropped}, Readers: []Reader{
+			{Table: "p.reports.orders_for_the_weekly_snapshot", DependencyType: lineage.ExactCopy, PassThrough: true, FilePath: "s.sqlx"},
+			{Table: "ana@acme.com", DependencyType: lineage.ExactCopy, Consumer: &lineage.Consumer{User: "ana@acme.com", Queries: 87, Days: 14, LastSeen: "2026-12-22T08:00:00Z", SampleJobURL: url}},
+		}}}}}}, url
+}
+
+func TestTextFitsTheTerminal(t *testing.T) {
+	r, url := consumerReport()
+	for _, width := range []int{60, 80, 100, 200} {
+		for _, links := range []bool{false, true} {
+			text := FormatText(r, TextOptions{Color: true, Width: width, Links: links})
+			for line := range strings.SplitSeq(text, "\n") {
+				if strings.Contains(line, "↗ https://") {
+					continue // kept whole, to copy
+				}
+				if n := utf8.RuneCountInString(ansi.Strip(line)); n > width {
+					t.Errorf("width %d: a line of %d: %q", width, n, ansi.Strip(line))
+				}
+			}
+			if got := strings.Contains(ansi.Strip(text), url); got == links {
+				t.Errorf("links %v, width %d: URL printed = %v:\n%s", links, width, got, text)
+			}
+			if links && !strings.Contains(text, "\x1b]8;;"+url+"\x1b\\\x1b[36mopen job ↗\x1b[0m\x1b]8;;\x1b\\") {
+				t.Errorf("width %d: no link in\n%q", width, text)
+			}
+		}
+	}
+	// Too narrow for columns: what a reader does goes under its name.
+	if text := FormatText(r, TextOptions{Width: 60}); !strings.Contains(text,
+		"orders_for_the_weekly_snapshot\n     │    exact copy via SELECT * · not changed here\n") {
+		t.Errorf("not stacked:\n%s", text)
 	}
 }

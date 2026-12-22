@@ -11,6 +11,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ashish10alex/xf/internal/changes"
 	"github.com/ashish10alex/xf/internal/impact"
@@ -357,7 +358,7 @@ func TestRunWithNothingToEstimate(t *testing.T) {
 		t.Fatalf("got %+v, %v", r, err)
 	}
 	text := Text(r, Options{Threshold: gib})
-	for _, want := range []string{"0 changed actions in feat/v2 vs origin/main @ abc1234 (working tree)", "Nothing to estimate", "Total scanned: 0 B | Estimated cost: $0.000", "✓ Gate passed"} {
+	for _, want := range []string{"Query cost · feat/v2 → main\nNothing to estimate", "0 changed actions · working tree · base abc1234\n", "✓ Gate passed"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("text missing %q:\n%s", want, text)
 		}
@@ -382,10 +383,14 @@ func testReport() *Report {
 
 func TestText(t *testing.T) {
 	got := Text(testReport(), Options{Threshold: 100 * gib})
-	want := `4 changed actions in feat/v2 vs origin/main @ abc1234 (working tree)
+	want := `Query cost · feat/v2 → main
+≤ 4.20 TiB per run (≤ $26.26), 4.20 TiB more than main · 1 query missing a partition filter · 1 not estimated
+4 changed actions · working tree · base abc1234
 
   marts.                   origin/main                feat/v2               change
-⚠ fct_order_items     3.00 GiB  $0.018   ≤ 4.20 TiB    $26.25   +4.20 TiB  +$26.23  (full refresh 9.00 TiB · $56.25)  [MISSING PARTITION FILTER: event_date on raw.events]
+⚠ fct_order_items     3.00 GiB  $0.018   ≤ 4.20 TiB    $26.25   +4.20 TiB  +$26.23
+  ├─ missing partition filter: event_date on raw.events
+  └─ full refresh 9.00 TiB · $56.25
 ✓ dim_customers              —             1.80 GiB    $0.011         new
 ✓ stg_pageviews     420.00 MiB  $0.003   420.00 MiB    $0.003         0 B       $0
 ──────────────────────────────────────────────────────────────────────────────────
@@ -441,7 +446,7 @@ func TestTextInColor(t *testing.T) {
 	}
 	for _, want := range []string{
 		"\x1b[33m⚠\x1b[0m fct_order_items", "\x1b[1;33m≤ 4.20 TiB\x1b[0m", "\x1b[31m+4.20 TiB\x1b[0m  \x1b[31m+$26.23\x1b[0m",
-		"\x1b[33m[MISSING PARTITION FILTER: event_date on raw.events]\x1b[0m",
+		"\x1b[33mmissing partition filter: event_date on raw.events\x1b[0m",
 		"\x1b[32m✓\x1b[0m dim_customers", "\x1b[36mnew\x1b[0m",
 		"\x1b[33m?\x1b[0m marts.load", "\x1b[2mBigQuery gives no estimate for a script\x1b[0m",
 		"\x1b[2m3.00 GiB\x1b[0m  \x1b[2m$0.018\x1b[0m", "\x1b[1mtotal\x1b[0m",
@@ -486,7 +491,7 @@ func TestMarkdown(t *testing.T) {
 	if got := Markdown(r, Options{}); !strings.Contains(got, "| working tree\n\nDry run in `acme-prod (EU)` · compiled with `prodCompilerOptions`\n\nThe actions came from") {
 		t.Errorf("Markdown lacks the dry-run line under its branch line:\n%s", got)
 	}
-	if got := Text(r, Options{}); !strings.Contains(got, "(working tree)\ndry run in acme-prod (EU) · compiled with prodCompilerOptions\n") {
+	if got := Text(r, Options{}); !strings.Contains(got, " · dry run in acme-prod (EU) · compiled with prodCompilerOptions\n") {
 		t.Errorf("text lacks the dry-run line under its heading:\n%s", got)
 	}
 	r.DryRunIn, r.Compiled = "", ""
@@ -888,14 +893,19 @@ func TestExplanation(t *testing.T) {
 // counts every action.
 func TestAttentionListsOnlyWhatNeedsALook(t *testing.T) {
 	got := Text(testReport(), Options{Attention: true})
-	want := `4 changed actions in feat/v2 vs origin/main @ abc1234 (working tree)
+	want := `Query cost · feat/v2 → main
+≤ 4.20 TiB per run (≤ $26.26), 4.20 TiB more than main · 1 query missing a partition filter · 1 not estimated
+4 changed actions · working tree · base abc1234
 
   marts.                 origin/main                feat/v2               change
-⚠ fct_order_items   3.00 GiB  $0.018   ≤ 4.20 TiB    $26.25   +4.20 TiB  +$26.23  (full refresh 9.00 TiB · $56.25)  [MISSING PARTITION FILTER: event_date on raw.events]
+⚠ fct_order_items   3.00 GiB  $0.018   ≤ 4.20 TiB    $26.25   +4.20 TiB  +$26.23
+  ├─ missing partition filter: event_date on raw.events
+  └─ full refresh 9.00 TiB · $56.25
 ✓ dim_customers            —             1.80 GiB    $0.011         new
-Not shown: 1 more action, estimated with partition filters and scanning less than 1.00 GiB more than at the merge-base; the total counts it.
 ────────────────────────────────────────────────────────────────────────────────
   total             3.41 GiB  $0.021   ≤ 4.20 TiB  ≤ $26.26   +4.20 TiB  +$26.24
+
+Not shown: 1 more action, estimated with partition filters and scanning less than 1.00 GiB more than at the merge-base; the total counts it.
 
 Not estimated, so not in the total: 1 action
 ? marts.load  BigQuery gives no estimate for a script
@@ -1054,7 +1064,9 @@ func TestTextTableNotes(t *testing.T) {
 	}
 	r := &Report{Comparison: changedComparison(), Actions: []Action{own("a_snap"), own("b_snap")}}
 	got := Text(r, Options{})
-	want := `2 changed actions in feat/v2 vs origin/main @ abc1234 (working tree)
+	want := `Query cost · feat/v2 → main
+2.00 GiB per run ($0.012), the same as main
+2 changed actions · working tree · base abc1234
 
   ops.            origin/main            feat/v2    change
 ✓ a_snap ¹   1.00 GiB  $0.006   1.00 GiB  $0.006   0 B  $0
@@ -1524,9 +1536,9 @@ func TestTextSortsWhatIsNotEstimatedByCause(t *testing.T) {
 			{Table: "acme.marts.raw_stops", Kind: MissingNew, Direct: []string{"acme.marts.stops"}},
 		},
 	}
-	want := `10 changed actions
-────────────────────────────────────────────────────────────
-Total scanned: unknown (0 of 10 actions estimated)
+	want := `Query cost
+Cost unknown: 10 changed actions could not be estimated.
+10 changed actions
 
 Not estimated, so not in the total: 10 actions
 
@@ -1592,5 +1604,27 @@ func TestRunDisablePreOps(t *testing.T) {
 		if strings.Contains(sql, "DELETE FROM") {
 			t.Errorf("DisablePreOps dry run unexpectedly sent pre_operations: %q", sql)
 		}
+	}
+}
+
+// A narrow terminal gets short labels, then each name over its figures;
+// reasons and notes wrap between words.
+func TestTextFitsTheTerminal(t *testing.T) {
+	r := testReport()
+	r.Comparison.HeadRef = "feature/a-long-branch-name-for-the-orders"
+	r.Actions[3].Reason = "dry run failed: it writes to its own table, which BigQuery checks even in a dry run, so there is no estimate"
+	for _, width := range []int{70, 90, 120} {
+		text := Text(r, Options{Threshold: 100 * gib, Color: true, Width: width})
+		for line := range strings.SplitSeq(ansiRE.ReplaceAllString(text, ""), "\n") {
+			if n := utf8.RuneCountInString(line); n > width {
+				t.Errorf("width %d: a line of %d: %q", width, n, line)
+			}
+		}
+	}
+	if text := Text(r, Options{Width: 90}); strings.Contains(text, "feature/a-long-branch-name-for-the-orders  ") || !strings.Contains(text, " branch  ") {
+		t.Errorf("no short labels:\n%s", text)
+	}
+	if text := Text(r, Options{Width: 70}); !strings.Contains(text, "\n✓ dim_customers\n") {
+		t.Errorf("not stacked:\n%s", text)
 	}
 }

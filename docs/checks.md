@@ -393,6 +393,7 @@ In GitHub Actions xf prints the notes as workflow commands on stderr, which need
 ### xf check's flags and output
 
 `xf check` prints the report as Markdown on stdout (or writes it with `--output`), and progress on stderr.
+On a terminal it prints the text of [`xf impact`](#column-impact-in-cicd) and [`xf cost`](#query-cost-in-cicd) instead, one after the other; `--output -` prints the Markdown there.
 When one check can't be made, the report has the other and says why, and the exit code is the other's: one missing permission doesn't fail every pull request.
 
 | Exit code | Meaning |
@@ -421,19 +422,23 @@ It takes `xf impact`'s and `xf cost`'s other flags too: `--usd-per-tib` (or `usd
 ## Column impact in CI/CD
 
 `xf impact` checks a pull request's column impact and prints the report as text, with progress on stderr: a line per model and one more per change it makes, then the readers it affects under it, lined up in columns: who reads it, how, which columns, and what the branch does about it.
+On a terminal the progress is a live list of the check's steps, each with its time and, once it can be counted, a bar; it goes when the report is ready.
+The report is wrapped to the terminal's width, and a query's job is an `open job ↗` link in terminals known to have hyperlinks (iTerm2, Ghostty, kitty, WezTerm, VS Code and others), else its URL.
 `--output impact.md` also writes it as Markdown, ready to post as a PR comment, and `--json` prints it as JSON instead, for scripts (see [below](#impact-json)).
 
 ```
 $ xf impact
 Column impact · feature/v2-marts → main
-1 to fix before merging. 2 models compared with prod tables in acme-prod · dataset marts · base 1125280
+1 to fix before merging.
+2 models compared with prod tables in acme-prod · dataset marts · base 1125280
 
 FIX  orders  drops discount
-     ↳ finance.margins  exact copy  outside the project
+     └─ finance.margins  exact copy  outside the project
+
 new  daily   new: nothing reads it yet
 
 FIX: a column or table something still reads is gone
-Readers come from Dataplex lineage of prod runs in the last 30 days, about 2 h behind. A changed reader that still names a dropped column is dry run against the branch's table: a pass means it no longer reads it.
+• Readers come from Dataplex lineage of prod runs in the last 30 days, about 2 h behind. A changed reader that still names a dropped column is dry run against the branch's table: a pass means it no longer reads it.
 ```
 It always checks afresh.
 Run from inside the project, it:
@@ -574,15 +579,19 @@ When a run fails, the engine's log is `xf-<hash>-<tool>-<variant>-v<n>.log` in `
 
 ## Query cost in CI/CD
 
-`xf cost` estimates what a pull request's changed actions would scan and prints them as a table, with progress on stderr: each action's bytes and dollars at the merge-base, on the branch, and the change, with a total row under them. A dataset every action is in is named once, over the action column, and a note too long for a row is said once under the table, marked `¹` on each row it is about. The actions BigQuery gave no figure for follow the table in a section per cause: each table no run has built yet, with a tree of the actions it blocks; the columns the branch adds that a dry run waits on; the role a dry run lacks, and on what; and any other reason.
+`xf cost` estimates what a pull request's changed actions would scan and prints them as a table, with progress on stderr (a live list of steps on a terminal, as [`xf impact`](#column-impact-in-cicd)'s): what a run comes to, then each action's bytes and dollars at the merge-base, on the branch, and the change, with a total row under them. A missing partition filter and a full refresh's figures go under the action's row. On a terminal too narrow for the table, `base` and `branch` stand in for the branches' names, then each name goes over its figures. A dataset every action is in is named once, over the action column, and a note too long for a row is said once under the table, marked `¹` on each row it is about. The actions BigQuery gave no figure for follow the table in a section per cause: each table no run has built yet, with a tree of the actions it blocks; the columns the branch adds that a dry run waits on; the role a dry run lacks, and on what; and any other reason.
 It works in Dataform and dbt projects, always checks afresh, and starts and stops its own `xf serve` as `xf impact` does.
 
 ```text
 $ xf cost --fail-over 100GB
-4 changed actions in feature/v2-marts vs origin/main @ 1125280 (working tree)
+Query cost · feature/v2-marts → main
+≤ 4.20 TiB per run (≤ $26.26), 4.20 TiB more than main · 1 query missing a partition filter · 1 not estimated
+4 changed actions · working tree · base 1125280
 
   action                         origin/main       feature/v2-marts               change
-⚠ marts.fct_order_items     3.00 GiB  $0.018   ≤ 4.20 TiB    $26.25   +4.20 TiB  +$26.23  (full refresh 9.00 TiB · $56.25)  [MISSING PARTITION FILTER: event_date on raw.events]
+⚠ marts.fct_order_items     3.00 GiB  $0.018   ≤ 4.20 TiB    $26.25   +4.20 TiB  +$26.23
+  ├─ missing partition filter: event_date on raw.events
+  └─ full refresh 9.00 TiB · $56.25
 ✓ marts.dim_customers              —             1.80 GiB    $0.011         new
 ✓ staging.stg_pageviews   420.00 MiB  $0.003   420.00 MiB    $0.003         0 B       $0
 ────────────────────────────────────────────────────────────────────────────────────────

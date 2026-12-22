@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/ashish10alex/xf/internal/ansi"
 	"github.com/ashish10alex/xf/internal/impact"
 	"github.com/ashish10alex/xf/internal/warehouse"
 )
@@ -31,6 +32,9 @@ type Options struct {
 	FailOnUnestimated bool
 	// Color colours Text with ANSI escapes, for a terminal.
 	Color bool
+	// Width is the terminal's columns, which Text is laid out to fit; 0
+	// leaves its lines long, for a pipe or a file.
+	Width int
 	// Attention lists, in Text and Markdown, only the actions that need a
 	// look (see Action.NeedsAttention); the total still counts every one.
 	Attention bool
@@ -101,6 +105,12 @@ func (o Options) paint(s string, styles ...string) string {
 		return s
 	}
 	return "\x1b[" + strings.Join(styles, ";") + "m" + s + "\x1b[0m"
+}
+
+// prose is s wrapped between words for Text, its lines after the first
+// starting with indent.
+func (o Options) prose(s, indent string) string {
+	return ansi.Wrap(s, min(o.Width, ansi.ProseWidth), 0, indent)
 }
 
 // paintDelta colours text, a's change against the merge-base: more
@@ -401,11 +411,6 @@ func (r *Report) anyEstimated() bool {
 	return false
 }
 
-// heading is "feat vs origin/main @ abc1234 (working tree)".
-func heading(c *impact.Comparison) string {
-	return fmt.Sprintf("%s vs %s @ %s (%s)", c.HeadRef, c.BaseRef, c.MergeBase[:min(len(c.MergeBase), 7)], c.HeadLabel)
-}
-
 func plural(n int, one, many string) string {
 	if n == 1 {
 		return "1 " + one
@@ -433,42 +438,90 @@ func waitsByAction(r *Report) map[string][]string {
 	return out
 }
 
-// Text is the report for a terminal: a table of the estimated actions,
-// most bytes first, with what each scanned and cost at the merge-base, on
-// the branch, and the change; their total; the actions not estimated, with
-// why; and how the total compares with o.Threshold.
+// textHead starts Text: the branches compared, what the report comes to,
+// and what it is of.
+func textHead(b *strings.Builder, r *Report, o Options, summary string, styles []string, context ...string) {
+	title := "Query cost"
+	if c := r.Comparison; c != nil {
+		title += " · " + c.HeadRef + " → " + strings.TrimPrefix(c.BaseRef, "origin/")
+		context = append(context, c.HeadLabel, "base "+c.MergeBase[:min(len(c.MergeBase), 7)])
+	}
+	b.WriteString(o.paint(title, ansiBold) + "\n")
+	b.WriteString(o.paint(o.prose(summary, ""), styles...) + "\n")
+	if line := DryRunLine(r, func(s string) string { return s }); line != "" {
+		context = append(context, line)
+	}
+	b.WriteString(o.prose(strings.Join(context, " · "), "") + "\n")
+}
+
+// textSummary is what a run of the branch comes to, in a line, and its
+// styles: red when a gate trips, yellow when an action needs a look, else
+// green.
+func textSummary(r *Report, o Options) (string, []string) {
+	styles := []string{ansiBold, ansiGreen}
+	switch {
+	case r.GateTripped(o):
+		styles = []string{ansiBold, ansiRed}
+	case slices.ContainsFunc(r.Actions, func(a Action) bool { return a.NeedsAttention(o) }):
+		styles = []string{ansiBold, ansiYellow}
+	}
+	est := r.Estimated()
+	switch {
+	case len(r.Actions) == 0:
+		return "Nothing to estimate: the branch changes no action with a query to dry run.", styles
+	case est == 0:
+		return "Cost unknown: " + plural(len(r.Actions), "changed action", "changed actions") + " could not be estimated.", styles
+	}
+	total, bound := r.Total()
+	s := fmt.Sprintf("%s%s per run (%s%s)", bound, warehouse.FormatBytes(total), bound, FormatUSD(o.USD(total)))
+	if base, ok := r.BaseTotal(); ok && r.Comparison != nil {
+		on := strings.TrimPrefix(r.Comparison.BaseRef, "origin/")
+		switch d := total - base; {
+		case d > 0:
+			s += fmt.Sprintf(", %s more than %s", warehouse.FormatBytes(d), on)
+		case d < 0:
+			s += fmt.Sprintf(", %s less than %s", warehouse.FormatBytes(-d), on)
+		default:
+			s += ", the same as " + on
+		}
+	}
+	if n := r.UnfilteredCount(); n > 0 {
+		s += " · " + plural(n, "query", "queries") + " missing a partition filter"
+	}
+	if n := r.Unestimated(); n > 0 {
+		s += fmt.Sprintf(" · %d not estimated", n)
+	}
+	return s, styles
+}
+
+// Text is the report for a terminal: what a run comes to; a table of the
+// estimated actions, most bytes first, with what each scanned and cost at
+// the merge-base, on the branch, and the change, and its notes under it;
+// their total; the actions not estimated, with why; and how the total
+// compares with o.Threshold.
 func Text(r *Report, o Options) string {
 	if r.PastRuns != nil {
 		return pastText(r, o)
 	}
 	var b strings.Builder
-	what := o.paint(plural(len(r.Actions), "changed action", "changed actions"), ansiBold)
-	if c := r.Comparison; c != nil {
-		fmt.Fprintf(&b, "%s in %s\n", what, heading(c))
-	} else {
-		fmt.Fprintf(&b, "%s\n", what)
-	}
-	if line := DryRunLine(r, func(s string) string { return s }); line != "" {
-		b.WriteString(o.paint(line, ansiDim) + "\n")
-	}
-	if len(r.Actions) == 0 {
-		b.WriteString(o.paint("Nothing to estimate: the branch changes no action with a query to dry run.", ansiDim) + "\n")
-	}
+	summary, styles := textSummary(r, o)
+	textHead(&b, r, o, summary, styles, plural(len(r.Actions), "changed action", "changed actions"))
+	warn := func(s string, style string) { b.WriteString(o.paint(o.prose("⚠ "+s, "  "), style) + "\n") }
 	if hint := UnsetHint(r); hint != "" {
-		b.WriteString(o.paint("⚠ "+strings.ReplaceAll(hint, "`", ""), ansiYellow) + "\n")
+		warn(strings.ReplaceAll(hint, "`", ""), ansiYellow)
 	}
 	if r.ProdUnbuiltNote != "" {
-		b.WriteString(o.paint("⚠ "+r.ProdUnbuiltNote, ansiYellow) + "\n")
+		warn(r.ProdUnbuiltNote, ansiYellow)
 	}
 	for _, risk := range r.ProdRisks {
-		b.WriteString(o.paint("⚠ "+ProdRiskText(risk), ansiRed) + "\n")
+		warn(ProdRiskText(risk), ansiRed)
 	}
 	for _, p := range r.Prerequisites {
-		b.WriteString(o.paint("⚠ "+PrerequisiteText(p), ansiYellow) + "\n")
+		warn(PrerequisiteText(p), ansiYellow)
 	}
 	actions, hidden := r.shown(o)
 	if len(actions) == 0 && hidden > 0 {
-		b.WriteString("Nothing needs attention.\n")
+		b.WriteString("\nNothing needs attention.\n")
 	}
 	var estimated, others []Action
 	for _, a := range actions {
@@ -484,38 +537,51 @@ func Text(r *Report, o Options) string {
 		for _, row := range t.rows {
 			b.WriteString(t.line(row, o) + "\n")
 		}
-	}
-	if line := HiddenLine(hidden, o); line != "" {
-		b.WriteString(o.paint(line, ansiDim) + "\n")
-	}
-	if len(estimated) > 0 {
-		b.WriteString(o.paint(strings.Repeat("─", max(t.width(), 60)), ansiDim) + "\n")
+		rule := max(t.width(), 60)
+		if o.Width > 0 {
+			rule = min(rule, o.Width)
+		}
+		b.WriteString(o.paint(strings.Repeat("─", rule), ansiDim) + "\n")
 		b.WriteString(t.line(t.total, o) + "\n")
-	} else {
-		b.WriteString(o.paint(strings.Repeat("─", 60), ansiDim) + "\n")
-		b.WriteString(o.paint(TotalLine(r, o), ansiBold) + "\n")
 	}
 	if later := LaterLine(r, o); later != "" {
 		b.WriteString(later + "\n")
 	}
+	if line := HiddenLine(hidden, o); line != "" {
+		if len(estimated) > 0 {
+			b.WriteString("\n")
+		}
+		b.WriteString(o.paint(o.prose(line, ""), ansiDim) + "\n")
+	}
 	if len(t.footnotes) > 0 {
 		b.WriteString("\n")
 		for i, note := range t.footnotes {
-			b.WriteString(o.paint(Superscript(i+1)+" "+note, ansiDim) + "\n")
+			b.WriteString(o.paint(o.prose(Superscript(i+1)+" "+note, "  "), ansiDim) + "\n")
 		}
 	}
 	if len(others) > 0 {
 		b.WriteString(notEstimatedText(r, others, o))
 	}
 	if gate := GateLine(r, o); gate != "" {
-		if len(others) > 0 {
-			b.WriteString("\n")
-		}
+		mark, styles := "✓ ", []string{ansiGreen}
 		if r.GateTripped(o) {
-			b.WriteString(o.paint("✗ "+gate, ansiBold, ansiRed) + "\n")
-		} else {
-			b.WriteString(o.paint("✓ "+gate, ansiGreen) + "\n")
+			mark, styles = "✗ ", []string{ansiBold, ansiRed}
 		}
+		b.WriteString("\n" + o.paint(o.prose(mark+gate, "  "), styles...) + "\n")
+	}
+	return b.String()
+}
+
+// textNotes are notes as branches under the row they are about, whose
+// name starts at column 2.
+func textNotes(notes []string, o Options) string {
+	var b strings.Builder
+	for i, n := range notes {
+		branch, trunk := "├─ ", "│  "
+		if i == len(notes)-1 {
+			branch, trunk = "└─ ", "   "
+		}
+		b.WriteString("\n  " + o.paint(branch, ansiDim) + ansi.Wrap(n, o.Width, 5, "  "+o.paint(trunk, ansiDim)))
 	}
 	return b.String()
 }
@@ -529,7 +595,7 @@ type tcell struct {
 func cellOf(text string, styles ...string) tcell { return tcell{text, styles} }
 
 // trow is a row of Text's table: a mark, the action's name, a cell per
-// figure column, and notes after them that need no column.
+// figure column, and notes under them.
 type trow struct {
 	header bool   // the labels over the columns
 	mark   string // painted already
@@ -547,14 +613,35 @@ type ttable struct {
 	total  trow
 	groups []string // the label over each group of two columns
 	widths []int    // the name's, then each figure column's
+	// stacked puts each name on a line over its figures, for a terminal
+	// too narrow for both.
+	stacked bool
 	// footnotes are the notes too long for a row, each said once under
 	// the table; a row names its own by number.
 	footnotes []string
 }
 
-// costTable lays out the estimated actions of r for Text.
+// costTable lays out the estimated actions of r for Text. On a terminal
+// too narrow for it, short labels stand in for the branches' names, which
+// the title gives, and then the names go over their figures.
 func costTable(r *Report, estimated []Action, o Options) ttable {
 	l := Layout(r, estimated, o)
+	t := layTable(l, o)
+	if o.Width <= 0 || t.width() <= o.Width {
+		return t
+	}
+	l.HeadLabel = "branch"
+	if l.BaseLabel != "" {
+		l.BaseLabel = "base"
+	}
+	t = layTable(l, o)
+	if t.width() > o.Width {
+		t.stacked, t.widths[0] = true, 0
+	}
+	return t
+}
+
+func layTable(l Table, o Options) ttable {
 	withBase := l.BaseLabel != ""
 	t := ttable{groups: []string{l.HeadLabel}, footnotes: l.Footnotes}
 	if withBase {
@@ -586,18 +673,18 @@ func costTable(r *Report, estimated []Action, o Options) ttable {
 			row.mark, head = o.paint("⚠", ansiYellow), []string{ansiBold, ansiYellow}
 		}
 		row.cells = cells(lr, head, []string{ansiDim})
+		for _, u := range a.Unfiltered {
+			what := "missing partition filter: "
+			if u.MergeTarget {
+				what = "missing partition filter on the MERGE target: "
+			}
+			row.notes = append(row.notes, o.paint(what+u.Column+" on "+impact.ShortTable(u.Table), ansiYellow))
+		}
 		if lr.FullRefresh != "" {
-			row.notes = append(row.notes, o.paint("(full refresh "+lr.FullRefresh+")", ansiDim))
+			row.notes = append(row.notes, "full refresh "+lr.FullRefresh)
 		}
 		for _, d := range a.FromDev {
-			row.notes = append(row.notes, o.paint("(reads "+impact.ShortTable(d.Table)+" from dev)", ansiDim))
-		}
-		for _, u := range a.Unfiltered {
-			if u.MergeTarget {
-				row.notes = append(row.notes, o.paint(fmt.Sprintf("[MISSING MERGE TARGET PARTITION FILTER: %s on %s]", u.Column, impact.ShortTable(u.Table)), ansiYellow))
-			} else {
-				row.notes = append(row.notes, o.paint(fmt.Sprintf("[MISSING PARTITION FILTER: %s on %s]", u.Column, impact.ShortTable(u.Table)), ansiYellow))
-			}
+			row.notes = append(row.notes, "reads "+impact.ShortTable(d.Table)+" from dev")
 		}
 		t.rows = append(t.rows, row)
 	}
@@ -639,10 +726,16 @@ func (t ttable) width() int {
 
 // line is row laid out in t's columns: the name left-aligned, each figure
 // right-aligned, two spaces between a group's columns and three between
-// groups. A header row's label spans its group, right-aligned.
+// groups. A header row's label spans its group, right-aligned. The row's
+// notes follow on lines of their own.
 func (t ttable) line(row trow, o Options) string {
 	var b strings.Builder
-	b.WriteString(row.mark + " " + o.paint(row.name.text, row.name.styles...) + strings.Repeat(" ", t.widths[0]-utf8.RuneCountInString(row.name.text)))
+	b.WriteString(row.mark + " " + o.paint(row.name.text, row.name.styles...))
+	if t.stacked {
+		b.WriteString("\n  ")
+	} else {
+		b.WriteString(strings.Repeat(" ", t.widths[0]-utf8.RuneCountInString(row.name.text)))
+	}
 	for g := range t.groups {
 		first, second := row.cells[2*g], row.cells[2*g+1]
 		b.WriteString("   ")
@@ -655,10 +748,7 @@ func (t ttable) line(row trow, o Options) string {
 		b.WriteString(strings.Repeat(" ", t.widths[1+2*g]-utf8.RuneCountInString(first.text)) + o.paint(first.text, first.styles...))
 		b.WriteString("  " + strings.Repeat(" ", t.widths[2+2*g]-utf8.RuneCountInString(second.text)) + o.paint(second.text, second.styles...))
 	}
-	for _, n := range row.notes {
-		b.WriteString("  " + n)
-	}
-	return strings.TrimRight(b.String(), " ")
+	return strings.TrimRight(b.String(), " ") + textNotes(row.notes, o)
 }
 
 // runCell is a run's scans and cost in a Markdown table, "**4.20 GiB** ·

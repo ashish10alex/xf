@@ -6,6 +6,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/ashish10alex/xf/internal/ansi"
 	"github.com/ashish10alex/xf/internal/impact"
 )
 
@@ -44,7 +45,7 @@ func notEstimatedText(r *Report, others []Action, o Options) string {
 		}
 		sections++
 		if title != "" {
-			b.WriteString("\n" + o.paint(title, ansiBold) + "\n")
+			b.WriteString("\n" + o.paint(o.prose(title, "  "), ansiBold) + "\n")
 		}
 		for _, l := range lines {
 			b.WriteString(l + "\n")
@@ -224,6 +225,14 @@ func grid(o Options, header []string, rows [][]string) []string {
 			widths[i] = max(widths[i], utf8.RuneCountInString(c))
 		}
 	}
+	// The last column, a reason, is wrapped under itself.
+	hang := 2
+	for _, w := range widths[:len(widths)-1] {
+		hang += w + 2
+	}
+	if o.Width-hang < 30 {
+		hang = 4
+	}
 	line := func(row []string, styles ...[]string) string {
 		var cells []string
 		for i, c := range row {
@@ -246,7 +255,7 @@ func grid(o Options, header []string, rows [][]string) []string {
 		for range row[1:] {
 			styles = append(styles, []string{ansiDim})
 		}
-		out = append(out, o.paint("?", ansiYellow)+" "+line(row, styles...))
+		out = append(out, o.paint("?", ansiYellow)+" "+ansi.Wrap(line(row, styles...), o.Width, 2, strings.Repeat(" ", hang)))
 	}
 	return out
 }
