@@ -1,6 +1,6 @@
 ---
 name: xf-checks
-description: Check a Dataform or dbt branch before it merges, with the xf CLI. `xf cost` gives what its changed actions would scan and cost (BigQuery dry runs, or a Databricks or Snowflake model's last run); `xf impact` gives the columns and tables it drops or retypes that something downstream still reads, from Dataplex, Unity Catalog or Snowflake column-level lineage. Use when asked what a branch or pull request will cost, how much a query or model scans, whether a change breaks downstream tables (a dropped, renamed or retyped column), or to review a Dataform or dbt change on BigQuery, Databricks or Snowflake before merging. Also use after editing a Dataform or dbt model in a way that drops, renames or retypes an output column, or deletes or renames a model, before reporting the task done.
+description: Check a Dataform or dbt branch before it merges, with the xf CLI. `xf cost` gives what its changed actions would scan and cost (BigQuery dry runs, or a Databricks or Snowflake model's last run); `xf impact` gives the columns and tables it drops or retypes that something downstream still reads, from Dataplex, Unity Catalog or Snowflake column-level lineage. Use when asked what a branch or pull request will cost, how much a query or model scans, whether a change breaks downstream tables (a dropped, renamed or retyped column), or to review a Dataform or dbt change on BigQuery, Databricks or Snowflake before merging. Also use after editing a Dataform or dbt model in a way that drops, renames or retypes an output column, or deletes or renames a model, before reporting the task done. Also use when the user points at the model highlighted in the xf block in Rex.
 ---
 
 # xf checks
@@ -54,6 +54,20 @@ A `critical` risk breaks a reader on merge, and whether that is acceptable is th
    - outside it: who owns it, and whether to keep the column until they move or merge and tell them.
 
 Give each question 2 to 4 options with your recommendation first, drawn from the facts (a reader this project owns and only selects the column is a quick update on this branch), and a line on each option's trade-off. Use the harness's question tool when it has one (Claude Code's `AskUserQuestion`, Codex's `request_user_input` in plan mode), in batches if it takes only a few questions at a time; otherwise write the round as a numbered list of questions with lettered options, end your reply there, and wait for the answers. When no one is there to answer (a CI job, a headless run), put each question in the report as an open decision with your recommendation, and change nothing.
+
+## The model highlighted in Rex
+
+Rex is a terminal app that can show these checks in a block beside your pane. When the user means the model they highlighted there, ask every open xf block:
+
+```bash
+rex block ls --json | jq -r '.. | objects | select(.flavor? == "dev.xf.checks") | .block_id' |
+  while read -r b; do echo "$b"; rex block call -b "$b" selected; done
+```
+
+- `model` is the highlighted one, with its `path`, `reasons`, `column_changes`, `downstream` and `cost`. A field that is left out wasn't checked. `show` says what the block checks: `impact`, `cost` or `all`. When blocks highlight different models, ask the user which one they mean.
+- It stands in for step 2 for that model while `phase` is `ready` and nothing changed since `checked_at`. A `critical` reason goes through step 4 all the same.
+- After an edit, run `rex block call -b <block ID> refresh`, then `selected` every few seconds until `phase` is `ready` or `error`. The user sees the new result in the block.
+- With no `rex` command or no xf block, ask which model they mean and go on from step 1.
 
 ## Reading `xf cost --json`
 
