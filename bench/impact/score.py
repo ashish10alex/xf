@@ -36,6 +36,7 @@ RESULTS_DIR = WORK_DIR / "results"
 TRIALS_DIR = RESULTS_DIR / "trials"
 
 _TOKEN_SPLIT = re.compile(r"[^a-z0-9_]+")
+_TRAILING_NOTE = re.compile(r"\s*\([^()]*\)$")
 _FQN_TAIL = re.compile(r"([a-z0-9_]+\.[a-z0-9_]+)$")
 
 
@@ -51,6 +52,8 @@ def normalize_reader(s: str) -> str:
         return "bi:looker:412"
     if "tableau" in tokens or "a3f9c2e1" in tokens or low.startswith("external:tableau:"):
         return "bi:tableau:a3f9c2e1"
+    # Agents often add the reader's file: `rpt.orders (definitions/reports/orders.sqlx)`
+    low = _TRAILING_NOTE.sub("", low)
     m = _FQN_TAIL.search(low)
     if m:
         return m.group(1)
