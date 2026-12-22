@@ -448,7 +448,8 @@
                   </tbody>
                 </table>
 
-                <h4 class="imp-subhead">Every reader <span class="imp-dim">(6)</span></h4>
+                <details class="imp-every">
+                  <summary class="imp-subhead">Every reader <span class="imp-dim">(6)</span></summary>
                 <table class="imp-grid imp-readers">
                   <thead><tr><th>Reader</th><th>Reads</th><th>Of</th><th>On this branch</th></tr></thead>
                   <tbody>
@@ -460,6 +461,7 @@
                     <tr><td>Looker (Executive Revenue)</td><td>the whole table</td><td class="imp-model"><span class="imp-dim">2 · </span><code>dim_customers</code></td><td class="imp-dim">14 queries in 14d · external query</td></tr>
                   </tbody>
                 </table>
+                </details>
 
                 <div class="imp-legend">
                   <span><span class="imp-mark m-fix">Fix</span> a column or table something still reads is gone</span>
@@ -541,6 +543,7 @@
             <div class="report-scroll" tabindex="0" aria-label="xf web query cost report, scrolls sideways">
               <div class="imp-web-body cost-web-body">
                 <div class="imp-checked-at">checked at 10:26 · working tree</div>
+                <p class="imp-verdict v-review"><strong>1.67 TiB per run ($10.45), 1.34 TiB more than main · 1 query missing a partition filter</strong></p>
                 <div class="cost-compared"><strong>feat/orders-v2</strong> vs <code>origin/main</code> @ <code>4e1c9a2</code></div>
                 <div class="imp-dim cost-meta">dry run in <span class="cost-fg">analytics-prod (US)</span> · compiled with prodCompilerOptions</div>
                 <p class="imp-dim cost-explain">The actions came from <code>feat/orders-v2</code> diffed against <code>main</code>, and their queries, on the branch and at the merge-base, were dry run in <code>analytics-prod</code>.</p>
@@ -552,7 +555,6 @@
                       <th colspan="2" class="run as-is">origin/main</th>
                       <th colspan="2" class="run as-is">feat/orders-v2</th>
                       <th colspan="2" class="run">Change</th>
-                      <th rowspan="2">Notes</th>
                     </tr>
                     <tr>
                       <th class="num">Scans</th><th class="num">Cost</th>
@@ -562,32 +564,28 @@
                   </thead>
                   <tbody>
                     <tr>
-                      <td class="imp-model"><code>fct_order_items</code></td>
+                      <td class="imp-model"><code>fct_order_items</code><div class="cost-warn">⚠ no partition filter: order_date of staging.order_lines</div></td>
                       <td class="num imp-dim">—</td><td class="num imp-dim"></td>
                       <td class="num counted">1.42 TiB</td><td class="num imp-dim">$8.87</td>
                       <td class="num"><span class="imp-mark m-new">new</span></td><td class="num"></td>
-                      <td class="cost-warn">⚠ no partition filter: <code>order_date</code> on <code>staging.order_lines</code></td>
                     </tr>
                     <tr>
                       <td class="imp-model"><code>fct_orders</code></td>
                       <td class="num imp-dim">310.20 GiB</td><td class="num imp-dim">$1.89</td>
                       <td class="num counted">214.08 GiB</td><td class="num imp-dim">$1.31</td>
                       <td class="num cost-ok">-96.12 GiB</td><td class="num cost-ok">-$0.587</td>
-                      <td class="imp-dim"></td>
                     </tr>
                     <tr>
                       <td class="imp-model"><code>agg_daily_revenue</code></td>
                       <td class="num imp-dim">25.75 GiB</td><td class="num imp-dim">$0.157</td>
                       <td class="num counted">38.50 GiB</td><td class="num imp-dim">$0.235</td>
                       <td class="num cost-err">+12.75 GiB</td><td class="num cost-err">+$0.078</td>
-                      <td class="imp-dim"></td>
                     </tr>
                     <tr>
                       <td class="imp-model"><code>dim_customers</code></td>
                       <td class="num imp-dim">4.67 GiB</td><td class="num imp-dim">$0.029</td>
                       <td class="num counted">4.67 GiB</td><td class="num imp-dim">$0.029</td>
                       <td class="num imp-dim">0 B</td><td class="num imp-dim">$0</td>
-                      <td class="imp-dim"></td>
                     </tr>
                   </tbody>
                   <tfoot>
@@ -596,7 +594,6 @@
                       <td class="num imp-dim">340.62 GiB</td><td class="num imp-dim">$2.08</td>
                       <td class="num counted">1.67 TiB</td><td class="num counted">$10.45</td>
                       <td class="num cost-err">+1.34 TiB</td><td class="num cost-err">+$8.37</td>
-                      <td></td>
                     </tr>
                   </tfoot>
                 </table>

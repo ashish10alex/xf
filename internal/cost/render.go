@@ -240,25 +240,6 @@ func LaterLine(r *Report, o Options) string {
 	return fmt.Sprintf("Each run after the first: %s%s | %s%s", bound, warehouse.FormatBytes(total), bound, FormatUSD(o.USD(total)))
 }
 
-// TotalLine is "Total scanned: 4.20 TiB | Estimated cost: $26.26", or
-// "Total scanned: unknown (0 of 5 actions estimated)" when nothing could be
-// estimated.
-func TotalLine(r *Report, o Options) string {
-	if r.PastRuns != nil {
-		return PastTotalLine(r)
-	}
-	est, totalActions := r.Estimated(), len(r.Actions)
-	if totalActions > 0 && est == 0 {
-		return fmt.Sprintf("Total scanned: unknown (0 of %s estimated)", plural(totalActions, "action", "actions"))
-	}
-	total, bound := r.Total()
-	line := fmt.Sprintf("Total scanned: %s%s | Estimated cost: %s%s", bound, warehouse.FormatBytes(total), bound, FormatUSD(o.USD(total)))
-	if est < totalActions {
-		line += fmt.Sprintf(" (%d of %d actions estimated)", est, totalActions)
-	}
-	return line
-}
-
 // GateLine says how the report compares with the enabled gates in o; "" when
 // none is set.
 func GateLine(r *Report, o Options) string {
@@ -454,23 +435,45 @@ func textHead(b *strings.Builder, r *Report, o Options, summary string, styles [
 	b.WriteString(o.prose(strings.Join(context, " · "), "") + "\n")
 }
 
-// textSummary is what a run of the branch comes to, in a line, and its
-// styles: red when a gate trips, yellow when an action needs a look, else
-// green.
-func textSummary(r *Report, o Options) (string, []string) {
-	styles := []string{ansiBold, ansiGreen}
+// Verdicts of a Summary, named as the impact report's are.
+const (
+	VerdictFix    = "fix"    // a gate tripped
+	VerdictReview = "review" // an action needs a look
+	VerdictOK     = "ok"
+)
+
+// verdictStyles are how a terminal shows a verdict's summary.
+func verdictStyles(verdict string) []string {
+	switch verdict {
+	case VerdictFix:
+		return []string{ansiBold, ansiRed}
+	case VerdictReview:
+		return []string{ansiBold, ansiYellow}
+	case VerdictOK:
+		return []string{ansiBold, ansiGreen}
+	}
+	return []string{ansiBold}
+}
+
+// Summary is what a run of the branch comes to, in a line, and its verdict,
+// "" for past runs with nothing to say about them.
+func Summary(r *Report, o Options) (line, verdict string) {
+	if r.PastRuns != nil {
+		return pastSummary(r, o)
+	}
+	verdict = VerdictOK
 	switch {
 	case r.GateTripped(o):
-		styles = []string{ansiBold, ansiRed}
+		verdict = VerdictFix
 	case slices.ContainsFunc(r.Actions, func(a Action) bool { return a.NeedsAttention(o) }):
-		styles = []string{ansiBold, ansiYellow}
+		verdict = VerdictReview
 	}
 	est := r.Estimated()
 	switch {
 	case len(r.Actions) == 0:
-		return "Nothing to estimate: the branch changes no action with a query to dry run.", styles
+		return "Nothing to estimate: the branch changes no action with a query to dry run.", verdict
 	case est == 0:
-		return "Cost unknown: " + plural(len(r.Actions), "changed action", "changed actions") + " could not be estimated.", styles
+		return "Cost unknown: " + plural(len(r.Actions), "changed action", "changed actions") + " could not be estimated.", verdict
 	}
 	total, bound := r.Total()
 	s := fmt.Sprintf("%s%s per run (%s%s)", bound, warehouse.FormatBytes(total), bound, FormatUSD(o.USD(total)))
@@ -491,7 +494,7 @@ func textSummary(r *Report, o Options) (string, []string) {
 	if n := r.Unestimated(); n > 0 {
 		s += fmt.Sprintf(" · %d not estimated", n)
 	}
-	return s, styles
+	return s, verdict
 }
 
 // Text is the report for a terminal: what a run comes to; a table of the
@@ -504,8 +507,8 @@ func Text(r *Report, o Options) string {
 		return pastText(r, o)
 	}
 	var b strings.Builder
-	summary, styles := textSummary(r, o)
-	textHead(&b, r, o, summary, styles, plural(len(r.Actions), "changed action", "changed actions"))
+	summary, verdict := Summary(r, o)
+	textHead(&b, r, o, summary, verdictStyles(verdict), plural(len(r.Actions), "changed action", "changed actions"))
 	warn := func(s string, style string) { b.WriteString(o.paint(o.prose("⚠ "+s, "  "), style) + "\n") }
 	if hint := UnsetHint(r); hint != "" {
 		warn(strings.ReplaceAll(hint, "`", ""), ansiYellow)

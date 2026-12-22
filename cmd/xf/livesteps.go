@@ -13,12 +13,8 @@ import (
 
 	"github.com/charmbracelet/x/term"
 
-	"github.com/ashish10alex/xf/internal/config"
+	"github.com/ashish10alex/xf/internal/frontend"
 )
-
-// findingPhase is the phase before a check reports any: xf serve compiles
-// the branch without saying how far it got.
-const findingPhase = "Working out the changed actions against "
 
 // The groups a check's steps are listed in: rootGroup is what comes before
 // the checks, or the whole of xf impact or xf cost, which has only one.
@@ -27,76 +23,6 @@ const (
 	impactGroup = "Column impact"
 	costGroup   = "Query cost"
 )
-
-// stepWords is how a phase reads as a step in the list: what it does, and
-// a hint of why, shown while it runs. Phases of a group with the same label
-// are one step.
-type stepWords struct{ label, hint string }
-
-var (
-	compareStep  = stepWords{"Compare models with live tables", "free dry runs: nothing is executed or billed"}
-	readersStep  = stepWords{"Look up who reads what changed", "downstream tables and queries that use the changed columns"}
-	headCostStep = stepWords{"Dry run the branch's queries", "free: nothing is executed or billed"}
-	baseCostStep = stepWords{"Dry run them as they were before", "to show what the branch adds"}
-)
-
-// The steps every check has.
-var (
-	impactAhead = []string{compareStep.label, readersStep.label}
-	costAhead   = []string{headCostStep.label, baseCostStep.label}
-)
-
-// findingStep words findingPhase, and a compile with a setting's options.
-func findingStep(phase string) (stepWords, bool) {
-	if branch, ok := strings.CutPrefix(phase, findingPhase); ok {
-		return stepWords{"Find what changed against " + branch, "compiling your branch and the commit it started from"}, true
-	}
-	switch phase {
-	case "Compiling with " + config.KeyDevCompilerOptions:
-		return stepWords{"Compile with " + config.KeyDevCompilerOptions, "to recognise dev runs of your models"}, true
-	case "Compiling with " + config.KeyProdCompilerOptions, "Compiling with " + config.KeyDbtProdTarget:
-		return stepWords{"Compile with " + strings.TrimPrefix(phase, "Compiling with "), "to find the prod table of each model"}, true
-	}
-	return stepWords{label: phase}, false
-}
-
-// impactStep words a phase of impact.Progress; one it doesn't know is
-// shown as it came.
-func impactStep(phase string) stepWords {
-	if w, ok := findingStep(phase); ok {
-		return w
-	}
-	switch phase {
-	case "Dry running":
-		return compareStep
-	case "Checking on the SQL warehouse (it starts if stopped)":
-		return stepWords{compareStep.label, "on the SQL warehouse, which starts if it is stopped"}
-	case "Looking up readers":
-		return readersStep
-	case "Dry running readers":
-		return stepWords{"Dry run those readers", "to see which ones really break"}
-	}
-	return stepWords{label: phase}
-}
-
-// costStep words a phase of cost.Progress likewise.
-func costStep(phase string) stepWords {
-	if w, ok := findingStep(phase); ok {
-		return w
-	}
-	switch phase {
-	case "Dry running":
-		return headCostStep
-	case "Compiling the merge-base":
-		return stepWords{"Compile the merge-base", "the commit your branch started from"}
-	case "Dry running the merge-base":
-		return baseCostStep
-	}
-	if source, ok := strings.CutPrefix(phase, "Reading "); ok {
-		return stepWords{"Read " + source, "for the last run of each changed model"}
-	}
-	return stepWords{label: phase}
-}
 
 // checkProgress is told how far each group of a check got, until done.
 type checkProgress interface {
@@ -156,7 +82,7 @@ func (p phaseLines) step(group, phase string, done, total int) {
 func (p phaseLines) finish(string, bool) {}
 
 type liveStep struct {
-	stepWords
+	frontend.CheckStep
 	done, total int
 	began, over time.Time // over is zero while it runs
 	failed      bool
@@ -166,7 +92,7 @@ type liveStep struct {
 // words its phases, and ahead are the labels of the steps known to come.
 type stepGroup struct {
 	name  string
-	words func(phase string) stepWords
+	words func(phase string) frontend.CheckStep
 	ahead []string
 
 	steps []liveStep
@@ -243,14 +169,14 @@ func (l *liveSteps) step(group, phase string, done, total int) {
 		return
 	}
 	words, now := g.words(phase), l.now()
-	i := slices.IndexFunc(g.steps, func(s liveStep) bool { return s.label == words.label })
+	i := slices.IndexFunc(g.steps, func(s liveStep) bool { return s.Label == words.Label })
 	if i < 0 {
 		g.end(now, false)
 		if root := l.group(rootGroup); root != nil {
 			root.end(now, false) // the groups start once it is through
 		}
 		i = len(g.steps)
-		g.steps = append(g.steps, liveStep{stepWords: words, began: now})
+		g.steps = append(g.steps, liveStep{CheckStep: words, began: now})
 	}
 	// Models are checked side by side, so a lower count may come late.
 	g.steps[i].done, g.steps[i].total = max(g.steps[i].done, done), total
@@ -315,13 +241,13 @@ func (l *liveSteps) lines() []string {
 	ahead := make([][]string, len(l.groups))
 	for i, g := range l.groups {
 		for _, label := range g.ahead {
-			if !g.ended && !slices.ContainsFunc(g.steps, func(s liveStep) bool { return s.label == label }) {
+			if !g.ended && !slices.ContainsFunc(g.steps, func(s liveStep) bool { return s.Label == label }) {
 				ahead[i] = append(ahead[i], label)
 				labelW = max(labelW, utf8.RuneCountInString(label))
 			}
 		}
 		for _, s := range g.steps {
-			labelW = max(labelW, utf8.RuneCountInString(s.label))
+			labelW = max(labelW, utf8.RuneCountInString(s.Label))
 		}
 	}
 	// One column is kept free: some terminals wrap on the last.
@@ -351,7 +277,7 @@ func (l *liveSteps) lines() []string {
 			if s.failed {
 				mark, style = "✗", "31"
 			}
-			add(mark, style, s.label, "", l.paint(strings.TrimSpace(count+"  "+formatTook(took, true)), "2"))
+			add(mark, style, s.Label, "", l.paint(strings.TrimSpace(count+"  "+formatTook(took, true)), "2"))
 			return
 		}
 		rest := count
@@ -366,9 +292,9 @@ func (l *liveSteps) lines() []string {
 			rest += l.paint(formatTook(took, false), "2")
 		}
 		frames := []rune(spinner)
-		add(string(frames[l.frame%len(frames)]), "36", s.label, "1", rest)
-		if s.hint != "" {
-			out = append(out, "  "+l.paint(clip(s.hint, room-2), "2"))
+		add(string(frames[l.frame%len(frames)]), "36", s.Label, "1", rest)
+		if s.Hint != "" {
+			out = append(out, "  "+l.paint(clip(s.Hint, room-2), "2"))
 		}
 	}
 	for i, g := range l.groups {

@@ -1953,26 +1953,55 @@ function TagsOverlay() {
   <//>`;
 }
 
+// stepTook is "3.2s" or, without tenths, "3s"; "1m 04s" from a minute.
+export function stepTook(ms, tenths) {
+  const s = Math.floor(ms / 1000);
+  if (s >= 60) return Math.floor(s / 60) + 'm ' + String(s % 60).padStart(2, '0') + 's';
+  return tenths ? (ms / 1000).toFixed(1) + 's' : s + 's';
+}
+
+// CheckSteps are o's steps as the terminal lists them: those done with the
+// time they took, the one running with a bar once it can be counted and a
+// hint of why, and the labels of those known to come. Until the server says,
+// a check is on its first.
+function CheckSteps({ o }) {
+  const since = Date.now() - o.stepsAt;
+  const line = (cls, mark, s, took) => html`<li class=${cls}><span class="cs-mark" aria-hidden="true">${mark}</span><span class="cs-label">${s.label}</span>
+    <span>${s.total > 0 && !s.over && html`<span class="cs-bar" aria-hidden="true"><i style=${`width:${100 * Math.min(s.done || 0, s.total) / s.total}%`}></i></span>`}</span>
+    <span class="cs-num">${s.total > 0 && (s.done || 0) + '/' + s.total}</span><span class="cs-num dim">${took}</span>
+    ${s.hint && !s.over && html`<span class="cs-hint dim">${s.hint}</span>`}</li>`;
+  return html`<ol class="check-steps">
+    ${o.steps.length === 0 && line('on', spinner(), { label: 'Find what changed against ' + S.boot.defaultBranch }, '')}
+    ${o.steps.map((s) => s.over
+      ? line('over', '✓', s, stepTook(s.ms, true))
+      : line('on', spinner(), s, s.ms + since >= 1000 && stepTook(s.ms + since)))}
+    ${o.ahead.map((label) => line('ahead', '○', { label }, ''))}
+  </ol>`;
+}
+
+// warehouseBills are what a check costs where warehouse time is billed: on
+// BigQuery its dry runs are free, as their steps say.
+const warehouseBills = {
+  databricks: {
+    impact: 'This runs on the SQL warehouse, which starts if it is stopped and bills while it runs.',
+    cost: 'Query History starts no SQL warehouse. Databricks bills warehouse time, so nothing is estimated before a run.',
+  },
+  snowflake: {
+    impact: 'This runs on the virtual warehouse, which resumes if suspended and bills while it runs.',
+    cost: 'Query History is read on the virtual warehouse, which resumes if suspended and bills while it runs. Snowflake bills warehouse time, so nothing is estimated before a run.',
+  },
+};
+
 function CheckHeader({ which, o, verb }) {
   useTick(o.loading, 100);
   const out = [];
   const what = o.api ? 'the pushed branch' : 'the working tree';
   if (o.loading) {
-    const partial = which === 'cost' && o.report && o.report.basePending;
-    out.push(html`<div><span class="warn">${spinner()} ${partial ? 'estimating the same actions at the merge-base…' : verb(what)}</span>  <span class="dim">${o.progress || 'Working out the changed actions'}</span></div>`);
-    if (!o.report) {
-      out.push(html`<div class="dim">${which === 'impact' && S.caps.warehouse === 'databricks'
-        ? 'Plans every changed model with DESCRIBE QUERY on the SQL warehouse, which starts if it is stopped and bills while it runs, compares it with its table in Unity Catalog, then asks Unity Catalog who reads the columns it drops or retypes. The first time today, this also compiles the merge-base.'
-        : which === 'impact' && S.caps.warehouse === 'snowflake'
-        ? 'Checks every changed model on the Snowflake virtual warehouse (which resumes if suspended and bills while it runs), compares it with its built table, then queries Snowflake Access History and Object Dependencies for downstream readers. The first time today, this also compiles the merge-base.'
-        : which === 'impact'
-        ? 'Dry runs every changed table, view and incremental table, compares it with the table in BigQuery, then asks Dataplex who reads the columns it drops or retypes. The first time today, this also compiles the merge-base.'
-        : S.caps.warehouse === 'databricks'
-        ? 'Reads each changed model\'s latest run from Databricks Query History, which starts no SQL warehouse: Databricks bills warehouse time, so nothing is estimated before a run.'
-        : S.caps.warehouse === 'snowflake'
-        ? 'Reads each changed model\'s latest run from Snowflake Query History on the virtual warehouse (which resumes if suspended and bills while it runs): Snowflake bills virtual warehouse time, so nothing is estimated before a run.'
-        : 'Dry runs every changed action with a query, as it is on the branch and as it was at the merge-base. Dry runs are free and run nothing. The first time today, this also compiles the merge-base.'}</div>`);
-    }
+    const bills = (warehouseBills[S.caps.warehouse] || {})[which];
+    out.push(html`<div class="check-running">
+      <div>${verb(what)}</div>
+      <${CheckSteps} o=${o} />
+      ${bills && html`<div class="dim">${bills}</div>`}</div>`);
   } else if (o.err) {
     out.push(html`<pre class="error">${o.err.message}</pre><div class="dim">${o.err.kind === 'stale' ? 'e shows the compile errors' : 'c tries again'}</div>`);
   } else if (o.report) {
@@ -2213,6 +2242,8 @@ function ImpactReport({ o }) {
   const r = o.report;
   const pg = r && r.page;
   if (!pg) return null;
+  // The table names every reader but those it cut off a row.
+  const cut = (pg.Rows || []).some((row) => (row.Affected || []).some((a) => a.Kind === 'more'));
   return html`<div class=${'report report-impact' + (o.loading ? ' dimmed' : '')}>
       <h2 class="report-title">${raw(pg.Title)}</h2>
       <p class=${'verdict v-' + pg.Verdict}><b>${raw(pg.Summary)}</b> <span class="dim">${raw(pg.Context)}</span></p>
@@ -2227,10 +2258,10 @@ function ImpactReport({ o }) {
           <td class="imp-model">${raw(row.Model)}</td><td><${ImpactChanged} row=${row} /></td>
           <td><div class="imp-affected">${(row.Affected || []).map((a) => html`<${ImpactAffectedItem} a=${a} />`)}</div></td></tr>`)}</tbody>
       </table>`)}
-      ${pg.ReadersTotal > 0 && html`<h3>Every reader <span class="dim">(${pg.ReadersTotal})</span></h3>
+      ${pg.ReadersTotal > 0 && html`<details class="imp-every" open=${cut}><summary>Every reader <span class="dim">(${pg.ReadersTotal})</span></summary>
         ${wrapTable(html`<table class="grid imp-readers"><thead><tr><th>Reader</th><th>Reads</th><th>Of</th><th>On this branch</th></tr></thead>
         <tbody>${(pg.Readers || []).map((e) => html`<tr><td class="imp-model">${raw(e.Reader)}</td><td>${raw(e.Reads)}</td><td class="imp-model"><span class="dim">${e.Row} · </span>${raw(e.Of)}</td><td class="dim">${raw(e.Note)}</td></tr>`)}
-        ${pg.MoreReaders > 0 && html`<tr><td class="dim">+${pg.MoreReaders} more</td><td></td><td></td><td></td></tr>`}</tbody></table>`)}`}
+        ${pg.MoreReaders > 0 && html`<tr><td class="dim">+${pg.MoreReaders} more</td><td></td><td></td><td></td></tr>`}</tbody></table>`)}</details>`}
       <div class="legend">${(pg.Legend || []).map((l) => html`<span><span class=${'mark m-' + l.Class}>${l.Label}</span> ${l.Text}</span>`)}</div>
       ${(pg.Notes || []).filter((n) => !r.unset || n.replace(/<[^>]*>/g, '') !== r.unset.slice(2)).map((n) => html`<p class="dim small">${raw(n)}</p>`)}
     </div>`;
@@ -2245,11 +2276,20 @@ const costCells = (f, scans, cost = scans) => f.scans === 'new'
 // costTrend is the class of a change that way: more red, less green.
 const costTrend = { up: 'error', down: 'ok', same: 'dim', new: '' };
 
+// FilterWarnings are the partition filters a model's query is missing, for
+// under its name.
+const FilterWarnings = ({ list }) => (list || []).map((w) => html`<div class="cost-warn">⚠ ${w}</div>`);
+
+// CostVerdict is what a run of the branch comes to, coloured as the impact
+// report's verdict is; a report with nothing in it has none.
+const CostVerdict = ({ r }) => r.summary && html`<p class=${'verdict v-' + (r.verdict || 'none')}><b>${r.summary}</b></p>`;
+
 // CostTable is the estimated actions as the text report lays them out:
 // what each scanned and cost at the merge-base, on the branch, and the
 // change, with their total; a note too long for a row is numbered on it
 // and said once under the table.
 function CostTable({ r }) {
+  const notes = r.rows.some((x) => x.notes);
   const groups = r.baseLabel ? 3 : 1;
   const row = (x, total) => html`
     ${r.baseLabel && costCells(x.base, 'dim')}
@@ -2260,18 +2300,18 @@ function CostTable({ r }) {
         ${r.baseLabel && html`<th colspan="2" class="run as-is" title="The same action at the merge-base, dry run now">${r.baseLabel}</th>`}
         <th colspan="2" class="run as-is" title="Dry-run estimate of each changed action on this branch; nothing was run">${r.headLabel}</th>
         ${r.baseLabel && html`<th colspan="2" class="run" title="Against the same action at the merge-base">Change</th>`}
-        <th rowspan="2">Notes</th></tr>
+        ${notes && html`<th rowspan="2">Notes</th>`}</tr>
         <tr>${Array.from({ length: groups }, () => html`<th class="num">Scans</th><th class="num">Cost</th>`)}</tr></thead>
       <tbody>${r.rows.map((x) => {
         const extra = x.standIns && x.standIns.length > 0 && x.notes
           ? x.notes.split(' · ').filter((s) => !s.startsWith('dev stand-in:')).join(' · ')
           : '';
-        return html`<tr><td class="mono">${x.name}${x.marks && html`<sup class="fn">${x.marks.join(' ')}</sup>`}</td>
-          ${row(x, false)}<td class=${x.warn ? 'warn' : 'dim'}>${x.standIns && x.standIns.length > 0
-            ? html`<span class="cost-notes">${extra && html`<span class=${x.warn ? 'warn' : 'dim'}>${extra}</span>`}${x.standIns.map((s) => html`<span class="standin-pill" title=${'Read from dev copy ' + s.table}>dev stand-in${s.built ? ' · built ' + s.built : ''}</span>`)}</span>`
-            : x.notes}</td></tr>`;
+        return html`<tr><td class="mono">${x.name}${x.marks && html`<sup class="fn">${x.marks.join(' ')}</sup>`}<${FilterWarnings} list=${x.warnings} /></td>
+          ${row(x, false)}${notes && html`<td class="dim">${x.standIns && x.standIns.length > 0
+            ? html`<span class="cost-notes">${extra && html`<span>${extra}</span>`}${x.standIns.map((s) => html`<span class="standin-pill" title=${'Read from dev copy ' + s.table}>dev stand-in${s.built ? ' · built ' + s.built : ''}</span>`)}</span>`
+            : x.notes}</td>`}</tr>`;
       })}</tbody>
-      <tfoot><tr><td>Total</td>${row(r.totalRow, true)}<td></td></tr></tfoot>
+      <tfoot><tr><td>Total</td>${row(r.totalRow, true)}${notes && html`<td></td>`}</tr></tfoot>
     </table>`)}
     ${r.footnotes && html`<ol class="cost-footnotes dim">${r.footnotes.map((n) => html`<li>${n}</li>`)}</ol>`}`;
 }
@@ -2296,6 +2336,7 @@ function CostReport({ o }) {
   if (!r) return null;
   if (r.past) return html`<${PastRuns} o=${o} r=${r} />`;
   return html`<div class=${'report' + (o.loading && !o.report.basePending ? ' dimmed' : '')}>
+      <${CostVerdict} r=${r} />
       ${r.compared && html`<div>${r.compared}</div>`}
       ${(r.dryRunIn || r.compiled) && html`<div class="dim">${[
         r.dryRunIn && html`dry run in <span class="fg">${r.dryRunIn}</span>`,
@@ -2305,7 +2346,7 @@ function CostReport({ o }) {
       ${r.fromDev && html`<div class="dim">${r.fromDev}</div>`}
       ${r.unset && html`<p class="warn">${r.unset}</p>`}
       <${CostSafety} r=${r} />
-      ${r.empty ? html`<p class="dim">${r.empty}</p>` : r.rows.length > 0 ? html`<${CostTable} r=${r} />` : html`<p class="total"><b>${r.total}</b></p>`}
+      ${r.empty ? html`<p class="dim">${r.empty}</p>` : r.rows.length > 0 ? html`<${CostTable} r=${r} />` : null}
       ${r.later && html`<p class="dim">${r.later}</p>`}
       ${r.baseError && html`<p class="warn">${r.baseError}</p>`}
       ${r.notEstimated && html`<${NotEstimated} n=${r.notEstimated} />`}
@@ -2318,18 +2359,18 @@ function CostReport({ o }) {
 function PastRuns({ o, r }) {
   const p = r.past;
   return html`<div class=${'report' + (o.loading ? ' dimmed' : '')}>
+      <${CostVerdict} r=${r} />
       ${r.compared && html`<div>${r.compared}</div>`}
       <p class="explain">${p.line}</p>
       ${r.unset && html`<p class="warn">${r.unset}</p>`}
       ${p.why && html`<p class="warn">⚠ ${p.why}</p>`}
-      <p class="total"><b>${r.total}</b></p>
       ${r.empty ? html`<p class="dim">${r.empty}</p>` : wrapTable(html`<table class="grid">
         <thead><tr><th>Model</th><th>Type</th><th title="When its latest build with this target started">Last run</th><th class="num">Took</th>
           <th class="num" title="What the run read">Read</th>${!p.noReadRows && html`<th class="num" title="The rows the run read">Rows read</th>`}<th>Warehouse</th></tr></thead>
         <tbody>${p.rows.map((x) => x.note
-          ? html`<tr><td class="mono">${x.action}</td><td class="dim">${x.type}</td><td class=${x.warn ? 'warn' : 'dim'} colspan=${p.noReadRows ? 4 : 5}>${x.note}</td></tr>`
-          : html`<tr><td class="mono">${x.action}</td><td class="dim">${x.type}</td><td>${/^https?:\/\//.test(x.queryUrl || '') ? html`<a href=${x.queryUrl} target="_blank" rel="noopener" title="Open query in workspace history">${x.when}</a>` : x.when}</td><td class="num">${x.took}</td>
-            <td class="num">${x.read}</td>${!p.noReadRows && html`<td class="num">${x.readRows}</td>`}<td class=${x.warn ? 'warn' : 'dim'}>${x.warehouse}</td></tr>`)}</tbody>
+          ? html`<tr><td class="mono">${x.action}<${FilterWarnings} list=${x.warnings} /></td><td class="dim">${x.type}</td><td class="dim" colspan=${p.noReadRows ? 4 : 5}>${x.note}</td></tr>`
+          : html`<tr><td class="mono">${x.action}<${FilterWarnings} list=${x.warnings} /></td><td class="dim">${x.type}</td><td>${/^https?:\/\//.test(x.queryUrl || '') ? html`<a href=${x.queryUrl} target="_blank" rel="noopener" title="Open query in workspace history">${x.when}</a>` : x.when}</td><td class="num">${x.took}</td>
+            <td class="num">${x.read}</td>${!p.noReadRows && html`<td class="num">${x.readRows}</td>`}<td class="dim">${x.warehouse}</td></tr>`)}</tbody>
       </table>`)}
       <p class="dim small">${r.footnote}</p>
     </div>`;

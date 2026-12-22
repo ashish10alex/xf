@@ -240,21 +240,26 @@ func pastUnsetHint(r *Report) string {
 	return "These are runs of the default target of your dbt profile, which may be dev runs. Set `" + r.Unset + "` to show prod's."
 }
 
+// pastSummary is Summary for past runs.
+func pastSummary(r *Report, o Options) (line, verdict string) {
+	switch p := r.PastRuns; {
+	case len(p.Runs) == 0:
+		return "Nothing to show: the branch changes no model.", ""
+	case r.GateTripped(o):
+		verdict = VerdictFix
+	case p.UnfilteredCount() > 0:
+		verdict = VerdictReview
+	}
+	return PastTotalLine(r), verdict
+}
+
 // pastText is Text for past runs: a line per changed model with what its
 // last run took and read.
 func pastText(r *Report, o Options) string {
 	var b strings.Builder
 	p := r.PastRuns
-	summary, styles := PastTotalLine(r), []string{ansiBold}
-	switch {
-	case len(p.Runs) == 0:
-		summary = "Nothing to show: the branch changes no model."
-	case r.GateTripped(o):
-		styles = append(styles, ansiRed)
-	case p.UnfilteredCount() > 0:
-		styles = append(styles, ansiYellow)
-	}
-	textHead(&b, r, o, summary, styles, plural(len(p.Runs), "changed model", "changed models"))
+	summary, verdict := pastSummary(r, o)
+	textHead(&b, r, o, summary, verdictStyles(verdict), plural(len(p.Runs), "changed model", "changed models"))
 	b.WriteString(o.paint(o.prose(PastLine(r, func(s string) string { return s })+".", ""), ansiDim) + "\n")
 	if hint := pastUnsetHint(r); hint != "" {
 		b.WriteString(o.paint(o.prose("⚠ "+strings.ReplaceAll(hint, "`", ""), "  "), ansiYellow) + "\n")

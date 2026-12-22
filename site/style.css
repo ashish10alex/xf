@@ -1569,6 +1569,7 @@ html:not(.js) .pin {
   font: 600 12.5px/1.5 var(--ui);
   color: var(--ink);
 }
+summary.imp-subhead { cursor: pointer; }
 .imp-readers td { padding: 7px 12px; }
 .imp-legend {
   display: flex;
@@ -1606,7 +1607,7 @@ html:not(.js) .pin {
 .cost-table td.counted { font-weight: 600; color: var(--ink); }
 .cost-table td.cost-ok { color: var(--imp-green); }
 .cost-table td.cost-err { color: var(--imp-red); }
-.cost-table td.cost-warn { color: var(--imp-amber); font-size: 12.5px; }
+.cost-table .cost-warn { color: var(--imp-amber); font: 400 12px/1.5 var(--mono); }
 .cost-table tfoot td {
   font-weight: 600;
   border-top: 1px solid var(--rule-2);

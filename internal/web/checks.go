@@ -3,7 +3,6 @@ package web
 import (
 	"context"
 	"errors"
-	"fmt"
 	"maps"
 	"net/http"
 	"os"
@@ -195,7 +194,7 @@ type checkRequest struct {
 // to refresh always fetches; any other at most once a baseFetchEvery. A
 // fetch that fails (offline, no access) doesn't fail the check: it compares
 // with what the checkout has.
-func (p *projectState) fetchBase(ctx context.Context, force bool, token string) {
+func (p *projectState) fetchBase(ctx context.Context, force bool, report func(phase string, done, total int, partial *costView)) {
 	if p.deps.Branches == nil {
 		return
 	}
@@ -204,7 +203,7 @@ func (p *projectState) fetchBase(ctx context.Context, force bool, token string) 
 	if !force && p.deps.Now().Sub(p.fetchedAt) < baseFetchEvery {
 		return
 	}
-	p.hub.send("progress", progressEvent{Token: token, Text: "Fetching origin"})
+	report(frontend.FetchingPhase, 0, 0, nil)
 	fctx, cancel := context.WithTimeout(ctx, fetchTimeout)
 	defer cancel()
 	err := p.deps.Branches.Fetch(fctx)
@@ -215,12 +214,26 @@ func (p *projectState) fetchBase(ctx context.Context, force bool, token string) 
 	}
 }
 
-// progressEvent is how far a check got: "Dry running 3/7", and for the
-// query cost the report so far, once only the merge-base is left.
+// progressEvent is how far a check got: every step it has got to, so a page
+// that missed an event (one that opened with the check does) still lists
+// them all, and the labels of the steps known to come. For the query cost,
+// Partial is the report so far, once only the merge-base is left.
 type progressEvent struct {
-	Token   string    `json:"token"`
-	Text    string    `json:"text"`
-	Partial *costView `json:"partial,omitempty"`
+	Token   string         `json:"token"`
+	Steps   []progressStep `json:"steps"`
+	Ahead   []string       `json:"ahead"`
+	Partial *costView      `json:"partial,omitempty"`
+}
+
+// progressStep is a step of a check: Ms is how long it took, or has so far
+// when it isn't Over.
+type progressStep struct {
+	frontend.CheckStep
+	Done  int   `json:"done,omitempty"`
+	Total int   `json:"total,omitempty"`
+	Ms    int64 `json:"ms"`
+	Over  bool  `json:"over,omitempty"`
+	began time.Time
 }
 
 // askProdLocked says whether the prodCompilerOptions prompt goes first:
@@ -268,11 +281,13 @@ func (p *projectState) impact(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), impactTimeout)
 	defer cancel()
-	p.fetchBase(ctx, req.Refresh, req.Token)
+	report := p.progress(req.Token, d.DefaultBranch, frontend.ImpactStep, frontend.ImpactAhead)
+	p.fetchBase(ctx, req.Refresh, report)
+	report("", 0, 0, nil)
 	rep, err := d.ColumnImpact(ctx, engine.ImpactRequest{DefaultBranch: d.DefaultBranch, Head: changesHead(req.API), Refresh: req.Refresh,
 		DevCompilerOptions: d.DevCompilerOptions, ProdCompilerOptions: d.ProdCompilerOptions, DbtProdTarget: d.DbtProdTarget, DbtColumnLineage: d.DbtColumnLineage, LineageProjects: d.LineageProjects,
 		QueryHistoryProjects: d.QueryHistoryProjects, QueryHistoryDays: d.QueryHistoryDays, QueryHistoryMaxGB: d.QueryHistoryMaxGB, Unset: d.Unset, DisableDryRunPreOps: disablePreOps},
-		progress(p, req.Token, func(pr impact.Progress) (string, *costView) { return progressText(pr.Phase, pr.Done, pr.Total), nil }))
+		func(pr impact.Progress) { report(pr.Phase, pr.Done, pr.Total, nil) })
 	if err != nil {
 		writeError(w, err)
 		return
@@ -286,33 +301,46 @@ func (p *projectState) impact(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, v)
 }
 
-// progress sends a check's progress to the pages, the newest at most
-// every tenth of a second.
-func progress[P any](p *projectState, token string, text func(P) (string, *costView)) func(P) {
+// progress is what sends the pages how far a check against base got, in the
+// steps words makes of its phases ("" is working out what changed): the
+// newest at most every tenth of a second, but always a step's start, its
+// last count and a partial report. ahead are the labels of the steps the
+// check is known to have, in order.
+func (p *projectState) progress(token, base string, words func(string) frontend.CheckStep, ahead []string) func(phase string, done, total int, partial *costView) {
 	var mu sync.Mutex
-	var last time.Time
-	return func(pr P) {
-		t, partial := text(pr)
+	var sent time.Time
+	var steps []progressStep
+	return func(phase string, done, total int, partial *costView) {
+		if phase == "" {
+			phase = frontend.FindingPhase + base
+		}
+		step := words(phase)
 		mu.Lock()
-		if partial == nil && time.Since(last) < 100*time.Millisecond {
-			mu.Unlock()
+		defer mu.Unlock() // held while sending, so they arrive in order
+		now := time.Now()
+		i := slices.IndexFunc(steps, func(s progressStep) bool { return s.Label == step.Label })
+		started := i < 0
+		if started {
+			if i = len(steps); i > 0 {
+				steps[i-1].Ms, steps[i-1].Over = now.Sub(steps[i-1].began).Milliseconds(), true
+			}
+			steps = append(steps, progressStep{CheckStep: step, began: now})
+			if at := slices.Index(ahead, step.Label); at >= 0 {
+				ahead = ahead[at+1:]
+			}
+		}
+		// Models are checked side by side, so a lower count may come late.
+		s := &steps[i]
+		s.Done, s.Total = max(s.Done, done), total
+		if !s.Over {
+			s.Ms = now.Sub(s.began).Milliseconds()
+		}
+		if partial == nil && !started && (total == 0 || done < total) && now.Sub(sent) < 100*time.Millisecond {
 			return
 		}
-		last = time.Now()
-		mu.Unlock()
-		p.hub.send("progress", progressEvent{Token: token, Text: t, Partial: partial})
+		sent = now
+		p.hub.send("progress", progressEvent{Token: token, Steps: steps, Ahead: ahead, Partial: partial})
 	}
-}
-
-// progressText is "Dry running 3/7".
-func progressText(phase string, done, total int) string {
-	if phase == "" {
-		return "Working out the changed actions"
-	}
-	if total == 0 {
-		return phase
-	}
-	return fmt.Sprintf("%s %d/%d", phase, done, total)
 }
 
 // costView is a query cost report as the C overlay shows it.
@@ -363,16 +391,22 @@ func (p *projectState) cost(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), costTimeout)
 	defer cancel()
-	p.fetchBase(ctx, req.Refresh, req.Token)
+	ahead := frontend.CostAhead
+	if p.warehouseKind() != project.BigQuery {
+		ahead = []string{} // it reads past runs
+	}
+	report := p.progress(req.Token, d.DefaultBranch, frontend.CostStep, ahead)
+	p.fetchBase(ctx, req.Refresh, report)
+	report("", 0, 0, nil)
 	rep, err := d.QueryCost(ctx, engine.CostRequest{DefaultBranch: d.DefaultBranch, Head: changesHead(req.API), Refresh: req.Refresh,
 		ProdCompilerOptions: d.ProdCompilerOptions, DbtProdTarget: d.DbtProdTarget, Unset: d.Unset, StandIns: !req.ProdOnly, DisableDryRunPreOps: disablePreOps},
-		progress(p, req.Token, func(pr cost.Progress) (string, *costView) {
+		func(pr cost.Progress) {
 			var partial *costView
 			if pr.Partial != nil {
 				partial = costViewOf(pr.Partial, req.API, usdPerTiB)
 			}
-			return progressText(pr.Phase, pr.Done, pr.Total), partial
-		}))
+			report(pr.Phase, pr.Done, pr.Total, partial)
+		})
 	if err != nil {
 		writeError(w, err)
 		return

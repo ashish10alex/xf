@@ -24,6 +24,7 @@ import (
 	"github.com/ashish10alex/xf/internal/cost"
 	"github.com/ashish10alex/xf/internal/engine"
 	"github.com/ashish10alex/xf/internal/forge"
+	"github.com/ashish10alex/xf/internal/frontend"
 	"github.com/ashish10alex/xf/internal/impact"
 )
 
@@ -213,7 +214,7 @@ func checkBranch(pf projectFlags, sf *settingFlags, cf checkFlags) (int, error) 
 	}
 	stopProbing := func() {}
 	if isLiveTerminal(os.Stderr) { // a log has the checklist soon enough
-		p := newCheckProgress(os.Stderr, colour, stepGroup{words: func(phase string) stepWords { return stepWords{label: phase} }})
+		p := newCheckProgress(os.Stderr, colour, stepGroup{words: func(phase string) frontend.CheckStep { return frontend.CheckStep{Label: phase} }})
 		p.step(rootGroup, "Check the tools, settings and access the checks need", 0, 0)
 		stopProbing = p.done
 	}
@@ -256,11 +257,11 @@ func checkBranch(pf projectFlags, sf *settingFlags, cf checkFlags) (int, error) 
 	if err != nil {
 		return 0, err
 	}
-	steps := newCheckProgress(os.Stderr, colour, stepGroup{words: impactStep},
-		stepGroup{name: impactGroup, words: impactStep, ahead: impactAhead},
-		stepGroup{name: costGroup, words: costStep, ahead: costStepsAhead(name)})
+	steps := newCheckProgress(os.Stderr, colour, stepGroup{words: frontend.ImpactStep},
+		stepGroup{name: impactGroup, words: frontend.ImpactStep, ahead: frontend.ImpactAhead},
+		stepGroup{name: costGroup, words: frontend.CostStep, ahead: costStepsAhead(name)})
 	defer steps.done()
-	steps.step(rootGroup, findingPhase+base, 0, 0) // before connect, which may have to start xf serve
+	steps.step(rootGroup, frontend.FindingPhase+base, 0, 0) // before connect, which may have to start xf serve
 	client, err := connect(ctx, root, b, nil)
 	if err != nil {
 		return 0, err

@@ -482,6 +482,11 @@ func landingRows(info LandingInfo, o landingRead) []InfoRow {
 
 // CostView is a query cost report as the C overlay lays it out.
 type CostView struct {
+	// Summary is what a run of the branch comes to, in a line, and Verdict
+	// its class: fix, review, ok, or "" while there is none yet. A report
+	// with Empty set has no Summary.
+	Summary string `json:"summary,omitempty"`
+	Verdict string `json:"verdict,omitempty"`
 	// Compared is "branch vs main @ abc1234", Compiled what the dry runs
 	// were compiled with, DryRunIn the project and location they ran in,
 	// FromDev how many tables the branch adds were read from dev, and
@@ -498,9 +503,8 @@ type CostView struct {
 	ProdRisks       []CostProdRisk     `json:"prodRisks,omitempty"`
 	Prerequisites   []CostPrerequisite `json:"prerequisites,omitempty"`
 	Unset           string             `json:"unset,omitempty"`
-	Total           string             `json:"total"`
 	// Later is the total of each run after the first, when an incremental
-	// table's first build is in Total.
+	// table's first build is in Summary.
 	Later string `json:"later,omitempty"`
 	// Rows are the estimated actions, most bytes first, laid out as the
 	// text report lays them out (cost.Table): TotalRow is their total,
@@ -553,10 +557,11 @@ type CostStandIn struct {
 // with the notes short enough to go on it.
 type CostRow struct {
 	cost.TableRow
+	// Warnings are the partitioned tables its query reads without their
+	// filter, for under its name.
+	Warnings []string      `json:"warnings,omitempty"`
 	Notes    string        `json:"notes,omitempty"`
 	StandIns []CostStandIn `json:"standIns,omitempty"`
-	// Warn says a query reads a partitioned table without its filter.
-	Warn bool `json:"warn,omitempty"`
 }
 
 // CostPast is a report of past runs (Databricks, ADR 0042) as the cost tab
@@ -581,17 +586,17 @@ type CostPastRow struct {
 	ReadRows  string `json:"readRows,omitempty"`
 	Warehouse string `json:"warehouse,omitempty"`
 	Note      string `json:"note,omitempty"`
-	Warn      bool   `json:"warn,omitempty"`
+	// Warnings are as a CostRow's.
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 func pastView(r *cost.Report) *CostPast {
 	p := r.PastRuns
 	v := &CostPast{Line: cost.PastLine(r, func(s string) string { return s }) + ".", Why: strings.ReplaceAll(p.Why, "`", ""), NoReadRows: p.NoReadRows, Rows: []CostPastRow{}}
 	for _, run := range p.Runs {
-		row := CostPastRow{Action: impact.ShortTable(run.Name), Type: run.Type, Warn: len(run.Unfiltered) > 0}
-		var warns []string
+		row := CostPastRow{Action: impact.ShortTable(run.Name), Type: run.Type}
 		for _, u := range run.Unfiltered {
-			warns = append(warns, "⚠ no partition/cluster filter: "+u.Column+" of "+impact.ShortTable(u.Table))
+			row.Warnings = append(row.Warnings, "no partition/cluster filter: "+u.Column+" of "+impact.ShortTable(u.Table))
 		}
 		if run.Ran {
 			row.When, row.QueryURL, row.Took, row.Read = run.When(), run.QueryURL, run.Took(), warehouse.FormatBytes(run.ReadBytes)
@@ -605,14 +610,12 @@ func pastView(r *cost.Report) *CostPast {
 			if cad := run.CadenceText(); cad != "" {
 				meta = append(meta, cad)
 			}
-			meta = append(meta, warns...)
 			row.Warehouse = strings.Join(meta, " · ")
 			if !p.NoReadRows {
 				row.ReadRows = cost.RowsText(run.ReadRows)
 			}
 		} else {
-			parts := append([]string{run.NoRunText(p)}, warns...)
-			row.Note = strings.Join(parts, " · ")
+			row.Note = run.NoRunText(p)
 		}
 		v.Rows = append(v.Rows, row)
 	}
@@ -629,8 +632,8 @@ func CostReportWith(r *cost.Report, o cost.Options) CostView {
 	// Rows is never nil, so a report whose every action failed to estimate
 	// sends [], not null, which xf web's cost tab could not draw.
 	v := CostView{Compiled: r.Compiled, DryRunIn: r.DryRunIn, FromDev: cost.FromDevLine(r), StandIns: r.StandIns,
-		ProdUnbuiltNote: r.ProdUnbuiltNote, Total: cost.TotalLine(r, o),
-		Footnote: CostTableFootnote, Markdown: cost.Markdown(r, o), Rows: []CostRow{},
+		ProdUnbuiltNote: r.ProdUnbuiltNote,
+		Footnote:        CostTableFootnote, Markdown: cost.Markdown(r, o), Rows: []CostRow{},
 		Explain: impact.InlineHTML(cost.Explanation(r))}
 	for _, risk := range r.ProdRisks {
 		cr := CostProdRisk{
@@ -676,12 +679,12 @@ func CostReportWith(r *cost.Report, o cost.Options) CostView {
 	v.TotalRow, v.Dataset, v.BaseLabel, v.HeadLabel, v.Footnotes = t.Total, t.Dataset, t.BaseLabel, t.HeadLabel, t.Footnotes
 	for _, tr := range t.Rows {
 		a := tr.Action
-		var notes []string
+		var warnings, notes []string
 		for _, u := range a.Unfiltered {
 			if u.MergeTarget {
-				notes = append(notes, "⚠ MERGE target has no partition filter in ON: "+u.Column+" of "+impact.ShortTable(u.Table))
+				warnings = append(warnings, "MERGE target has no partition filter in ON: "+u.Column+" of "+impact.ShortTable(u.Table))
 			} else {
-				notes = append(notes, "⚠ no partition filter: "+u.Column+" of "+impact.ShortTable(u.Table))
+				warnings = append(warnings, "no partition filter: "+u.Column+" of "+impact.ShortTable(u.Table))
 			}
 		}
 		if tr.FullRefresh != "" {
@@ -697,7 +700,7 @@ func CostReportWith(r *cost.Report, o cost.Options) CostView {
 			}
 			notes = append(notes, note)
 		}
-		v.Rows = append(v.Rows, CostRow{TableRow: tr, Notes: strings.Join(notes, " · "), StandIns: standIns, Warn: len(a.Unfiltered) > 0})
+		v.Rows = append(v.Rows, CostRow{TableRow: tr, Warnings: warnings, Notes: strings.Join(notes, " · "), StandIns: standIns})
 	}
 	v.Later = cost.LaterLine(r, o)
 	v.NotEstimated = costSkipped(r)
@@ -705,16 +708,34 @@ func CostReportWith(r *cost.Report, o cost.Options) CostView {
 		v.Past, v.Footnote = pastView(r), PastFootnote
 		if len(p.Runs) == 0 {
 			v.Empty = "Nothing to show: the branch changes no model."
+		} else {
+			v.Summary, v.Verdict = cost.Summary(r, o)
 		}
 		return v
 	}
 	if len(r.Actions) == 0 {
 		v.Empty = "Nothing to estimate: the branch changes no action with a query to dry run."
+	} else {
+		v.Summary, v.Verdict = costVerdict(r, o)
 	}
 	if r.BaseError != "" {
 		v.BaseError = "No change is shown: the merge-base could not be compiled. " + strings.ReplaceAll(r.BaseError, "\n", " ")
 	}
 	return v
+}
+
+// costVerdict is an estimate's summary and its verdict: none while the
+// merge-base is still being dry run, as what each action adds decides it,
+// and never ok over a warning that a run in prod would fail.
+func costVerdict(r *cost.Report, o cost.Options) (summary, verdict string) {
+	summary, verdict = cost.Summary(r, o)
+	switch {
+	case r.BasePending:
+		verdict = ""
+	case verdict == cost.VerdictOK && len(r.ProdRisks)+len(r.Prerequisites) > 0:
+		verdict = cost.VerdictReview
+	}
+	return summary, verdict
 }
 
 // UnsetImpactHint is the I report's warning that it compared with the

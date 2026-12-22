@@ -22,6 +22,7 @@ import (
 	"github.com/ashish10alex/xf/internal/cost"
 	"github.com/ashish10alex/xf/internal/deferral"
 	"github.com/ashish10alex/xf/internal/engine"
+	"github.com/ashish10alex/xf/internal/frontend"
 	"github.com/ashish10alex/xf/internal/impact"
 	"github.com/ashish10alex/xf/internal/project"
 	"github.com/ashish10alex/xf/internal/warehouse"
@@ -147,9 +148,9 @@ func checkCost(pf projectFlags, sf *settingFlags, pushed, standIns bool, opts co
 	if err != nil {
 		return 0, err
 	}
-	pr := newCheckProgress(os.Stderr, progressColour, stepGroup{words: costStep, ahead: costStepsAhead(name)})
+	pr := newCheckProgress(os.Stderr, progressColour, stepGroup{words: frontend.CostStep, ahead: costStepsAhead(name)})
 	defer pr.done()
-	pr.step(rootGroup, findingPhase+base, 0, 0) // before connect, which may have to start xf serve
+	pr.step(rootGroup, frontend.FindingPhase+base, 0, 0) // before connect, which may have to start xf serve
 	client, err := connect(ctx, root, b, nil)
 	if err != nil {
 		return 0, err
@@ -224,7 +225,7 @@ func costStepsAhead(name string) []string {
 	if name == backend.DBT {
 		return nil
 	}
-	return costAhead
+	return frontend.CostAhead
 }
 
 // writeCostReport writes the report to path, making its folders: as JSON

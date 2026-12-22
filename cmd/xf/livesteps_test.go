@@ -9,11 +9,12 @@ import (
 	"unicode/utf8"
 
 	"github.com/ashish10alex/xf/internal/ansi"
+	"github.com/ashish10alex/xf/internal/frontend"
 )
 
 func testSteps(width int, groups ...stepGroup) (*liveSteps, *bytes.Buffer, *time.Time) {
 	if len(groups) == 0 {
-		groups = []stepGroup{{words: impactStep, ahead: impactAhead}}
+		groups = []stepGroup{{words: frontend.ImpactStep, ahead: frontend.ImpactAhead}}
 	}
 	var buf bytes.Buffer
 	now := time.Unix(0, 0)
@@ -30,7 +31,7 @@ func stripped(lines []string) []string {
 
 func TestLiveStepsShowWhatIsDoneRunningAndToCome(t *testing.T) {
 	l, _, now := testSteps(100)
-	l.step(rootGroup, findingPhase+"develop", 0, 0)
+	l.step(rootGroup, frontend.FindingPhase+"develop", 0, 0)
 	*now = now.Add(4200 * time.Millisecond)
 	l.step(rootGroup, "Dry running", 0, 8)
 	l.step(rootGroup, "Dry running", 4, 8)
@@ -50,7 +51,7 @@ func TestLiveStepsShowWhatIsDoneRunningAndToCome(t *testing.T) {
 func TestLiveStepsNeverWrap(t *testing.T) {
 	for _, width := range []int{24, 40, 60, 80} {
 		l, _, now := testSteps(width)
-		l.step(rootGroup, findingPhase+"a-rather-long/branch-name-to-compare-with", 0, 0)
+		l.step(rootGroup, frontend.FindingPhase+"a-rather-long/branch-name-to-compare-with", 0, 0)
 		*now = now.Add(11 * time.Minute)
 		l.step(rootGroup, "Dry running", 120, 240)
 		*now = now.Add(11 * time.Minute)
@@ -76,10 +77,10 @@ func TestLiveStepsClearWhatTheyDrew(t *testing.T) {
 
 // xf check's two checks run side by side, each in a group of its own.
 func TestLiveStepsGroupChecksThatRunTogether(t *testing.T) {
-	l, _, now := testSteps(100, stepGroup{words: impactStep},
-		stepGroup{name: impactGroup, words: impactStep, ahead: impactAhead},
-		stepGroup{name: costGroup, words: costStep, ahead: costAhead})
-	l.step(rootGroup, findingPhase+"main", 0, 0)
+	l, _, now := testSteps(100, stepGroup{words: frontend.ImpactStep},
+		stepGroup{name: impactGroup, words: frontend.ImpactStep, ahead: frontend.ImpactAhead},
+		stepGroup{name: costGroup, words: frontend.CostStep, ahead: frontend.CostAhead})
+	l.step(rootGroup, frontend.FindingPhase+"main", 0, 0)
 	*now = now.Add(time.Second)
 	l.step(impactGroup, "Dry running", 2, 2)
 	l.step(costGroup, "Dry running", 1, 2)

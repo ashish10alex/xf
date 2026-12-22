@@ -349,7 +349,55 @@ func TestCostReportWithCustomUSDPerTiB(t *testing.T) {
 	v := CostReportWith(&cost.Report{
 		Actions: []cost.Action{{Name: "p.marts.agg", Type: "table", Estimate: &cost.Estimate{Bytes: 1 << 40}}},
 	}, cost.Options{USDPerTiB: 10})
-	if !strings.Contains(v.Total, "$10.00") || !strings.Contains(v.Markdown, "$10.00 per TiB") {
-		t.Errorf("CostReportWith(USDPerTiB=10): Total=%q Markdown=%q", v.Total, v.Markdown)
+	if !strings.Contains(v.Summary, "$10.00") || !strings.Contains(v.Markdown, "$10.00 per TiB") {
+		t.Errorf("CostReportWith(USDPerTiB=10): Summary=%q Markdown=%q", v.Summary, v.Markdown)
+	}
+}
+
+// The cost page opens with the terminal's summary, coloured by its verdict,
+// and a missing partition filter is kept apart from the notes, for under the
+// action's name.
+func TestCostReportVerdict(t *testing.T) {
+	report := func() *cost.Report {
+		return &cost.Report{Comparison: &impact.Comparison{HeadRef: "feat_x", BaseRef: "origin/develop", MergeBase: "abc1234"}, Actions: []cost.Action{
+			{Name: "p.marts.agg", Type: "table", Estimate: &cost.Estimate{Bytes: 3 << 20}, Base: &cost.Estimate{Bytes: 1 << 20}}}}
+	}
+	check := func(what string, r *cost.Report, summary, verdict string) CostView {
+		t.Helper()
+		v := CostReport(r)
+		if v.Summary != summary || v.Verdict != verdict {
+			t.Errorf("%s: %q, %q; want %q, %q", what, v.Summary, v.Verdict, summary, verdict)
+		}
+		return v
+	}
+	const line = "3.00 MiB per run ($0.000), 2.00 MiB more than develop"
+	check("a small change", report(), line, "ok")
+
+	risky := report()
+	risky.ProdRisks = []cost.ProdReaderRisk{{Action: "p.marts.agg", Missing: "p.marts.new"}}
+	check("a prod run that would fail", risky, line, "review")
+
+	pending := report()
+	pending.BasePending, pending.Actions[0].Base = true, nil
+	if v := CostReport(pending); v.Summary == "" || v.Verdict != "" {
+		t.Errorf("the merge-base still to come: %q, %q; want a summary with no verdict", v.Summary, v.Verdict)
+	}
+
+	unfiltered := report()
+	unfiltered.Actions[0].Unfiltered = []cost.Unfiltered{{Table: "p.raw.events", Column: "day"}}
+	v := check("a missing filter", unfiltered, line+" · 1 query missing a partition filter", "review")
+	if r := v.Rows[0]; !slices.Equal(r.Warnings, []string{"no partition filter: day of raw.events"}) || r.Notes != "" {
+		t.Errorf("row %+v", r)
+	}
+
+	past := &cost.Report{PastRuns: &cost.PastRuns{Runs: []cost.PastRun{{Name: "p.marts.agg", Type: "table",
+		Unfiltered: []cost.Unfiltered{{Table: "p.raw.events", Column: "day"}}}}}}
+	v = check("past runs", past, "No changed model has a run to show", "review")
+	if r := v.Past.Rows[0]; !slices.Equal(r.Warnings, []string{"no partition/cluster filter: day of raw.events"}) || strings.Contains(r.Note, "filter") {
+		t.Errorf("past row %+v", r)
+	}
+
+	if v := check("no action", &cost.Report{}, "", ""); v.Empty == "" {
+		t.Error("no action: Empty isn't set")
 	}
 }

@@ -13,6 +13,7 @@ Readers still to fix are in bold.
 A rename is a single row, `old → new`.
 When every model is in one dataset, the dataset is named once in the heading and the rows leave it out.
 Rows are numbered down the left, and a collapsed "Every reader" table follows, each reader citing its row by that number and the table it reads there (`1 · orders`; the old name, for a rename).
+In xf web it opens by itself when a row names only some of its readers.
 On the `--web` page the number is a link to its row.
 The numbers are positions in that report: another check may number the same model differently.
 They are bare digits, since `#1` would link to issue 1 on GitHub and GitLab.
@@ -94,6 +95,7 @@ Until it is set, in a file or with the flag, every report says so: in `xf web`, 
 Compared with the project's default targets (`acme-dev`), which may be dev tables. Set `prodCompilerOptions` to compare with prod.
 ```
 
+While it runs, the page lists the check's steps, as `xf impact` does on a terminal: those done with the time they took, the one running with a bar, and those to come.
 The check runs in the background engine: close the overlay and it carries on; open it again and the report is there, flagged when you've changed the branch since, until `c` checks again.
 With `a` on, it checks what you pushed.
 
@@ -105,7 +107,8 @@ With `a` on, it checks what you pushed.
 Every changed action with a query is dry run: tables, views, incremental tables, assertions and operations (in dbt: models, snapshots and tests).
 Dry runs are free and run nothing.
 A dbt project on Databricks, which bills warehouse time rather than bytes, gets each changed model's last run from Query History instead ([Databricks](dbt.md#databricks)).
-The report lists them with the most bytes first:
+The report opens with what a run comes to and how much more that is than on `main`, in amber when an action needs a look (it scans 1 GiB or more than it did, misses a partition filter, or wasn't estimated).
+Under it are the actions, with the most bytes first:
 
 - **Scans and cost.**
   BigQuery's estimate, in binary units as it bills (1 GiB is 2³⁰ bytes), priced at $6.25 per TiB.
@@ -115,6 +118,7 @@ The report lists them with the most bytes first:
 - **Change** is against the same action at the commit where your branch left `main`, dry run now, so both sides read today's tables: `+1.20 GiB`, `0 B`, or `new`.
   The branch's own figures show first and the change fills in after, since it needs the merge-base compiled.
 - **⚠ no partition filter** marks a query that reads a partitioned table by name and never names its partition column (`_PARTITIONTIME` or `_PARTITIONDATE` for a table partitioned by ingestion time), so nothing can be pruned.
+  It is under the action's name.
   It is a check of the compiled SQL's text: a column that is selected but not filtered on passes, and a table read through a view isn't judged, since the view may filter it.
   A table created with `require_partition_filter` fails its dry run instead, and shows under "Not estimated" with BigQuery's message.
 - **DML in pre_operations.** BigQuery checks that you may write to the table a `DELETE`, `INSERT`, `UPDATE`, `MERGE` or `TRUNCATE` writes to even in a dry run, which plans it and writes nothing.

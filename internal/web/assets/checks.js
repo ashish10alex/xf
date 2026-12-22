@@ -207,7 +207,7 @@ export async function openCheck(which, refresh) {
   if (!refresh && o.token && (o.loading || o.err || (o.report && (!stale || !auto)))) { S[which] = o; redraw(); return; }
   refresh = refresh || (stale && auto);
   const token = String(++checkToken);
-  S[which] = { ...o, loading: true, err: null, progress: '', token, api: S.flags.api, base: S.boot.defaultBranch, prodOnly, offset: o.offset || 0 };
+  S[which] = { ...o, loading: true, err: null, steps: [], ahead: [], token, api: S.flags.api, base: S.boot.defaultBranch, prodOnly, offset: o.offset || 0 };
   redraw();
   try {
     const body = { api: S.flags.api, refresh: !!refresh, token };
@@ -225,7 +225,7 @@ export async function openCheck(which, refresh) {
       redraw();
       return;
     }
-    Object.assign(S[which], { loading: false, report: r, progress: '' });
+    Object.assign(S[which], { loading: false, report: r });
     // The kept report is older than the branch: check it afresh when safe.
     if (r.stale && !refresh && auto) { openCheck(which, true); return; }
   } catch (e) {
@@ -255,7 +255,7 @@ export function onProgress(ev) {
   for (const which of ['impact', 'cost']) {
     const o = S[which];
     if (o && o.token === ev.token && o.loading) {
-      o.progress = ev.text;
+      Object.assign(o, { steps: ev.steps, ahead: ev.ahead, stepsAt: Date.now() });
       if (ev.partial) o.report = ev.partial;
     }
   }
@@ -412,7 +412,6 @@ function applyChecksHandoff(data) {
         report: snap.report,
         loading: false,
         err: null,
-        progress: '',
         token: String(++checkToken),
         api: !!snap.api,
         base: snap.base || (S.boot && S.boot.defaultBranch) || '',

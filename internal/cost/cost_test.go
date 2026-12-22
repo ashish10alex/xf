@@ -1399,8 +1399,8 @@ func TestRunSafetyPrerequisitesRootsAndDevStandIns(t *testing.T) {
 	if rProd.Estimated() != 0 || rProd.Unestimated() != 5 {
 		t.Fatalf("prod-only counts: est=%d unest=%d", rProd.Estimated(), rProd.Unestimated())
 	}
-	if got := TotalLine(rProd, Options{}); got != "Total scanned: unknown (0 of 5 actions estimated)" {
-		t.Errorf("TotalLine = %q", got)
+	if got, verdict := Summary(rProd, Options{}); got != "Cost unknown: 5 changed actions could not be estimated." || verdict != VerdictReview {
+		t.Errorf("Summary = %q, %q", got, verdict)
 	}
 	if got := GateLine(rProd, Options{Threshold: 100 * gib, FailOnUnfiltered: true}); !strings.Contains(got, "5 actions not estimated, not counted") || !strings.Contains(got, "no missing partition filters among 0 estimated; 5 not checked") {
 		t.Errorf("GateLine = %q", got)

@@ -20,6 +20,7 @@ import (
 	"github.com/ashish10alex/xf/internal/changes"
 	"github.com/ashish10alex/xf/internal/config"
 	"github.com/ashish10alex/xf/internal/engine"
+	"github.com/ashish10alex/xf/internal/frontend"
 	"github.com/ashish10alex/xf/internal/gcpauth"
 	"github.com/ashish10alex/xf/internal/impact"
 	"github.com/ashish10alex/xf/internal/lineage"
@@ -143,9 +144,9 @@ func checkImpact(pf projectFlags, sf *settingFlags, pushed, gate bool, threshold
 	if err != nil {
 		return 0, err
 	}
-	pr := newCheckProgress(os.Stderr, progressColour, stepGroup{words: impactStep, ahead: impactAhead})
+	pr := newCheckProgress(os.Stderr, progressColour, stepGroup{words: frontend.ImpactStep, ahead: frontend.ImpactAhead})
 	defer pr.done()
-	pr.step(rootGroup, findingPhase+base, 0, 0) // before connect, which may have to start xf serve
+	pr.step(rootGroup, frontend.FindingPhase+base, 0, 0) // before connect, which may have to start xf serve
 	client, err := connect(ctx, root, b, nil)
 	if err != nil {
 		return 0, err
