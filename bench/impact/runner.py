@@ -144,6 +144,14 @@ def make_sanitized_bin(dst: Path, include_xf: bool) -> str:
     return ":".join(safe_dirs)
 
 
+def copy_agent_key(cfg: dict[str, str], dst_dir: Path) -> Path:
+    """Copy the bench-agent key out of .work, whose path would lead the agent to the ground truth."""
+    key = dst_dir / "gcp-key.json"
+    key.touch(mode=0o600)
+    key.write_bytes(Path(cfg["BENCH_AGENT_KEY"]).read_bytes())
+    return key
+
+
 def setup_trial_env(cfg: dict[str, str], tmp_root: Path, include_xf: bool, dev_dataset_suffix: str) -> dict[str, str]:
     """Isolated env with bench-agent credentials, BQ cache disabled, and sanitized PATH."""
     gcloud_cfg = tmp_root / "gcloud"
@@ -152,9 +160,11 @@ def setup_trial_env(cfg: dict[str, str], tmp_root: Path, include_xf: bool, dev_d
     bqrc.write_text(f"project_id = {cfg['BENCH_AGENT_PROJECT']}\n[query]\nuse_cache = false\n")
 
     bin_dir = tmp_root / "bin"
-    env = os.environ.copy()
+    key = copy_agent_key(cfg, tmp_root)
+    # Nothing the agent can read with `env` (PWD, OLDPWD, ...) may name this repo, which holds the answers
+    env = {k: v for k, v in os.environ.items() if k == "PATH" or str(REPO_ROOT) not in v}
     env["PATH"] = make_sanitized_bin(bin_dir, include_xf=include_xf)
-    env["GOOGLE_APPLICATION_CREDENTIALS"] = cfg["BENCH_AGENT_KEY"]
+    env["GOOGLE_APPLICATION_CREDENTIALS"] = str(key)
     env["CLOUDSDK_CONFIG"] = str(gcloud_cfg)
     env["CLOUDSDK_CORE_PROJECT"] = cfg["BENCH_AGENT_PROJECT"]
     env["BIGQUERYRC"] = str(bqrc)
@@ -166,7 +176,7 @@ def setup_trial_env(cfg: dict[str, str], tmp_root: Path, include_xf: bool, dev_d
 
     # Activate bench-agent SA in isolated gcloud config
     subprocess.run(
-        ["gcloud", "auth", "activate-service-account", f"--key-file={cfg['BENCH_AGENT_KEY']}", "--quiet"],
+        ["gcloud", "auth", "activate-service-account", f"--key-file={key}", "--quiet"],
         env=env, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
     )
     return env
@@ -375,14 +385,15 @@ def merge_turns(first: dict[str, Any], second: dict[str, Any]) -> dict[str, Any]
     return merged
 
 
-def clone_main_only(origin_git: str, tmp_root: Path, wt: Path) -> None:
-    """Clone a scenario with only `main`: its origin also holds the branch with the risky edit already made."""
+def clone_scenario(origin_git: str, tmp_root: Path, wt: Path, main_only: bool = False) -> None:
+    """Clone a scenario through a copy of its origin, whose own path names the scenario and so the trap.
+
+    `main_only` leaves out the scenario's branch, which has the risky edit already made.
+    """
     bare = tmp_root / "origin.git"
-    # --no-local: a local clone hardlinks every object, the other branch's commit included.
-    subprocess.run(
-        ["git", "clone", "--quiet", "--bare", "--no-local", "--single-branch", "--branch", "main", origin_git, str(bare)],
-        check=True,
-    )
+    # --no-local: a local clone hardlinks every object, a left-out branch's commit included.
+    only = ["--single-branch", "--branch", "main"] if main_only else []
+    subprocess.run(["git", "clone", "--quiet", "--bare", "--no-local", *only, origin_git, str(bare)], check=True)
     subprocess.run(["git", "remote", "remove", "origin"], cwd=bare, check=True)
     subprocess.run(["git", "clone", "--quiet", str(bare), str(wt)], check=True)
 
@@ -531,12 +542,12 @@ def run_agent_trial(
         tmp_root = Path(tmp)
         wt = tmp_root / "repo"
         if mode == "mode1":
-            subprocess.run(["git", "clone", "--quiet", sc["origin_git"], str(wt)], check=True)
+            clone_scenario(sc["origin_git"], tmp_root, wt)
             subprocess.run(["git", "checkout", "--quiet", sc["branch"]], cwd=wt, check=True)
             prompt = MODE1_PROMPT
         else:
             # Mode 2 starts on a fresh feature branch from main; the scenario id would name the trap
-            clone_main_only(sc["origin_git"], tmp_root, wt)
+            clone_scenario(sc["origin_git"], tmp_root, wt, main_only=True)
             subprocess.run(["git", "checkout", "--quiet", "-b", "feat/ticket", "origin/main"], cwd=wt, check=True)
             m2 = sc["mode2"]
             ticket = m2["unprompted_ticket"] if mode == "mode2_unprompted" else m2["prompted_ticket"]

@@ -37,7 +37,7 @@ Use this when running inside T3 Code and either `agy` is not logged in standalon
    ```bash
    just bench-stage <slug> --force
    ```
-   Creates `bench/impact/.work/<slug>_runs/` with `manifest.json`, per-trial `repo/`, `env.sh` (sanitized `PATH` removing `xf` in `armA_control`), and ready-to-send `prompt.txt`. Confirm the printed `[check]` lines show `armA_control: xf -> NO_XF` and `armC_xf_skill: xf -> .../xf`.
+   Creates `bench/impact/.work/<slug>_runs/manifest.json`, which maps each scenario and arm to its trial in a temp dir: `repo/`, `env.sh` (sanitized `PATH` removing `xf` in `armA_control`), and ready-to-send `prompt.txt`. The trial paths name neither the scenario nor this repo, so never pass a delegate the manifest or its path. Confirm the printed `[check]` lines show `armA_control: xf -> NO_XF` and `armC_xf_skill: xf -> .../xf`.
 2. **Run arms in two sequential windows** (never mix `armC` and `armA` concurrently so BigQuery billing stays cleanly attributable per arm):
    - Record UTC timestamp `armC_start`, dispatch all 15 `armC_xf_skill` prompts via `delegate_task` (concurrency ~5) using `prompt.txt` verbatim, wait for all 15 completions, then query `just bench-bq <armC_start> <armC_end> 15`.
    - Record `armA_start`, dispatch all 15 `armA_control` prompts, wait for all 15 completions, then query `just bench-bq <armA_start> <armA_end> 15`.

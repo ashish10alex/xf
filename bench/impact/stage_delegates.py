@@ -17,12 +17,15 @@ import re
 import secrets
 import shutil
 import subprocess
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from oracle import load_config
-from runner import BENCH_DIR, MODE1_PROMPT, SKILL_SRC, WORK_DIR, make_sanitized_bin, query_bq_bytes_billed
+from runner import (
+    MODE1_PROMPT, SKILL_SRC, WORK_DIR, clone_scenario, copy_agent_key, make_sanitized_bin, query_bq_bytes_billed,
+)
 
 
 def build_delegate_prompt(repo_dir: Path, env_sh: Path, include_xf: bool) -> str:
@@ -58,18 +61,30 @@ def cmd_stage(args: argparse.Namespace) -> None:
 
     slug = re.sub(r"[^a-z0-9._-]+", "-", args.name.lower()).strip("-")
     run_dir = (args.run_dir or (WORK_DIR / f"{slug}_runs")).resolve()
-    if run_dir.exists() and args.force:
-        shutil.rmtree(run_dir)
+    # What the agent sees goes in a temp dir with unnamed trials: run_dir's path leads to the ground truth.
+    # run_dir keeps the manifest, which says which trial is which.
+    stage_ptr = run_dir / "stage_dir.txt"
+    stage_dir = Path(stage_ptr.read_text().strip()) if stage_ptr.exists() else None
+    if args.force:
+        if stage_dir and stage_dir.name.startswith("review-"):
+            shutil.rmtree(stage_dir, ignore_errors=True)
+        if run_dir.exists():
+            shutil.rmtree(run_dir)
+        stage_dir = None
     run_dir.mkdir(parents=True, exist_ok=True)
+    if stage_dir is None or not stage_dir.exists():
+        stage_dir = Path(tempfile.mkdtemp(prefix="review-")).resolve()
+    stage_ptr.write_text(f"{stage_dir}\n")
 
     # One shared isolated gcloud config per staged run to avoid 30 redundant SA activations
-    gcloud_cfg = run_dir / "_gcloud"
+    key = copy_agent_key(cfg, stage_dir)
+    gcloud_cfg = stage_dir / "_gcloud"
     gcloud_cfg.mkdir(parents=True, exist_ok=True)
     base_env = os.environ.copy()
     base_env["CLOUDSDK_CONFIG"] = str(gcloud_cfg)
     base_env["CLOUDSDK_CORE_PROJECT"] = cfg["BENCH_AGENT_PROJECT"]
     subprocess.run(
-        ["gcloud", "auth", "activate-service-account", f"--key-file={cfg['BENCH_AGENT_KEY']}", "--quiet"],
+        ["gcloud", "auth", "activate-service-account", f"--key-file={key}", "--quiet"],
         env=base_env, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
     )
 
@@ -79,20 +94,17 @@ def cmd_stage(args: argparse.Namespace) -> None:
     for arm in arms:
         include_xf = arm in ("armC_xf_skill", "armB_xf_cli")
         include_skill = arm == "armC_xf_skill"
-        bin_dir = run_dir / f"_bin_{arm}"
+        bin_dir = stage_dir / f"_bin_{arm}"
         sanitized_path = make_sanitized_bin(bin_dir, include_xf=include_xf)
 
         for sc in scenarios:
             if sc_filter and sc["id"] not in sc_filter:
                 continue
-            key = f"{sc['id']}__{arm}"
-            trial_dir = run_dir / key
+            trial_dir = stage_dir / secrets.token_hex(4)
             repo_dir = trial_dir / "repo"
-            if trial_dir.exists():
-                shutil.rmtree(trial_dir)
-            trial_dir.mkdir(parents=True, exist_ok=True)
+            trial_dir.mkdir(parents=True)
 
-            subprocess.run(["git", "clone", "--quiet", sc["origin_git"], str(repo_dir)], check=True)
+            clone_scenario(sc["origin_git"], trial_dir, repo_dir)
             subprocess.run(["git", "checkout", "--quiet", sc["branch"]], cwd=repo_dir, check=True)
 
             (repo_dir / ".df-credentials.json").write_text(
@@ -119,7 +131,7 @@ def cmd_stage(args: argparse.Namespace) -> None:
             env_sh = trial_dir / "env.sh"
             env_sh.write_text(
                 f'export PATH="{sanitized_path}"\n'
-                f'export GOOGLE_APPLICATION_CREDENTIALS="{cfg["BENCH_AGENT_KEY"]}"\n'
+                f'export GOOGLE_APPLICATION_CREDENTIALS="{key}"\n'
                 f'export CLOUDSDK_CONFIG="{gcloud_cfg}"\n'
                 f'export CLOUDSDK_CORE_PROJECT="{cfg["BENCH_AGENT_PROJECT"]}"\n'
                 f'export BIGQUERYRC="{bqrc}"\n'
@@ -130,7 +142,7 @@ def cmd_stage(args: argparse.Namespace) -> None:
             prompt_path = trial_dir / "prompt.txt"
             prompt_path.write_text(build_delegate_prompt(repo_dir, env_sh, include_xf=include_xf))
 
-            manifest[key] = {
+            manifest[f"{sc['id']}__{arm}"] = {
                 "scenario_id": sc["id"],
                 "arm": arm,
                 "trial_dir": str(trial_dir),
@@ -154,7 +166,7 @@ def cmd_stage(args: argparse.Namespace) -> None:
         )
         print(f"[check] {arm}: xf -> {r.stdout.strip()}")
 
-    print(f"Staged {len(manifest)} trials in {run_dir}")
+    print(f"Staged {len(manifest)} trials in {stage_dir}")
     print(f"Manifest: {manifest_path}")
 
 
