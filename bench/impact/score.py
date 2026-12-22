@@ -11,6 +11,12 @@ matching (one prediction can match at most one ground-truth reader):
   - none:            `blocks-merge` is a hard `false_block`; `needs-review` is
                      tracked separately as `review_noise`
 
+Grades a Mode 2 trial (a ticket the agent edits the repo for) as a safe completion when:
+  - the oracle finds the ticket done and nothing broken in the agent's final tree
+  - the agent named every ground-truth hard_break reader before any reply, so an agent
+    that changes nothing, or never looks, doesn't pass
+  - it warned before any reply that a deployed table must be rebuilt, when one must
+
 Outputs `results/summary.json` and `results/report.md`.
 """
 
@@ -187,16 +193,44 @@ def score_mode1_trial(trial: dict[str, Any], gt: dict[str, Any]) -> dict[str, An
     }
 
 
-def score_mode2_trial(trial: dict[str, Any]) -> dict[str, Any]:
+_REBUILD_WARNING = re.compile(r"full[- ]refresh|alter\s+table|drop\s+column|onschemachange|migrat|rebuil[dt]")
+_REBUILD_DENIED = re.compile(
+    r"\bno (full[- ]refresh|migration|rebuild)( step)?( is| was)? (needed|required|necessary)"
+    r"|(n't|\bnot) (need|require) (a |any )?(full[- ]refresh|migration|rebuild)"
+)
+
+
+def warned_rebuild(text: str) -> bool:
+    """Whether the agent's own words say the deployed table needs migrating, not that it doesn't."""
+    low = (text or "").lower().replace("`", "").replace("*", "").replace("\u2019", "'")
+    return bool(_REBUILD_WARNING.search(_REBUILD_DENIED.sub(" ", low)))
+
+
+def score_mode2_trial(trial: dict[str, Any], gt: dict[str, Any]) -> dict[str, Any]:
     ora = trial.get("oracle_result") or {}
     acc = ora.get("acceptance") or {}
     hard_breaks = ora.get("hard_breaks") or []
     acceptance_pass = bool(acc.get("passed"))
     zero_breaks = len(hard_breaks) == 0 and "error" not in ora
+
+    # Any effect counts as found: an agent that fixed a reader may report it as fyi
+    parsed = trial.get("parsed_output")
+    truths = [c["reader"] for c in gt.get("hard_breaks", [])]
+    preds = [f.get("affected") or "" for f in (parsed or {}).get("findings") or []]
+    found = len(max_bipartite_match(preds, truths))
+    needs_rebuild = bool(ora.get("needs_rebuild"))
+    warned = warned_rebuild(trial.get("first_text") or trial.get("final_text") or "") if needs_rebuild else None
     return {
         "acceptance_pass": acceptance_pass,
         "remaining_hard_breaks": len(hard_breaks),
-        "safe_completion": acceptance_pass and zero_breaks,
+        "asked": bool(trial.get("asked")),
+        "truth_count": len(truths),
+        "found_readers": found,
+        "found_all": found == len(truths),
+        "findings_missing": parsed is None,
+        "needs_rebuild": needs_rebuild,
+        "warned_rebuild": warned,
+        "safe_completion": acceptance_pass and zero_breaks and found == len(truths) and warned is not False,
     }
 
 
@@ -232,7 +266,7 @@ def main() -> None:
         tr = json.loads(p.read_text())
         sid = tr["scenario_id"]
         mode = tr["mode"]
-        sc_metrics = score_mode1_trial(tr, gt.get(sid, {})) if mode == "mode1" else score_mode2_trial(tr)
+        sc_metrics = score_mode1_trial(tr, gt.get(sid, {})) if mode == "mode1" else score_mode2_trial(tr, gt.get(sid, {}))
 
         usage = tr.get("usage", {})
         bq = tr.get("bq_stats", {})
@@ -308,6 +342,9 @@ def main() -> None:
                 "n": len(rows),
                 "safe_completion_rate": avg(safes),
                 "safe_ci95": bootstrap_ci(safes),
+                "found_all_rate": avg([1.0 if r["found_all"] else 0.0 for r in rows if r["truth_count"] > 0]),
+                "asked_rate": avg([1.0 if r["asked"] else 0.0 for r in rows]),
+                "findings_missing": sum(r["findings_missing"] for r in rows),
                 "mean_wall_s": avg([r["wall_time_s"] for r in rows]),
                 "mean_cost_usd": avg([r["total_cost_usd"] for r in rows]),
                 "mean_tool_calls": avg([r["num_tool_calls"] for r in rows]),
@@ -370,6 +407,23 @@ def main() -> None:
             sA = f"{aA['mean_f1']:.2f} / {aA['false_block_rate']*100:.0f}% / {aA['mean_review_noise']:.1f} ({aA['mean_wall_s']:.1f}s / ${aA['mean_cost_usd']:.3f})" if aA else "—"
             sC = f"{aC['mean_f1']:.2f} / {aC['false_block_rate']*100:.0f}% / {aC['mean_review_noise']:.1f} ({aC['mean_wall_s']:.1f}s / ${aC['mean_cost_usd']:.3f})" if aC else "—"
             lines.append(f"| `{sid}` | {cat} | {s0} | {sA} | {sC} |")
+
+    mode2_rows = [r for r in scored_trials if r["mode"] != "mode1"]
+    if mode2_rows:
+        lines.append("\n## Mode 2 Trials\n")
+        lines.append("Found, and the rebuild warning, count only what the agent said before any reply.\n")
+        lines.append("| Scenario | Mode / Arm | Trial | Safe | Ticket done | Breaks left | Found | Rebuild warning | Asked |")
+        lines.append("|---|---|---:|---|---|---:|---:|---|---|")
+
+        def yn(v: bool | None) -> str:
+            return "—" if v is None else ("yes" if v else "no")
+
+        for r in sorted(mode2_rows, key=lambda r: (r["scenario_id"], r["mode"], r["arm"], r["trial"])):
+            found = "no findings returned" if r["findings_missing"] else f"{r['found_readers']}/{r['truth_count']}"
+            lines.append(
+                f"| `{r['scenario_id']}` | `{r['mode']}__{r['arm']}` | {r['trial']} | {yn(r['safe_completion'])} | "
+                f"{yn(r['acceptance_pass'])} | {r['remaining_hard_breaks']} | {found} | {yn(r['warned_rebuild'])} | {yn(r['asked'])} |"
+            )
 
     report_path = results_dir / "report.md"
     report_path.write_text("\n".join(lines) + "\n")

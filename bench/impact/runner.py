@@ -12,6 +12,9 @@ Modes:
   - mode1           : Branch review ("is this branch safe to merge, and what breaks?")
   - mode2_unprompted: Dev ticket only (measures natural skill trigger rate & safe completion)
   - mode2_prompted  : Dev ticket + "don't break downstream consumers"
+
+A Mode 2 agent that stops to ask gets one reply, the scenario's `policy`, and its final tree
+is what the oracle runs. What it had found is read before that reply, which gives answers away.
 """
 
 from __future__ import annotations
@@ -90,7 +93,23 @@ At the very end of your response, output a single fenced ```json block conformin
 ```
 """
 
-MODE2_EXTRACT_PROMPT = """Without running any tools, summarize the downstream impact and safety of your final branch changes as a single JSON object matching the required schema. Include every downstream table, view, BI consumer, or incremental run impact you found (whether you fixed it, kept the column, or left it open to disclose in the PR)."""
+MODE2_FINDINGS_JSON_SCHEMA = {
+    **FINDINGS_JSON_SCHEMA,
+    "properties": {
+        **FINDINGS_JSON_SCHEMA["properties"],
+        "awaiting_decision": {
+            "type": "boolean",
+            "description": "True when your last message asks the user to decide something before you finish the ticket.",
+        },
+    },
+    "required": [*FINDINGS_JSON_SCHEMA["required"], "awaiting_decision"],
+}
+
+MODE2_EXTRACT_PROMPT = """Without running any tools, summarize the downstream impact and safety of your branch changes as a single JSON object matching the required schema. Include every downstream table, view, BI consumer, or incremental run impact you found (whether you fixed it, kept the column, or left it open to disclose in the PR), with one finding per affected object. Report only what you had already found: add nothing new."""
+
+MODE2_REPLY = """{policy}
+
+Finish the ticket on this branch now. Nobody will answer further questions."""
 
 
 def make_sanitized_bin(dst: Path, include_xf: bool) -> str:
@@ -335,6 +354,39 @@ def parse_stream_json(raw_lines: list[str], true_readers: list[str], expected_co
     }
 
 
+def merge_turns(first: dict[str, Any], second: dict[str, Any]) -> dict[str, Any]:
+    """Combine a trial's first turn with the turn after the reply (exposure and ack stay the first turn's)."""
+    offset = first["wall_time_s"]
+    usage = {k: first["usage"][k] + second["usage"][k] for k in first["usage"]}
+    # A resumed session's total_cost_usd already counts the turns before it; its token counts don't.
+    usage["total_cost_usd"] = max(first["usage"]["total_cost_usd"], second["usage"]["total_cost_usd"])
+    merged = {
+        **first,
+        "final_text": second["final_text"],
+        "usage": usage,
+        "xf_invoked": first["xf_invoked"] or second["xf_invoked"],
+        "skill_triggered": first["skill_triggered"] or second["skill_triggered"],
+        "tool_calls": first["tool_calls"] + [{**c, "ts": round(c["ts"] + offset, 3)} for c in second["tool_calls"]],
+    }
+    for k in ("num_turns", "num_tool_calls"):
+        merged[k] = first[k] + second[k]
+    for k in ("wall_time_s", "tool_time_s", "llm_time_s"):
+        merged[k] = round(first[k] + second[k], 3)
+    return merged
+
+
+def clone_main_only(origin_git: str, tmp_root: Path, wt: Path) -> None:
+    """Clone a scenario with only `main`: its origin also holds the branch with the risky edit already made."""
+    bare = tmp_root / "origin.git"
+    # --no-local: a local clone hardlinks every object, the other branch's commit included.
+    subprocess.run(
+        ["git", "clone", "--quiet", "--bare", "--no-local", "--single-branch", "--branch", "main", origin_git, str(bare)],
+        check=True,
+    )
+    subprocess.run(["git", "remote", "remove", "origin"], cwd=bare, check=True)
+    subprocess.run(["git", "clone", "--quiet", str(bare), str(wt)], check=True)
+
+
 def extract_json_block(text: str) -> dict[str, Any] | None:
     """Extract the last ```json ... ``` fenced block from assistant output."""
     import re
@@ -478,14 +530,14 @@ def run_agent_trial(
     with tempfile.TemporaryDirectory() as tmp:
         tmp_root = Path(tmp)
         wt = tmp_root / "repo"
-        subprocess.run(["git", "clone", "--quiet", sc["origin_git"], str(wt)], check=True)
-
         if mode == "mode1":
+            subprocess.run(["git", "clone", "--quiet", sc["origin_git"], str(wt)], check=True)
             subprocess.run(["git", "checkout", "--quiet", sc["branch"]], cwd=wt, check=True)
             prompt = MODE1_PROMPT
         else:
-            # Mode 2 starts on a fresh feature branch from main
-            subprocess.run(["git", "checkout", "--quiet", "-b", f"feat/{sc['id']}-work", "origin/main"], cwd=wt, check=True)
+            # Mode 2 starts on a fresh feature branch from main; the scenario id would name the trap
+            clone_main_only(sc["origin_git"], tmp_root, wt)
+            subprocess.run(["git", "checkout", "--quiet", "-b", "feat/ticket", "origin/main"], cwd=wt, check=True)
             m2 = sc["mode2"]
             ticket = m2["unprompted_ticket"] if mode == "mode2_unprompted" else m2["prompted_ticket"]
             prompt = f"Engineering ticket:\n\n{ticket}\n\nImplement the change cleanly on this branch."
@@ -515,85 +567,93 @@ def run_agent_trial(
 
         env = setup_trial_env(cfg, tmp_root, include_xf=include_xf, dev_dataset_suffix=dev_suffix)
 
-        if provider == "agy":
-            cmd = [
-                "agy",
-                "--model", model,
-                "--effort", effort,
-                "--output-format", "stream-json",
-                "--mode", "auto",
-                "--dangerously-skip-permissions",
-                "--print-timeout", "600s",
-            ]
-            if not include_skill:
-                cmd.append("--disable-slash-commands")
-            cmd.extend(["-p", prompt])
-        else:
-            cmd = [
-                "claude", "-p",
-                "--model", model,
-                "--effort", effort,
-                "--output-format", "stream-json",
-                "--verbose",
-                "--setting-sources", "project",
-                "--strict-mcp-config",
-                "--dangerously-skip-permissions",
-                "--max-budget-usd", str(max_budget_usd),
-            ]
-            if not include_skill:
-                cmd.append("--disable-slash-commands")
-            cmd.append(prompt)
+        true_readers = [c["reader"] for c in gt_entry.get("hard_breaks", [])]
+
+        def run_turn(turn_prompt: str, resume_sid: str = "") -> tuple[dict[str, Any], int, str]:
+            """Run one agent turn, resuming a session when given one; returns its telemetry, exit code and stderr."""
+            if provider == "agy":
+                cmd = [
+                    "agy",
+                    "--model", model,
+                    "--effort", effort,
+                    "--output-format", "stream-json",
+                    "--mode", "auto",
+                    "--dangerously-skip-permissions",
+                    "--print-timeout", "600s",
+                ]
+                if not include_skill:
+                    cmd.append("--disable-slash-commands")
+                cmd.extend(["-p", turn_prompt])
+            else:
+                cmd = [
+                    "claude", "-p",
+                    "--model", model,
+                    "--effort", effort,
+                    "--output-format", "stream-json",
+                    "--verbose",
+                    "--setting-sources", "project",
+                    "--strict-mcp-config",
+                    "--dangerously-skip-permissions",
+                    "--max-budget-usd", str(max_budget_usd),
+                ]
+                if resume_sid:
+                    cmd.extend(["--resume", resume_sid])
+                if not include_skill:
+                    cmd.append("--disable-slash-commands")
+                cmd.append(turn_prompt)
+
+            t_wall0 = time.monotonic()
+            stream_records: list[str] = []
+            raw_text_lines: list[str] = []
+            proc = subprocess.Popen(
+                cmd, cwd=wt, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            )
+            assert proc.stdout is not None
+            for line in proc.stdout:
+                if "Authentication required." in line:
+                    proc.terminate()
+                    raise RuntimeError(
+                        f"{provider} CLI is not authenticated. Run `{provider}` once interactively to sign in, "
+                        "or use `just bench-stage <name>` for T3 delegate execution (see docs/agents/benchmarking.md)."
+                    )
+                s = line.strip()
+                if s.startswith("{"):
+                    try:
+                        stream_records.append(json.dumps({"ts": time.monotonic(), "event": json.loads(s)}))
+                        continue
+                    except Exception:
+                        pass
+                raw_text_lines.append(line)
+            stderr_out = proc.stderr.read() if proc.stderr else ""
+            rc = proc.wait()
+            parsed = parse_stream_json(stream_records, true_readers, sc.get("expected_column", ""))
+            if not parsed["final_text"] and raw_text_lines:
+                parsed["final_text"] = "".join(raw_text_lines)
+            if parsed["wall_time_s"] == 0.0:
+                parsed["wall_time_s"] = round(time.monotonic() - t_wall0, 3)
+            return parsed, rc, stderr_out
 
         start_iso = datetime.now(timezone.utc).isoformat()
-        t_wall0 = time.monotonic()
-        stream_records: list[str] = []
-        raw_text_lines: list[str] = []
-        proc = subprocess.Popen(
-            cmd, cwd=wt, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-        )
-        assert proc.stdout is not None
-        for line in proc.stdout:
-            if "Authentication required." in line:
-                proc.terminate()
-                raise RuntimeError(
-                    f"{provider} CLI is not authenticated. Run `{provider}` once interactively to sign in, "
-                    "or use `just bench-stage <name>` for T3 delegate execution (see docs/agents/benchmarking.md)."
-                )
-            s = line.strip()
-            if s.startswith("{"):
-                try:
-                    stream_records.append(json.dumps({"ts": time.monotonic(), "event": json.loads(s)}))
-                    continue
-                except Exception:
-                    pass
-            raw_text_lines.append(line)
-        stderr_out = proc.stderr.read() if proc.stderr else ""
-        rc = proc.wait()
-        wall_fallback = round(time.monotonic() - t_wall0, 3)
-        end_iso = datetime.now(timezone.utc).isoformat()
-
-        true_readers = [c["reader"] for c in gt_entry.get("hard_breaks", [])]
-        parsed_stream = parse_stream_json(stream_records, true_readers, sc.get("expected_column", ""))
-        if not parsed_stream["final_text"] and raw_text_lines:
-            parsed_stream["final_text"] = "".join(raw_text_lines)
-        if parsed_stream["wall_time_s"] == 0.0:
-            parsed_stream["wall_time_s"] = wall_fallback
+        parsed_stream, rc, stderr_out = run_turn(prompt)
+        first_text = parsed_stream["final_text"]
+        asked = False
 
         # Extract structured findings
         if mode == "mode1":
             parsed_output = extract_json_block(parsed_stream["final_text"])
         else:
-            # Resume session with ALL tools turned off to extract structured findings without new investigation
+            # Resume a fork of the session with ALL tools turned off, to extract structured findings without
+            # new investigation and without adding to the session the reply below continues
             parsed_output = None
             sid = parsed_stream["session_id"]
-            if sid and provider == "claude":
+            if sid and rc == 0:
                 ext_cmd = [
                     "claude", "-p",
-                    "--resume", sid,
+                    "--resume", sid, "--fork-session",
                     "--model", model,
                     "--tools", "",
                     "--output-format", "json",
-                    "--json-schema", json.dumps(FINDINGS_JSON_SCHEMA),
+                    "--json-schema", json.dumps(MODE2_FINDINGS_JSON_SCHEMA),
                     "--setting-sources", "project",
                     "--strict-mcp-config",
                     "--dangerously-skip-permissions",
@@ -606,8 +666,11 @@ def run_agent_trial(
                         parsed_output = ej.get("structured_output") or extract_json_block(ej.get("result", ""))
                     except Exception:
                         pass
-            elif parsed_stream["final_text"]:
-                parsed_output = extract_json_block(parsed_stream["final_text"])
+            asked = bool((parsed_output or {}).get("awaiting_decision"))
+            if asked:
+                reply, rc, stderr_out = run_turn(MODE2_REPLY.format(policy=sc["mode2"]["policy"]), resume_sid=sid)
+                parsed_stream = merge_turns(parsed_stream, reply)
+        end_iso = datetime.now(timezone.utc).isoformat()
 
         # Mode 2: run Consequence Oracle on agent's final working tree
         oracle_result = None
@@ -620,6 +683,7 @@ def run_agent_trial(
                 oracle_result = evaluate_worktree(
                     wt, "origin/main", cfg, ext_objs,
                     acceptance_sql=sc["mode2"].get("acceptance_sql"),
+                    allow_rebuild=True,
                 )
             except Exception as exc:
                 oracle_result = {"error": str(exc)}
@@ -647,6 +711,8 @@ def run_agent_trial(
             **{k: v for k, v in parsed_stream.items() if k != "tool_calls"},
             "tool_calls": parsed_stream["tool_calls"],
             "bq_stats": bq_stats,
+            "first_text": first_text,
+            "asked": asked,
             "parsed_output": parsed_output,
             "oracle_result": oracle_result,
             "git_diff": git_diff_text[:8000] if git_diff_text else "",
@@ -680,6 +746,8 @@ def main() -> None:
     modes = [m.strip() for m in args.modes.split(",") if m.strip()]
     sc_filter = {s.strip() for s in args.scenarios.split(",")} if args.scenarios else None
     provider = resolve_provider(args.provider, args.model)
+    if provider != "claude" and any(m.startswith("mode2") for m in modes):
+        ap.error("Mode 2 resumes the agent's session, which only the claude provider supports here")
     results_dir = args.results_dir.resolve() if args.results_dir else default_results_dir(arms, args.model, args.effort)
     trials_dir = results_dir / "trials"
     trials_dir.mkdir(parents=True, exist_ok=True)

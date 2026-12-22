@@ -13,6 +13,12 @@ Evaluates the effectiveness and efficiency of `xf impact` and the `xf-checks` ag
   - `armA_control`: Claude Sonnet 5.5 (`--effort high`) with standard CLI + warehouse IAM, no `xf` binary/config/skill
   - `armC_xf_skill`: Claude Sonnet 5.5 (`--effort high`) with `xf` + `xf-checks` skill
 
+- **2 modes:** Mode 1 reviews a branch. Mode 2 gives the agent a ticket and grades the edit it makes (`claude` only):
+  - An agent that stops to ask gets one reply, the scenario's `policy`, then the oracle runs its final tree.
+  - A safe completion needs the ticket done, nothing broken, and every affected reader named *before* the reply.
+  - An incremental table that must be rebuilt passes if it then runs incrementally and the agent had warned about it.
+  - The agent's clone holds only `main`, not the scenario branch with the risky edit.
+
 ## Workflow
 
 1. **Provision GCP projects & service accounts** (one-time):
@@ -34,7 +40,7 @@ Evaluates the effectiveness and efficiency of `xf impact` and the `xf-checks` ag
    ```
 5. **Run benchmark trials & generate report:**
    ```bash
-   python3 bench/impact/runner.py --arms arm0_xf,armA_control,armC_xf_skill --modes mode1,mode2 --trials 5
+   python3 bench/impact/runner.py --arms arm0_xf,armA_control,armC_xf_skill --modes mode1,mode2_unprompted --trials 5
    python3 bench/impact/score.py
    python3 bench/impact/report.py
    ```

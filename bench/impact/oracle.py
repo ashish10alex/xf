@@ -19,6 +19,8 @@ For each branch:
        - hard_break: query/run failed with an error introduced by this branch
        - semantic_change: query succeeded, but result rows/hash changed
        - no_effect: query succeeded with identical output
+       - needs_rebuild (Mode 2 only): the incremental run failed against the table as
+         deployed, but works once the table is rebuilt from the branch
   6. Deletes all shadow datasets on exit.
 """
 
@@ -149,10 +151,15 @@ def evaluate_worktree(
     cfg: dict[str, str],
     ext_objs: dict[str, Any],
     acceptance_sql: dict[str, Any] | None = None,
+    allow_rebuild: bool = False,
 ) -> dict[str, Any]:
     """
     Run the Consequence Oracle on `worktree` vs `base_ref`.
     Returns structured consequences + optional Mode 2 acceptance check result.
+
+    `allow_rebuild` is for Mode 2, where no code change alone can drop a column from a deployed
+    incremental table: when its run fails, rebuild it and run it incrementally once more. A
+    uniqueKey that still names the dropped column fails that second run, so it stays a hard_break.
     """
     prod_proj = cfg["BENCH_PROD_PROJECT"]
     agent_proj = cfg["BENCH_AGENT_PROJECT"]
@@ -279,27 +286,41 @@ def evaluate_worktree(
 
         try:
             # 3. Run changed actions in shadow WITHOUT --full-refresh (preserves incremental MERGE checks!)
-            for k in changed:
+            def run_changed(k: str, *flags: str) -> subprocess.CompletedProcess[str]:
                 schema, name = k.split(".", 1)
-                action_arg = f"{agent_proj}.{schema}_{shadow}.{name}"
-                r = subprocess.run(
+                return subprocess.run(
                     [
                         "dataform", "run",
                         f"--default-database={agent_proj}",
                         f"--default-location={loc}",
                         f"--schema-suffix={shadow}",
-                        f"--actions={action_arg}",
+                        f"--actions={agent_proj}.{schema}_{shadow}.{name}",
                         "--disable-assertions",
+                        *flags,
                     ],
                     cwd=worktree, capture_output=True, text=True,
                 )
+
+            for k in changed:
+                r = run_changed(k)
                 if r.returncode != 0:
                     err_txt = (r.stderr or r.stdout)[-600:].strip()
+                    outcome = "hard_break"
+                    if allow_rebuild and k in deployed_by_key and head_by_key[k].get("type") == "incremental":
+                        # Drop it first: BigQuery won't replace a table whose partitioning differs
+                        schema, name = k.split(".", 1)
+                        bq_query(agent_proj, loc, f"DROP TABLE IF EXISTS `{agent_proj}.{schema}_{shadow}.{name}`", fmt="none")
+                        rebuilt = run_changed(k, "--full-refresh")
+                        r2 = run_changed(k) if rebuilt.returncode == 0 else rebuilt
+                        if r2.returncode == 0:
+                            outcome = "needs_rebuild"
+                        else:
+                            err_txt = (r2.stderr or r2.stdout)[-600:].strip()
                     consequences.append({
                         "object": f"{prod_proj}.{k}",
                         "reader": f"{prod_proj}.{k} (incremental_run)",
                         "reader_kind": "self_incremental",
-                        "outcome": "hard_break",
+                        "outcome": outcome,
                         "error": err_txt,
                     })
 
@@ -490,6 +511,7 @@ def evaluate_worktree(
                 "consequences": consequences,
                 "hard_breaks": [c for c in consequences if c["outcome"] == "hard_break"],
                 "semantic_changes": [c for c in consequences if c["outcome"] == "semantic_change"],
+                "needs_rebuild": [c for c in consequences if c["outcome"] == "needs_rebuild"],
                 "acceptance": acceptance_result,
             }
         finally:
