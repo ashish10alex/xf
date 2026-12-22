@@ -15,8 +15,8 @@ Evaluates the effectiveness and efficiency of `xf impact` and the `xf-checks` ag
 
 - **2 modes:** Mode 1 reviews a branch. Mode 2 gives the agent a ticket and grades the edit it makes (`claude` only):
   - An agent that stops to ask gets one reply, the scenario's `policy`, then the oracle runs its final tree.
-  - A safe completion needs the ticket done, nothing broken, and every affected reader named *before* the reply.
-  - An incremental table that must be rebuilt passes if it then runs incrementally and the agent had warned about it.
+  - A safe completion needs the ticket done, nothing broken, no model deleted, and every affected reader named *before* the reply.
+  - An incremental table that must be rebuilt passes if it then runs incrementally and the agent had warned that the next run needs the rebuild. Saying the run works without one fails.
   - The agent's clone holds only `main`, not the scenario branch with the risky edit.
 
 ## Workflow
