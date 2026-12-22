@@ -857,7 +857,7 @@ export function ScratchPage() {
     document.title = SC.standalone ? 'xf · ' + sc.site() + ' scratch' : SC.popout ? 'xf · ' + S.boot.name + ' · scratch' : 'xf · scratch';
     return () => { document.title = 'xf · ' + S.boot.name; };
   }, [SC.standalone, SC.popout, S.boot && S.boot.name, S.caps && S.caps.warehouse]);
-  const k = (list) => list.map(([a, b]) => html`<span class="key"><kbd>${a}</kbd> ${b}</span>`);
+  const k = (list) => html`<span class="keys">${list.map(([a, b]) => html`<span class="key"><kbd>${a}</kbd> ${b}</span>`)}</span>`;
   const focus = SC.focus;
   const card = cardHints();
   const canSwitchWh = SC.standalone && S.scratchWarehouses && S.scratchWarehouses.length > 1;
