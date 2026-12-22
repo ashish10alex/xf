@@ -225,13 +225,16 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined' && window.a
   });
   // A tick a second notes the page not answering for a while (a long
   // task: a slow draw, a loop), while it shows: a hidden page's timers
-  // are slowed anyway. Every 5s it notes requests still going after 15s.
+  // are slowed anyway. The browser also slows an idle page's timers while
+  // it still counts as shown, to a tick every 2s or a little over, so only
+  // a gap of 2.5s or more is noted.
+  // Every 5s it notes requests still going after 15s.
   let tickAt = Date.now(), ticks = 0;
   setInterval(() => {
     const now = Date.now();
     const late = now - tickAt - 1000;
     tickAt = now;
-    if (late > 1000 && !document.hidden) note(`page did not answer for ${((late + 1000) / 1000).toFixed(1)}s · ${stateOf()}`, true);
+    if (late >= 1500 && !document.hidden) note(`page did not answer for ${((late + 1000) / 1000).toFixed(1)}s · ${stateOf()}`, true);
     if (++ticks % 5) return;
     for (const r of inflight) {
       if (r.warned || now - r.t < 15000) continue;
