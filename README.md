@@ -39,7 +39,7 @@ The checks only dry run and read metadata: free, and nothing is run.
 - [xf web](docs/xf-web.md)
 - [dbt projects](docs/dbt.md)
 - [Settings and API runs](docs/settings.md)
-- [neovim](docs/neovim.md) · [Windows](docs/windows.md) · [Troubleshooting](docs/troubleshooting.md)
+- [neovim](docs/neovim.md) · [Rex](contrib/rex/README.md) · [Windows](docs/windows.md) · [Troubleshooting](docs/troubleshooting.md)
 - [Development](docs/development.md) · [Privacy](PRIVACY.md)
 
 MIT [License](LICENSE).
