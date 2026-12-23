@@ -385,39 +385,48 @@ func jobProject(g *project.Graph, t project.Target) string {
 	return p
 }
 
-// Proxies are the upstream Dev Targets of selected in g that are Proxy
-// Views: they read prod whether or not defer to prod is on.
+// Proxies are the Proxy Views a run of selected in g reads: they read prod
+// whether or not defer to prod is on. A view or property graph built in dev
+// reads its own upstreams each time it is read, so those are looked at too; a
+// table's data is what its last build read, so what is upstream of one isn't.
 func Proxies(ctx context.Context, g *project.Graph, selected []project.ActionID, l *Lookups) ([]project.Target, error) {
-	isSelected := map[project.ActionID]bool{}
-	for _, id := range selected {
-		isSelected[id] = true
-	}
-	var ups []project.Target
 	seen := map[project.ActionID]bool{}
 	for _, id := range selected {
-		a := g.Actions[id]
-		if a == nil {
-			continue
-		}
-		for _, t := range a.DependencyTargets {
-			if dep := g.Actions[t.ID()]; isSelected[t.ID()] || seen[t.ID()] || dep != nil && dep.Kind.External() {
-				continue
-			}
-			seen[t.ID()] = true
-			ups = append(ups, t)
-		}
-	}
-	if len(ups) == 0 {
-		return nil, nil
-	}
-	listings, err := l.listAll(ctx, ups)
-	if err != nil {
-		return nil, err
+		seen[id] = true
 	}
 	var out []project.Target
-	for _, t := range ups {
-		if listings[t.Database+"."+t.Schema].proxy(t.Name) {
-			out = append(out, t)
+	for next := selected; len(next) > 0; {
+		var ups []project.Target
+		for _, id := range next {
+			a := g.Actions[id]
+			if a == nil {
+				continue
+			}
+			for _, t := range a.DependencyTargets {
+				if dep := g.Actions[t.ID()]; seen[t.ID()] || dep != nil && dep.Kind.External() {
+					continue
+				}
+				seen[t.ID()] = true
+				ups = append(ups, t)
+			}
+		}
+		listings, err := l.listAll(ctx, ups)
+		if err != nil {
+			if len(out) > 0 {
+				break // the ones found are enough to ask about
+			}
+			return nil, err
+		}
+		next = nil
+		for _, t := range ups {
+			ls, dep := listings[t.Database+"."+t.Schema], g.Actions[t.ID()]
+			switch {
+			case ls.proxy(t.Name):
+				out = append(out, t)
+			case dep == nil:
+			case dep.Kind == project.KindView && ls.has(t.Name), dep.Kind == project.KindPropertyGraph: // no listing has graphs
+				next = append(next, t.ID())
+			}
 		}
 	}
 	return out, nil

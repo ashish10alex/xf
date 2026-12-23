@@ -42,10 +42,10 @@ So a run that needs a decision stops with exit code 3, and stderr names the flag
   `--defer-allow-stale` runs all the same.
 - **A table that cannot be deferred** (in neither place, no read access to prod, no dev dataset): there is no flag that allows it.
   The tool's own `--include-deps` builds it in dev.
-- **Proxy Views left over, with `--defer` not given** (Dataform): the run would read prod.
+- **Proxy Views left over, with `--defer` not given** (Dataform): the run would read prod, directly or through a view or property graph built in dev.
   `--include-deps` builds those tables in dev.
   `--allow-proxy-views` runs all the same.
-- A function or procedure is added to the run, as in xf web.
+- A function, procedure or property graph is added to the run, as in xf web, also to a run by tag.
 
 **`--dry-run` is xf's, in both tools, with or without `--defer`.**
 Dataform's own `--dry-run` would fail on every upstream table that is not built in dev, unless xf first wrote Proxy Views. xf's dry run writes nothing and costs nothing.

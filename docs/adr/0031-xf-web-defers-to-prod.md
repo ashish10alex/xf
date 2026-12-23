@@ -70,7 +70,7 @@ All the extension's checks before a run come as xf web dialogs:
 - **Stale Deferrals:** the dialog offers to build the changed ones first (only those are added to the run), to run with dependencies, or to run anyway.
 - **An API run** asks once per repository whether the runner (the repository's service account) can read the prod datasets.
 - **A function, procedure or property graph** cannot be a view, so the run builds it in dev.
-- **With defer off,** a Proxy View left from an earlier run still makes the run read prod. The run warns and offers to run with dependencies.
+- **With defer off,** a Proxy View left from an earlier run still makes the run read prod, directly or through a view or property graph built in dev. The run warns and offers to run with dependencies.
 
 **Cleanup.**
 A palette command removes the project's Proxy Views.

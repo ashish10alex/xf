@@ -196,6 +196,42 @@ func TestResolveProxyCountsAsMissingAndForbiddenProd(t *testing.T) {
 	}
 }
 
+// A run reads prod through what it reads live in dev: views and property
+// graphs, but not the tables built from them.
+func TestProxiesUnderViewsAndGraphs(t *testing.T) {
+	dt := func(name string) project.Target { return tgt("p", "dev", name) }
+	raw := tgt("p", "dev_raw", "raw")
+	a := func(name string, kind project.ActionKind, deps ...project.Target) *project.Action {
+		return act(dt(name), dt(name), kind, deps...)
+	}
+	g := project.NewGraph([]*project.Action{
+		act(raw, raw, project.KindTable),
+		a("view", project.KindView, raw), a("graph", project.KindPropertyGraph, dt("view")),
+		a("table", project.KindTable, raw), a("unbuilt", project.KindView, raw),
+		a("by_view", project.KindTable, dt("view")), a("by_graph", project.KindView, dt("graph")),
+		a("by_table", project.KindView, dt("table")), a("by_unbuilt", project.KindView, dt("unbuilt")),
+	})
+	f := &fakeBQ{datasets: map[string][]warehouse.LabelledTable{
+		"p.dev":     {{ID: "view"}, {ID: "table"}},
+		"p.dev_raw": {{ID: "raw", Labels: map[string]string{ProxyLabel: "true"}}},
+	}}
+	for _, tt := range []struct {
+		selected []project.ActionID
+		want     bool
+	}{
+		{[]project.ActionID{"p.dev.by_view"}, true},
+		{[]project.ActionID{"p.dev.by_graph"}, true},
+		{[]project.ActionID{"p.dev.by_table"}, false},
+		{[]project.ActionID{"p.dev.by_unbuilt"}, false},
+		{[]project.ActionID{"p.dev.by_view", "p.dev.view", "p.dev_raw.raw"}, false}, // builds them all
+	} {
+		got, err := Proxies(context.Background(), g, tt.selected, lookupsOf(f))
+		if err != nil || (len(got) == 1 && got[0] == raw) != tt.want || len(got) > 1 {
+			t.Errorf("%v: %v %v, want raw's %v", tt.selected, got, err, tt.want)
+		}
+	}
+}
+
 func TestBuiltInDev(t *testing.T) {
 	f := &fakeBQ{
 		datasets: map[string][]warehouse.LabelledTable{"dev-proj.sales_dev": {

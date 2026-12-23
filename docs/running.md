@@ -82,7 +82,7 @@ The switch is the project's engine's, so nvim's dry runs (`xf lsp`) follow it to
   For the actions on show, every upstream table that isn't built in dev and is in prod is read from prod: the SQL in pane 2, its columns and every dry run read the prod table instead.
   Before a run, xf makes a view at each such dev table that selects everything from the prod one (a *proxy view*, labelled `dataform_tools_proxy`, as the extension's are), so Dataform's own run reads prod through the dev names.
   A run asks first when it would fail (a table in neither place, no read access to prod, a dev dataset that doesn't exist: xf never makes one), when a table it reads from prod changed on your branch (build those first, run with dependencies, or run anyway), and, once per project, for an API run, whose service account needs read access to the prod datasets.
-  Functions, procedures and property graphs can't be views: the run builds them in dev (a run by tag, which nothing can be added to, asks instead when it reads a graph that isn't built there).
+  Functions, procedures and property graphs can't be views: the run builds them in dev (xf web can't add to a run by tag, so that asks instead when it reads a graph that isn't built there; `xf run --tags` adds it).
   A real build of a table replaces its proxy view; "Defer to prod: remove proxy views" removes the rest, and turning defer off offers to.
 - **dbt** does it itself: xf parses the merge-base with `dbtProdTarget` and gives that manifest to its compiles and to runs as `--defer --defer-state`. xf writes no views.
 
@@ -98,9 +98,9 @@ In Dataform, `--actions` takes names as compiled, with any table prefix, as `dat
 - `--defer` defers to prod for this run alone, as described above, whatever xf web's switch says (and without changing it).
   It needs `prodCompilerOptions` or `dbtProdTarget`, and refuses flags that change the compile (`--vars`, `--schema-suffix`, `--target` …): set those in the config instead.
 - What xf web asks before a run, `xf run` refuses with exit code 3, saying which flag decides it: `--defer-build-changed` builds tables read from prod that your branch changes first, in the same run (dbt too), and `--defer-allow-stale` runs all the same.
-  Without `--defer`, proxy views left by an earlier run stop it too, until you pass `--defer`, `--include-deps` or `--allow-proxy-views`.
+  Without `--defer`, proxy views left by an earlier run stop it too, also when the run reads them through a view or property graph built in dev, until you pass `--defer`, `--include-deps` or `--allow-proxy-views`.
 - `--dry-run` runs nothing and writes nothing: it dry runs the SQL of what the run builds (reading prod, with `--defer`) and prints the plan, as JSON with `--json`.
-  A table the run builds first isn't counted as a failure.
+  A table the run builds first, or makes a proxy view for, isn't counted as a failure.
 - `--defer-remove-views` removes the project's proxy views (with a selection, those upstream of it); with `--dry-run` it lists them.
 
 Exit codes: the tool's own for a run; 1 when a dry run failed; 3 when the run needs a decision; 4 when xf couldn't check it.
