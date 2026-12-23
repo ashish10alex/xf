@@ -4,7 +4,7 @@
 
 `I` shows the column impact of the same changed actions, as the Markdown report a pull request gets; `y` copies it.
 Every changed table, view and incremental table is dry run and compared with its table in BigQuery, and Dataplex Data Lineage is asked who reads the columns it drops or retypes, and the tables it deletes.
-Lineage doesn't record what a Dataform [property graph](https://github.com/dataform-co/dataform/blob/main/docs/property_graphs.md) reads, so xf finds those readers in the compile: a graph reads a column its keys, edge columns or property expressions name, or one its node exposes with `PROPERTIES ALL COLUMNS`, and a table any of its node or edge tables come from.
+Lineage doesn't record what a Dataform [property graph](https://github.com/dataform-co/dataform/blob/main/docs/property_graphs.md) reads, so xf finds those readers in the compile: a graph reads a column its keys, edge columns or property expressions name, or one its node exposes with `PROPERTIES ALL COLUMNS`, a metric reads what the properties it is made of read, and a table any of its node or edge tables come from.
 A dbt project on Databricks is checked there instead, on its SQL warehouse and with Unity Catalog's lineage, and its report names the warehouse ([Databricks](dbt.md#databricks)).
 
 The report is a ledger.

@@ -67,6 +67,42 @@ func TestGraphReaders(t *testing.T) {
 	}
 }
 
+// BigQuery resolves the names in a metric to the node's properties, never to
+// its table's columns.
+func TestGraphReadersFollowMetrics(t *testing.T) {
+	a := &project.Action{ID: "p.g.G", Kind: project.KindPropertyGraph, GraphTables: []project.GraphTable{{
+		Name: "Order", Source: project.Target{Database: "p", Schema: "d", Name: "orders"}, Columns: []string{"id"},
+		Properties: []project.GraphProperty{
+			{Name: "id", Expression: "id"},
+			{Name: "half", Expression: "MEASURE(SAFE_DIVIDE(AGG(gross), 2))"}, // before what it is made of
+			{Name: "usd", Expression: "amount * rate"},
+			{Name: "gross", Expression: "MEASURE(SUM(usd))"},
+			{Name: "country", Expression: "UPPER(country_code)"},
+			{Name: "countries", Expression: "MEASURE(COUNT(DISTINCT country))"},
+			{Name: "day", Expression: "DATE(created_at)"},
+		},
+	}}}
+	g := project.NewGraph([]*project.Action{a})
+	for column, want := range map[string][]string{
+		"amount":       {"half", "usd", "gross"},
+		"country_code": {"country", "countries"},
+		"country":      nil, // a column only sharing its name with a property
+		"usd":          nil,
+		"sum":          nil, // functions
+		"date":         nil,
+		"count":        nil,
+		"created_at":   {"day"},
+	} {
+		var got []string
+		for _, l := range GraphReaders(g, "p.d.orders", column) {
+			got = append(got, l.Column)
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: read by %v, want %v", column, got, want)
+		}
+	}
+}
+
 // A key, or an edge's column, that no property exposes is still read.
 func TestGraphReadersKeysAndEdgeColumns(t *testing.T) {
 	a := &project.Action{ID: "p.g.G", Kind: project.KindPropertyGraph, GraphTables: []project.GraphTable{
