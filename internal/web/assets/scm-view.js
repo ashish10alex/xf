@@ -7,7 +7,7 @@ import { h } from './vendor/preact.mjs';
 import { useLayoutEffect, useRef, useState } from './vendor/hooks.mjs';
 import htm from './vendor/htm.mjs';
 import * as cm from './vendor/codemirror.mjs';
-import { S, redraw, setFocus, hooks, pageFindHasKeys } from './state.js';
+import { S, cutTitle, redraw, setFocus, hooks, pageFindHasKeys } from './state.js';
 import { openBranches } from './branches.js';
 import { showMenu } from './ctx-menu.js';
 import { createEditor } from './editor.js';
@@ -178,7 +178,7 @@ function RefPill({ rf, color }) {
   const style = rf.kind === 'head' || rf.kind === 'remote' ? '--ref-c:' + color : '';
   if (rf.compact) return html`<span class=${cls} style=${style} title=${rf.name}>☁</span>`;
   const icon = rf.kind === 'head' ? '◎' : rf.kind === 'remote' ? '☁' : rf.kind === 'tag' ? '⚑' : '⎇';
-  return html`<span class=${cls} style=${style} title=${rf.name}><span class="scm-g-ref-ico">${icon}</span><span class="scm-g-ref-name">${rf.name}</span></span>`;
+  return html`<span class=${cls} style=${style} onMouseMove=${cutTitle(rf.name, '.scm-g-ref-name')}><span class="scm-g-ref-ico">${icon}</span><span class="scm-g-ref-name">${rf.name}</span></span>`;
 }
 
 function CommitGraphRow({ r, cur, focused }) {
@@ -466,7 +466,7 @@ function ShipCard() {
   const canAmend = !st.op && !!st.head;
   return html`<div class=${'scm-commit scm-mode-' + s.mode} ref=${ref}>
     <div class="scm-card-top">
-      <span class=${'scm-scope ' + scope[0]} title=${scope[1]}><span>${scope[1]}</span></span>
+      <span class=${'scm-scope ' + scope[0]} onMouseMove=${cutTitle(scope[1], 'span')}><span>${scope[1]}</span></span>
       <span class="spacer"></span>
       ${canAmend && html`<button class=${'scm-amend' + (G.amend ? ' on' : '')} aria-pressed=${G.amend ? 'true' : 'false'}
         title=${G.amend ? 'stop amending HEAD (A)' : 'amend the last commit, unless it is pushed (A)'} onMouseDown=${act(sc.amend)}>amend</button>`}
@@ -592,7 +592,7 @@ function Remote({ busy, title, run, icon }) {
 function Failed() {
   if (!G.failed || sc.busyShown()) return null;
   const last = sc.failedLine(G.failed);
-  return html`<div class="scm-status failed" title="show the git output" onMouseDown=${act(sc.openOutput)}>
+  return html`<div class="scm-status failed" onMouseDown=${act(sc.openOutput)}>
     <span>${last}</span><span class="spacer"></span><span class="dim">output ›</span></div>`;
 }
 
@@ -603,7 +603,7 @@ function OpBanner() {
   const left = st.conflicts.length;
   return html`<div class="scm-op">
     <span class="scm-op-what"><b>${st.op}</b> in progress${left ? html` · <span class="warn">${left} in conflict</span>` : ' · conflicts resolved'}</span>
-    <button class="plain danger" title=${'abort the ' + st.op} onMouseDown=${act(sc.askAbort)}>Abort</button>
+    <button class="plain danger" onMouseDown=${act(sc.askAbort)}>Abort</button>
   </div>`;
 }
 
@@ -642,7 +642,7 @@ function DockHead({ r, cur, focused }) {
 // Sash is the handle above the region: a drag sets its height, kept on
 // release.
 function Sash() {
-  return html`<div class="scm-sash" title="drag to resize"
+  return html`<div class="scm-sash"
     onPointerDown=${(e) => {
       e.preventDefault();
       e.stopPropagation();

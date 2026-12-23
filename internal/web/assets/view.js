@@ -195,13 +195,6 @@ function ActionsPane({ fill }) {
 
 // ---- 2 lineage ----
 
-// titleIfCut gives a lineage row its name on hover only when the pane cuts
-// it off. On each move, as a resize or a jump changes the row in place.
-function titleIfCut(row, id) {
-  const name = row.querySelector('.lin-name');
-  row.title = name.scrollWidth > name.clientWidth ? id : '';
-}
-
 // LineageBody is pane 2's lineage tab: what the action reads and what reads
 // it, one per row: its kind, then its project and dataset (dim) and table,
 // in which a prefix or suffix shows.
@@ -214,7 +207,7 @@ function LineageBody() {
     if (r.header) return html`<div class="lin-header dim">${r.header}</div>`;
     if (r.none) return html`<div class="dim lin-none">  none</div>`;
     const a = r.ref, sel = i === S.lineageCursor && S.focus === 'lineage';
-    return html`<div class=${'lin-row' + (sel ? ' sel' : '') + (a.external || a.unknown ? ' ext' : '')} onMouseMove=${(e) => titleIfCut(e.currentTarget, a.id)}
+    return html`<div class=${'lin-row' + (sel ? ' sel' : '') + (a.external || a.unknown ? ' ext' : '')} onMouseMove=${st.cutTitle(a.id, '.lin-name')}
         onMouseDown=${(e) => { e.stopPropagation(); st.clickLineage(i, false); }}
         onDblClick=${() => st.clickLineage(i, true)}
         ref=${(el) => { if (el && sel) scrollNearest(el); }}>
@@ -552,7 +545,7 @@ function ColumnsBody() {
           onFocus=${() => { c.typing = true; c.focusType = false; st.setFocus('sql'); }}
           onBlur=${() => { if (!c.focusType) c.typing = false; }}
           onKeyDown=${(e) => colFilterKey(e)} />
-        ${c.name && html`<button class="col-search-clear" title="Clear search (esc)" onMouseDown=${(e) => { e.preventDefault(); c.name = ''; c.cursor = 0; redraw(); }}>×</button>`}
+        ${c.name && html`<button class="col-search-clear" aria-label="Clear search" onMouseDown=${(e) => { e.preventDefault(); c.name = ''; c.cursor = 0; redraw(); }}>×</button>`}
       </div>
       <div class=${'col-search-box type-box' + (c.type ? ' active' : '')}>
         <input class="col-search-input" value=${c.type} placeholder="Type, e.g. INT64…" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off"
@@ -561,7 +554,7 @@ function ColumnsBody() {
           onFocus=${() => { c.typing = true; c.focusType = true; st.setFocus('sql'); }}
           onBlur=${() => { if (c.focusType) c.typing = false; }}
           onKeyDown=${(e) => colFilterKey(e)} />
-        ${c.type && html`<button class="col-search-clear" title="Clear type filter" onMouseDown=${(e) => { e.preventDefault(); c.type = ''; c.cursor = 0; redraw(); }}>×</button>`}
+        ${c.type && html`<button class="col-search-clear" aria-label="Clear type filter" onMouseDown=${(e) => { e.preventDefault(); c.type = ''; c.cursor = 0; redraw(); }}>×</button>`}
       </div>
       <span class="dim col-count">${fields.length === total ? `${total} column${total === 1 ? '' : 's'}` : `${fields.length} of ${total}`}</span>
     </div>`}
@@ -629,7 +622,7 @@ function SQLPane() {
     copyTimer.current = setTimeout(() => setCopiedSQL(false), 1800);
   };
   const hasSQL = on === 'sql' && !!(v && v.sql && !v.sql.empty && v.sql.plain && v.sql.plain.length);
-  const copyBtn = hasSQL && html`<span class=${'tab-btn sql-copy-btn' + (copiedSQL ? ' copied' : '')} role="button" tabindex="0" title="Copy compiled SQL" aria-label="Copy compiled SQL"
+  const copyBtn = hasSQL && html`<span class=${'tab-btn sql-copy-btn' + (copiedSQL ? ' copied' : '')} role="button" tabindex="0" aria-label="Copy compiled SQL"
     onMouseDown=${(e) => { e.stopPropagation(); e.preventDefault(); doCopySQL(); }}
     onKeyDown=${(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); doCopySQL(); } }}>${copiedSQL ? '✓ copied' : 'copy sql'}</span>`;
   return html`<${Pane} id="sql" focused=${S.focus === 'sql' || S.focus === 'lineage'} cls="sql-pane"
@@ -682,7 +675,7 @@ function ErrorsBody() {
         ${where && html`<div class="err-where"><span class="link">${where}</span></div>`}
       </div>`;
     })}
-    <div class="dim errs-hint">run <code>${cmd}</code><button class="log-copy" title=${cmd}
+    <div class="dim errs-hint">run <code>${cmd}</code><button class="log-copy"
       onMouseDown=${(ev) => { ev.stopPropagation(); ev.preventDefault(); st.copy(cmd, 'copied the command'); }}>copy</button> in a terminal for the full output</div>
   </div>`;
 }
@@ -698,8 +691,8 @@ function FixBox({ fix, run }) {
     ${fix.command && html`<div class="fix-cmd"><span class="dim">$ </span>${fix.command}</div>`}
     ${fix.note && html`<div class="fix-note dim">${fix.note}</div>`}
     ${fix.command && html`<div class="fix-actions">
-      ${S.caps.terminal && !fix.noRun && html`<button class="fix-run" title="type it into the terminal tab and press enter" onMouseDown=${act(run)}>▸ run in terminal</button>`}
-      <button class="fix-copy" title=${fix.command} onMouseDown=${act(() => st.copy(fix.command, 'copied the command'))}>copy</button>
+      ${S.caps.terminal && !fix.noRun && html`<button class="fix-run" onMouseDown=${act(run)}>▸ run in terminal</button>`}
+      <button class="fix-copy" onMouseDown=${act(() => st.copy(fix.command, 'copied the command'))}>copy</button>
     </div>`}
   </div>`;
 }
@@ -768,13 +761,13 @@ function SourcePane() {
       <span class="spacer"></span>
       ${canRecreate && html`<button class="src-bar-btn" title="write the editor’s text back to disk"
         onMouseDown=${(ev) => { ev.preventDefault(); ev.stopPropagation(); src.recreateDeleted(); }}>recreate</button>`}
-      <button class="src-bar-btn" title=${SRC.dirty ? 'discard unsaved changes and close' : 'close this file'}
+      <button class="src-bar-btn"
         onMouseDown=${(ev) => { ev.preventDefault(); ev.stopPropagation(); src.closeDeleted(); }}>${SRC.dirty ? 'discard & close' : 'close'}</button>
     </div>`}
     ${svgSource && html`<div class="src-img-bar">
       <span class="src-img-meta">SVG source</span>
       <span class="spacer"></span>
-      <button class="src-bar-btn" title="Preview SVG image"
+      <button class="src-bar-btn"
         onMouseDown=${(ev) => { ev.preventDefault(); ev.stopPropagation(); src.toggleImageSource(); }}>preview</button>
     </div>`}
     ${d ? html`<${DiffHost} d=${d}><${SourceBox} /><//>` : img ? html`<${ImageHost} v=${SRC.view} />` : html`<${SourceBox} />`}
@@ -877,7 +870,7 @@ function JobsBar({ jobs, shown }) {
     const done = s.succeeded + s.failed + s.skipped;
     const seg = (k, cls) => k > 0 && html`<span class=${cls} style=${{ width: (100 * k) / s.actions + '%' }}></span>`;
     const part = (k, cls, label) => k > 0 && html`<span class=${cls}>${label}</span>`;
-    progress = html`<span class="jobs-progress" title=${done + ' of ' + s.actions + ' actions done'}>
+    progress = html`<span class="jobs-progress">
         ${seg(s.succeeded, 'ok')}${seg(s.failed, 'bad')}${seg(s.skipped, 'skip')}${seg(s.running, 'run')}</span>
       <span class="jobs-done"><b>${done}</b>/${s.actions} done</span>
       ${part(s.running, 'warn', `▶ ${s.running} running`)}${part(s.pending, 'dim', `· ${s.pending} pending`)}
@@ -897,7 +890,7 @@ function JobsBar({ jobs, shown }) {
           if (e.key === 'Escape') { e.preventDefault(); leave(e.currentTarget, true); }
           else if (e.key === 'Enter' || e.key === 'ArrowDown') { e.preventDefault(); leave(e.currentTarget, false); }
         }} />
-      ${S.jobsQuery && html`<button class="col-search-clear" title="Clear search (esc)" onMouseDown=${(e) => { e.preventDefault(); st.setJobsQuery(''); redraw(); }}>×</button>`}
+      ${S.jobsQuery && html`<button class="col-search-clear" aria-label="Clear search" onMouseDown=${(e) => { e.preventDefault(); st.setJobsQuery(''); redraw(); }}>×</button>`}
     </div>
     ${shown !== n && html`<span class="dim col-count">${shown} of ${n}</span>`}
     <div class="jobs-summary">
@@ -1098,7 +1091,7 @@ function StatusLine() {
   const r = S.run;
   return html`<div class="status">
     <span class="badge">${b.backend.toUpperCase()}</span>
-    <${ProjectButton} /><span class="dim"> · </span><${BranchIndicator} /><span class="dim status-parts" title=${parts.join(' · ')}>${parts.map((p) => p + ' · ').join('')}</span>${state}
+    <${ProjectButton} /><span class="dim"> · </span><${BranchIndicator} /><span class="dim status-parts" onMouseMove=${st.cutTitle(parts.join(' · '))}>${parts.map((p) => p + ' · ').join('')}</span>${state}
     ${r && r.running && html`<span class="dim"> · </span><span class="warn">▶ running ${r.short}${r.api ? ' in GCP' : ''} (ctrl+c cancels)</span>`}
     ${scm.busyShown() && html`<span class="dim"> · </span><span class="warn git-busy" title="Source Control's ✕ (ctrl+g) stops it">${spinner()} git: ${scm.busyShown()}…</span>`}
     <span class="spacer"></span>
@@ -1417,7 +1410,7 @@ export function Palette() {
               onMouseMove=${() => { if (p.cursor !== i) { p.cursor = i; redraw(); } }}
               onMouseDown=${(e) => { e.preventDefault(); st.pickFromPalette(i); redraw(); }}>
             <span class="lead">${i === p.cursor ? '▸' : ''}</span><span class="pal-name">${it.title}</span>
-            <span class=${'state ' + (it.state === 'on' ? 'ok' : 'dim')} title=${it.state || ''}>${it.state || ''}</span>${st.paletteKeyHint(it) && html`<kbd>${st.paletteKeyHint(it)}</kbd>`}</div>`
+            <span class=${'state ' + (it.state === 'on' ? 'ok' : 'dim')} onMouseMove=${st.cutTitle(it.state || '')}>${it.state || ''}</span>${st.paletteKeyHint(it) && html`<kbd>${st.paletteKeyHint(it)}</kbd>`}</div>`
         : files
         ? html`<div class=${'pal-row two file' + (i === p.cursor ? ' sel' : '') + (it.git ? ' git-' + it.git : '') + (it.errors ? ' has-errors' : '')}
               key=${it.path} title=${fileWhy(it)}
@@ -2068,10 +2061,9 @@ function ChecksPage() {
     startTearDrag(e, { label: tearLabel, threshold: 28, onDetach: (dropPos) => st.popoutChecks({ dropPos }) });
   } : null;
   const tab = (w, label, k) => html`<button class=${'tab' + (which === w ? ' on' : '')}
-    title=${k + ' · tab goes round' + (canPopout ? ' · drag out for new window' : '')}
     onPointerDown=${canPopout ? (e) => startTearDrag(e, { label, threshold: 36, verticalOnly: true, onDetach: (dropPos) => st.popoutChecks({ which: w, dropPos }) }) : null}
     onClick=${() => { if (!wasDragged()) key(k)(); }}><kbd>${k}</kbd> ${label}</button>`;
-  const against = (api, label) => html`<button class=${'tab' + (o.api === api ? ' on' : '')} title="a switches"
+  const against = (api, label) => html`<button class=${'tab' + (o.api === api ? ' on' : '')}
     onClick=${o.api === api ? undefined : key('a')}>${label}</button>`;
   const standInMode = (prodOnly, label) => html`<button class=${'tab' + (!!S.costProdOnly === prodOnly ? ' on' : '')} title="p switches between sizing missing prod tables from dev vs prod only"
     onClick=${!!S.costProdOnly === prodOnly ? undefined : key('p')}>${label}</button>`;
@@ -2080,7 +2072,7 @@ function ChecksPage() {
     || [[st.commandsKey, 'commands'], ['j/k', 'scroll'], ...(tabs.length > 1 ? [['tab', 'Impact/Cost']] : []),
       ...(S.caps.terminal ? [[st.termKeyLabel, 'terminal']] : []), ['ctrl+q', S.checksPopout ? 'close' : 'back']];
   return html`<div class=${'app checks-page' + (o.api ? ' api' : '')}>
-    <header class=${'set-top' + (canPopout ? ' can-drag' : '')} onPointerDown=${onBarDrag} title=${canPopout ? 'Drag out to move Checks into its own window' : ''}>
+    <header class=${'set-top' + (canPopout ? ' can-drag' : '')} onPointerDown=${onBarDrag}>
       <h1><span class="badge">XF</span> Checks${o.api && html`<span class="gcp"> · GCP</span>`}</h1>
       <span class="dim">${S.boot.name}</span>
       ${S.checksPopout && html`<button class="link" title="Move Checks back to the project window" onClick=${() => st.dockChecks()}>↙ dock</button>`}
@@ -2095,7 +2087,7 @@ function ChecksPage() {
         onPointerDown=${(e) => startTearDrag(e, { label: tearLabel, threshold: 20, onDetach: (dropPos) => st.popoutChecks({ dropPos }) })}
         onClick=${() => { if (!wasDragged()) st.popoutChecks(); }}>↗ pop out</button>`}
       <${WindowsPill} />
-      <button class="link set-close" title=${S.checksPopout ? 'Close window (ctrl+q)' : 'Close (ctrl+q)'} onClick=${() => { if (S.checksPopout) st.closeChecksPopout(); else { st.closeChecks(); redraw(); } }}>× close</button>
+      <button class="link set-close" onClick=${() => { if (S.checksPopout) st.closeChecksPopout(); else { st.closeChecks(); redraw(); } }}>× close</button>
     </header>
     <${WithTerm}>
       <div class="checks-main">
@@ -2813,7 +2805,7 @@ function DeferSection() {
     // read for several tables is written once.
     body = html`<div class="defer-grid">${st.deferGroups(rows).map((g) => html`
       <span class=${'defer-label defer-' + g.tone}>${g.head}</span>
-      <span class="defer-ds mono" title=${g.ds}>${g.ds}</span>
+      <span class="defer-ds mono" onMouseMove=${st.cutTitle(g.ds)}>${g.ds}</span>
       <span class="defer-tables">${g.rows.map((r) => {
         const name = r.prod || r.dev;
         const t = name.slice(name.lastIndexOf('.') + 1);
@@ -2902,7 +2894,7 @@ function Project() {
 // cut: its folder steps back, its own name does not.
 function PickDetail({ p, words }) {
   const cut = Math.max(p.path.lastIndexOf('/'), p.path.lastIndexOf('\\')) + 1;
-  return html`<div class="pick-detail" title=${p.root}><span class="dim">${underline(p.path.slice(0, cut), words)}</span>${underline(p.path.slice(cut), words)}</div>`;
+  return html`<div class="pick-detail"><span class="dim">${underline(p.path.slice(0, cut), words)}</span>${underline(p.path.slice(cut), words)}</div>`;
 }
 
 // Picker is the projects xf has opened: the page with none open, or with
@@ -2952,7 +2944,7 @@ function Picker({ overlay }) {
           onMouseMove=${() => { if (S.pickerCursor !== i) { S.pickerCursor = i; redraw(); } }}
           onClick=${(e) => st.pickProject(i, false, e.shiftKey)}>
         <span class="lead">${i === S.pickerCursor ? '▸' : ''}</span>
-        <span class=${'pick-name' + (p.child ? ' pick-child' : '') + (p.found ? ' dim' : '')} title=${p.name}>${underline(nameOf(p), words)}</span><span class="pick-meta"><span class="pick-branch" title=${branchOf(p)}>${branchOf(p)}</span><span class=${'kind-word ' + (p.backend === 'dbt' ? 'k-inc' : 'k-tbl')}>${underline(p.backend, words)}</span></span><span class="dim pick-when"><${Badges} p=${p} />${p.when}</span></div>`)}`}
+        <span class=${'pick-name' + (p.child ? ' pick-child' : '') + (p.found ? ' dim' : '')} title=${p.child ? p.name : undefined} onMouseMove=${p.child ? undefined : st.cutTitle(p.name)}>${underline(nameOf(p), words)}</span><span class="pick-meta"><span class="pick-branch" onMouseMove=${st.cutTitle(branchOf(p))}>${branchOf(p)}</span><span class=${'kind-word ' + (p.backend === 'dbt' ? 'k-inc' : 'k-tbl')}>${underline(p.backend, words)}</span></span><span class="dim pick-when"><${Badges} p=${p} />${p.when}</span></div>`)}`}
       </div>`;
   const f = S.find;
   const sp = S.scratchPick;
@@ -2980,7 +2972,7 @@ function Picker({ overlay }) {
     : S.paths ? [...pathOpen('open', 'new tab'), ['tab', 'complete'], ['↑/↓', 'move'], ['ctrl+y', 'copy path'], ...scKey, ['esc', 'clear'], ['ctrl+c', 'quit']]
       : [['enter', 'open'], ['shift+enter', 'new tab'], ['↑/↓', 'move'], ['ctrl+y', 'copy path'], ['del', delWord()], ...rm, ...scKey, ['esc', 'clear search'], ['ctrl+c', 'quit']];
   const body = f ? html`<${FindList} />` : sp ? html`<${ScratchPick} />` : html`<${Leftovers} />${list}`;
-  const scratchBtn = canScratch && !sp && html`<button class="tool scratch-pick-btn" onMouseDown=${(e) => { e.preventDefault(); st.openScratchPicker(); redraw(); }} title="Open a standalone scratch query (ctrl+s)">Scratch <kbd>ctrl+s</kbd></button>`;
+  const scratchBtn = canScratch && !sp && html`<button class="tool scratch-pick-btn" onMouseDown=${(e) => { e.preventDefault(); st.openScratchPicker(); redraw(); }}>Scratch <kbd>ctrl+s</kbd></button>`;
   const sure = S.pickerConfirm;
   const footer = sure && sure.left
     ? html`<div class="footer warn">stop ${st.leftWords(sure.left)}? that xf stops, and what runs in it ends. <kbd>y</kbd> stops it, any other key keeps it</div>`
@@ -3120,7 +3112,7 @@ function AuthWarning({ cls = '', onDismiss = null } = {}) {
     })}
     <span class="auth-actions">
       <button class="link auth-more" onClick=${() => st.hooks.openSettings()}>details in settings</button>
-      ${onDismiss && html`<button class="link auth-dismiss" title="Dismiss banner" aria-label="Dismiss" onClick=${onDismiss}>✕</button>`}
+      ${onDismiss && html`<button class="link auth-dismiss" aria-label="Dismiss" onClick=${onDismiss}>✕</button>`}
     </span>
   </div>`;
 }
@@ -3172,7 +3164,7 @@ function FindList() {
   return html`<div class="picker-list find-list">
       <div class="query">
         <span class="prompt">⌕</span>
-        <span class="find-title" title=${f.shown}>${f.searching ? 'finding projects in ' : 'projects in '}<b>${f.shown}</b></span>
+        <span class="find-title" onMouseMove=${st.cutTitle(f.shown)}>${f.searching ? 'finding projects in ' : 'projects in '}<b>${f.shown}</b></span>
         <span class="dim count">${count}</span>
       </div>
       <div class=${'find-progress' + (f.searching ? ' on' : '')}></div>
@@ -3184,7 +3176,7 @@ function FindList() {
         onClick=${() => { f.cursor = i; st.toggleFound(i); redraw(); }}>
         <span class="lead">${i === f.cursor ? '▸' : ''}</span>
         <span class=${'find-tick' + (r.on ? ' on' : '')} role="checkbox" aria-checked=${r.on ? 'true' : 'false'} aria-disabled=${r.known ? 'true' : 'false'}>${r.known ? '·' : r.on ? '✓' : ''}</span>
-        <span class="pick-name" title=${r.name}>${r.name}</span>
+        <span class="pick-name" onMouseMove=${st.cutTitle(r.name)}>${r.name}</span>
         <span class=${'kind-word ' + (r.backend === 'dbt' ? 'k-inc' : 'k-tbl')}>${r.backend}</span>
         <span class="dim pick-root" title=${r.root}>${r.rel === '.' ? r.path : r.rel}</span>
         <span class="dim pick-when">${r.known ? 'listed already' : ''}</span>

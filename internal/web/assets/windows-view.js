@@ -4,7 +4,7 @@
 
 import { h } from './vendor/preact.mjs';
 import htm from './vendor/htm.mjs';
-import { redraw } from './state.js';
+import { cutTitle, redraw } from './state.js';
 import { W, windows, others, openWindows, closeWindows, bringForward } from './windows.js';
 
 const html = htm.bind(h);
@@ -108,7 +108,7 @@ export function WindowsList() {
               onMouseDown=${(e) => { e.preventDefault(); bringForward(w); }}>
             <span class="lead">${i === W.cursor ? '▸' : ''}</span>
             <span class="win-n">Window ${w.n}</span>
-            <span class="win-label" title=${w.label}>${w.label || '…'}</span>
+            <span class="win-label" onMouseMove=${cutTitle(w.label)}>${w.label || '…'}</span>
             ${w.self && html`<span class="faint">this window</span>`}
           </div>`)}
         </div>

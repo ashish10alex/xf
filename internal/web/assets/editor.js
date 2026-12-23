@@ -1213,7 +1213,6 @@ export function diagnosticCard(view, items, opts = {}) {
   copyBtn.type = 'button';
   copyBtn.className = 'cm-dcard-btn';
   copyBtn.textContent = 'copy';
-  copyBtn.title = 'Copy diagnostic';
   copyBtn.onmousedown = (e) => e.preventDefault();
   copyBtn.onclick = () => {
     const text = items.map((d) => {
@@ -1232,7 +1231,7 @@ export function diagnosticCard(view, items, opts = {}) {
     closeBtn.type = 'button';
     closeBtn.className = 'cm-dcard-btn cm-dcard-close';
     closeBtn.textContent = '×';
-    closeBtn.title = 'Close (Esc)';
+    closeBtn.setAttribute('aria-label', 'Close');
     closeBtn.onmousedown = (e) => e.preventDefault();
     closeBtn.onclick = () => opts.close();
     actions.append(closeBtn);

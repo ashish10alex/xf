@@ -850,7 +850,7 @@ export function SettingsPage() {
         <span class="set-tabs" role="group" aria-label="Scope">${scope('user', 'Global')}${project ? scope('project', 'Project') : ''}</span>
         <span class="set-tabs" role="group" aria-label="View">${mode('ui', 'UI')}${mode('json', 'JSON')}</span>`}
       ${view === 'overview' && html`<button class="link set-refresh" title="Read the info again (r)" onClick=${() => se.refreshInfo()}>refresh</button>`}
-      <button class="link set-close" title="Close (esc)" onClick=${() => se.closeSettings()}>× close</button>
+      <button class="link set-close" onClick=${() => se.closeSettings()}>× close</button>
     </header>
     ${SET.closing && se.hasDraft() && html`<div class="set-banner set-closing" role="alertdialog">Unsaved JSON draft${Object.keys(SET.json).filter((l) => se.hasDraft(l)).length > 1 ? 's' : ''}: save before closing?
       <span class="spacer"></span>

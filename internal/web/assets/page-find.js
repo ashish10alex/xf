@@ -672,7 +672,7 @@ function ensureBar() {
   const sep = document.createElement('span');
   sep.className = 'page-find-sep';
   sep.setAttribute('aria-hidden', 'true');
-  const closeBtn = mkBtn('page-find-btn', '×', 'Close find bar', 'Close (Esc)', () => close());
+  const closeBtn = mkBtn('page-find-btn', '×', 'Close find bar', '', () => close());
   actions.append(prevBtn, nextBtn, sep, closeBtn);
 
   input.addEventListener('input', () => {

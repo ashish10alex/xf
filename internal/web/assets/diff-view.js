@@ -150,7 +150,7 @@ export function DiffPane({ d, children }) {
       ${!v.new.exists && html`<span class="dim">deleted</span>`}
       <button class="plain" title="side by side or inline (t)" disabled=${width && width < narrowAt}
         onMouseDown=${(e) => { e.preventDefault(); sc.toggleDiffMode(); }}>${mode === 'side' ? 'inline' : 'side by side'}</button>
-      <button class="tree-close" title="end the difference (esc)" onMouseDown=${(e) => { e.preventDefault(); sc.endDiff(); }}>✕</button>
+      <button class="tree-close" aria-label="end the difference" onMouseDown=${(e) => { e.preventDefault(); sc.endDiff(); }}>✕</button>
     </div>
     <div class="diff-cols">
       ${mode === 'side' && html`<div key="old" class="diff-col old" ref=${oldBox}></div>`}

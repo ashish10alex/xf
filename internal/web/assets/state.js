@@ -3634,6 +3634,14 @@ export function clickLineage(i, jump) {
   redraw();
 }
 
+// cutTitle is an onMouseMove that has text, which an element shows, as its
+// hover only while the element (or sel in it) cuts it off. On each move, as
+// a resize or a redraw changes the element in place.
+export const cutTitle = (text, sel) => (e) => {
+  const el = e.currentTarget, part = sel ? el.querySelector(sel) : el;
+  el.title = part && part.scrollWidth > part.clientWidth ? text : '';
+};
+
 export { vim, toggleColumns, toggleIncremental, toggleFlag, startRun, toggleLineage, focusLog, nextTab, openKept, compile, openTable, copyTarget, copyPath, copySQL, openInEditor, showErrorsOrSay, openPalette as palette };
 
 // What other modules take from here, now kept in modules of their own.

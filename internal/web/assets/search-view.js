@@ -49,7 +49,7 @@ function Field({ name, placeholder, children }) {
       onInput=${(e) => sr.set(name, e.target.value)}
       onFocus=${() => { if (S.focus !== 'tree') { setFocus('tree'); redraw(); } }}
       onKeyDown=${(e) => { if (sr.boxKey(e)) { e.preventDefault(); e.stopPropagation(); redraw(); } }} />
-    ${name === 'query' && F.query && html`<button class="ps-clear" title="clear the search" onMouseDown=${act(sr.clear)}>×</button>`}
+    ${name === 'query' && F.query && html`<button class="ps-clear" aria-label="clear the search" onMouseDown=${act(sr.clear)}>×</button>`}
     ${children}
   </div>`;
 }
@@ -99,7 +99,7 @@ function Summary() {
   return html`<div class="ps-summary">
     ${text}${F.busy && html`<span class="dim"> · searching…</span>`}
     <span class="spacer"></span>
-    ${F.undo && html`<button class="ps-toggle" title="put back the files the last replace changed" onMouseDown=${act(sr.undoReplace)}>undo replace</button>`}
+    ${F.undo && html`<button class="ps-toggle" onMouseDown=${act(sr.undoReplace)}>undo replace</button>`}
     ${F.query && html`<button class="ps-tool" title="search again (R)" onMouseDown=${act(() => sr.search(0))}>⟳</button>`}
     ${v && sr.counts().files > 0 && (sr.allOpen()
       ? html`<button class="ps-tool" title="collapse all" onMouseDown=${act(sr.collapseAll)}>⊟</button>`

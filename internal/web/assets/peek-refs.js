@@ -118,7 +118,7 @@ class Peek {
     const title = el('span', 'ref-peek-title', titleOf(res, rows));
     title.title = res.tables.join('\n');
     const x = el('button', 'ref-peek-close', '×');
-    x.title = 'close (esc)';
+    x.setAttribute('aria-label', 'close');
     x.onclick = () => this.close();
     head.append(title, el('span', 'ref-peek-keys', '↑/↓ select · enter go there · esc close'), x);
 

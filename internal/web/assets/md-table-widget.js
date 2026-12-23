@@ -394,7 +394,6 @@ function gridButton(field) {
         b.type = 'button';
         b.tabIndex = -1;
         b.textContent = 'edit as grid';
-        b.title = 'show the tables as grids';
         // The editor keeps the keys until the grid takes them.
         dom.addEventListener('mousedown', (e) => {
           e.preventDefault();

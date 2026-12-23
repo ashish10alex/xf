@@ -4,7 +4,7 @@
 import { h } from './vendor/preact.mjs';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from './vendor/hooks.mjs';
 import htm from './vendor/htm.mjs';
-import { S, copy, redraw, hooks, openProjects, openWarehousePicker, openProfilePicker, commandsKey } from './state.js';
+import { S, copy, cutTitle, redraw, hooks, openProjects, openWarehousePicker, openProfilePicker, commandsKey } from './state.js';
 import { ThemeButton } from './theme-view.js';
 import { WindowsPill, startTearDrag, wasDragged } from './windows-view.js';
 import * as sc from './scratch.js';
@@ -146,12 +146,12 @@ function List() {
   const items = sc.filteredList();
   return html`<aside class="sc-list">
     <${Sash} which="list" axis="x" dir=${1} min=${140} max=${(el) => el.parentElement.getBoundingClientRect().width - 300} />
-    <div class="sc-list-head"><span>scratches</span><span><button class="link" title="A new empty scratch" onClick=${() => sc.newDraft()}>+ empty</button></span></div>
+    <div class="sc-list-head"><span>scratches</span><span><button class="link" onClick=${() => sc.newDraft()}>+ empty</button></span></div>
     ${showFilters && html`<div class="sc-tag-bar" role="group" aria-label="Filter scratches">
       ${tags.length > 0 && html`<button class=${'sc-fchip' + (!SC.tagFilter ? ' on' : '')} onClick=${() => sc.setTagFilter('')}>all</button>`}
-      ${tags.map((tag) => html`<button key=${tag} class=${'sc-fchip' + (SC.tagFilter === tag ? ' on' : '')} title=${'Filter by tag: ' + tag} onClick=${() => sc.setTagFilter(tag)}>${tag}</button>`)}
+      ${tags.map((tag) => html`<button key=${tag} class=${'sc-fchip' + (SC.tagFilter === tag ? ' on' : '')} onMouseMove=${cutTitle(tag)} onClick=${() => sc.setTagFilter(tag)}>${tag}</button>`)}
       ${showUntagged && html`<button class=${'sc-fchip' + (SC.tagFilter === sc.UNTAGGED ? ' on' : '')} onClick=${() => sc.setTagFilter(sc.UNTAGGED)}>untagged</button>`}
-      ${showProt && html`<button class=${'sc-fchip sc-fchip-prot' + (SC.protectedOnly ? ' on' : '')} title="Show protected scratches only" onClick=${() => sc.toggleProtectedFilter()}><${LockIcon} /><span>protected</span></button>`}
+      ${showProt && html`<button class=${'sc-fchip sc-fchip-prot' + (SC.protectedOnly ? ' on' : '')} onClick=${() => sc.toggleProtectedFilter()}><${LockIcon} /><span>protected</span></button>`}
     </div>`}
     <div class="sc-list-body"
       onDragOver=${(e) => {
@@ -296,12 +296,12 @@ function RunLine({ ctx = SC, cancel = sc.cancelRun, csvName = '' }) {
   const tab = run.tab === 'sql' ? 'sql' : 'rows';
   return html`<div class="sc-runline">
     <span class="set-tabs sc-tabs" role="group" aria-label="Show">
-      <button class=${'tab' + (tab === 'rows' ? ' on' : '')} title="The rows this job returned" onClick=${() => sc.setResultTab('rows', ctx)}>result</button>
+      <button class=${'tab' + (tab === 'rows' ? ' on' : '')} onClick=${() => sc.setResultTab('rows', ctx)}>result</button>
       <button class=${'tab' + (tab === 'sql' ? ' on' : '')} title=${ctx === SC ? 'The SQL this job ran: the selection, if a selection ran' : 'The SQL this job ran'} onClick=${() => sc.setResultTab('sql', ctx)}>SQL</button>
     </span>
     ${bits.map((b, i) => html`${i ? html`<span class="dim"> · </span>` : ''}${b}`)}
     <span class="spacer"></span>
-    ${tab === 'sql' && run.sql && html`<button class="link" title="Copy the SQL this job ran" onClick=${() => copy(run.sql, 'copied SQL')}>copy SQL</button>`}
+    ${tab === 'sql' && run.sql && html`<button class="link" onClick=${() => copy(run.sql, 'copied SQL')}>copy SQL</button>`}
     ${csv && html`<a class="link" href=${csv} download title=${'Every row of this result, streamed from ' + sc.site()}>⇩ export CSV</a>`}
     ${run.job && sc.jobURL(run.job) && html`<a class="link" href=${sc.jobURL(run.job)} target="_blank" rel="noopener" title="Open the job in the BigQuery console">job ↗</a>`}
   </div>`;
@@ -867,15 +867,15 @@ export function ScratchPage() {
     startScratchTearDrag(e, { label: 'Scratch', threshold: 28 });
   } : null;
   return html`<div class="app scratch-app">
-    <div class=${'status' + (canPopout ? ' can-drag' : '')} onPointerDown=${onBarDrag} title=${canPopout ? 'Drag out to move Scratch into its own window' : ''}>
+    <div class=${'status' + (canPopout ? ' can-drag' : '')} onPointerDown=${onBarDrag}>
       ${SC.standalone
         ? html`<span class="badge">XF</span><span class="dim"> · </span>${canSwitchWh
-            ? html`<button class="link sc-wh-btn" onClick=${() => sc.toggleWarehouseMenu()} title="Switch standalone scratch warehouse">${sc.site()} ▾</button>`
-            : html`<span>${sc.site()}</span>`}<span class="dim"> · </span><button class="link" onClick=${() => { openProjects(); redraw(); }} title="Switch or add a project">⇄ projects</button><span class="dim"> · </span>`
+            ? html`<button class="link sc-wh-btn" onClick=${() => sc.toggleWarehouseMenu()}>${sc.site()} ▾</button>`
+            : html`<span>${sc.site()}</span>`}<span class="dim"> · </span><button class="link" onClick=${() => { openProjects(); redraw(); }}>⇄ projects</button><span class="dim"> · </span>`
         : SC.popout
           ? html`<span class="badge">XF</span><span class="dim"> · </span><span>${S.boot.name}</span><span class="dim"> · </span><button class="link" onClick=${() => sc.dockScratch()} title="Move Scratch back to the project window">↙ dock</button><span class="dim"> · </span>`
-          : html`<button class="link" onClick=${() => sc.closeScratchView()} title="Back to the project (ctrl+q)">← ${S.boot.name}</button><span class="dim"> · </span><button class="link" onClick=${() => { openProjects(); redraw(); }} title="Switch or add a project">⇄ projects</button><span class="dim"> · </span>`}<button class="link" onClick=${() => sc.toggleList()} title="Show or hide the scratch list (cmd+b)">☰ scratches</button>
-      <span class="dim"> · </span><span title="The scratch file">${SC.cur && SC.cur.id ? SC.cur.id + '.sql' : SC.cur ? 'new scratch' : 'scratch'}</span>
+          : html`<button class="link" onClick=${() => sc.closeScratchView()} title="Back to the project (ctrl+q)">← ${S.boot.name}</button><span class="dim"> · </span><button class="link" onClick=${() => { openProjects(); redraw(); }}>⇄ projects</button><span class="dim"> · </span>`}<button class="link" onClick=${() => sc.toggleList()} title="Show or hide the scratch list (cmd+b)">☰ scratches</button>
+      <span class="dim"> · </span><span>${SC.cur && SC.cur.id ? SC.cur.id + '.sql' : SC.cur ? 'new scratch' : 'scratch'}</span>
       ${SC.cur && SC.cur.from && html`<span class="dim"> · from ${SC.cur.from}</span>`}
       ${SC.cur && SC.cur.protected && html`<span class="sc-status-lock" title="Protected from deletion"><${LockIcon} /></span>`}
       ${SC.cur && SC.cur.tag && html`<span class="sc-tag sc-status-tag">${SC.cur.tag}</span>`}

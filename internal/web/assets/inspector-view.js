@@ -44,7 +44,7 @@ export function InspectorPage() {
         <b>${v.depth}</b>
         <button class="ins-step" disabled=${v.depth >= 20} onClick=${() => ins.setDepth(v.depth + 1)}>+</button></span>`}
       ${v && html`<${PresetMenu} />`}
-      <button class="link set-close" title="Close (ctrl+q)" onClick=${ins.closeInspector}>× close</button>
+      <button class="link set-close" onClick=${ins.closeInspector}>× close</button>
     </header>
     ${IN.error ? html`<div class="pad error">${IN.error}</div>` : v && html`<${Body} v=${v} />`}
     <div class="footer set-footer">
@@ -91,11 +91,11 @@ function Body({ v }) {
       </span>
       <span class="ins-search">
         <input class="ins-in" type="search" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" placeholder="search tables"
-          title="Shows only the tables whose name or table has this; esc clears it"
+         
           value=${IN.search} onInput=${(e) => ins.setSearch(e.currentTarget.value)}
           onKeyDown=${(e) => { if (e.key === 'Escape') { e.preventDefault(); if (IN.search) ins.setSearch(''); else e.currentTarget.blur(); } }} />
       </span>
-      <label class="ins-check" title="Show only the ticked rows"><input type="checkbox" checked=${IN.tickedOnly} onChange=${(e) => ins.setTickedOnly(e.currentTarget.checked)} /> ticked only <span class="dim">${ticked}</span></label>
+      <label class="ins-check"><input type="checkbox" checked=${IN.tickedOnly} onChange=${(e) => ins.setTickedOnly(e.currentTarget.checked)} /> ticked only <span class="dim">${ticked}</span></label>
       <button class="link" title="Add a table that isn't upstream of the model, picked as the palette picks an action" onClick=${() => { ins.openPicker(true); redraw(); }}>+ add table</button>
       ${v.missing && v.missing.length > 0 && html`<span class="warn" title=${'Added by hand, but no action has these names now:\n' + v.missing.join('\n')}>
         ${v.missing.length} added table${v.missing.length === 1 ? '' : 's'} not found <button class="link" onClick=${ins.forgetMissing}>forget</button></span>`}
@@ -105,7 +105,7 @@ function Body({ v }) {
       ${!sc.onDemand() && html`<button class="run-btn" disabled=${!ticked} onClick=${ins.dryRunAll}>Dry run all <span class="dim">${ticked}</span></button>`}
       <button class="run-btn" disabled=${!ticked} onClick=${ins.askRunAll}>Run all <span class="dim">${ticked}</span></button>
       ${running && html`<button class="run-btn danger" onClick=${() => ins.cancelRuns()}><span class="verb">Cancel runs</span> <span class="dim">ctrl+c</span></button>`}
-      ${z && html`<button class="link" title="Show every section again" onClick=${ins.zoom}>zoomed: ${z === 'top' ? IN.tab : z} · unzoom (z or esc)</button>`}
+      ${z && html`<button class="link" onClick=${ins.zoom}>zoomed: ${z === 'top' ? IN.tab : z} · unzoom (z or esc)</button>`}
     </div>
     <div class=${'ins-split' + (z ? ' ins-zoomed' : '')}>
       ${z !== 'schema' && html`<div class="ins-left">
@@ -148,7 +148,7 @@ function Row({ n }) {
       <b title=${n.read}>${n.name}</b> <span class="dim">${n.kind}</span>
       ${n.label && html`<div class=${'ins-read t-' + n.tone} title=${n.hover}>${n.label}</div>`}
       ${n.depth === 0 && html`<div class="ins-read dim">the model</div>`}
-      ${n.depth < 0 && html`<div class="ins-read dim">added by hand · <button class="link" title="Take it off the page" onClick=${(e) => { e.stopPropagation(); ins.removeTable(n.key); }}>remove</button></div>`}
+      ${n.depth < 0 && html`<div class="ins-read dim">added by hand · <button class="link" onClick=${(e) => { e.stopPropagation(); ins.removeTable(n.key); }}>remove</button></div>`}
     </td>
     <td class="ins-filter">
       <textarea class=${'ins-in ins-lines' + (!IN.applyAll && IN.global && r.filter === IN.global ? ' ins-same' : '')} rows=${Math.min(5, ins.filterOf(n.key).split('\n').length)} spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" readonly=${IN.applyAll}
@@ -203,9 +203,9 @@ function RunCell({ k }) {
 
 function Acts({ n }) {
   const act = (label, title, f) => html`<button class="link ins-act" title=${title} onClick=${(e) => { e.stopPropagation(); f(n.key); }}>${label}</button>`;
-  return html`${act('schema', 'Its columns', ins.openSchema)}
+  return html`${act('schema', undefined, ins.openSchema)}
     ${act('scratch', 'Open the query in a new scratch', ins.openInScratch)}
-    ${act('copy', 'Copy the query', ins.copyQuery)}
+    ${act('copy', undefined, ins.copyQuery)}
     ${n.url && act(sc.onDbx() ? 'catalog' : sc.onSf() ? 'snowsight' : 'bq', 'Open the table in ' + (sc.onDbx() ? 'Catalog Explorer' : sc.onSf() ? 'Snowsight' : 'the BigQuery console'), ins.openTable)}
     ${n.file && act('file', 'Open ' + n.file + ' (leaves the page)', ins.openFile)}`;
 }
@@ -336,7 +336,7 @@ function Graph({ v }) {
       </g>
     </svg>
     <div class="ins-graph-tools">
-      <button class="link" title="Fit the graph to the view" onClick=${() => { g.fit = ''; redraw(); }}>fit</button>
+      <button class="link" onClick=${() => { g.fit = ''; redraw(); }}>fit</button>
       <span class="dim">drag to pan · scroll to zoom · click a table to select it</span>
     </div>
   </div>`;
@@ -383,7 +383,7 @@ function Result() {
       ${r && !ins.isRunning(r) && r.sql !== sql && html`<span class="warn" title=${'These rows are of the query run before the filter changed:\n\n' + r.sql}>rows of an earlier query: run again for this one</span>`}
       <span class="spacer"></span>
       ${r && r.phase === 'done' && html`<span class="dim">${r.rows.toLocaleString()} rows${r.cost ? ' · billed ' + r.cost : ''}${r.kept ? ' · kept from earlier' : ''}</span>`}
-      <button class="link" title="Copy this query" onClick=${() => copy(sql, 'copied the query')}>copy</button>
+      <button class="link" onClick=${() => copy(sql, 'copied the query')}>copy</button>
       ${job && sc.jobURL(job) && html`<a class="link" href=${sc.jobURL(job)} target="_blank" rel="noopener" title="Open the job in the BigQuery console">job ↗</a>`}
     </div>
     <pre class="ins-sql">${ins.sqlTokens(sql).map(([c, t]) => html`<span class=${c ? 't-' + c : ''}>${t}</span>`)}</pre>
@@ -409,7 +409,7 @@ function Schema({ s }) {
   const n = ins.nodeOf(s.key);
   return html`<aside class=${'ins-schema' + focusCls('schema')} onPointerDown=${() => ins.focusSection('schema')}>
     <div class="sc-detail-head"><b>${n ? n.name : s.table}</b> <span class="dim">schema</span>
-      <span class="spacer"></span><button class="link" title="Close (esc)" onClick=${ins.closeSchema}>✕</button></div>
+      <span class="spacer"></span><button class="link" aria-label="Close" onClick=${ins.closeSchema}>✕</button></div>
     <div class="dim ins-schema-table">${s.table}</div>
     <div class="table-scroll">
       ${s.loading ? html`<div class="dim pad">${spin()} reading its columns…</div>`
@@ -438,7 +438,7 @@ function PresetMenu() {
     }}>
       preset: ${cur ? html`<b>${ins.presetName(cur)}</b>` : html`<span class="dim">none</span>`} <span class="dim">${IN.presets.length} ▾</span></button>
     <button class="run-btn" title=${cur ? 'Save the filters over ' + ins.presetName(cur) : 'Save the filters as a new preset'} onClick=${() => ins.savePreset(false)}>Save</button>
-    ${cur && html`<button class="run-btn" title="Save the filters as a new preset" onClick=${() => ins.savePreset(true)}>Save as new</button>`}
+    ${cur && html`<button class="run-btn" onClick=${() => ins.savePreset(true)}>Save as new</button>`}
     ${IN.presetsOpen && html`<div class="ins-menu-back" onMouseDown=${() => { IN.presetsOpen = false; redraw(); }}></div>`}
     ${IN.presetsOpen && html`<div class="ctx-menu ins-preset-list" style=${IN.presetsAt}>
       <div class="dim sc-recent-head" title=${IN.presetsPath}>saved presets of this model · yours, not in git</div>
@@ -446,7 +446,7 @@ function PresetMenu() {
       ${IN.presets.map((p) => html`<div class=${'ctx-row ins-preset' + (p.id === IN.preset ? ' cur' : '')} onClick=${() => ins.applyPreset(p)}>
         <span class="ctx-label"><b>${ins.presetName(p)}</b> <span class="dim">${sc.ago(Date.parse(p.updated))}</span>
           <div class="dim ins-preset-filter">${p.global || '(no global filter)'}</div></span>
-        <button class="link" title="Delete this preset" onClick=${(e) => { e.stopPropagation(); ins.deletePreset(p.id); }}>delete</button>
+        <button class="link" onClick=${(e) => { e.stopPropagation(); ins.deletePreset(p.id); }}>delete</button>
       </div>`)}
       ${!IN.presets.length && html`<div class="dim pad">none saved yet: Save keeps the filters as one</div>`}
     </div>`}

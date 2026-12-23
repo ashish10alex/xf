@@ -115,11 +115,11 @@ export function ImagePreview({ v }) {
 
   return html`<div class="src-img-wrap" onMouseDown=${() => { setFocus('source'); redraw(); }}>
     <div class="src-img-bar">
-      <button class="src-bar-btn" title="Zoom out (-)"
+      <button class="src-bar-btn" aria-label="Zoom out"
         onClick=${(e) => { e.stopPropagation(); imageZoom(-1, fitScale()); }}>−</button>
       <button class="src-bar-btn src-img-zoom" title="Toggle fit / 100% (0 / 1)"
         onClick=${(e) => { e.stopPropagation(); imageReset(z === 'fit' ? 1 : 'fit'); }}>${zoomLabel}</button>
-      <button class="src-bar-btn" title="Zoom in (+)"
+      <button class="src-bar-btn" aria-label="Zoom in"
         onClick=${(e) => { e.stopPropagation(); imageZoom(1, fitScale()); }}>+</button>
       <button class="src-bar-btn" title="Cycle background: checker / dark / light (b)"
         onClick=${(e) => { e.stopPropagation(); imageCycleBg(); }}>bg: ${SRC.imageBg}</button>

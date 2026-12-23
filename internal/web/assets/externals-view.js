@@ -6,7 +6,7 @@
 
 import { h } from './vendor/preact.mjs';
 import htm from './vendor/htm.mjs';
-import { S, copyTarget, openTable, redraw, toggleLineage } from './state.js';
+import { S, copyTarget, cutTitle, openTable, redraw, toggleLineage } from './state.js';
 import { EXT, clickExternal, externalRows, freshness, groupOf, moveInExternals, previewExternal, setFilter, toggleCollapsed } from './externals.js';
 import { scrollNearest } from './view.js';
 import { notePress, openActionMenu } from './actions-menu.js';
@@ -67,14 +67,14 @@ function ExternalCard({ row }) {
   const cols = v && v.columns && !v.columns.reason ? v.columns.fields.length : null;
   const users = v ? v.lineage.down.length : null;
   const preview = row.consoleUrl && S.caps.scratch;
-  const btn = (label, title, act) => html`<button class="ext-btn" title=${title} onMouseDown=${noMouse(act)}>${label}</button>`;
+  const btn = (label, act) => html`<button class="ext-btn" onMouseDown=${noMouse(act)}>${label}</button>`;
   return html`<div class="ext-card" onMouseDown=${notePress} onContextMenu=${(e) => openMenu(e, row)}>
     <div class="ext-card-head">
       <span class="ext-card-name">${row.name}</span>
       ${v && v.tableType && html`<span class="ext-kind">${v.tableType.toLowerCase().replace(/_/g, ' ')}</span>`}
       ${preview && html`<button class="ext-btn primary" title="SELECT * … LIMIT 100 in Scratch, to run" onMouseDown=${noMouse(() => previewExternal(row))}>▶ Preview</button>`}
     </div>
-    <div class="ext-card-id dim" title=${row.id}>${row.id}</div>
+    <div class="ext-card-id dim" onMouseMove=${cutTitle(row.id)}>${row.id}</div>
     <div class="ext-card-tags">
       ${f.tone !== 'none' && html`<span class=${'ext-tag ' + f.tone} title=${row.updated.value}><span class=${'fdot ' + f.tone}></span>${f.when ? 'updated ' + f.when + ' · ' + f.text : f.text}</span>`}
       ${cols != null && html`<span class="ext-tag">${cols} columns</span>`}
@@ -82,9 +82,9 @@ function ExternalCard({ row }) {
       ${row.at && html`<span class="ext-tag">line ${row.at.line + 1}</span>`}
     </div>
     <div class="ext-card-btns">
-      ${btn('⧉ Copy name', 'Copy the name', () => copyTarget(row))}
-      ${row.consoleUrl && btn('↗ Console', 'Open in the BigQuery console', () => openTable(row))}
-      ${row.at && btn('⤶ Go to line', 'Put the source pane\'s cursor on its name', () => clickExternal(row))}
+      ${btn('⧉ Copy name', () => copyTarget(row))}
+      ${row.consoleUrl && btn('↗ Console', () => openTable(row))}
+      ${row.at && btn('⤶ Go to line', () => clickExternal(row))}
     </div>
   </div>`;
 }

@@ -6,7 +6,7 @@
 import { h, Component } from './vendor/preact.mjs';
 import { useEffect, useRef } from './vendor/hooks.mjs';
 import htm from './vendor/htm.mjs';
-import { S, redraw, hooks, keyName, tablesSite, paletteKey, commandsKey, filterColumns, pageFindHasKeys } from './state.js';
+import { S, redraw, hooks, cutTitle, keyName, tablesSite, commandsKey, filterColumns, pageFindHasKeys } from './state.js';
 import { Modal, ActionRow, Keys } from './view.js';
 import { WindowsPill, startTearDrag, wasDragged } from './windows-view.js';
 import * as gr from './graph.js';
@@ -128,7 +128,7 @@ function Trail() {
     ${from > 0 && html`<button class="link dim" title=${'Back ' + (from + 1) + ' views: ' + viewTitle(GR.back[from - 1], null)} onClick=${() => gr.backTo(from - 1)}>…</button><span class="dim">›</span>`}
     ${GR.back.slice(from).map((v, j) => html`<button class="link dg-crumb" title=${'Back to ' + viewTitle(v, null) + (j === GR.back.length - from - 1 ? ' (backspace)' : '')}
       onClick=${() => gr.backTo(from + j)}>${crumb(v)}</button><span class="dim">›</span>`)}
-    <span class="dg-title" title=${title}>${title}</span>
+    <span class="dg-title" onMouseMove=${cutTitle(title)}>${title}</span>
   </span>`;
 }
 
@@ -147,7 +147,7 @@ export function DepGraphPage() {
   } : null;
   const footerKeys = [[commandsKey, 'commands'], ['hjkl', 'move'], ['space', 'expand'], ['enter', 'open file'], ['H/L', 'all up/downstream'], ['.', 'focus'], ['W', 'whole project'], ['a', 'assertions'], ['⌫', 'back'], ['/', 'find'], ['f', 'fit'], ['ctrl+q', GR.popout ? 'close' : 'back to the project']];
   return html`<div class="app ins-page dg-page">
-    <header class=${'set-top' + (canPopout ? ' can-drag' : '')} onPointerDown=${onBarDrag} title=${canPopout ? 'Drag out to move Dependency graph into its own window' : ''}>
+    <header class=${'set-top' + (canPopout ? ' can-drag' : '')} onPointerDown=${onBarDrag}>
       <h1><span class="badge">XF</span> Dependency graph</h1>
       ${GR.popout && html`<span class="dim">${S.boot.name}</span>`}
       ${GR.popout && html`<button class="link" title="Move Dependency graph back to the project window" onClick=${() => gr.dockDepGraph()}>↙ dock</button>`}
@@ -159,7 +159,7 @@ export function DepGraphPage() {
         onPointerDown=${(e) => startTearDrag(e, { label: 'Dependency graph', threshold: 20, onDetach: (dropPos) => gr.popoutDepGraph({ dropPos }) })}
         onClick=${() => { if (!wasDragged()) gr.popoutDepGraph(); }}>↗ pop out</button>`}
       <${WindowsPill} />
-      <button class="link set-close" title=${GR.popout ? 'Close window (ctrl+q)' : 'Close (ctrl+q)'} onClick=${() => (GR.popout ? gr.closeDepGraphPopout() : gr.closeDepGraph())}>× close</button>
+      <button class="link set-close" onClick=${() => (GR.popout ? gr.closeDepGraphPopout() : gr.closeDepGraph())}>× close</button>
     </header>
     <${Bar} />
     <div class="dg-main">
@@ -187,7 +187,7 @@ function Bar() {
   const tag = v && v.base.kind === 'tag' ? v.base.tag : '';
   const tags = GR.index ? GR.index.tags : [];
   return html`<div class="ins-bar dg-bar">
-    <button class="ins-model dg-find" title=${'Find an action, as the palette\'s # does (/ or ' + paletteKey + ')'} onClick=${gr.openFind}>
+    <button class="ins-model dg-find" onClick=${gr.openFind}>
       <span class="dim">find an action…</span><span class="spacer"></span><kbd>/</kbd></button>
     <select class="ins-model dg-tag" title="Show the actions with a tag, and what they read" value=${tag}
       onChange=${(e) => gr.showTag(e.currentTarget.value)}>
@@ -302,8 +302,8 @@ function Graph({ g }) {
     ${GR.legend && html`<${Legend} g=${g} />`}
     <div class="ins-graph-tools">
       <button class="link" title="Fit the graph to the view (f)" onClick=${gr.zoomActions.fit}>fit</button>
-      <button class="link" title="Zoom in (+)" onClick=${() => gr.zoomActions.zoomBy(1.25)}>+</button>
-      <button class="link" title="Zoom out (-)" onClick=${() => gr.zoomActions.zoomBy(0.8)}>−</button>
+      <button class="link" aria-label="Zoom in" onClick=${() => gr.zoomActions.zoomBy(1.25)}>+</button>
+      <button class="link" aria-label="Zoom out" onClick=${() => gr.zoomActions.zoomBy(0.8)}>−</button>
       <span class="dim">${GR.view && GR.view.base.kind !== 'full'
         ? 'click to select · double-click or +N to expand · right-click for menu · drag or scroll to pan · pinch or ⌘ scroll to zoom'
         : 'click to select · double-click to focus · right-click for menu · drag or scroll to pan · pinch or ⌘ scroll to zoom'}</span>
@@ -475,7 +475,7 @@ function Details() {
   if (!n) return html`<div class="dg-details dim">Click an action, or move with hjkl, to see it here and light up what it reads and what reads it.</div>`;
   const full = GR.view && GR.view.base.kind === 'full';
   const hidden = (n.moreUp || 0) + (n.moreDown || 0);
-  const btn = (label, key, title, f, off) => html`<button class="run-btn" disabled=${off} title=${title + (key ? ' (' + key + ')' : '')} onClick=${f}>${label}${key && html` <span class="dim">${key}</span>`}</button>`;
+  const btn = (label, key, title, f, off) => html`<button class="run-btn" disabled=${off} title=${title || undefined} onClick=${f}>${label}${key && html` <span class="dim">${key}</span>`}</button>`;
   return html`<div class="dg-details">
     <span class="dg-ds-dot" style=${'background:' + colourOf(n.schema, schemasOf(GR.g))}></span>
     <b class="mono">${n.label}</b> <span class="dim">${n.kind}${n.file ? ' · ' + n.file : ''}${n.tags && n.tags.length ? ' · tags: ' + n.tags.join(', ') : ''}</span>
@@ -483,11 +483,11 @@ function Details() {
     ${!full && btn(hidden ? `expand +${hidden}` : 'expand', 'space', hidden ? 'Add what it reads and what reads it that the view leaves out (or double-click it)' : 'Everything it reads and that reads it is shown', () => gr.expand(n.id), !hidden)}
     ${btn('open file', 'enter', GR.popout ? 'Open its file in the project window' : 'Open its file (leaves the page)', () => gr.openFile(), !n.file)}
     ${btn('focus', '.', 'Show it with what it reads and what reads it', () => gr.focusOn(n.id), gr.sameView(GR.view, { base: { kind: 'table', root: n.id }, clicked: [] }))}
-    ${btn('‹ all upstream', 'H', 'Show everything it reads, directly or not', () => gr.upstream(n.id))}
-    ${btn('all downstream ›', 'L', 'Show everything that reads it, directly or not', () => gr.downstream(n.id))}
-    ${btn('copy name', 'y', 'Copy its name', () => gr.copyName(n.id))}
-    ${btn('open in ' + tablesSite(), 'u', 'Open its table', () => gr.openInWarehouse(n.id), !n.consoleUrl)}
-    ${btn(GR.schema && GR.schema.id === n.id ? 'hide columns' : 'columns', 'c', 'Its columns at the side, as the preview panel shows them', () => (GR.schema && GR.schema.id === n.id ? gr.closeSchema() : gr.openSchema(n.id)), n.unknown)}
+    ${btn('‹ all upstream', 'H', '', () => gr.upstream(n.id))}
+    ${btn('all downstream ›', 'L', '', () => gr.downstream(n.id))}
+    ${btn('copy name', 'y', '', () => gr.copyName(n.id))}
+    ${btn('open in ' + tablesSite(), 'u', '', () => gr.openInWarehouse(n.id), !n.consoleUrl)}
+    ${btn(GR.schema && GR.schema.id === n.id ? 'hide columns' : 'columns', 'c', '', () => (GR.schema && GR.schema.id === n.id ? gr.closeSchema() : gr.openSchema(n.id)), n.unknown)}
   </div>`;
 }
 
@@ -508,11 +508,11 @@ function Schema({ s }) {
     ${which === 'name' && html`<span class="col-search-icon" aria-hidden="true">⌕</span>`}
     <input class="col-search-input" value=${s[which]} placeholder=${placeholder} spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off"
       onInput=${(e) => gr.setColumnFilter(which, e.currentTarget.value)} onKeyDown=${boxKey} />
-    ${s[which] && html`<button class="col-search-clear" title="Clear" onMouseDown=${(e) => { e.preventDefault(); gr.setColumnFilter(which, ''); }}>×</button>`}
+    ${s[which] && html`<button class="col-search-clear" aria-label="Clear" onMouseDown=${(e) => { e.preventDefault(); gr.setColumnFilter(which, ''); }}>×</button>`}
   </div>`;
   return html`<aside class="ins-schema dg-schema">
     <div class="sc-detail-head"><b>${n ? n.name : s.id}</b> <span class="dim">columns</span>
-      <span class="spacer"></span><button class="link" title="Close (c or esc)" onClick=${gr.closeSchema}>✕</button></div>
+      <span class="spacer"></span><button class="link" aria-label="Close" onClick=${gr.closeSchema}>✕</button></div>
     <div class="dim ins-schema-table">${s.id}</div>
     <div class="columns">
       ${!c ? html`<div class="dim pad">${spin()} reading its columns…</div>`

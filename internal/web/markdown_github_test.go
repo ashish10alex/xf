@@ -63,7 +63,7 @@ func TestRenderMarkdownGitHub(t *testing.T) {
 		`<em>content</em>`,
 		`<a id="md-top" href="docs/other.md" data-file="docs/other.md">doc</a>`,
 		`<div>styled</div>`,
-		`<div class="md-code-block"><div class="md-code-bar"><span class="md-code-lang">sql</span><button type="button" class="md-copy" title="copy the code">copy</button></div><pre class="md-code" data-line="26"><code>`,
+		`<div class="md-code-block"><div class="md-code-bar"><span class="md-code-lang">sql</span><button type="button" class="md-copy">copy</button></div><pre class="md-code" data-line="26"><code>`,
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("no %s in\n%s", want, out)

@@ -455,7 +455,7 @@ func renderCodeBlock(w util.BufWriter, src []byte, n ast.Node, entering bool) (a
 		_, _ = w.Write(util.EscapeHTML([]byte(lang)))
 		_, _ = w.WriteString(`</span>`)
 	}
-	_, _ = w.WriteString(`<button type="button" class="md-copy" title="copy the code">copy</button></div>`)
+	_, _ = w.WriteString(`<button type="button" class="md-copy">copy</button></div>`)
 	_, _ = w.WriteString(`<pre class="md-code"`)
 	if v, ok := n.AttributeString("data-line"); ok {
 		if b, ok := v.([]byte); ok && len(b) > 0 {
