@@ -195,6 +195,13 @@ function ActionsPane({ fill }) {
 
 // ---- 2 lineage ----
 
+// titleIfCut gives a lineage row its name on hover only when the pane cuts
+// it off. On each move, as a resize or a jump changes the row in place.
+function titleIfCut(row, id) {
+  const name = row.querySelector('.lin-name');
+  row.title = name.scrollWidth > name.clientWidth ? id : '';
+}
+
 // LineageBody is pane 2's lineage tab: what the action reads and what reads
 // it, one per row: its kind, then its project and dataset (dim) and table,
 // in which a prefix or suffix shows.
@@ -207,7 +214,7 @@ function LineageBody() {
     if (r.header) return html`<div class="lin-header dim">${r.header}</div>`;
     if (r.none) return html`<div class="dim lin-none">  none</div>`;
     const a = r.ref, sel = i === S.lineageCursor && S.focus === 'lineage';
-    return html`<div class=${'lin-row' + (sel ? ' sel' : '') + (a.external || a.unknown ? ' ext' : '')} title=${a.id}
+    return html`<div class=${'lin-row' + (sel ? ' sel' : '') + (a.external || a.unknown ? ' ext' : '')} onMouseMove=${(e) => titleIfCut(e.currentTarget, a.id)}
         onMouseDown=${(e) => { e.stopPropagation(); st.clickLineage(i, false); }}
         onDblClick=${() => st.clickLineage(i, true)}
         ref=${(el) => { if (el && sel) scrollNearest(el); }}>
