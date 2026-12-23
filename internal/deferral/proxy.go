@@ -53,7 +53,7 @@ func plural(n int, one, many string) string {
 func EnsureProxies(ctx context.Context, w Writer, entries []Entry) (ProxyResult, error) {
 	var r ProxyResult
 	for _, e := range entries {
-		if !e.Read() || e.Routine {
+		if !e.Read() || e.NoProxy() {
 			continue
 		}
 		existing, err := w.View(ctx, e.Dev.Database, e.Dev.Schema, e.Dev.Name)
@@ -92,7 +92,7 @@ func MissingDevDatasets(ctx context.Context, w Writer, entries []Entry) map[stri
 	seen := map[string]bool{}
 	for _, e := range entries {
 		key := e.Dev.Database + "." + e.Dev.Schema
-		if seen[key] || e.Routine {
+		if seen[key] || e.NoProxy() {
 			continue
 		}
 		seen[key] = true

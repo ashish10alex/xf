@@ -120,6 +120,24 @@ func TestRewrite(t *testing.T) {
 	}
 }
 
+// GRAPH_EXPAND takes a property graph's name as a string, which is left
+// alone for a table: it may be any string.
+func TestRewritePropertyGraph(t *testing.T) {
+	dev, prod := tgt("d", "s_dev", "g"), tgt("p", "s", "g")
+	sql := "from graph_table(`d.s_dev.g` match (n)), graph_expand(\"d.s_dev.g\"), graph_expand('d.s_dev.g')"
+	want := "from graph_table(`p.s.g` match (n)), graph_expand(\"p.s.g\"), graph_expand('p.s.g')"
+	if got := Rewrite(sql, []Entry{{Dev: dev, Prod: &prod, Status: Deferred, Graph: true}}); got != want {
+		t.Errorf("got %s", got)
+	}
+	if got := Rewrite(sql, []Entry{{Dev: dev, Prod: &prod, Status: Deferred}}); !strings.Contains(got, `"d.s_dev.g"`) {
+		t.Errorf("a table: got %s", got)
+	}
+	a := &project.Action{Kind: project.KindPropertyGraph, GraphBody: "NODE TABLES (`d.s_dev.g` AS N KEY (id))"}
+	if r := RewriteAction(a, []Entry{{Dev: dev, Prod: &prod, Status: Deferred}}); !strings.Contains(r.GraphDDL(), "`p.s.g` AS N") {
+		t.Errorf("a graph's own tables: %s", r.GraphDDL())
+	}
+}
+
 func TestAccessDenied(t *testing.T) {
 	got := AccessDenied("Access Denied: Table prod-proj:sales.customers: User does not have permission. Access Denied: Table p:s.t.")
 	want := []project.Target{tgt("prod-proj", "sales", "customers"), tgt("p", "s", "t")}

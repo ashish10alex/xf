@@ -82,7 +82,7 @@ The switch is the project's engine's, so nvim's dry runs (`xf lsp`) follow it to
   For the actions on show, every upstream table that isn't built in dev and is in prod is read from prod: the SQL in pane 2, its columns and every dry run read the prod table instead.
   Before a run, xf makes a view at each such dev table that selects everything from the prod one (a *proxy view*, labelled `dataform_tools_proxy`, as the extension's are), so Dataform's own run reads prod through the dev names.
   A run asks first when it would fail (a table in neither place, no read access to prod, a dev dataset that doesn't exist: xf never makes one), when a table it reads from prod changed on your branch (build those first, run with dependencies, or run anyway), and, once per project, for an API run, whose service account needs read access to the prod datasets.
-  Functions and procedures can't be views: the run builds them in dev.
+  Functions, procedures and property graphs can't be views: the run builds them in dev (a run by tag, which nothing can be added to, asks instead when it reads a graph that isn't built there).
   A real build of a table replaces its proxy view; "Defer to prod: remove proxy views" removes the rest, and turning defer off offers to.
 - **dbt** does it itself: xf parses the merge-base with `dbtProdTarget` and gives that manifest to its compiles and to runs as `--defer --defer-state`. xf writes no views.
 

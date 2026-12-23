@@ -68,8 +68,8 @@ type DeferCheck struct {
 	Detail []string
 	// Proxies are the leftover Proxy Views, for DeferStopLeftover.
 	Proxies []project.Target
-	// Add are actions to add to the run before it starts: functions and
-	// procedures it reads (AddRoutines), or, with DeferAnswerChanged, the
+	// Add are actions to add to the run before it starts: functions,
+	// procedures and property graphs it reads (AddRoutines), or, with DeferAnswerChanged, the
 	// Stale Deferrals. The run is then checked again.
 	Add         []project.ActionID
 	AddRoutines bool
@@ -79,8 +79,8 @@ type DeferCheck struct {
 }
 
 // CheckDeferredRun checks run as the extension does, in its order:
-// leftover Proxy Views with defer off, then functions and procedures to
-// build, tables that can't be read from prod, Stale Deferrals and an API
+// leftover Proxy Views with defer off, then functions, procedures and
+// property graphs to build, tables that can't be read from prod, Stale Deferrals and an API
 // run's account.
 func CheckDeferredRun(run DeferRun) DeferCheck {
 	if !run.On {
@@ -93,11 +93,11 @@ func CheckDeferredRun(run DeferRun) DeferCheck {
 	if d == nil {
 		return DeferCheck{}
 	}
-	// A view can't stand in for a function or procedure, and building one
-	// is cheap, so the run builds the missing ones in dev.
+	// A view can't stand in for a function, procedure or property graph, and
+	// building one is cheap, so the run builds the missing ones in dev.
 	var routines []project.ActionID
 	for _, e := range d.Entries {
-		if e.Routine {
+		if e.NoProxy() {
 			routines = append(routines, e.Dev.ID())
 		}
 	}

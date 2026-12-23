@@ -72,6 +72,9 @@ type ViewWriter interface {
 	// Exists says whether a table, or with routine a function or
 	// procedure, exists. A 403 is returned as the error.
 	Exists(ctx context.Context, project, dataset, name string, routine bool) (bool, error)
+	// GraphExists says whether a property graph exists, asked in jobProject.
+	// A 403 is returned as the error.
+	GraphExists(ctx context.Context, jobProject, project, dataset, name string) (bool, error)
 	// View reads a table's labels, view query and age; nil when it
 	// doesn't exist.
 	View(ctx context.Context, project, dataset, table string) (*ViewInfo, error)

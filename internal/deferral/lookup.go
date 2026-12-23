@@ -16,6 +16,7 @@ type BigQuery interface {
 	ListTablesLabelled(ctx context.Context, project, dataset string) ([]warehouse.LabelledTable, error)
 	ListRoutines(ctx context.Context, project, dataset string) ([]string, error)
 	Exists(ctx context.Context, project, dataset, name string, routine bool) (bool, error)
+	GraphExists(ctx context.Context, jobProject, project, dataset, name string) (bool, error)
 	View(ctx context.Context, project, dataset, table string) (*warehouse.ViewInfo, error)
 }
 
@@ -33,6 +34,9 @@ type Lookups struct {
 	mu       sync.Mutex
 	datasets map[string]*listing
 	prod     map[project.ActionID]*prodLookup
+	// graphs are property graphs, dev's and prod's: BigQuery lists them with
+	// neither tables nor routines, so each is looked up alone.
+	graphs map[project.ActionID]*prodLookup
 	// unreadable are Prod Targets a query was denied: kept until the
 	// lookups are cleared with them, as access rarely changes.
 	unreadable map[project.ActionID]bool
@@ -60,7 +64,7 @@ func NewLookups(bq func(context.Context) (BigQuery, error), now func() time.Time
 		now = time.Now
 	}
 	return &Lookups{bq: bq, now: now, datasets: map[string]*listing{}, prod: map[project.ActionID]*prodLookup{},
-		unreadable: map[project.ActionID]bool{}, modified: map[project.ActionID]int64{}}
+		graphs: map[project.ActionID]*prodLookup{}, unreadable: map[project.ActionID]bool{}, modified: map[project.ActionID]int64{}}
 }
 
 // Clear drops what is known of which tables exist, as a run may just have
@@ -70,6 +74,7 @@ func (l *Lookups) Clear(unreadable bool) {
 	defer l.mu.Unlock()
 	l.datasets = map[string]*listing{}
 	l.prod = map[project.ActionID]*prodLookup{}
+	l.graphs = map[project.ActionID]*prodLookup{}
 	l.modified = map[project.ActionID]int64{}
 	if unreadable {
 		l.unreadable = map[project.ActionID]bool{}
@@ -223,6 +228,34 @@ func (l *Lookups) prodStatus(ctx context.Context, t project.Target, routine bool
 	return status
 }
 
+// graphStatus looks a property graph up, with a dry run in jobProject.
+func (l *Lookups) graphStatus(ctx context.Context, jobProject string, t project.Target) (ProdStatus, error) {
+	l.mu.Lock()
+	if c := l.graphs[t.ID()]; c != nil && l.fresh(c.at) {
+		l.mu.Unlock()
+		return c.status, nil
+	}
+	l.mu.Unlock()
+	bq, err := l.bq(ctx)
+	if err != nil {
+		return ProdMissing, err
+	}
+	status := ProdMissing
+	ok, err := bq.GraphExists(ctx, jobProject, t.Database, t.Schema, t.Name)
+	switch {
+	case warehouse.IsForbidden(err):
+		status = ProdUnreadable
+	case err != nil:
+		return ProdMissing, fmt.Errorf("looking up the property graph %s: %w", t.ID(), err)
+	case ok:
+		status = ProdExists
+	}
+	l.mu.Lock()
+	l.graphs[t.ID()] = &prodLookup{at: l.now(), status: status}
+	l.mu.Unlock()
+	return status, nil
+}
+
 // lastModified is when a dev table was last built, 0 when unknown.
 func (l *Lookups) lastModified(ctx context.Context, t project.Target) int64 {
 	l.mu.Lock()
@@ -271,15 +304,29 @@ func Resolve(ctx context.Context, g *project.Graph, selected []project.ActionID,
 	if len(cands) == 0 {
 		return &Deferral{}, nil
 	}
-	devs := make([]project.Target, len(cands))
-	for i, c := range cands {
-		devs[i] = c.Dev
+	var devs []project.Target
+	graphs := map[project.ActionID]bool{} // whether each is built in dev
+	for _, c := range cands {
+		if !c.Graph {
+			devs = append(devs, c.Dev)
+			continue
+		}
+		s, err := l.graphStatus(ctx, jobProject(g, c.Dev), c.Dev)
+		if err != nil {
+			return nil, err
+		}
+		graphs[c.Dev.ID()] = s == ProdExists
 	}
 	listings, err := l.listAll(ctx, devs)
 	if err != nil {
 		return nil, err
 	}
-	devExists := func(t project.Target) bool { return listings[t.Database+"."+t.Schema].has(t.Name) }
+	devExists := func(t project.Target) bool {
+		if built, ok := graphs[t.ID()]; ok {
+			return built
+		}
+		return listings[t.Database+"."+t.Schema].has(t.Name)
+	}
 
 	type result struct {
 		status ProdStatus
@@ -295,9 +342,13 @@ func Resolve(ctx context.Context, g *project.Graph, selected []project.ActionID,
 		go func(i int, c Candidate) {
 			defer wg.Done()
 			if devExists(c.Dev) {
-				if !c.Routine {
+				if !c.Routine && !c.Graph {
 					results[i].ms = l.lastModified(ctx, c.Dev)
 				}
+				return
+			}
+			if c.Graph {
+				results[i].status, _ = l.graphStatus(ctx, jobProject(g, c.Dev), *c.Prod)
 				return
 			}
 			results[i].status = l.prodStatus(ctx, *c.Prod, c.Routine)
@@ -325,6 +376,13 @@ func Resolve(ctx context.Context, g *project.Graph, selected []project.ActionID,
 		}
 	}
 	return d, nil
+}
+
+// jobProject is where to dry run a lookup of t, a target of g: where g's own
+// dry runs go.
+func jobProject(g *project.Graph, t project.Target) string {
+	p, _ := g.DryRunTarget(&project.Action{Target: t})
+	return p
 }
 
 // Proxies are the upstream Dev Targets of selected in g that are Proxy

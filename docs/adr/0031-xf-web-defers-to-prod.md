@@ -69,7 +69,7 @@ All the extension's checks before a run come as xf web dialogs:
 - **A table that cannot be deferred** (in neither place, prod not readable, or no dev dataset) stops the run. The dialog offers to run with dependencies.
 - **Stale Deferrals:** the dialog offers to build the changed ones first (only those are added to the run), to run with dependencies, or to run anyway.
 - **An API run** asks once per repository whether the runner (the repository's service account) can read the prod datasets.
-- **A function or procedure** cannot be a view, so the run builds it in dev.
+- **A function, procedure or property graph** cannot be a view, so the run builds it in dev.
 - **With defer off,** a Proxy View left from an earlier run still makes the run read prod. The run warns and offers to run with dependencies.
 
 **Cleanup.**

@@ -47,10 +47,17 @@ type Entry struct {
 	// Routine says its output is a function or procedure, which a view
 	// can't stand in for: a run builds it in dev.
 	Routine bool `json:"routine,omitempty"`
+	// Graph says it is a property graph. A dry run reads prod's, but a view
+	// can't stand in for one either.
+	Graph bool `json:"graph,omitempty"`
 }
 
 // Read says the entry is read from prod.
 func (e Entry) Read() bool { return e.Status == Deferred && e.Prod != nil }
+
+// NoProxy says no Proxy View can stand in for the entry, so a run that
+// reads it builds it in dev.
+func (e Entry) NoProxy() bool { return e.Routine || e.Graph }
 
 // BuiltInDev is an upstream action that has a Prod Target but is read
 // from dev, because it is built there.
@@ -181,6 +188,7 @@ type Candidate struct {
 	// Prod is nil when the action has no Prod Target.
 	Prod    *project.Target
 	Routine bool
+	Graph   bool
 }
 
 var createsRoutine = regexp.MustCompile(`(?i)\bCREATE\s+(?:OR\s+REPLACE\s+)?(?:TEMP(?:ORARY)?\s+)?(?:TABLE\s+)?(?:AGGREGATE\s+)?(?:FUNCTION|PROCEDURE)\b`)
@@ -220,7 +228,7 @@ func Candidates(g *project.Graph, selected []project.ActionID, p ProdTargets) []
 			if up.Kind == project.KindOperation && !up.HasOutput {
 				continue
 			}
-			c := Candidate{Dev: dep, Routine: IsRoutine(up)}
+			c := Candidate{Dev: dep, Routine: IsRoutine(up), Graph: up.Kind == project.KindPropertyGraph}
 			if t, ok := p.Of(up); ok {
 				if t == dep {
 					continue
@@ -250,7 +258,7 @@ func Decide(cands []Candidate, devExists func(project.Target) bool, prodStatus f
 		if devExists(c.Dev) {
 			continue
 		}
-		e := Entry{Dev: c.Dev, Prod: c.Prod, Status: MissingEverywhere, Routine: c.Routine}
+		e := Entry{Dev: c.Dev, Prod: c.Prod, Status: MissingEverywhere, Routine: c.Routine, Graph: c.Graph}
 		if c.Prod != nil {
 			switch prodStatus(*c.Prod) {
 			case ProdExists:
@@ -269,12 +277,18 @@ func quoted(t project.Target) string { return "`" + string(t.ID()) + "`" }
 
 // Rewrite reads each deferred entry's Prod Target in sql instead of its
 // Dev Target. Dataform names tables as backtick-quoted
-// `database.schema.name`, so only that form is replaced. Newlines are left
-// alone, so a dry run's error stays on its line.
+// `database.schema.name`, so only that form is replaced, and for a property
+// graph also the string literal GRAPH_EXPAND takes. Newlines are left alone,
+// so a dry run's error stays on its line.
 func Rewrite(sql string, entries []Entry) string {
 	for _, e := range entries {
 		if e.Read() {
 			sql = strings.ReplaceAll(sql, quoted(e.Dev), quoted(*e.Prod))
+			if e.Graph {
+				for _, q := range []string{`"`, "'"} {
+					sql = strings.ReplaceAll(sql, q+string(e.Dev.ID())+q, q+string(e.Prod.ID())+q)
+				}
+			}
 		}
 	}
 	return sql
@@ -302,6 +316,7 @@ func RewriteAction(a *project.Action, entries []Entry) *project.Action {
 	c.PreOps, c.PostOps = all(a.PreOps), all(a.PostOps)
 	c.IncrementalPreOps, c.IncrementalPostOps = all(a.IncrementalPreOps), all(a.IncrementalPostOps)
 	c.Queries = all(a.Queries)
+	c.GraphBody = r(a.GraphBody)
 	return &c
 }
 

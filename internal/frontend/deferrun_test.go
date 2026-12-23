@@ -2,6 +2,7 @@ package frontend
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/ashish10alex/xf/internal/deferral"
@@ -30,6 +31,16 @@ func TestCheckDeferredRun(t *testing.T) {
 	}
 	if c := CheckDeferredRun(on(fresh, routine)); !c.AddRoutines || !slices.Equal(c.Add, []project.ActionID{"d.s.f"}) {
 		t.Errorf("a routine is built: %+v", c)
+	}
+	graph := deferral.Entry{Dev: tgt("d", "s", "g"), Status: deferral.MissingEverywhere, Graph: true}
+	if c := CheckDeferredRun(on(fresh, graph)); !c.AddRoutines || !slices.Equal(c.Add, []project.ActionID{"d.s.g"}) {
+		t.Errorf("a property graph is built: %+v", c)
+	}
+	graph.Prod, graph.Status = &prodA, deferral.Deferred
+	tags := on(fresh, graph)
+	tags.Tags = true
+	if c := CheckDeferredRun(tags); c.Stop != DeferStopBlocked || len(c.Detail) != 1 || !strings.Contains(c.Detail[0], "property graph") {
+		t.Errorf("a run by tag can't have one added: %+v", c)
 	}
 	if c := CheckDeferredRun(on(fresh, missing)); c.Stop != DeferStopBlocked {
 		t.Errorf("one in neither place: %+v", c)

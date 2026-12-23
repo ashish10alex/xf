@@ -18,6 +18,8 @@ type fakeBQ struct {
 	datasets map[string][]warehouse.LabelledTable
 	prod     map[string]error // "db.schema.name" → nil (exists) or an error
 	views    map[string]*warehouse.ViewInfo
+	graphs   map[string]error // property graphs, as prod
+	asked    []string         // the job projects graphs were looked up in
 	lists    int
 	created  []warehouse.ViewSpec
 	updated  []warehouse.ViewSpec
@@ -43,6 +45,14 @@ func (f *fakeBQ) Exists(_ context.Context, db, schema, name string, _ bool) (boo
 		return false, nil
 	}
 	return err == nil, err
+}
+
+func (f *fakeBQ) GraphExists(_ context.Context, job, db, schema, name string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.asked = append(f.asked, job)
+	err, ok := f.graphs[db+"."+schema+"."+name]
+	return ok && err == nil, err
 }
 
 func (f *fakeBQ) View(_ context.Context, db, schema, name string) (*warehouse.ViewInfo, error) {
@@ -99,6 +109,66 @@ func TestResolve(t *testing.T) {
 		}
 	} else {
 		t.Error("MarkUnreadable says it is new")
+	}
+}
+
+// A view reads a property graph, which BigQuery lists with neither tables
+// nor routines: it is looked up as a graph, in the project of the dry runs.
+func TestResolvePropertyGraph(t *testing.T) {
+	compile := func(db string) *project.Graph {
+		graph := tgt(db, "sales", "g")
+		g := project.NewGraph([]*project.Action{
+			act(graph, tgt("c", "sales", "g"), project.KindPropertyGraph),
+			act(tgt(db, "sales", "v"), tgt("c", "sales", "v"), project.KindView, graph),
+		})
+		g.DefaultDatabase = "jobs"
+		return g
+	}
+	forbidden := &warehouse.APIError{Status: http.StatusForbidden}
+	for _, tt := range []struct {
+		name       string
+		graphs     map[string]error
+		want       Status // "" when built in dev
+		wantFailed bool
+	}{
+		{"built in dev", map[string]error{"dev.sales.g": nil, "prod.sales.g": nil}, "", false},
+		{"in prod", map[string]error{"prod.sales.g": nil}, Deferred, false},
+		{"in neither", nil, MissingEverywhere, false},
+		{"no access to prod", map[string]error{"prod.sales.g": forbidden}, Unreadable, false},
+		{"dev can't be looked up", map[string]error{"dev.sales.g": errors.New("no network")}, "", true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := &fakeBQ{graphs: tt.graphs}
+			l := lookupsOf(f)
+			resolve := func() (*Deferral, error) {
+				return Resolve(context.Background(), compile("dev"), []project.ActionID{"dev.sales.v"}, NewProdTargets(compile("prod")), l, nil)
+			}
+			d, err := resolve()
+			if (err != nil) != tt.wantFailed {
+				t.Fatalf("err %v", err)
+			}
+			if err != nil {
+				return
+			}
+			if tt.want == "" {
+				if len(d.Entries) != 0 || len(d.BuiltInDev) != 1 {
+					t.Fatalf("got %+v, want it built in dev", d)
+				}
+			} else if len(d.Entries) != 1 || d.Entries[0].Status != tt.want || !d.Entries[0].NoProxy() {
+				t.Fatalf("got %+v, want %s, with no proxy", d.Entries, tt.want)
+			}
+			asked := len(f.asked)
+			if f.asked[0] != "jobs" || f.lists != 0 {
+				t.Errorf("asked in %v with %d listings", f.asked, f.lists)
+			}
+			if _, err := resolve(); err != nil || len(f.asked) != asked {
+				t.Errorf("a second Resolve asks nothing again: %v %v", f.asked, err)
+			}
+			l.Clear(false)
+			if _, err := resolve(); err != nil || len(f.asked) == asked {
+				t.Errorf("a run may have built it, so it is asked again after Clear: %v %v", f.asked, err)
+			}
+		})
 	}
 }
 
@@ -175,6 +245,7 @@ func TestEnsureProxies(t *testing.T) {
 		{Dev: tgt("d", "s", "b"), Prod: &p2, Status: Deferred},
 		{Dev: tgt("d", "s", "c"), Prod: &p3, Status: Deferred},
 		{Dev: tgt("d", "s", "fn"), Prod: &p3, Status: Deferred, Routine: true},
+		{Dev: tgt("d", "s", "graph"), Prod: &p3, Status: Deferred, Graph: true},
 		{Dev: tgt("d", "s", "gone"), Status: MissingEverywhere},
 	}
 	r, err := EnsureProxies(context.Background(), f, entries)

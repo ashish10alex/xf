@@ -57,6 +57,11 @@ func DeferHintsWithURL(g *project.Graph, a *project.Action, d *deferral.Deferral
 				continue
 			}
 		}
+		if dep := g.Actions[id]; dep != nil && dep.Kind == project.KindPropertyGraph {
+			h := hints[id]
+			h.URL = "" // the link is to a table's page
+			hints[id] = h
+		}
 		if hints[id].Tone == "dev" {
 			dev = append(dev, id)
 		} else {
@@ -141,6 +146,8 @@ func DeferBlocked(d *deferral.Deferral, missingDatasets map[string]bool) []strin
 	var out []string
 	for _, e := range d.Entries {
 		switch {
+		case e.Graph: // only a run by tag has one left: others build it
+			out = append(out, string(e.Dev.ID())+": a property graph not built in dev, and a view can't stand in for prod's")
 		case e.Status == deferral.MissingEverywhere:
 			out = append(out, string(e.Dev.ID())+": not built in dev or prod")
 		case e.Status == deferral.Unreadable:

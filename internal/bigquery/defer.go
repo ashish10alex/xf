@@ -107,6 +107,22 @@ func (c *Client) Exists(ctx context.Context, project, dataset, name string, rout
 	return err == nil, err
 }
 
+// GraphExists says whether a property graph exists. BigQuery's API has no
+// call for one, and its table and routine calls don't know it, so this dry
+// runs a query of it, which is free, in jobProject. A graph that isn't there,
+// or whose dataset isn't, is a 404; any fault BigQuery finds in the query
+// after that is with a graph it found.
+func (c *Client) GraphExists(ctx context.Context, jobProject, project, dataset, name string) (bool, error) {
+	_, err := c.Check(ctx, jobProject, "", fmt.Sprintf("SELECT 1 FROM GRAPH_TABLE(`%s.%s.%s` MATCH (n) COLUMNS (1 AS x)) LIMIT 0", project, dataset, name))
+	if warehouse.IsNotFound(err) {
+		return false, nil
+	}
+	if api, ok := errors.AsType[*warehouse.APIError](err); ok && api.Status == http.StatusBadRequest {
+		return true, nil
+	}
+	return err == nil, err
+}
+
 // View reads a table's labels, view query and age; nil when it doesn't
 // exist.
 func (c *Client) View(ctx context.Context, project, dataset, table string) (*warehouse.ViewInfo, error) {

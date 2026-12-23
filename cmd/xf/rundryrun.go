@@ -76,8 +76,9 @@ type plannedDev struct {
 	BuiltAt *time.Time `json:"builtAt,omitempty"`
 }
 
-// notFound is BigQuery's error for a table that isn't there.
-var notFound = regexp.MustCompile(`Not found: Table ([^:\s]+):([^.\s]+)\.([^\s,.:]+)`)
+// notFound is BigQuery's error for a table or property graph that isn't
+// there.
+var notFound = regexp.MustCompile(`Not found: (?:Table|Property graph) ([^:\s]+):([^.\s]+)\.([^\s,.:]+)`)
 
 // dryRunWorkers bounds the dry runs at once.
 const dryRunWorkers = 8

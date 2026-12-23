@@ -11,6 +11,45 @@ import (
 	"testing"
 )
 
+func TestGraphExists(t *testing.T) {
+	status, path, query := 0, "", ""
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Configuration struct {
+				DryRun bool                   `json:"dryRun"`
+				Query  struct{ Query string } `json:"query"`
+			} `json:"configuration"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		if !req.Configuration.DryRun {
+			t.Error("not a dry run")
+		}
+		path, query = r.URL.Path, req.Configuration.Query.Query
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(`{"error":{"message":"m"}}`))
+	}))
+	defer srv.Close()
+	c := newClient(srv.Client(), srv.URL, "")
+	for _, tt := range []struct {
+		status                 int
+		want, fails, forbidden bool
+	}{
+		{http.StatusOK, true, false, false},
+		{http.StatusNotFound, false, false, false},
+		{http.StatusForbidden, false, true, true},
+		{http.StatusBadRequest, true, false, false},
+	} {
+		status = tt.status
+		ok, err := c.GraphExists(context.Background(), "jobs", "p", "d", "g")
+		if ok != tt.want || (err != nil) != tt.fails || warehouse.IsForbidden(err) != tt.forbidden {
+			t.Errorf("%d: %v %v", tt.status, ok, err)
+		}
+	}
+	if !strings.Contains(path, "/projects/jobs/") || !strings.Contains(query, "`p.d.g`") {
+		t.Errorf("asked %s with %s", path, query)
+	}
+}
+
 // BigQuery plans a graph whose dataset isn't made yet in the US, where the
 // tables it reads may not be.
 func TestCheckPlansAGraphWhereItsTablesAre(t *testing.T) {
