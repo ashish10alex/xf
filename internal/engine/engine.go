@@ -114,7 +114,8 @@ type ChangesSource interface {
 // errors in it are shared: read them, never change them.
 type State struct {
 	// Compiling is set while a compile runs, from Started, for Reason
-	// (ReasonFileChanged, or "" at start and when asked).
+	// (ReasonFileChanged, or "" at start and when asked). Started stays once
+	// it has finished: the result on show is of the project as it was then.
 	Compiling bool
 	Reason    string
 	Started   time.Time
@@ -342,11 +343,11 @@ func (e *Engine) loop(ctx context.Context, changes <-chan struct{}, compileNow b
 		cctx, cancel := context.WithCancel(ctx)
 		e.update(func(s State) State { return s.Begin(reason, e.cfg.Now()) })
 		done := make(chan compileResult, 1)
-		go func() {
+		go func(reason string) { // the loop sets reason to the next one's
 			start := time.Now()
 			g, err := e.compile(cctx, reason)
 			done <- compileResult{g, err, time.Since(start)}
-		}()
+		}(reason)
 
 		finished, superseded := false, false
 		for !finished && !superseded && ctx.Err() == nil {

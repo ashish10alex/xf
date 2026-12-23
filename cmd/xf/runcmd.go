@@ -196,37 +196,26 @@ func xfRun(ctx context.Context, ra runArgs) (int, error) {
 // freshCompile has the engine compile the project as it is now, so what
 // xf checks is what the tool will run, and returns that compile.
 func freshCompile(ctx context.Context, client *remote.Client) (*project.Graph, error) {
-	states, unsub := client.Subscribe()
-	defer unsub()
-	before := client.State().Compiles
-	client.Recompile("xf run")
 	pr := newProgressPrinter(os.Stderr)
 	defer pr.done()
 	pr.say("Compiling")
-	for {
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case st := <-states:
-			if st.Compiles <= before || st.Compiling || st.Partial {
-				continue
-			}
-			switch {
-			case st.Err != nil:
-				return nil, fmt.Errorf("compiling: %w", st.Err)
-			case len(st.Errors) > 0:
-				e := st.Errors[0]
-				where := e.FileName
-				if where != "" {
-					where += ": "
-				}
-				return nil, fmt.Errorf("the project has compile errors (%d), so xf can't check the run: %s%s", len(st.Errors), where, e.Message)
-			case st.Graph == nil:
-				return nil, errors.New("compiling: no compile")
-			}
-			return st.Graph, nil
+	st, err := client.Compile(ctx, "xf run")
+	switch {
+	case err != nil:
+		return nil, err
+	case st.Err != nil:
+		return nil, fmt.Errorf("compiling: %w", st.Err)
+	case len(st.Errors) > 0:
+		e := st.Errors[0]
+		where := e.FileName
+		if where != "" {
+			where += ": "
 		}
+		return nil, fmt.Errorf("the project has compile errors (%d), so xf can't check the run: %s%s", len(st.Errors), where, e.Message)
+	case st.Graph == nil:
+		return nil, errors.New("compiling: no compile")
 	}
+	return st.Graph, nil
 }
 
 // runPlan is a checked run: what it builds and reads.

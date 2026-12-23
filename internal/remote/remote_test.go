@@ -204,6 +204,71 @@ func TestClientSeesASavedCompile(t *testing.T) {
 	}
 }
 
+// A client that just connected hears of the compile the server already has
+// first, and maybe of one under way; neither is of the project as it is now.
+func TestCompileIsOfTheProjectNow(t *testing.T) {
+	old, now := loadGraph(t, "basic.json"), loadGraph(t, "incremental.json")
+	for _, underWay := range []bool{false, true} {
+		path := socketPath(t)
+		var saved atomic.Bool
+		var calls atomic.Int32
+		second := make(chan struct{})
+		changed := make(chan struct{}, 1)
+		startServer(t, path, "/proj", engine.Config{
+			Watch: func(context.Context) (<-chan struct{}, error) { return changed, nil },
+			Compile: func(ctx context.Context) (*project.Graph, error) {
+				g := old
+				if saved.Load() {
+					g = now
+				}
+				if calls.Add(1) == 2 && underWay {
+					close(second)
+					<-ctx.Done() // the compile asked for next cancels it
+					return nil, ctx.Err()
+				}
+				return g, nil
+			},
+		}, time.Minute)
+		watcher := connect(t, path, noStart)
+		<-watcher.FirstCompile()
+		if underWay {
+			changed <- struct{}{}
+			<-second
+		}
+		saved.Store(true)
+		st, err := connect(t, path, noStart).Compile(t.Context(), "xf run")
+		if err != nil || st.Graph == nil || len(st.Graph.Actions) != len(now.Actions) {
+			t.Errorf("under way %v: got an earlier compile: %+v %v", underWay, st, err)
+		}
+	}
+}
+
+// The first xf run after an update connects to the old build's server, which
+// quits with the request; the new one has a saved compile and makes none
+// unless asked.
+func TestCompileAsksTheNextServer(t *testing.T) {
+	path := socketPath(t)
+	g := loadGraph(t, "basic.json")
+	older := Build{Time: time.Date(2026, 10, 4, 12, 0, 0, 0, time.UTC), Size: 20 << 20}
+	newer := Build{Time: older.Time.Add(time.Minute), Size: older.Size}
+	startBuildServer(t, path, "/proj", engine.Config{Compile: func(ctx context.Context) (*project.Graph, error) {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}}, time.Minute, older)
+	c := connectBuild(t, path, func() error {
+		startBuildServer(t, path, "/proj", engine.Config{
+			Compile: fixed(g),
+			Saved:   func() *engine.Saved { return &engine.Saved{Graph: g} },
+		}, time.Minute, newer)
+		return nil
+	}, newer)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if st, err := c.Compile(ctx, "xf run"); err != nil || st.Saved || st.Graph == nil {
+		t.Errorf("the next server wasn't asked: %+v %v", st, err)
+	}
+}
+
 func TestDryRunOverTheWire(t *testing.T) {
 	path := socketPath(t)
 	g := loadGraph(t, "basic.json")

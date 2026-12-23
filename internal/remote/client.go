@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net"
+	"slices"
 	"sync"
 	"time"
 
@@ -52,6 +54,9 @@ type Client struct {
 	active *activeFileParams
 	// focus is the action last asked for with Focus; "" before any.
 	focus project.ActionID
+	// compiles are the compiles Compile waits for, asked of each new
+	// server.
+	compiles map[*recompileParams]struct{}
 
 	firstDone chan struct{}
 	firstOnce sync.Once
@@ -97,6 +102,7 @@ func Connect(ctx context.Context, cfg ClientConfig) (*Client, error) {
 		pending:      map[int64]chan *jsonrpc.Message{},
 		progress:     map[int64]func(impact.Progress){},
 		costProgress: map[int64]func(cost.Progress){},
+		compiles:     map[*recompileParams]struct{}{},
 		firstDone:    make(chan struct{}),
 		editor:       make(chan project.EditorEvent, 1),
 		done:         make(chan struct{}),
@@ -150,6 +156,7 @@ func (c *Client) serve(nc net.Conn) {
 	c.conn = jc
 	close(c.up)
 	active, focus := c.active, c.focus
+	compiles := slices.Collect(maps.Keys(c.compiles))
 	c.mu.Unlock()
 	// Written while the loop below reads: a server may write first, and a
 	// Windows pipe's write waits for the other end to read.
@@ -163,6 +170,9 @@ func (c *Client) serve(nc net.Conn) {
 		}
 		if active != nil {
 			_ = jc.Notify(methodActiveFile, *active)
+		}
+		for _, p := range compiles {
+			_ = jc.Notify(methodRecompile, *p)
 		}
 	}()
 	defer func() {
@@ -374,6 +384,41 @@ func (c *Client) Editor() <-chan project.EditorEvent { return c.editor }
 // the next server compiles when it starts.
 func (c *Client) Recompile(reason string) {
 	c.notify(methodRecompile, recompileParams{Reason: reason})
+}
+
+// Compile compiles the project as it is now, for reason, and returns the
+// state with the result. A result the server already had, or one of a compile
+// that started before the call, may predate the last save, so neither counts;
+// one a file change set off since does. A server this client moves to is
+// asked again.
+func (c *Client) Compile(ctx context.Context, reason string) (engine.State, error) {
+	states, unsub := c.Subscribe()
+	defer unsub()
+	// The server is on this machine, so its Started is by the same clock.
+	asked := time.Now()
+	p := &recompileParams{Reason: reason}
+	c.mu.Lock()
+	c.compiles[p] = struct{}{}
+	c.mu.Unlock()
+	defer func() {
+		c.mu.Lock()
+		delete(c.compiles, p)
+		c.mu.Unlock()
+	}()
+	c.notify(methodRecompile, *p)
+	for {
+		select {
+		case <-ctx.Done():
+			return engine.State{}, ctx.Err()
+		case <-c.ctx.Done():
+			return engine.State{}, errors.New("the connection to xf serve is closed")
+		case st := <-states:
+			// Started stays that of the compile that finished.
+			if !st.Compiling && !st.Partial && !st.Started.Before(asked) {
+				return st, nil
+			}
+		}
+	}
 }
 
 // ForgetFailedDryRuns has the server try failed dry runs again (see
