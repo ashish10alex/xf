@@ -59,6 +59,9 @@ type plannedDryRun struct {
 	// BuiltByRun is a table the SQL reads that isn't built yet and that
 	// this run builds first, so the dry run can't find it.
 	BuiltByRun string `json:"builtByRun,omitempty"`
+	// ProxyView is a dev table missing under a view or property graph the
+	// SQL reads, where the run makes a Proxy View first.
+	ProxyView string `json:"proxyView,omitempty"`
 	// FirstBuild says an incremental table's own table isn't built yet,
 	// so its incremental query can't be dry run: its first run is the
 	// full build.
@@ -119,6 +122,10 @@ func (rc *runCtx) dryRun(ctx context.Context, plan *runPlan) (int, error) {
 	}
 	// Rewriting is Dataform's: dbt's compile with --defer names prod.
 	rewrite := rc.tool == backend.Dataform && len(read) > 0
+	proxied := map[project.ActionID]bool{} // where the run makes Proxy Views
+	for _, e := range read {
+		proxied[e.Dev.ID()] = rewrite && !e.NoProxy()
+	}
 	out.Builds = make([]plannedRun, len(plan.runSet))
 	var wg sync.WaitGroup
 	var authFailed atomic.Bool
@@ -162,6 +169,8 @@ func (rc *runCtx) dryRun(ctx context.Context, plan *runPlan) (int, error) {
 						p.FirstBuild = true
 					case missing != "" && built[missing] && missing != a.ID:
 						p.BuiltByRun = string(missing)
+					case proxied[missing]:
+						p.ProxyView = string(missing)
 					default:
 						p.Error = msg
 					}
@@ -246,6 +255,8 @@ func planText(p dryRunPlan, now time.Time) string {
 				fmt.Fprintf(&b, "  ↳ %-*s  not built yet: its first run is the full build\n", width, id)
 			case d.BuiltByRun != "":
 				fmt.Fprintf(&b, "  ↳ %-*s  reads %s, which this run builds first\n", width, id, d.BuiltByRun)
+			case d.ProxyView != "":
+				fmt.Fprintf(&b, "  ↳ %-*s  reads %s, where this run makes a proxy view first\n", width, id, d.ProxyView)
 			default:
 				fmt.Fprintf(&b, "  ✓ %-*s  %s\n", width, id, d.Estimate)
 			}

@@ -29,6 +29,8 @@ type fakeRunEngine struct {
 	proxies []project.Target
 	ons     []bool
 	sqls    []string
+	// missing is a table of p.s that every dry run says isn't there.
+	missing string
 }
 
 func (f *fakeRunEngine) Deferral(_ context.Context, req engine.DeferralRequest) (*engine.DeferralResult, error) {
@@ -51,6 +53,9 @@ func (f *fakeRunEngine) DryRun(_ context.Context, _, _, sql string) (*warehouse.
 	f.mu.Lock()
 	f.sqls = append(f.sqls, sql)
 	f.mu.Unlock()
+	if f.missing != "" {
+		return nil, errors.New("Not found: Table p:s." + f.missing + " was not found in location EU")
+	}
 	for _, unbuilt := range []string{"fct", "inc"} {
 		if strings.Contains(sql, "`p.s."+unbuilt+"`") {
 			return nil, errors.New("Not found: Table p:s." + unbuilt + " was not found in location EU")
@@ -146,6 +151,19 @@ func TestXfRunDeferRefusesStaleReads(t *testing.T) {
 	}
 	if slices.Contains(f.ons, false) {
 		t.Errorf("--defer asks with defer on: %v", f.ons)
+	}
+}
+
+// After --defer-remove-views, what reads a graph or view left in dev can't be
+// dry run until the run makes its proxy views again: no failure.
+func TestXfRunDryRunOfAMissingProxyView(t *testing.T) {
+	rc, out := newTestRun(t, &fakeRunEngine{missing: "raw"}, "--actions", "fct", "--defer", "--defer-allow-stale", "--dry-run")
+	if _, code := checkAndDryRun(t, rc); code != runOK || !strings.Contains(out.String(), "↳ p.s.fct  reads p.s.raw, where this run makes a proxy view first") {
+		t.Errorf("code %d\n%s", code, out)
+	}
+	rc, out = newTestRun(t, &fakeRunEngine{missing: "raw"}, "--actions", "fct", "--dry-run")
+	if _, code := checkAndDryRun(t, rc); code != runDryRunFailed {
+		t.Errorf("without --defer nothing makes it: code %d\n%s", code, out)
 	}
 }
 
