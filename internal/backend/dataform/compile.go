@@ -67,6 +67,10 @@ const raceAttempts = 4
 func compileOnce(ctx context.Context, bin, prog string, prefix []string, root string, options []string) (*project.Graph, string, error) {
 	cmd := cmdrun.Command(ctx, prog, append(append(prefix, "compile", "--json"), options...)...)
 	cmd.Dir = root
+	// With dataformCoreVersion set, dataform runs npm i in a copy of the
+	// project on every compile and drops what it prints: don't have npm ask
+	// the registry for an audit nobody sees, about 0.3s a compile.
+	cmd.Env = append(cmd.Environ(), "npm_config_audit=false")
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
