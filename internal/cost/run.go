@@ -20,8 +20,8 @@ import (
 	"github.com/ashish10alex/xf/internal/warehouse"
 )
 
-// dryRunBatch is how many dry runs start at once.
-const dryRunBatch = 6
+// dryRunBatch is how many dry runs start at once, as impact's does.
+const dryRunBatch = 24
 
 // Deps are what Run needs from the outside world.
 type Deps struct {
@@ -1262,39 +1262,101 @@ func Run(ctx context.Context, res *changes.Result, head Head, deps Deps, progres
 	}
 	report.DryRunIn = dryRunIn(head.Graph, acts)
 
-	// The merge-base compiles while the branch is dry run.
-	type compiled struct {
-		g   *project.Graph
-		err error
-	}
-	var base chan compiled
-	if deps.Base != nil && len(items) > 0 {
-		base = make(chan compiled, 1)
+	// Stops the merge-base's dry runs when Run returns without them.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	// The merge-base compiles while the branch is dry run. baseGraph and
+	// baseErr are set once baseDone is closed.
+	var baseGraph *project.Graph
+	var baseErr error
+	baseDone := make(chan struct{})
+	hasBase := deps.Base != nil && len(items) > 0
+	if hasBase {
 		go func() {
-			g, err := deps.Base(ctx)
-			base <- compiled{g, err}
+			defer close(baseDone)
+			baseGraph, baseErr = deps.Base(ctx)
 		}()
+	}
+	// estimateBase is what item i scanned at the merge-base.
+	estimateBase := func(i int) *Estimate {
+		select {
+		case <-baseDone:
+		case <-ctx.Done():
+			return nil
+		}
+		if baseErr != nil {
+			return nil
+		}
+		baseID := items[i].a.ID
+		if from := items[i].c.RenamedFrom; from != "" {
+			baseID = cmp.Or(headID(from), from)
+		}
+		a := baseGraph.Actions[baseID]
+		if a == nil {
+			return nil
+		}
+		run, _ := counted(a, project.DryRunOptions{DisablePreOps: deps.DisablePreOps})
+		if run == nil {
+			return nil
+		}
+		est, _, _, _, _, _ := r.dryRun(ctx, baseGraph, a, run)
+		return est
 	}
 
 	estimated := make([]Action, len(items))
 	metas := make([]estimateMeta, len(items))
 	failures := make([]error, len(items))
-	indexes := make([]int, len(items))
-	for i := range indexes {
-		indexes[i] = i
+	// One queue: every action as it is on the branch, then as it was at the
+	// merge-base, so the first of those start as the last of the branch's
+	// run. onBase[i] is set once atBase[i] is closed.
+	type task struct {
+		i    int
+		base bool
+	}
+	var tasks []task
+	for i := range items {
+		tasks = append(tasks, task{i: i})
+	}
+	onBase := make([]*Estimate, len(items))
+	atBase := make([]chan struct{}, len(items))
+	if hasBase {
+		for i, it := range items {
+			if !isNew(it.c) || it.c.RenamedFrom != "" {
+				atBase[i] = make(chan struct{})
+				tasks = append(tasks, task{i, true})
+			}
+		}
 	}
 	var mu sync.Mutex
 	done := 0
+	headDone := make(chan struct{})
+	if len(items) == 0 {
+		close(headDone)
+	}
 	if len(items) > 0 {
 		progress(Progress{Phase: "Dry running", Total: len(items)})
 	}
-	inBatches(ctx, indexes, dryRunBatch, func(i int) {
+	go inBatches(ctx, tasks, dryRunBatch, func(t task) {
+		i := t.i
+		if t.base {
+			onBase[i] = estimateBase(i)
+			close(atBase[i])
+			return
+		}
 		estimated[i], metas[i], failures[i] = r.estimate(ctx, items[i].c, items[i].a, head.Graph)
 		mu.Lock()
+		defer mu.Unlock()
 		done++
 		progress(Progress{Phase: "Dry running", Done: done, Total: len(items)})
-		mu.Unlock()
+		if done == len(items) {
+			close(headDone)
+		}
 	})
+	select {
+	case <-headDone:
+	case <-ctx.Done():
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -1331,42 +1393,33 @@ func Run(ctx context.Context, res *changes.Result, head Head, deps Deps, progres
 		out.CheckedAt = deps.Now()
 		return &out
 	}
-	if base == nil || len(compare) == 0 {
+	if !hasBase || len(compare) == 0 {
 		return finish(false), nil
 	}
 
 	progress(Progress{Phase: "Compiling the merge-base", Partial: finish(true)})
-	var b compiled
 	select {
-	case b = <-base:
+	case <-baseDone:
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
-	if b.err != nil {
-		report.BaseError = b.err.Error()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if baseErr != nil {
+		report.BaseError = baseErr.Error()
 		return finish(false), nil
 	}
-	done = 0
 	progress(Progress{Phase: "Dry running the merge-base", Total: len(compare)})
-	inBatches(ctx, compare, dryRunBatch, func(i int) {
-		baseID := items[i].a.ID
-		if items[i].c.RenamedFrom != "" {
-			if id := headID(items[i].c.RenamedFrom); id != "" {
-				baseID = id
-			} else {
-				baseID = items[i].c.RenamedFrom
-			}
+	for n, i := range compare {
+		select {
+		case <-atBase[i]:
+			estimated[i].Base = onBase[i]
+		case <-ctx.Done():
+			return nil, ctx.Err()
 		}
-		if a := b.g.Actions[baseID]; a != nil {
-			if run, _ := counted(a, project.DryRunOptions{DisablePreOps: deps.DisablePreOps}); run != nil {
-				estimated[i].Base, _, _, _, _, _ = r.dryRun(ctx, b.g, a, run)
-			}
-		}
-		mu.Lock()
-		done++
-		progress(Progress{Phase: "Dry running the merge-base", Done: done, Total: len(compare)})
-		mu.Unlock()
-	})
+		progress(Progress{Phase: "Dry running the merge-base", Done: n + 1, Total: len(compare)})
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}

@@ -82,12 +82,38 @@ type Config struct {
 	// watched, so an edit made after it looked is never missed. Nil means
 	// always compiling at start.
 	Saved func() *Saved
+	// Prepare starts what a check needs compiled (see Engine.Prepare); nil
+	// starts nothing.
+	Prepare func(PrepareRequest)
 	// Now returns the current time; nil means time.Now.
 	Now func() time.Time
 	// Credentials returns the credentials' generation (gcpauth.Generation),
 	// which goes up at each new login. DryRun forgets the failed dry runs
 	// when it has, as a new login may fix them. Nil never forgets them so.
 	Credentials func() uint64
+}
+
+// PrepareRequest says which check a client is about to ask for, once the
+// compile it asks for first is done.
+type PrepareRequest struct {
+	// DefaultBranch and Head are as for changes.Request.
+	DefaultBranch string       `json:"defaultBranch"`
+	Head          changes.Head `json:"head"`
+	// Impact and Cost are the checks; both for xf check.
+	Impact bool `json:"impact,omitempty"`
+	Cost   bool `json:"cost,omitempty"`
+	// DevCompilerOptions and ProdCompilerOptions are as for ImpactRequest.
+	DevCompilerOptions  string `json:"devCompilerOptions,omitempty"`
+	ProdCompilerOptions string `json:"prodCompilerOptions,omitempty"`
+}
+
+// Prepare starts the compiles the check req tells of needs besides the
+// project's own, so they run alongside it rather than after it. It doesn't
+// wait, and a check asked for without it is only slower.
+func (e *Engine) Prepare(req PrepareRequest) {
+	if e.cfg.Prepare != nil {
+		go e.cfg.Prepare(req)
+	}
 }
 
 // Saved is a compile an earlier engine saved.

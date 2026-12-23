@@ -165,6 +165,7 @@ func checkImpact(pf projectFlags, sf *settingFlags, pushed, gate bool, threshold
 	if pushed {
 		req.Head = changes.HeadPushed
 	}
+	client.Prepare(engine.PrepareRequest{DefaultBranch: base, Head: req.Head, Impact: true, DevCompilerOptions: req.DevCompilerOptions, ProdCompilerOptions: req.ProdCompilerOptions})
 	if err := compileHead(ctx, client, req.Head, "xf impact"); err != nil {
 		return 0, err
 	}
@@ -346,7 +347,7 @@ func impactChecker(bq func(context.Context) (warehouse.Warehouse, error), dryRun
 		if req.ProdCompilerOptions != "" {
 			prodTarget = impact.ProdTargetFunc(prodRuns)
 		}
-		tables := lineage.NewTables(lazyTables(bq))
+		tables := lineage.NewTables(lazyTables(bq)).WithReads(lineage.BigQueryTableReads)
 		readers := lineage.NewSource(client, tables, g, toAction).WithProjects(config.ParseLineageProjects(req.LineageProjects)...)
 		configureViewDefinitions(readers, bq, g.DefaultDatabase, viewCache)
 		configureJobHistory(readers, bq, g.DefaultDatabase, req, jobCache)
@@ -363,6 +364,7 @@ func impactChecker(bq func(context.Context) (warehouse.Warehouse, error), dryRun
 			AuthAccount: func(ctx context.Context) string {
 				return gcpauth.Lookup{}.ADC(ctx).Account
 			},
+			BaseReady: true,
 			// The merge-base as Changed Actions compiled it, to tell the
 			// base branch's changes from the branch's.
 			Base: func(ctx context.Context) (*project.Graph, error) {

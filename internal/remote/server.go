@@ -391,6 +391,13 @@ func (s *server) handle(ctx context.Context, jc *jsonrpc.Conn, m *jsonrpc.Messag
 			s.broadcast(methodActiveFile, p)
 			s.activeMu.Unlock()
 		}
+	case methodPrepare:
+		var p engine.PrepareRequest
+		if err := json.Unmarshal(m.Params, &p); err != nil {
+			bad(err)
+			return
+		}
+		s.cfg.Engine.Prepare(p)
 	case methodDryRun:
 		var p dryRunParams
 		if err := json.Unmarshal(m.Params, &p); err != nil {

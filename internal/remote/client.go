@@ -54,6 +54,8 @@ type Client struct {
 	active *activeFileParams
 	// focus is the action last asked for with Focus; "" before any.
 	focus project.ActionID
+	// prepare is the check last told of with Prepare; nil before any.
+	prepare *engine.PrepareRequest
 	// compiles are the compiles Compile waits for, asked of each new
 	// server.
 	compiles map[*recompileParams]struct{}
@@ -155,7 +157,7 @@ func (c *Client) serve(nc net.Conn) {
 	c.mu.Lock()
 	c.conn = jc
 	close(c.up)
-	active, focus := c.active, c.focus
+	active, focus, prepare := c.active, c.focus, c.prepare
 	compiles := slices.Collect(maps.Keys(c.compiles))
 	c.mu.Unlock()
 	// Written while the loop below reads: a server may write first, and a
@@ -164,6 +166,9 @@ func (c *Client) serve(nc net.Conn) {
 		if err := jc.Notify(methodHello, helloParams{Build: c.build}); err != nil {
 			c.log.Printf("hello: %v", err)
 			return
+		}
+		if prepare != nil {
+			_ = jc.Notify(methodPrepare, *prepare)
 		}
 		if focus != "" {
 			_ = jc.Notify(methodFocus, focusParams{Action: focus})
@@ -418,6 +423,22 @@ func (c *Client) Compile(ctx context.Context, reason string) (engine.State, erro
 				return st, nil
 			}
 		}
+	}
+}
+
+// Prepare tells the server which check is coming, before the compile the
+// check waits for (see engine.Engine.Prepare). A server this client moves
+// to is told again.
+func (c *Client) Prepare(req engine.PrepareRequest) {
+	c.mu.Lock()
+	c.prepare = &req
+	jc := c.conn
+	c.mu.Unlock()
+	if jc == nil {
+		return // serve sends it once connected
+	}
+	if err := jc.Notify(methodPrepare, req); err != nil {
+		c.log.Printf("%s: %v", methodPrepare, err)
 	}
 }
 

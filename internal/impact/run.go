@@ -22,8 +22,13 @@ import (
 )
 
 const (
-	// dryRunBatch is how many dry runs start at once.
-	dryRunBatch = 6
+	// dryRunBatch is how many dry runs start at once on BigQuery, where they
+	// are free. Each takes about 0.4s, so this stays under its limit of 100
+	// API requests a second for each user and method.
+	dryRunBatch = 24
+	// onDemandBatch is dryRunBatch on a warehouse that bills while it runs
+	// (Deps.OnDemand).
+	onDemandBatch = 6
 	// readerConcurrency is how many reader lookups run at once; the
 	// source throttles its own calls further.
 	readerConcurrency = 4
@@ -456,6 +461,10 @@ type Deps struct {
 	// leaves every change the branch's own. It is asked for only when a
 	// changed table drops or retypes a column.
 	Base func(ctx context.Context) (*project.Graph, error)
+	// BaseReady says Base is already compiled, so asking for it costs
+	// nothing: a small branch's models are then dry run as they are at the
+	// merge-base alongside the branch's, before anything is known to change.
+	BaseReady bool
 	// Compiled is the project's column lineage as dbt works it out from the
 	// SQL at the merge-base, where every reader of a column the branch drops
 	// still compiles. It adds readers to the ones lineage has, and is asked
@@ -483,6 +492,14 @@ type Deps struct {
 	AuthAccount func(ctx context.Context) string
 	// DisablePreOps leaves Dataform pre_operations out of dry-run scripts.
 	DisablePreOps bool
+}
+
+// batch is how many dry runs, or schema reads, start at once.
+func (deps Deps) batch() int {
+	if deps.OnDemand {
+		return onDemandBatch
+	}
+	return dryRunBatch
 }
 
 // checkSQL is what a's dry run plans: its first dry run query, or with
@@ -562,6 +579,9 @@ func errorText(err error) string {
 // merge-base. progress is told how far it got. Once ctx is done nothing
 // more starts and ctx's error is returned.
 func Run(ctx context.Context, res *changes.Result, g *project.Graph, deps Deps, progress func(Progress)) (*Report, error) {
+	// Stops what check started ahead and didn't need.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	if deps.Now == nil {
 		deps.Now = time.Now
 	}
@@ -605,7 +625,7 @@ func Run(ctx context.Context, res *changes.Result, g *project.Graph, deps Deps, 
 	for i := range indexes {
 		indexes[i] = i
 	}
-	inBatches(ctx, indexes, dryRunBatch, func(i int) {
+	inBatches(ctx, indexes, deps.batch(), func(i int) {
 		candidates[i] = check(ctx, changed[i], g.Actions[changed[i].ID], g, branchChanged, deps)
 		mu.Lock()
 		done++
@@ -622,7 +642,7 @@ func Run(ctx context.Context, res *changes.Result, g *project.Graph, deps Deps, 
 		for i := range delIdx {
 			delIdx[i] = i
 		}
-		inBatches(ctx, delIdx, dryRunBatch, func(i int) {
+		inBatches(ctx, delIdx, deps.batch(), func(i int) {
 			d := deleted[i]
 			cand := Candidate{Table: string(d.ID), FileName: d.FileName, Type: d.Type, RenamedTo: string(d.RenamedTo)}
 			gone := "deleted"
@@ -1080,7 +1100,34 @@ func toProdTables(r *Report, prodTarget func(string) string) {
 	}
 }
 
-// check reads a changed table's prod schema and dry runs it. A new action
+// ahead starts f and returns a func that waits for what it returns.
+func ahead[T any](f func() T) func() T {
+	var v T
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		v = f()
+	}()
+	return func() T {
+		<-done
+		return v
+	}
+}
+
+type dryRunResult struct {
+	check *warehouse.Check
+	err   error
+}
+
+// baseResult is the result of baseSchema.
+type baseResult struct {
+	cols        []warehouse.Column
+	own, strict bool
+	key         []string
+}
+
+// check reads a changed table's prod schema and dry runs it, both at once
+// where a dry run is free and the table likely exists. A new action
 // with no table has nothing to compare, and isn't dry run.
 func check(ctx context.Context, c changes.Changed, a *project.Action, g *project.Graph, branchChanged map[project.ActionID]bool, deps Deps) Candidate {
 	wh := cmp.Or(deps.Warehouse, g.Warehouse, project.BigQuery)
@@ -1088,6 +1135,22 @@ func check(ctx context.Context, c changes.Changed, a *project.Action, g *project
 	cand.OwnRun, cand.StrictSchema, cand.UniqueKey = incrementalRun(a)
 	if !deps.prodTarget(&cand) {
 		return cand
+	}
+	queries := a.DryRunQueriesWith(project.DryRunOptions{DisablePreOps: deps.DisablePreOps}) // an incremental table's first is its full rebuild, whose schema the table gets
+	proj, location := g.DryRunTarget(a)
+	dryRun := func() dryRunResult {
+		dr, err := dryRunCheck(ctx, proj, location, a, queries, g, branchChanged, deps)
+		return dryRunResult{dr, err}
+	}
+	base := func() (b baseResult) {
+		b.cols, b.own, b.strict, b.key = baseSchema(ctx, c.ID, deps)
+		return b
+	}
+	if !cand.New && !deps.OnDemand && a.Kind != project.KindOperation && !strings.EqualFold(a.Language, "python") && len(queries) > 0 && proj != "" {
+		dryRun = ahead(dryRun)
+		if deps.BaseReady && len(branchChanged) <= dryRunBatch/2 { // two dry runs a model
+			base = ahead(base)
+		}
 	}
 	prod, err := deps.Schema(ctx, cand.target())
 	if err != nil {
@@ -1124,8 +1187,6 @@ func check(ctx context.Context, c changes.Changed, a *project.Action, g *project
 		cand.UncheckedReason = "python model: a dry run of Python code has no SQL schema"
 		return cand
 	}
-	queries := a.DryRunQueriesWith(project.DryRunOptions{DisablePreOps: deps.DisablePreOps}) // an incremental table's first is its full rebuild, whose schema the table gets
-	proj, location := g.DryRunTarget(a)
 	switch {
 	case len(queries) == 0:
 		cand.UncheckedReason = "nothing to dry run"
@@ -1134,7 +1195,8 @@ func check(ctx context.Context, c changes.Changed, a *project.Action, g *project
 		cand.UncheckedReason = "no project to dry run in: set defaultProject"
 		return cand
 	}
-	dr, err := dryRunCheck(ctx, proj, location, a, queries, g, branchChanged, deps)
+	res := dryRun()
+	dr, err := res.check, res.err
 	if err != nil {
 		if (wh == "" || wh == project.BigQuery) && isAccessDenied(err) {
 			cand.AccessDenied = errorText(err)
@@ -1174,7 +1236,8 @@ func check(ctx context.Context, c changes.Changed, a *project.Action, g *project
 	case cand.FromOld:
 		cand.Base, cand.BaseOwnRun, cand.BaseStrictSchema, cand.BaseUniqueKey = baseSchema(ctx, c.RenamedFrom, deps)
 	case !cand.New:
-		cand.Base, cand.BaseOwnRun, cand.BaseStrictSchema, cand.BaseUniqueKey = baseSchema(ctx, c.ID, deps)
+		b := base()
+		cand.Base, cand.BaseOwnRun, cand.BaseStrictSchema, cand.BaseUniqueKey = b.cols, b.own, b.strict, b.key
 	}
 	return cand
 }

@@ -9,7 +9,8 @@
 // engine from outliving an upgrade. A client is sent the engine's state as
 // soon as it connects and whenever it changes (xf/state), and the file
 // active in the editor whenever an editor reports one (xf/activeFile). It
-// may ask for a compile (xf/recompile), have one action compiled ahead of
+// may ask for a compile (xf/recompile), say which check it will ask for
+// next (xf/prepare), have one action compiled ahead of
 // the rest (xf/focus), dry-run SQL (xf/dryRun) and have failed dry runs tried again
 // (xf/forgetFailedDryRuns), look a table up in BigQuery (xf/table), work out
 // Changed Actions (xf/changedActions) and their column impact
@@ -46,6 +47,9 @@ const (
 	methodState      = "xf/state"
 	methodActiveFile = "xf/activeFile"
 	methodRecompile  = "xf/recompile"
+	// methodPrepare takes an engine.PrepareRequest (see
+	// engine.Engine.Prepare).
+	methodPrepare = "xf/prepare"
 	// methodFocus takes focusParams (see engine.Engine.Focus).
 	methodFocus  = "xf/focus"
 	methodDryRun = "xf/dryRun"

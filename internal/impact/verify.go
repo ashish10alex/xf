@@ -245,7 +245,7 @@ func verifyReaders(ctx context.Context, tables []Table, g *project.Graph, branch
 	var mu sync.Mutex
 	done := 0
 	progress(0, len(toRun))
-	inBatches(ctx, indices, dryRunBatch, func(idx int) {
+	inBatches(ctx, indices, deps.batch(), func(idx int) {
 		c := toRun[idx]
 		var out verifyOutcome
 		if c.kind == Dropped {

@@ -72,3 +72,23 @@ func TestQueryCostOverTheWire(t *testing.T) {
 		t.Errorf("a failed check: %v", err)
 	}
 }
+
+func TestPrepareOverTheWire(t *testing.T) {
+	path := socketPath(t)
+	got := make(chan engine.PrepareRequest, 1)
+	startServer(t, path, "/proj", engine.Config{
+		Compile: fixed(loadGraph(t, "basic.json")),
+		Prepare: func(req engine.PrepareRequest) { got <- req },
+	}, time.Minute)
+	c := connect(t, path, noStart)
+	want := engine.PrepareRequest{DefaultBranch: "main", Head: changes.HeadPushed, Impact: true, Cost: true, DevCompilerOptions: "--schema-suffix=dev", ProdCompilerOptions: "--schema-suffix=prod"}
+	c.Prepare(want)
+	select {
+	case req := <-got:
+		if req != want {
+			t.Errorf("got %+v, want %+v", req, want)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the engine wasn't told")
+	}
+}

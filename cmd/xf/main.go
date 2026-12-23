@@ -541,6 +541,7 @@ func addDataformEngine(cfg *engine.Config, b dataform.Backend, root string, bq f
 	cfg.Saved = saved
 	cfg.Changes = source
 	opts := newOptionSources(b.Bin, root, logger)
+	cfg.Prepare = func(req engine.PrepareRequest) { opts.prepareCheck(source, req) }
 	cfg.Impact = impactChecker(bq, dryRun, b.Bin, root, source, opts)
 	cfg.Cost = dataformCost(bq, dryRun, b, root, source, opts, lookups, logger)
 }

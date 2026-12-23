@@ -18,6 +18,9 @@ const (
 	// maxTableReads is how many metadata reads run at once; a wide hop
 	// would otherwise start one per linked table.
 	maxTableReads = 6
+	// BigQueryTableReads is maxTableReads for tables read from BigQuery, as
+	// many as column impact's dry runs there, which each need one.
+	BigQueryTableReads = 24
 	// tableReadTimeout gives up on one slow read, which is tried again
 	// next time, unlike a missing table.
 	tableReadTimeout = 15 * time.Second
@@ -77,6 +80,12 @@ type Tables struct {
 // NewTables reads metadata with get.
 func NewTables(get func(ctx context.Context, project, dataset, table string) (*warehouse.Table, error)) *Tables {
 	return &Tables{get: get, sem: make(chan struct{}, maxTableReads)}
+}
+
+// WithReads sets how many reads run at once. Call it before the first.
+func (t *Tables) WithReads(n int) *Tables {
+	t.sem = make(chan struct{}, n)
+	return t
 }
 
 // Table is the metadata of project.dataset.table, or nil (and no error)

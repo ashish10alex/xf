@@ -286,6 +286,7 @@ func checkBranch(pf projectFlags, sf *settingFlags, cf checkFlags) (int, error) 
 		ireq.DbtColumnLineage = settings.DbtColumnLineage == "true"
 		creq.DbtProdTarget, creq.Unset = settings.DbtProdTarget, unsetDbtProdTarget(settings, os.Getenv)
 	}
+	client.Prepare(engine.PrepareRequest{DefaultBranch: base, Head: head, Impact: true, Cost: true, DevCompilerOptions: ireq.DevCompilerOptions, ProdCompilerOptions: ireq.ProdCompilerOptions})
 	if err := compileHead(ctx, client, head, "xf check"); err != nil {
 		return 0, err
 	}

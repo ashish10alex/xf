@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"sync"
 	"syscall"
@@ -18,6 +19,7 @@ import (
 	"github.com/ashish10alex/xf/internal/backend"
 	"github.com/ashish10alex/xf/internal/backend/dataform"
 	"github.com/ashish10alex/xf/internal/changes"
+	"github.com/ashish10alex/xf/internal/compilecache"
 	"github.com/ashish10alex/xf/internal/config"
 	"github.com/ashish10alex/xf/internal/cost"
 	"github.com/ashish10alex/xf/internal/deferral"
@@ -166,6 +168,7 @@ func checkCost(pf projectFlags, sf *settingFlags, pushed, standIns bool, opts co
 	if pushed {
 		req.Head = changes.HeadPushed
 	}
+	client.Prepare(engine.PrepareRequest{DefaultBranch: base, Head: req.Head, Cost: true, ProdCompilerOptions: req.ProdCompilerOptions})
 	if err := compileHead(ctx, client, req.Head, "xf cost"); err != nil {
 		return 0, err
 	}
@@ -311,6 +314,28 @@ type wtCompile struct {
 	finishedAt time.Time
 	graph      *project.Graph
 	err        error
+	// from is what a compile started ahead of its check (see prepare) was
+	// made from; nil for any other.
+	from *compilecache.Fingerprint
+}
+
+// preparedTTL is how long a compile started ahead of its check waits for it
+// once it finishes: the check first waits for the project's own compile and
+// the merge-base's.
+const preparedTTL = time.Minute
+
+// prepared reports whether w was started ahead of a check and the project
+// is still as it was then, by its fingerprint now.
+func (w *wtCompile) prepared(fp compilecache.Fingerprint, now time.Time) bool {
+	if w == nil || w.from == nil || compilecache.Outdated(*w.from, fp) != "" {
+		return false
+	}
+	select {
+	case <-w.done:
+		return !w.finishedAt.IsZero() && now.Sub(w.finishedAt) < preparedTTL
+	default:
+		return true
+	}
 }
 
 func (w *wtCompile) fresh(sig string, now time.Time) bool {
@@ -333,6 +358,7 @@ type optionSources struct {
 	bin, root, cacheDir string
 	logger              *log.Logger
 	compileWT           func(ctx context.Context, args []string) (*project.Graph, error)
+	take                func(now time.Time) (compilecache.Fingerprint, error)
 	mu                  sync.Mutex
 	byOpts              map[string]*changes.Source
 	wt                  map[string]*wtCompile
@@ -346,12 +372,83 @@ func newOptionSources(bin, root string, logger *log.Logger) *optionSources {
 		logger:   logger,
 		byOpts:   map[string]*changes.Source{},
 		wt:       map[string]*wtCompile{},
+		take:     func(now time.Time) (compilecache.Fingerprint, error) { return compilecache.Take(root, bin, now) },
+	}
+}
+
+// prepare starts compiling the working tree with options ahead of a check
+// that will ask worktree for it, unless such a compile is under way.
+func (o *optionSources) prepare(options string) {
+	args, err := dataform.SplitOptions(options)
+	if err != nil {
+		return // the check says so
+	}
+	// Taken before the compile starts: a file saved from here on makes the
+	// check compile again.
+	fp, err := o.take(time.Now())
+	if err != nil {
+		return
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if wc := o.wt[options]; wc.prepared(fp, time.Now()) && wc.finishedAt.IsZero() {
+		return
+	}
+	o.startLocked(context.Background(), options, args, &wtCompile{from: &fp})
+}
+
+// prepareCheck starts the compiles a check needs besides the project's own:
+// the merge-base (source's, as Changed Actions compile it), and with dev or
+// prod compiler options the project and, for query cost, the merge-base
+// with them.
+func (o *optionSources) prepareCheck(source *changes.Source, req engine.PrepareRequest) {
+	var options []string
+	if req.Impact && req.DevCompilerOptions != "" {
+		options = append(options, req.DevCompilerOptions)
+	}
+	if req.ProdCompilerOptions != "" && !slices.Contains(options, req.ProdCompilerOptions) {
+		options = append(options, req.ProdCompilerOptions)
+	}
+	pushed := req.Head == changes.HeadPushed
+	if !pushed {
+		for _, opt := range options {
+			o.prepare(opt)
+		}
+	}
+	ctx := context.Background()
+	base, err := changes.ResolveBase(ctx, o.root, req.DefaultBranch, req.Head)
+	if err != nil {
+		return // the check says so
+	}
+	// Commits are cached by their SHA, so these can't be out of date.
+	commit := func(src *changes.Source, sha string) { go func() { _, _ = src.Commit(ctx, sha) }() }
+	commit(source, base.MergeBase)
+	if pushed {
+		commit(source, base.HeadSHA)
+	}
+	for _, opt := range options {
+		args, err := dataform.SplitOptions(opt)
+		if err != nil {
+			continue
+		}
+		if pushed {
+			commit(o.get("", opt, args), base.HeadSHA)
+		}
+		if req.Cost && opt == req.ProdCompilerOptions {
+			commit(o.get("", opt, args), base.MergeBase)
+		}
 	}
 }
 
 func (o *optionSources) worktree(ctx context.Context, options string, args []string, sig string) (*project.Graph, error) {
 	o.mu.Lock()
-	if wc := o.wt[options]; wc.fresh(sig, time.Now()) {
+	wc := o.wt[options]
+	use := wc.fresh(sig, time.Now())
+	if !use && wc != nil && wc.from != nil {
+		fp, err := o.take(time.Now())
+		use = err == nil && wc.prepared(fp, time.Now())
+	}
+	if use {
 		o.mu.Unlock()
 		select {
 		case <-wc.done:
@@ -360,7 +457,23 @@ func (o *optionSources) worktree(ctx context.Context, options string, args []str
 			return nil, ctx.Err()
 		}
 	}
-	wc := &wtCompile{sig: sig, done: make(chan struct{})}
+	wc = &wtCompile{sig: sig}
+	o.startLocked(ctx, options, args, wc)
+	o.mu.Unlock()
+
+	select {
+	case <-wc.done:
+		return wc.graph, wc.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// startLocked starts compiling the working tree with options as wc, which
+// becomes the one worktree shares. The compile outlives ctx. Call it with
+// o.mu held.
+func (o *optionSources) startLocked(ctx context.Context, options string, args []string, wc *wtCompile) {
+	wc.done = make(chan struct{})
 	o.wt[options] = wc
 	compileFn := o.compileWT
 	if compileFn == nil {
@@ -369,8 +482,6 @@ func (o *optionSources) worktree(ctx context.Context, options string, args []str
 			return dataform.CompileWith(ctx, bin, root, args)
 		}
 	}
-	o.mu.Unlock()
-
 	go func() {
 		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), changes.DefaultCompileTimeout)
 		defer cancel()
@@ -389,13 +500,6 @@ func (o *optionSources) worktree(ctx context.Context, options string, args []str
 		}
 		close(wc.done)
 	}()
-
-	select {
-	case <-wc.done:
-		return wc.graph, wc.err
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
 }
 
 func (o *optionSources) get(key, options string, args []string) *changes.Source {

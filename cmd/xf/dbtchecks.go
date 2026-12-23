@@ -283,7 +283,7 @@ func dbtImpact(pw *projectWarehouse, dryRun dryRunFunc, targets *dbtTargets) eng
 			}
 			return report, err
 		}
-		tables := lineage.NewTables(lazyTables(bq))
+		tables := lineage.NewTables(lazyTables(bq)).WithReads(lineage.BigQueryTableReads)
 		readers := lineage.NewSource(client, tables, g, toProd).WithProjects(config.ParseLineageProjects(req.LineageProjects)...)
 		devProj := pw.dbtTarget().Database
 		configureViewDefinitions(readers, bq, devProj, viewCache)
