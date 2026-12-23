@@ -307,9 +307,10 @@ func verifyReaders(ctx context.Context, tables []Table, g *project.Graph, branch
 }
 
 // readerBaseSQL returns the dry-run SQL of reader before swapping changed.
+// A property graph has none to swap in: its tables must be names, not queries.
 func readerBaseSQL(reader string, changed *project.Action, g *project.Graph, opts project.DryRunOptions) (a *project.Action, proj, location, reads string, ok bool) {
 	a = g.Actions[project.ActionID(reader)]
-	if a == nil || a.Kind == project.KindOperation || changed.Query == "" {
+	if a == nil || a.Kind == project.KindOperation || a.Kind == project.KindPropertyGraph || changed.Query == "" {
 		return nil, "", "", "", false
 	}
 	queries := a.DryRunQueriesWith(opts) // the full rebuild: an incremental run reads the same columns and more of itself

@@ -32,9 +32,9 @@ type DryRunOptions struct {
 // DryRunQueries returns what to dry-run for the action, following the VS
 // Code extension: a table's or view's query after its pre_operations (so
 // variables they declare resolve), both variants of an incremental table, an
-// assertion's query and an operation's statements. post_operations are left
-// out, as the extension leaves them out of the cost. Declarations, notebooks
-// and property graphs have nothing to dry-run.
+// assertion's query, an operation's statements and the statement that creates
+// a property graph. post_operations are left out, as the extension leaves them
+// out of the cost. Declarations and notebooks have nothing to dry-run.
 //
 // For dbt: a model's, snapshot's or test's compiled query, without its
 // hooks, which are uncompiled (RawOps). An incremental model has one,
@@ -82,8 +82,20 @@ func (a *Action) DryRunQueriesWith(opts DryRunOptions) []DryRunQuery {
 		add("", a.Query)
 	case KindOperation:
 		add("", a.Queries...)
+	case KindPropertyGraph:
+		add("", a.GraphDDL())
 	}
 	return out
+}
+
+// GraphDDL is the statement Dataform creates a property graph with, or ""
+// when a has no graph body. BigQuery checks the tables and columns it names
+// in a dry run only when it is sent alone, not in a script.
+func (a *Action) GraphDDL() string {
+	if a.Kind != KindPropertyGraph || strings.TrimSpace(a.GraphBody) == "" {
+		return ""
+	}
+	return "CREATE OR REPLACE PROPERTY GRAPH `" + string(a.Target.ID()) + "` " + a.GraphBody
 }
 
 // DryRunTarget is where to dry run a's queries: the project's

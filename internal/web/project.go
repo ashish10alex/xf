@@ -1559,6 +1559,8 @@ func (p *projectState) columnsLocked(g *project.Graph, a *project.Action, increm
 			}
 		}
 		return columnsView{Fields: fields}
+	case a.Kind == project.KindPropertyGraph:
+		return why("a property graph has no columns", false)
 	case a.Kind == project.KindOperation || e.res.StatementType == "SCRIPT":
 		return why(a.Kind.String()+": a dry run of a script has no schema", false)
 	}

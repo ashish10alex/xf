@@ -31,7 +31,7 @@ var (
 	sparkErrorAt     = regexp.MustCompile(`(?i)\bline (\d+)[,\s]+pos (\d+)`)
 	snowflakeErrorAt = regexp.MustCompile(`(?i)\bline (\d+) at position (\d+)`)
 	didYouMean       = regexp.MustCompile(`Did you mean (\w+)\?`)
-	notFoundName     = regexp.MustCompile(`Not found: (?:Table|View|Dataset|Routine|Function) ([\w.:-]+)`)
+	notFoundName     = regexp.MustCompile(`Not found: (?:Table|View|Dataset|Routine|Function|Property graph) ([\w.:-]+)`)
 	// inlinedCTE starts the CTE dbt makes of an ephemeral model.
 	inlinedCTE = regexp.MustCompile(`__dbt__cte__(\w+)\s+as\s*\(`)
 )
@@ -54,6 +54,9 @@ type script struct {
 	anchor int                  // source offset for errors that can't be placed
 	text   string               // built by build
 	placed []project.ScriptPart // where each non-empty part is in text
+	// place, when set, finds the source offset of an error in its stead.
+	// exact is false when it is only near what the error names.
+	place func(msg string) (off int, exact bool)
 }
 
 func (s *script) build() {
@@ -189,7 +192,8 @@ type dryRunResult struct {
 // scriptsFor builds what to dry-run for an action, as the VS Code extension
 // does: the query after its pre_operations (so variables they declare
 // resolve), both variants of an incremental table, pre_operations with
-// post_operations, and an assertion's or operation's statements.
+// post_operations, and an assertion's or operation's statements; and the
+// statement that creates a property graph.
 func scriptsFor(p navigate.Project, a *project.Action, file string, src []byte, opts project.DryRunOptions) []*script {
 	isSQLX := strings.HasSuffix(file, ".sqlx")
 	anchor := 0
@@ -271,6 +275,12 @@ func scriptsFor(p navigate.Project, a *project.Action, file string, src []byte, 
 			at += len(q) + len("---")
 		}
 		add("", true, parts...)
+	case project.KindPropertyGraph:
+		s := &script{action: a, cost: true, anchor: anchor, parts: []part{{text: a.GraphDDL()}}}
+		if s.build(); s.text != "" {
+			s.place = func(msg string) (int, bool) { return placeInGraph(a, src, s.text, msg) }
+			out = append(out, s)
+		}
 	}
 	if len(a.PostOps) > 0 {
 		add("", false, append(slices.Clone(pre), ops(a.PostOps, regions.PostOps)...)...)
@@ -336,7 +346,14 @@ func queryErrorDiagnostic(file string, src []byte, s *script, err error) Diagnos
 	}
 
 	off, placed := -1, false
-	if m := errorAt.FindStringSubmatchIndex(msg); m != nil {
+	if s.place != nil {
+		exact := false
+		if off, exact = s.place(msg); !exact {
+			d.Fix = "" // it would replace something else
+		}
+		placed = true
+		msg = errorAt.ReplaceAllString(msg, "")
+	} else if m := errorAt.FindStringSubmatchIndex(msg); m != nil {
 		line, _ := strconv.Atoi(msg[m[2]:m[3]])
 		col, _ := strconv.Atoi(msg[m[4]:m[5]])
 		msg = msg[:m[0]]

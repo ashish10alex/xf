@@ -280,6 +280,47 @@ func (c *Client) ActiveJobs(ctx context.Context, project string, since time.Time
 // it from the tables the query reads). A query BigQuery rejects comes back as
 // a *warehouse.APIError whose Message says why, usually with a [line:column].
 func (c *Client) Check(ctx context.Context, project, location, query string) (*warehouse.Check, error) {
+	d, err := c.check(ctx, project, location, query)
+	if err != nil && location == "" && createsGraph.MatchString(query) {
+		if l := c.locationInstead(ctx, err); l != "" {
+			return c.check(ctx, project, l, query)
+		}
+	}
+	return d, err
+}
+
+var (
+	createsGraph    = regexp.MustCompile(`(?i)^\s*CREATE\s+(?:OR\s+REPLACE\s+)?PROPERTY\s+GRAPH\b`)
+	datasetNotFound = regexp.MustCompile(`Not found: Dataset (\S+):([^:\s]+) was not found in location (\S+)`)
+)
+
+// locationInstead is where the dataset is that err says isn't in the location
+// a dry run was planned in, or "". BigQuery plans a CREATE PROPERTY GRAPH
+// where the graph's dataset is, and in the US when that isn't made yet (a run
+// makes it), wherever the tables it reads are.
+func (c *Client) locationInstead(ctx context.Context, err error) string {
+	api, ok := errors.AsType[*warehouse.APIError](err)
+	if !ok || api.Status != http.StatusNotFound {
+		return ""
+	}
+	m := datasetNotFound.FindStringSubmatch(api.Message)
+	if m == nil {
+		return ""
+	}
+	body, err := c.do(ctx, http.MethodGet, fmt.Sprintf("%s/bigquery/v2/projects/%s/datasets/%s?fields=location", c.baseURL, url.PathEscape(m[1]), url.PathEscape(m[2])), nil)
+	if err != nil {
+		return ""
+	}
+	var ds struct {
+		Location string `json:"location"`
+	}
+	if json.Unmarshal(body, &ds) != nil || strings.EqualFold(ds.Location, m[3]) {
+		return ""
+	}
+	return ds.Location
+}
+
+func (c *Client) check(ctx context.Context, project, location, query string) (*warehouse.Check, error) {
 	u := fmt.Sprintf("%s/bigquery/v2/projects/%s/jobs?fields=%s",
 		c.baseURL, url.PathEscape(project), url.QueryEscape("statistics(totalBytesProcessed,query(totalBytesProcessedAccuracy,statementType,schema,referencedTables))"))
 	type jobRef struct {

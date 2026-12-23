@@ -11,6 +11,58 @@ import (
 	"testing"
 )
 
+// BigQuery plans a graph whose dataset isn't made yet in the US, where the
+// tables it reads may not be.
+func TestCheckPlansAGraphWhereItsTablesAre(t *testing.T) {
+	var locations []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			if !strings.HasSuffix(r.URL.Path, "/projects/p/datasets/raw") {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			_, _ = w.Write([]byte(`{"location":"EU"}`))
+			return
+		}
+		var req struct {
+			JobReference  struct{ Location string } `json:"jobReference"`
+			Configuration struct {
+				Query struct{ Query string } `json:"query"`
+			} `json:"configuration"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		locations = append(locations, req.JobReference.Location)
+		if req.JobReference.Location == "EU" {
+			_, _ = w.Write([]byte(`{"statistics":{"query":{"statementType":"CREATE_PROPERTY_GRAPH"}}}`))
+			return
+		}
+		ds := "raw"
+		if strings.Contains(req.Configuration.Query.Query, "gone") {
+			ds = "gone"
+		}
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"error":{"message":"Not found: Dataset p:` + ds + ` was not found in location US"}}`))
+	}))
+	defer srv.Close()
+	c := newClient(srv.Client(), srv.URL, "")
+	for _, tt := range []struct {
+		location, sql string
+		ok            bool
+		asked         string
+	}{
+		{"", "CREATE OR REPLACE PROPERTY GRAPH `p.new.g` NODE TABLES (`p.raw.t` AS T)", true, " EU"},
+		{"", "CREATE OR REPLACE PROPERTY GRAPH `p.new.g` NODE TABLES (`p.gone.t` AS T)", false, ""},
+		{"US", "CREATE OR REPLACE PROPERTY GRAPH `p.new.g` NODE TABLES (`p.raw.t` AS T)", false, "US"},
+		{"", "SELECT * FROM `p.raw.t`", false, ""},
+	} {
+		locations = nil
+		_, err := c.Check(context.Background(), "p", tt.location, tt.sql)
+		if (err == nil) != tt.ok || strings.Join(locations, " ") != tt.asked {
+			t.Errorf("%s in %q: err %v, asked in %q", tt.sql, tt.location, err, locations)
+		}
+	}
+}
+
 func TestDeferCalls(t *testing.T) {
 	var got []string
 	var body map[string]any

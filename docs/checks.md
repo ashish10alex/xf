@@ -105,6 +105,7 @@ With `a` on, it checks what you pushed.
 
 `C` shows what the same changed actions would scan in BigQuery, and what that costs on demand; `y` copies the report as the Markdown a pull request gets.
 Every changed action with a query is dry run: tables, views, incremental tables, assertions and operations (in dbt: models, snapshots and tests).
+A property graph isn't: creating one bills nothing.
 Dry runs are free and run nothing.
 A dbt project on Databricks, which bills warehouse time rather than bytes, gets each changed model's last run from Query History instead ([Databricks](dbt.md#databricks)).
 The report opens with what a run comes to and how much more that is than on `main`, in amber when an action needs a look (it scans 1 GiB or more than it did, misses a partition filter, or wasn't estimated).

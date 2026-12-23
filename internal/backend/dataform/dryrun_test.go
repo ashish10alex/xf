@@ -10,6 +10,7 @@ import (
 func TestDryRunQueries(t *testing.T) {
 	basic := loadGraph(t, "basic.json")
 	inc := loadGraph(t, "incremental.json")
+	pg := loadGraph(t, "property_graph.json")
 	type q struct{ label, prefix, contains string }
 	tests := []struct {
 		name   string
@@ -24,6 +25,7 @@ func TestDryRunQueries(t *testing.T) {
 			{"incremental", "DECLARE checkpoint", "MAX(event_date)"},
 		}},
 		{"incremental without ops", inc.Actions["demo-project.reporting.append_only_log"], []q{{"full", "", ""}, {"incremental", "", "MAX(event_ts)"}}},
+		{"property graph", pg.Actions["my-gcp-project.dataform.LibraryGraph"], []q{{"", "CREATE OR REPLACE PROPERTY GRAPH `my-gcp-project.dataform.LibraryGraph` NODE TABLES (\n  `", "EDGE TABLES ("}}},
 		{"declaration", basic.Actions["raw-project.shop.orders"], nil},
 	}
 	for _, tt := range tests {

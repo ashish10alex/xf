@@ -107,7 +107,11 @@ func estimateOf(d *warehouse.Check) (*Estimate, string) {
 
 // counted is the query of a whose bytes count, an incremental table's
 // incremental run, and the query of its full rebuild when that is another.
+// A property graph has none: creating one scans and bills nothing.
 func counted(a *project.Action, opts project.DryRunOptions) (run, full *project.DryRunQuery) {
+	if a.Kind == project.KindPropertyGraph {
+		return nil, nil
+	}
 	queries := a.DryRunQueriesWith(opts)
 	switch len(queries) {
 	case 0:
