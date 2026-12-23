@@ -7,9 +7,22 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ashish10alex/xf/internal/changes"
 	"github.com/ashish10alex/xf/internal/engine"
 	"github.com/ashish10alex/xf/internal/remote"
 )
+
+// compileHead compiles the project as it is now before a check of head, which
+// compares the engine's latest compile: right after a save, that is of the
+// files before it. The pushed commit has a compile of its own. A project that
+// doesn't compile is no error here: the check says so (see explainCompile).
+func compileHead(ctx context.Context, client *remote.Client, head changes.Head, reason string) error {
+	if head == changes.HeadPushed {
+		return nil
+	}
+	_, err := client.Compile(ctx, reason)
+	return err
+}
 
 // explainCompile is err from a check of client's project, with the
 // engine's ErrStale explained by compileError.

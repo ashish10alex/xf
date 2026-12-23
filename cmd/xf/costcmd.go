@@ -166,6 +166,9 @@ func checkCost(pf projectFlags, sf *settingFlags, pushed, standIns bool, opts co
 	if pushed {
 		req.Head = changes.HeadPushed
 	}
+	if err := compileHead(ctx, client, req.Head, "xf cost"); err != nil {
+		return 0, err
+	}
 	report, err := client.QueryCost(ctx, req, func(p cost.Progress) { pr.step(rootGroup, p.Phase, p.Done, p.Total) })
 	pr.done()
 	if err != nil {

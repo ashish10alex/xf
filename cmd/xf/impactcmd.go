@@ -165,6 +165,9 @@ func checkImpact(pf projectFlags, sf *settingFlags, pushed, gate bool, threshold
 	if pushed {
 		req.Head = changes.HeadPushed
 	}
+	if err := compileHead(ctx, client, req.Head, "xf impact"); err != nil {
+		return 0, err
+	}
 	report, err := client.ColumnImpact(ctx, req, func(p impact.Progress) { pr.step(rootGroup, p.Phase, p.Done, p.Total) })
 	pr.done()
 	if err != nil {

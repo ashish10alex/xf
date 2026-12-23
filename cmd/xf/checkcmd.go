@@ -286,6 +286,9 @@ func checkBranch(pf projectFlags, sf *settingFlags, cf checkFlags) (int, error) 
 		ireq.DbtColumnLineage = settings.DbtColumnLineage == "true"
 		creq.DbtProdTarget, creq.Unset = settings.DbtProdTarget, unsetDbtProdTarget(settings, os.Getenv)
 	}
+	if err := compileHead(ctx, client, head, "xf check"); err != nil {
+		return 0, err
+	}
 	var impactErr, costErr error
 	var wg sync.WaitGroup
 	wg.Go(func() {
