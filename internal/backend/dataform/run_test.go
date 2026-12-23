@@ -119,6 +119,21 @@ func TestStartRun(t *testing.T) {
 	}
 }
 
+// The dataform CLI's run takes --job-prefix since 3.0.70; an older one
+// fails when it is given it.
+func TestPrefixesJobs(t *testing.T) {
+	b := Backend{Bin: testutil.FakeCLI(t, "dataform")}
+	for env, want := range map[string]bool{"1": true, "": false} {
+		t.Setenv("FAKE_JOB_PREFIX", env)
+		if got := b.PrefixesJobs(context.Background()); got != want {
+			t.Errorf("FAKE_JOB_PREFIX=%q: %v, want %v", env, got, want)
+		}
+	}
+	if (Backend{Bin: filepath.Join(t.TempDir(), "none")}).PrefixesJobs(context.Background()) {
+		t.Error("a CLI that isn't there can't")
+	}
+}
+
 func TestStartRunCancel(t *testing.T) {
 	bin := testutil.FakeCLI(t, "dataform")
 	t.Setenv("FAKE_RUN_SLEEP", "10")

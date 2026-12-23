@@ -575,7 +575,14 @@ func (rc *runCtx) run(ctx context.Context, plan *runPlan) (int, error) {
 		return runner.StartRun(ctx, rc.root, o)
 	}}
 	if b, ok := rc.b.(dataform.Backend); ok {
-		addRunJobs(&deps, rc.root, b, rc.client)
+		asked := addRunJobs(&deps, rc.root, b, rc.client)
+		select {
+		case <-asked:
+		case <-ctx.Done():
+		}
+		if ctx.Err() != nil {
+			return runInterrupted, nil
+		}
 	}
 	run, err := deps.StartRun(ctx, opts)
 	if err != nil {

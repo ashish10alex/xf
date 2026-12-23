@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -15,6 +17,8 @@ import (
 	"github.com/ashish10alex/xf/internal/deferral"
 	"github.com/ashish10alex/xf/internal/engine"
 	"github.com/ashish10alex/xf/internal/project"
+	"github.com/ashish10alex/xf/internal/remote"
+	"github.com/ashish10alex/xf/internal/testutil"
 	"github.com/ashish10alex/xf/internal/warehouse"
 )
 
@@ -204,5 +208,45 @@ func TestXfRunDryRunDisablePreOps(t *testing.T) {
 	}
 	if len(f.sqls) != 1 || strings.Contains(f.sqls[0], "DECLARE d DATE") {
 		t.Fatalf("disable pre_ops dry run SQLs = %q, want pre_operations omitted", f.sqls)
+	}
+}
+
+// xf run starts its run as soon as it has a plan, so it has to wait for
+// the CLI to say whether it takes --job-prefix.
+func TestXfRunPrefixesJobsWhenTheCLICan(t *testing.T) {
+	bin := testutil.FakeCLI(t, "dataform")
+	dir := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", dir)
+	t.Setenv("GOOGLE_APPLICATION_CREDENTIALS", filepath.Join(dir, "none.json")) // no BigQuery in tests
+	t.Setenv("FAKE_RUN_SLEEP", "0")
+	for _, tt := range []struct{ name, env, want string }{
+		{"dataform 3.0.70 and later", "1", "args: run --actions fct --job-prefix xf-"},
+		{"an older dataform", "", "args: run --actions fct\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("FAKE_JOB_PREFIX", tt.env)
+			rc, _ := newTestRun(t, &fakeRunEngine{}, "--actions", "fct")
+			rc.b, rc.root, rc.client = dataform.Backend{Bin: bin}, t.TempDir(), &remote.Client{}
+
+			stdout := os.Stdout
+			f, err := os.Create(filepath.Join(t.TempDir(), "out"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			os.Stdout = f
+			code, err := rc.run(context.Background(), &runPlan{runSet: []project.ActionID{"p.s.fct"}, args: []string{"--actions", "fct"}})
+			os.Stdout = stdout
+			if err != nil || code != runOK {
+				t.Fatalf("code %d, %v", code, err)
+			}
+			got, err := os.ReadFile(f.Name())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(string(got), tt.want) {
+				t.Errorf("no %q in\n%s", tt.want, got)
+			}
+		})
 	}
 }

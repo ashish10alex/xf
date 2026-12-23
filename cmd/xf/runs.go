@@ -56,8 +56,10 @@ func (k *keptRuns) client() warehouse.Warehouse {
 
 // addRunJobs has xf web follow the BigQuery jobs of the runs of a Dataform
 // project, and keep its runs: a CLI run gets a report of its jobs, as an
-// API run has, and both are put in the project's history.
-func addRunJobs(deps *frontend.Deps, root string, b dataform.Backend, client *remote.Client) {
+// API run has, and both are put in the project's history. The channel it
+// returns is closed once the CLI has said whether it can prefix the IDs of
+// a run's jobs: a run started before that goes without a prefix.
+func addRunJobs(deps *frontend.Deps, root string, b dataform.Backend, client *remote.Client) <-chan struct{} {
 	k := &keptRuns{root: root}
 	if dir := sessionDir(); dir != "" {
 		k.store = &runhistory.Store{Dir: filepath.Join(filepath.Dir(dir), "runs")}
@@ -70,10 +72,12 @@ func addRunJobs(deps *frontend.Deps, root string, b dataform.Backend, client *re
 		return k.store.Record(root, e, run)
 	}
 
-	// The CLI is asked once, while the user finds something to run,
-	// whether it can prefix the IDs of a run's jobs.
+	// The CLI is asked once, in xf web while the user finds something to
+	// run, whether it can prefix the IDs of a run's jobs.
 	var prefixes atomic.Bool
+	asked := make(chan struct{})
 	go func() {
+		defer close(asked)
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		prefixes.Store(b.PrefixesJobs(ctx))
@@ -144,6 +148,7 @@ func addRunJobs(deps *frontend.Deps, root string, b dataform.Backend, client *re
 	if watch := deps.WatchWorkflow; watch != nil {
 		deps.WatchWorkflow = keepWatched(watch, record)
 	}
+	return asked
 }
 
 // keepWatched has watch keep each workflow it follows with record, as

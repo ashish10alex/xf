@@ -48,6 +48,8 @@ func main() {
 // fakeDataform stands in for the dataform CLI.
 //
 //	--version: prints 3.0.8.
+//	help:    prints the options of run, with --job-prefix among them when
+//	         $FAKE_JOB_PREFIX is set, as dataform 3.0.70 and later do.
 //	compile: prints the file $FAKE_COMPILE_FIXTURE names (nothing when it's
 //	         unset), $FAKE_COMPILE_STDERR on stderr, and exits
 //	         $FAKE_COMPILE_EXIT. With $FAKE_COMPILE_CALLS, a file it counts
@@ -70,6 +72,12 @@ func fakeDataform(args []string) int {
 	switch args[0] {
 	case "--version":
 		fmt.Println("3.0.8")
+		return 0
+	case "help":
+		fmt.Println("Options:\n  --full-refresh  Forces incremental tables to be rebuilt from scratch.  [boolean] [default: false]")
+		if os.Getenv("FAKE_JOB_PREFIX") != "" {
+			fmt.Println("  --job-prefix    Adds an additional prefix in the form of `dataform-${jobPrefix}-`.  [string] [default: null]")
+		}
 		return 0
 	case "compile":
 		if f := os.Getenv("FAKE_COMPILE_CALLS"); f != "" {
