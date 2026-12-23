@@ -249,6 +249,9 @@ function RunPane() {
   const p = S.view && S.view.run;
   const r = S.run;
   const full = S.flags.full;
+  // The focused pane prints the command under the button, so only an
+  // unfocused one needs it on hover.
+  const showCommand = S.focus === 'run' && p && p.command;
   let tail = null;
   if (r && r.running && r.cancelling) tail = html`<span class="warn">cancelling… ${r.api ? 'ctrl+c stops watching' : 'ctrl+c force-kills'}</span>`;
   else if (r && r.running) tail = html`<span class="warn">running… <button class="link" onMouseDown=${(e) => { e.stopPropagation(); st.cancelRun(); }}>ctrl+c cancels</button></span>`;
@@ -258,7 +261,7 @@ function RunPane() {
     const verb = full
       ? (S.flags.api ? '▸ full-refresh in GCP' : '▸ full-refresh')
       : (S.flags.api ? '▸ run in GCP' : '▸ run');
-    tail = html`<button class=${'run-btn' + (full ? ' danger' : '')} title=${p.command} onMouseDown=${(e) => { e.stopPropagation(); e.preventDefault(); st.startRun(); redraw(); }}>
+    tail = html`<button class=${'run-btn' + (full ? ' danger' : '')} title=${showCommand ? undefined : p.command} onMouseDown=${(e) => { e.stopPropagation(); e.preventDefault(); st.startRun(); redraw(); }}>
       <kbd>r</kbd> <span class=${full ? 'verb warn' : 'verb dim'}>${verb}</span></button>${p.defer && html`<span class="dim sep">·</span><span class="defer-prod" title="defer to prod: the run makes a proxy view at each, reading prod">${p.defer}</span>`}`;
   }
   const title = full ? html`run<span class="full-badge"> · ⚠ full-refresh</span>` : 'run';
@@ -268,7 +271,7 @@ function RunPane() {
       ${tail && html`<span class="dim sep">·</span>`}${tail}
     </div>
     <${GitLine} verb="run" />
-    ${S.focus === 'run' && p && p.command && html`<div class="dim command">${p.command}</div>`}
+    ${showCommand && html`<div class="dim command">${p.command}</div>`}
   <//>`;
 }
 
