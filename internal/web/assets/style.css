@@ -122,6 +122,8 @@ a { color: var(--blue); }
 }
 .body.zoomed > .pane { flex: 1; }
 .body > .pane { margin: 9px 0 0; }
+/* Zoomed, the pane ends where .body clips: room for the note under it. */
+.body.zoomed > .pane:has(> .pane-note) { margin-bottom: 8px; }
 .splitter {
   flex: none; height: 9px; margin-bottom: -9px; position: relative; z-index: 2;
   cursor: row-resize; display: flex; align-items: center; justify-content: center;
@@ -474,14 +476,16 @@ body.v-resizing { cursor: col-resize; user-select: none; }
 .dock-edge { flex: none; width: 12px; margin: 9px 0 0 4px; border-radius: 6px; }
 .right-pane {
   flex: 1 1 0; min-width: 0; min-height: 0; margin: 9px 0 0;
-  background: transparent; padding: 4px 8px 8px;
+  background: transparent; padding: 4px 8px 0;
 }
 .right-pane.right-focused { border-color: var(--focus); }
 .right-pane.right-focused > .pane-title { color: var(--focus); font-weight: 700; }
 .right-pane.right-focused > .pane-title .pane-num { background: var(--focus) !important; }
 /* Not .dim, which is transparent in a title: the border would strike it through. */
 .right-pane > .pane-title .zoom-hint { margin-left: auto; color: var(--dim); font-weight: 500; }
-.right-col { flex: 1 1 0; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 0; overflow: hidden; }
+/* The bottom padding is here, not on .right-pane: a .pane-note hangs 8px
+   below its pane, and this clips at its padding's edge. */
+.right-col { flex: 1 1 0; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 0; overflow: hidden; padding-bottom: 8px; }
 .right-col > .pane { margin: 9px 0 0; }
 .source-pane .pane-body { padding: 4px 0 0; position: relative; }
 .src-box, .src-cm { flex: 1; min-height: 0; height: 100%; overflow: hidden; }
