@@ -245,6 +245,30 @@ function GitLine({ verb }) {
     title=${p.detail ? p.detail.join('\n') : undefined}>${p.text}</span>`)}</div>`;
 }
 
+// commandParts splits a run's command line into [tone, text] to color.
+// The texts joined are the line, so what is copied off the page is whole.
+export function commandParts(line) {
+  const out = [];
+  let flag = '';
+  for (const t of line.match(/\s+|(?:'[^']*'|"[^"]*"|\\\S|\S)+/g) || []) {
+    const f = /^(--?[a-z][\w-]*)(=?)(.*)$/is.exec(t);
+    if (!t.trim() || t === '$') out.push(['', t]);
+    else if (f) {
+      flag = f[1];
+      out.push([flag === '--full-refresh' ? 'warn' : 'cl-flag', flag]);
+      if (f[2]) out.push(['', '='], ['cl-val', f[3]]);
+    } else if (!flag) out.push(['cl-prog', t]);
+    else if (flag === '--job-prefix') out.push(['', t]); // a random id
+    else if (flag === '--actions') { // project.dataset. steps back
+      const cut = t.lastIndexOf('.') + 1;
+      out.push(['', t.slice(0, cut)], ['cl-name', t.slice(cut)]);
+    } else out.push([flag === '--select' ? 'cl-name' : 'cl-val', t]);
+  }
+  return out.filter(([, t]) => t);
+}
+
+const CommandLine = ({ line, cls = '' }) => html`<div class=${'dim command ' + cls}>${commandParts(line).map(([tone, t]) => (tone ? html`<span class=${tone}>${t}</span>` : t))}</div>`;
+
 function RunPane() {
   const p = S.view && S.view.run;
   const r = S.run;
@@ -271,7 +295,7 @@ function RunPane() {
       ${tail && html`<span class="dim sep">·</span>`}${tail}
     </div>
     <${GitLine} verb="run" />
-    ${showCommand && html`<div class="dim command">${p.command}</div>`}
+    ${showCommand && html`<${CommandLine} line=${p.command} />`}
   <//>`;
 }
 
@@ -1627,7 +1651,7 @@ function ChangedOverlay() {
       ${S.flags.full && run && html`<div class="warn">⚠ full refresh: incremental tables lose their rows and are rebuilt</div>`}
       ${pv && pv.stillNote && html`<div class="warn">${pv.stillNote}</div>`}
       ${listed && pv && !pv.run && html`<div class="warn">nothing checked · space includes a file, x all</div>`}
-      ${run && pv.command && S.changedCommand && html`<div class="dim command changed-command">${pv.command}</div>`}
+      ${run && pv.command && S.changedCommand && html`<${CommandLine} line=${pv.command} cls="changed-command" />`}
       <div class="overlay-keys">
         ${run && html`<button class=${'run-btn' + (S.flags.full ? ' danger' : '')} onClick=${() => { st.handleKey('r'); redraw(); }}><kbd>r/enter</kbd> run${S.flags.full ? ' full refresh of' : ''}${S.flags.api ? ' in GCP' : ''} ${pv.label}</button>`}
         <${Keys} list=${[['esc', 'close'], ...(listed ? [['space', 'toggle file'], ['x', 'all'], ['j/k', 'move']] : []),
