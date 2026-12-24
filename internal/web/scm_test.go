@@ -12,15 +12,11 @@ import (
 )
 
 // scmRepo is a repository with one commit whose project is its df
-// folder; git has a fixed identity and none of the user's config.
+// folder; TestMain gives git its identity and none of the user's config.
 func scmRepo(t *testing.T) (repo, root string, git func(args ...string) string) {
 	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("no git")
-	}
-	for k, v := range map[string]string{"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
-		"GIT_COMMITTER_EMAIL": "t@t", "GIT_CONFIG_GLOBAL": os.DevNull, "GIT_CONFIG_NOSYSTEM": "1"} {
-		t.Setenv(k, v)
 	}
 	repo = t.TempDir()
 	git = func(args ...string) string {
@@ -41,6 +37,7 @@ func scmRepo(t *testing.T) (repo, root string, git func(args ...string) string) 
 }
 
 func TestSCMStatusDiffStageCommit(t *testing.T) {
+	t.Parallel()
 	repo, root, git := scmRepo(t)
 	writeTree(t, root, map[string]string{"definitions/orders.sqlx": "SELECT 2\n", "includes/new.js": "n\n"})
 	writeTree(t, repo, map[string]string{"outside.txt": "o2\n"})
@@ -166,6 +163,7 @@ func TestSCMDiscard(t *testing.T) {
 }
 
 func TestSCMMergeWorkflow(t *testing.T) {
+	t.Parallel()
 	_, root, git := scmRepo(t)
 	// Create develop (with a clean change) and feat/orders (current branch).
 	git("switch", "-q", "-c", "develop")

@@ -41,6 +41,7 @@ func rowsByPath(v filesView) map[string]fileRow {
 // The tree lists git's files, tracked and not, without ignored ones,
 // marked with their status and actions.
 func TestFilesFromGit(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("no git")
 	}
@@ -118,6 +119,7 @@ func TestFilesFromGit(t *testing.T) {
 // /api/files/dir expands a lazy folder one level at a time and refuses .git
 // and escapes outside the project.
 func TestFilesFromGitWithIgnoredAndLazyDir(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("no git")
 	}

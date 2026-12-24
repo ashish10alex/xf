@@ -11,6 +11,7 @@ import (
 // The blame card's commit: its page on the host and the merge request
 // that brought it in, asked of the host once and then kept.
 func TestForgeCommit(t *testing.T) {
+	t.Parallel()
 	_, ts, c, host, _, _ := forgeTest(t)
 	sha := strings.Repeat("ab", 20)
 	host.mu.Lock()

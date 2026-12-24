@@ -12,6 +12,7 @@ import (
 // Every tab hears of the open projects as they open, close and change,
 // the projects list's page too.
 func TestProjectSummaries(t *testing.T) {
+	t.Parallel()
 	opened := func(root string) *Project {
 		return &Project{Deps: frontend.Deps{Engine: newFakeEngine(testGraph()), Root: root}}
 	}

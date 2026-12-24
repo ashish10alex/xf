@@ -183,6 +183,7 @@ func TestSourceMixedLineEndsAreReadOnly(t *testing.T) {
 // Any file in the project opens, an action's or not; nothing outside it,
 // through .. or a link, and nothing in .git.
 func TestSourceOnlyProjectFiles(t *testing.T) {
+	t.Parallel()
 	outside := t.TempDir()
 	if err := os.WriteFile(filepath.Join(outside, "secret.sqlx"), []byte("secret"), 0o600); err != nil {
 		t.Fatal(err)
@@ -730,6 +731,7 @@ func TestSourceSymbols(t *testing.T) {
 // The source view's base is the file as git's index has it: what the pane
 // marks the changes since.
 func TestSourceGitBase(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("no git")
 	}
@@ -785,6 +787,7 @@ func settleIndex(t *testing.T, root string) {
 // A base kept from the index goes when the index is rewritten: staging the
 // file shows its new text.
 func TestSourceGitBaseKeptUntilIndexChanges(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("no git")
 	}
@@ -826,6 +829,7 @@ func TestSourceGitBaseKeptUntilIndexChanges(t *testing.T) {
 // stale, as after a save: an index.lock taken while Dataform copies the
 // project stops the compile.
 func TestSourceGitBaseLeavesIndexAlone(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("no git")
 	}
@@ -902,6 +906,7 @@ func TestIndexOf(t *testing.T) {
 // Blame is of the editor's text, written as the file is (here CRLF): an
 // unsaved edit is a line not committed, the others name their commit.
 func TestSourceBlame(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("no git")
 	}
@@ -983,6 +988,7 @@ func TestSourceImage(t *testing.T) {
 }
 
 func TestSourceBaseEndpoint(t *testing.T) {
+	t.Parallel()
 	root, ts, c := newSourceTest(t, map[string]string{
 		"definitions/orders.sqlx": "SELECT 1\n",
 		"definitions/new.sqlx":    "SELECT 2\n",
@@ -1294,6 +1300,7 @@ func TestSourceIfHashUnchanged(t *testing.T) {
 }
 
 func TestSourceIfHashGitBaseRefresh(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("no git")
 	}
