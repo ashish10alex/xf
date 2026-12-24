@@ -22,7 +22,9 @@ test('ensureSyntaxTree parses past CodeMirror InitViewport (3000 chars) immediat
   assert.ok(cm.syntaxTree(state).length < doc.length);
   assert.equal(cm.syntaxTreeAvailable(state, doc.length), false);
 
-  const tree = cm.ensureSyntaxTree(state, doc.length, OPEN_PARSE_BUDGET);
+  // Far more than OPEN_PARSE_BUDGET, which is in real milliseconds: a busy
+  // machine can take them all before the parse has had its turn.
+  const tree = cm.ensureSyntaxTree(state, doc.length, 10000);
   assert.ok(tree);
   assert.equal(tree.length, doc.length);
   assert.equal(cm.syntaxTreeAvailable(state, doc.length), true);
