@@ -9,6 +9,7 @@ A release is a `v*` tag on `main`: `.github/workflows/release.yml` runs GoReleas
    Done when `just check` and `just release-preflight` pass and the Windows workflow is green on `main`'s last commit.
 2. **Tag it.**
    Ask the user for the version, then `git tag -a vX.Y.Z -m vX.Y.Z` on `main` and push the tag.
+   The workflow takes 3 to 6 minutes: wait for it with `gh run watch <id> --exit-status` as a background command, never in the foreground, where it holds the session until it ends.
    Done when the release workflow is green, the GitHub Release has every archive and `checksums.txt`, the tap and the bucket have a commit for the version, and the winget pull request is open (unless winget is skipped, below).
 3. **Move the site to it.**
    The CI snippets in `site/index.html` name a release, for the GitHub Action, the GitLab template and the download (`grep -n 'v0\.' site/index.html`).
