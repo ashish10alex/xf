@@ -6,7 +6,7 @@ A release is a `v*` tag on `main`: `.github/workflows/release.yml` runs GoReleas
 
 1. **Check `main`.**
    Run `just check` and `just release-preflight` (checks `.goreleaser.yaml`, builds a clean detached snapshot of `HEAD`, checks Windows CI on `HEAD`, and prints `XF_SKIP_WINGET`).
-   Done when `just check` and `just release-preflight` pass and the Windows workflow is green on `main`'s last commit.
+   Done when `just check` and `just release-preflight` pass and the Windows workflow is green on `main`'s last commit that changed xf (it skips pushes of docs, site and benchmark files alone; `just release-preflight` prints the run that counts).
 2. **Tag it.**
    Ask the user for the version, then `git tag -a vX.Y.Z -m vX.Y.Z` on `main` and push the tag.
    The workflow takes 3 to 6 minutes: wait for it with `gh run watch <id> --exit-status` as a background command, never in the foreground, where it holds the session until it ends.

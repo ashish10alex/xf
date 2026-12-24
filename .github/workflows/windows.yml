@@ -4,12 +4,22 @@
 
 name: windows
 
+# A push or pull request that only touches these folders and the root's
+# Markdown files builds the same xf, so it isn't run. scripts/release-preflight.sh
+# has the same list. skills/ isn't in it: the binary embeds the skills.
+# A tag isn't run either: it's on a commit of main's, already run.
 on:
   workflow_dispatch:
   push:
     branches: [main]
-    tags: ["v*"]
+    paths-ignore: ["docs/**", "site/**", "bench/**", "contrib/**", "*.md"]
   pull_request:
+    paths-ignore: ["docs/**", "site/**", "bench/**", "contrib/**", "*.md"]
+
+# A newer push stops the run of the one before, whose changes it has too.
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
