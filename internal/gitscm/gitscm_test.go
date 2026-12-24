@@ -13,16 +13,24 @@ import (
 	"time"
 )
 
-// isolate gives git a fixed identity and no config of the user's, for
-// the test's commands and Repo's.
-func isolate(t *testing.T) {
+// TestMain gives git a fixed identity and no config of the user's, for the
+// tests' commands and Repo's. It is set once for the whole binary: a test
+// that sets it with t.Setenv can't be parallel.
+func TestMain(m *testing.M) {
+	for k, v := range map[string]string{"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
+		"GIT_COMMITTER_EMAIL": "t@t", "GIT_CONFIG_GLOBAL": os.DevNull, "GIT_CONFIG_NOSYSTEM": "1"} {
+		if err := os.Setenv(k, v); err != nil {
+			panic(err)
+		}
+	}
+	os.Exit(m.Run())
+}
+
+// needGit skips the test where git isn't installed.
+func needGit(t *testing.T) {
 	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not installed")
-	}
-	for k, v := range map[string]string{"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
-		"GIT_COMMITTER_EMAIL": "t@t", "GIT_CONFIG_GLOBAL": os.DevNull, "GIT_CONFIG_NOSYSTEM": "1"} {
-		t.Setenv(k, v)
 	}
 }
 
@@ -52,7 +60,7 @@ func write(t *testing.T, dir, file, body string) {
 // repository opened at its sub folder.
 func fixture(t *testing.T) (clone, origin string, r *Repo) {
 	t.Helper()
-	isolate(t)
+	needGit(t)
 	base := t.TempDir()
 	origin = filepath.Join(base, "origin.git")
 	gitIn(t, base, "init", "-q", "--bare", "-b", "main", origin)
@@ -80,6 +88,7 @@ func paths(cs []Change) []string {
 }
 
 func TestOpenAndStatus(t *testing.T) {
+	t.Parallel()
 	clone, _, r := fixture(t)
 	ctx := context.Background()
 	if r.Prefix != "sub/" {
@@ -109,6 +118,7 @@ func TestOpenAndStatus(t *testing.T) {
 // CountLines counts each side of a file that is staged and then changed
 // again, an untracked file by reading it, and no binary.
 func TestCountLines(t *testing.T) {
+	t.Parallel()
 	clone, _, r := fixture(t)
 	ctx := context.Background()
 	write(t, clone, "sub/a.sqlx", "one\n2\nthree\nfour\n")
@@ -141,6 +151,7 @@ func TestCountLines(t *testing.T) {
 // A branch whose upstream was deleted is told from one level with it, and
 // one with no upstream can be published where there is an origin.
 func TestUpstreamGoneAndOrigin(t *testing.T) {
+	t.Parallel()
 	clone, _, r := fixture(t)
 	ctx := context.Background()
 	if st, _ := r.Status(ctx); st.Gone || st.Ahead != 0 {
@@ -160,6 +171,7 @@ func TestUpstreamGoneAndOrigin(t *testing.T) {
 }
 
 func TestStageUnstageAndShow(t *testing.T) {
+	t.Parallel()
 	clone, _, r := fixture(t)
 	ctx := context.Background()
 	write(t, clone, "sub/a.sqlx", "one\n2\nthree\n")
@@ -201,6 +213,7 @@ func TestStageUnstageAndShow(t *testing.T) {
 }
 
 func TestSetIndex(t *testing.T) {
+	t.Parallel()
 	clone, _, r := fixture(t)
 	ctx := context.Background()
 	was := "one\ntwo\nthree\n"
@@ -227,6 +240,7 @@ func TestSetIndex(t *testing.T) {
 }
 
 func TestCommitAmendAndLog(t *testing.T) {
+	t.Parallel()
 	clone, _, r := fixture(t)
 	ctx := context.Background()
 	if !r.Pushed(ctx) {
@@ -273,6 +287,7 @@ func TestCommitAmendAndLog(t *testing.T) {
 }
 
 func TestPushPull(t *testing.T) {
+	t.Parallel()
 	clone, origin, r := fixture(t)
 	ctx := context.Background()
 	var log []Entry
@@ -336,6 +351,7 @@ func TestPushPull(t *testing.T) {
 }
 
 func TestStashes(t *testing.T) {
+	t.Parallel()
 	clone, _, r := fixture(t)
 	ctx := context.Background()
 	write(t, clone, "sub/a.sqlx", "stashed\n")
@@ -378,6 +394,7 @@ func TestStashes(t *testing.T) {
 }
 
 func TestMergeInProgress(t *testing.T) {
+	t.Parallel()
 	clone, _, r := fixture(t)
 	ctx := context.Background()
 	gitIn(t, clone, "switch", "-q", "-c", "other")
@@ -416,6 +433,7 @@ func TestMergeInProgress(t *testing.T) {
 }
 
 func TestWatch(t *testing.T) {
+	t.Parallel()
 	clone, _, r := fixture(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -524,6 +542,7 @@ func TestWatch(t *testing.T) {
 }
 
 func TestMergePreviewAndMerge(t *testing.T) {
+	t.Parallel()
 	clone, origin, r := fixture(t)
 	ctx := context.Background()
 

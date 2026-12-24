@@ -65,6 +65,7 @@ func startWatch(t *testing.T, root string) <-chan struct{} {
 }
 
 func TestWatchNotifies(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name   string
 		change func(t *testing.T, root string)
@@ -109,6 +110,7 @@ func TestWatchNotifies(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			root := newProject(t)
 			ch := startWatch(t, root)
 			tt.change(t, root)
@@ -166,6 +168,7 @@ func TestRelevant(t *testing.T) {
 }
 
 func TestRelevantEveryDir(t *testing.T) {
+	t.Parallel()
 	spec := Spec{Skip: []string{"target"}, Exts: map[string]bool{".sql": true, ".yml": true}, RootFiles: []string{"dbt_project.yml"}}
 	root := t.TempDir()
 	for _, d := range []string{"models/marts", "target/compiled", ".git", "seeds"} {
@@ -210,6 +213,7 @@ func startWatchSpec(t *testing.T, root string, spec Spec) <-chan struct{} {
 // A spec with AnyFile counts every file and folder, in the root too, but
 // not git's own files, skipped folders or an editor's temporary files.
 func TestRelevantAnyFile(t *testing.T) {
+	t.Parallel()
 	spec := Spec{Skip: []string{"target"}, AnyFile: true}
 	for name, want := range map[string]bool{
 		"/p/definitions/readme.md":  true,
@@ -243,6 +247,7 @@ func TestRelevantAnyFile(t *testing.T) {
 }
 
 func TestWatchAnyFileHiddenAndNestedSkip(t *testing.T) {
+	t.Parallel()
 	spec := Spec{Skip: []string{".git", ".venv", "venv", "target"}, AnyFile: true, Hidden: true}
 	root := t.TempDir()
 	for _, d := range []string{".github/workflows", ".venv/lib", "sub/venv/lib", "definitions"} {
