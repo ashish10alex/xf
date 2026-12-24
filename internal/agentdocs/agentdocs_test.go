@@ -11,6 +11,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/ashish10alex/xf/internal/testutil"
 )
 
 const root = "../.."
@@ -37,6 +39,7 @@ var (
 // Every path and `just` recipe an agent doc names exists, so a renamed file
 // or recipe fails here rather than misleading the next session.
 func TestAgentDocsNameRealThings(t *testing.T) {
+	testutil.ReadInputs(t, filepath.Join(root, "justfile"), filepath.Join(root, ".gitignore"))
 	summary, err := exec.Command("just", "--justfile", filepath.Join(root, "justfile"), "--summary").Output()
 	if err != nil {
 		t.Skipf("just --summary: %v", err)
@@ -105,6 +108,7 @@ func TestCommitMsgHook(t *testing.T) {
 		t.Skip("the hook runs under sh")
 	}
 	hook := filepath.Join(root, ".githooks", "commit-msg")
+	testutil.ReadInputs(t, hook)
 	for subject, ok := range map[string]bool{
 		"feat(web): inline git blame on the cursor's line": true,
 		"fix: a bare fix":                              true,

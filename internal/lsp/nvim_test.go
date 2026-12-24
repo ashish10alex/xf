@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/ashish10alex/xf/internal/engine"
+	"github.com/ashish10alex/xf/internal/testutil"
 )
 
 // fakeLSPEnv makes the test binary a language server that writes the
@@ -107,6 +108,7 @@ func TestNvimPlugin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	testutil.ReadInputs(t, nvimDir)
 	root := testdata(t, "projects", "navigation")
 	report := filepath.Join(root, "definitions", "marts", "report.sqlx")
 	settings := filepath.Join(root, "workflow_settings.yaml")
@@ -196,6 +198,7 @@ func TestNvimShowsDocuments(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	testutil.ReadInputs(t, nvimDir)
 	root := testdata(t, "projects", "navigation")
 	report := filepath.Join(root, "definitions", "marts", "report.sqlx")
 	target := filepath.Join(root, "definitions", "staging", "stg_events.sqlx")
