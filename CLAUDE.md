@@ -23,7 +23,7 @@ Inline exceptions for guard tests go on the offending line: `// xf-allow: <rule>
 | Never reference the deleted TUI package outside historical ADRs (use `internal/frontend` or `internal/web`) | `TestNoDeletedInternalUI` (`internal/agentdocs/guard_test.go`) |
 | Bump `ProtocolVersion` whenever `internal/remote/wire.go` changes | `TestWireProtocolVersion` (`internal/remote/protocol_test.go`) |
 | Keep `xf web` first-load module/byte/depth budgets within limits | `TestFirstLoadBudget` (`internal/web/firstload_test.go`) |
-| Keep JS modules linkable and passing `node:test` | `TestJS` (`internal/web/jstest_test.go`), `internal/web/jstest/modules.test.js` |
+| Keep JS modules linkable and passing `node:test` | `TestJS` (`internal/web/jstest/jstest_test.go`), `internal/web/jstest/modules.test.js` |
 | Write Conventional Commit subjects | `.githooks/commit-msg`, `scripts/ship.sh`, `TestCommitMsgHook` (`internal/agentdocs/agentdocs_test.go`) |
 | Keep agent docs' paths/recipes real and `AGENTS.md` identical to `CLAUDE.md` | `TestAgentDocsNameRealThings`, `TestAgentsIsClaude` (`internal/agentdocs/agentdocs_test.go`) |
 | Keep Go files formatted (`gofmt`) and passing `go vet` + `go test` | `just check`, `.githooks/pre-push`, `.github/workflows/windows.yml`, `.github/workflows/release.yml` |

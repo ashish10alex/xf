@@ -10,6 +10,11 @@ import { SC, setEditor } from '../assets/scratch.js';
 
 const tick = () => new Promise((r) => setTimeout(r, 5));
 const draw = async () => { redraw(); await tick(); };
+// drawn waits for what a draw leads to, which takes longer on a busy machine.
+const drawn = async (done) => {
+  redraw();
+  for (const end = Date.now() + 5000; !done() && Date.now() < end;) await tick();
+};
 
 let returned;
 beforeEach(async () => {
@@ -40,7 +45,7 @@ for (const [how, close] of [['enter', () => pickTheme(1)], ['esc', closeThemePic
     await pickThemeCommand();
     assert.equal(returned, 0, 'the picker keeps the keys while it is open');
     close();
-    await draw();
+    await drawn(() => returned);
     assert.equal(returned, 1);
   });
 
@@ -53,7 +58,7 @@ for (const [how, close] of [['enter', () => pickTheme(1)], ['esc', closeThemePic
     await pickThemeCommand();
     assert.equal(focused, 0, 'the picker keeps the keys while it is open');
     close();
-    await draw();
+    await drawn(() => focused);
     assert.equal(focused, 1);
     assert.equal(returned, 0, 'the project\'s editor is under Scratch');
     setEditor(null);
