@@ -26,6 +26,9 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+          # A cache saved on a tag can be read only by that tag's own runs,
+          # so each release would save 390 MB that no other run can use.
+          cache: false
       - name: gofmt
         run: |
           unformatted=$(gofmt -l .)
