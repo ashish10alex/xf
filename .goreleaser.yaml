@@ -2,8 +2,8 @@
 # A v* tag runs the release workflow, which publishes them as a GitHub
 # Release and updates the Homebrew tap, the Scoop bucket and winget (see
 # docs/agents/releasing.md). `just release-snapshot` builds the same locally,
-# publishing nothing, as does the Windows CI workflow, which keeps the
-# Windows zips.
+# publishing nothing. The Windows CI workflow packs the Windows zips with the
+# flags and files below; change them there too.
 version: 2
 project_name: xf
 
