@@ -1,6 +1,8 @@
 # GitHub CI runs Windows only; macOS and Linux are checked locally by
-# `just check` (see the pre-push hook). It also makes a GoReleaser snapshot
-# and keeps the Windows zips.
+# `just check` (see the pre-push hook). It also keeps the Windows zips,
+# compiles for Linux and checks .goreleaser.yaml. The full GoReleaser
+# snapshot is `just release-snapshot`, which `just release-preflight` runs
+# before a tag.
 
 name: windows
 
@@ -46,13 +48,29 @@ jobs:
         run: go vet ./...
       - name: go test
         run: go test ./...
-      # Every OS and arch, as `just release-snapshot` builds them; the
-      # Windows zips are kept as downloads for a run.
-      - name: goreleaser snapshot
+      # `just check` compiles for macOS and Windows, but not Linux.
+      - name: go build (linux)
+        run: go build ./...
+        env:
+          GOOS: linux
+      - name: goreleaser check
         uses: goreleaser/goreleaser-action@v7
         with:
           version: v2.18.2
-          args: release --snapshot --clean
+          args: check
+      # Built and packed as .goreleaser.yaml does, and kept as downloads
+      # for a run.
+      - name: Windows zips
+        run: |
+          $ErrorActionPreference = "Stop"
+          foreach ($arch in "amd64", "arm64") {
+            $env:GOARCH = $arch
+            go build -trimpath -ldflags "-s -w" -o "dist/$arch/xf.exe" ./cmd/xf
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            Compress-Archive -Path LICENSE, README.md, "dist/$arch/xf.exe" -DestinationPath "dist/xf_windows_$arch.zip"
+          }
+        env:
+          CGO_ENABLED: "0"
       - uses: actions/upload-artifact@v7
         with:
           path: dist/xf_windows_amd64.zip
