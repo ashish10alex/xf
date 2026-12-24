@@ -81,9 +81,24 @@ check:
         echo "$unformatted" >&2
         exit 1
     fi
-    go vet ./...
-    GOOS=windows go build ./...
-    go test ./...
+    # At once, each into a log of its own, printed whole and in this order:
+    # every step runs and reports, even when another fails.
+    logs=$(mktemp -d "${TMPDIR:-/tmp}/xf-check.XXXXXX")
+    trap 'rm -rf "$logs"' EXIT
+    go vet ./... >"$logs/vet" 2>&1 & vet=$!
+    GOOS=windows go build ./... >"$logs/windows" 2>&1 & windows=$!
+    go test ./... >"$logs/test" 2>&1 & test=$!
+    failed=
+    wait $vet || failed="$failed vet"
+    cat "$logs/vet"
+    wait $windows || failed="$failed windows-build"
+    cat "$logs/windows"
+    wait $test || failed="$failed test"
+    cat "$logs/test"
+    if [ -n "$failed" ]; then
+        echo "check failed:$failed" >&2
+        exit 1
+    fi
 
 [windows]
 check:
