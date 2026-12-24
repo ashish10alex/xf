@@ -89,6 +89,7 @@ func names(bs []Branch) []string {
 }
 
 func TestList(t *testing.T) {
+	t.Parallel()
 	clone, project := fixture(t)
 	r := Repo{Dir: project}
 	l, err := r.List(context.Background())
@@ -116,6 +117,7 @@ func TestList(t *testing.T) {
 }
 
 func TestListWorktree(t *testing.T) {
+	t.Parallel()
 	clone, project := fixture(t)
 	other := filepath.Join(filepath.Dir(clone), "wt")
 	gitIn(t, clone, "worktree", "add", "-q", other, "local")
@@ -145,6 +147,7 @@ func TestListWorktree(t *testing.T) {
 }
 
 func TestSwitch(t *testing.T) {
+	t.Parallel()
 	clone, project := fixture(t)
 	r := Repo{Dir: project}
 	ctx := context.Background()
@@ -179,6 +182,7 @@ func TestSwitch(t *testing.T) {
 // TestSwitchRefused: an uncommitted change that the other branch would
 // overwrite is kept, and git's message is the error.
 func TestSwitchRefused(t *testing.T) {
+	t.Parallel()
 	clone, project := fixture(t)
 	r := Repo{Dir: project}
 	ctx := context.Background()
@@ -211,6 +215,7 @@ func TestSwitchRefused(t *testing.T) {
 }
 
 func TestDetached(t *testing.T) {
+	t.Parallel()
 	clone, project := fixture(t)
 	gitIn(t, clone, "switch", "-q", "--detach", "HEAD")
 	sha := gitIn(t, clone, "rev-parse", "--short", "HEAD")
@@ -251,6 +256,7 @@ func TestNotGit(t *testing.T) {
 }
 
 func TestFetch(t *testing.T) {
+	t.Parallel()
 	clone, project := fixture(t)
 	origin := filepath.Join(filepath.Dir(clone), "origin")
 	gitIn(t, origin, "branch", "pushed-later")
@@ -274,6 +280,7 @@ func TestFetch(t *testing.T) {
 }
 
 func TestWatch(t *testing.T) {
+	t.Parallel()
 	clone, project := fixture(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

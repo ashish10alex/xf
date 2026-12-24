@@ -155,6 +155,7 @@ func ids(res *Result) []string {
 }
 
 func TestChangesOnFeatureBranch(t *testing.T) {
+	t.Parallel()
 	r := newRepo(t)
 	r.git("checkout", "-q", "-b", "feat/orders")
 	r.write("definitions/orders.sql", "select 10")
@@ -211,6 +212,7 @@ func TestChangesOnFeatureBranch(t *testing.T) {
 }
 
 func TestChangesPreferOriginAndPushedCommit(t *testing.T) {
+	t.Parallel()
 	r := newRepo(t)
 	remote := t.TempDir()
 	if out, err := exec.Command("git", "init", "-q", "--bare", remote).CombinedOutput(); err != nil {
@@ -261,6 +263,7 @@ func TestChangesPreferOriginAndPushedCommit(t *testing.T) {
 }
 
 func TestChangesOnDefaultBranch(t *testing.T) {
+	t.Parallel()
 	r := newRepo(t)
 	fc := &fakeCompiler{}
 	res, err := r.source(fc, "").Changes(context.Background(), Request{DefaultBranch: "main", Head: HeadWorktree, Compile: true}, r.head(fc))
@@ -280,6 +283,7 @@ func TestChangesOnDefaultBranch(t *testing.T) {
 }
 
 func TestChangesErrors(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	fc := &fakeCompiler{}
 	notGit := &Source{Root: t.TempDir(), Compile: fc.compile}
@@ -295,6 +299,7 @@ func TestChangesErrors(t *testing.T) {
 }
 
 func TestChangesBaseFailsToCompile(t *testing.T) {
+	t.Parallel()
 	r := newRepo(t)
 	r.write("definitions/orders.sql", "syntax error")
 	r.commit("broken main")
@@ -330,6 +335,7 @@ func TestChangesBaseFailsToCompile(t *testing.T) {
 }
 
 func TestChangesCompileOutlivesCaller(t *testing.T) {
+	t.Parallel()
 	r := newRepo(t)
 	r.git("checkout", "-q", "-b", "feat")
 	started, release := make(chan struct{}), make(chan struct{})
@@ -371,6 +377,7 @@ func TestChangesCompileOutlivesCaller(t *testing.T) {
 }
 
 func TestSnapshotMirrorsNodeModules(t *testing.T) {
+	t.Parallel()
 	r := newRepo(t)
 	r.write("package.json", `{"dependencies": {"@dataform/core": "3.0.0"}}`)
 	r.commit("package.json")
@@ -444,6 +451,7 @@ func TestCacheDay(t *testing.T) {
 // a snapshot holding the mirrored directories git doesn't, and compares
 // with Diff, which reads the working tree: so the pushed commit is refused.
 func TestChangesWithBaseAndDiff(t *testing.T) {
+	t.Parallel()
 	r := newRepo(t)
 	r.git("checkout", "-q", "-b", "feat")
 	r.write("definitions/orders.sql", "select 10")
@@ -490,6 +498,7 @@ func TestChangesWithBaseAndDiff(t *testing.T) {
 // A Base that fails reads as a compile failure, which the overlay offers to
 // retry.
 func TestChangesBaseFailure(t *testing.T) {
+	t.Parallel()
 	r := newRepo(t)
 	s := &Source{Root: r.root, Key: "dbt", Base: func(context.Context, string) ([]byte, error) {
 		return nil, errors.New("models/a.sql: syntax error")
@@ -502,6 +511,7 @@ func TestChangesBaseFailure(t *testing.T) {
 }
 
 func TestChangedFiles(t *testing.T) {
+	t.Parallel()
 	r := newRepo(t)
 	r.git("checkout", "-q", "-b", "feature")
 	r.write("definitions/orders.sql", "select 10")
@@ -555,6 +565,7 @@ func renameOf(res *Result) []string {
 }
 
 func TestChangesPairRenamedFiles(t *testing.T) {
+	t.Parallel()
 	long := strings.Repeat("select a, b, c from x\n", 20)
 	r := newRepo(t)
 	r.write("definitions/stock.sql", long)
@@ -700,6 +711,7 @@ func TestPairRenamesPrefersARenamedFile(t *testing.T) {
 // when a saved file would have git diff refresh it: the index.lock that
 // takes can stop a Dataform compile copying the project.
 func TestRenamedFilesLeavesIndexAlone(t *testing.T) {
+	t.Parallel()
 	r := newRepo(t)
 	r.git("checkout", "-q", "-b", "feat")
 	r.git("mv", "dataform/definitions/orders.sql", "dataform/definitions/orders_v2.sql")

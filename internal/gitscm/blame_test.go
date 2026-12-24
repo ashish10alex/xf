@@ -9,7 +9,8 @@ import (
 // BlameOf names each line's commit, from the text given rather than the
 // file on disk, and "" for a line not committed.
 func TestBlameOf(t *testing.T) {
-	isolate(t)
+	t.Parallel()
+	needGit(t)
 	dir := t.TempDir()
 	gitIn(t, dir, "init", "-q", "-b", "main")
 	write(t, dir, "sub/a.sqlx", "one\ntwo\n")
