@@ -835,6 +835,7 @@ func TestAllowedHost(t *testing.T) {
 // with the projects still open (the last shown first), saves its session
 // and lets go of its engine. A page naming a closed one opens it again.
 func TestProjectsOpenSideBySide(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	var saved []session.Session
 	closed := map[string]int{}

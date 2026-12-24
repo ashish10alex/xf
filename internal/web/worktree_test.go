@@ -93,6 +93,7 @@ type worktreeAnswer struct {
 }
 
 func TestWorktreeOpenListRemove(t *testing.T) {
+	t.Parallel()
 	s, ts, main := worktreeServer(t)
 	c := ts.Client()
 	if s.startKey != "proj" {
@@ -205,6 +206,7 @@ func TestWorktreeOpenListRemove(t *testing.T) {
 // the checkout's HEAD, in a worktree; without new, a name no branch has
 // is refused.
 func TestWorktreeNewBranch(t *testing.T) {
+	t.Parallel()
 	_, ts, main := worktreeServer(t)
 	c := ts.Client()
 	var a worktreeAnswer
@@ -236,6 +238,7 @@ func TestWorktreeNewBranch(t *testing.T) {
 // The page on the worktree's project leaves it at the "closed" event,
 // which ends its request to remove it: the removal still happens.
 func TestWorktreeRemoveOutlivesThePage(t *testing.T) {
+	t.Parallel()
 	_, ts, main := worktreeServer(t)
 	c := ts.Client()
 	var a worktreeAnswer

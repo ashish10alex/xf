@@ -10,6 +10,7 @@ import (
 )
 
 func TestForgeFile(t *testing.T) {
+	t.Parallel()
 	_, ts, c, _, store, git := forgeTest(t)
 
 	// GitLab (self-hosted, configured in Settings › Git), including monorepo

@@ -115,6 +115,7 @@ func forgeNow(t *testing.T, c *http.Client, ts *httptest.Server) forgeView {
 }
 
 func TestForgeFindsTheBranchsMR(t *testing.T) {
+	t.Parallel()
 	s, ts, c, host, _, _ := forgeTest(t)
 	host.set(forge.Found{
 		MR:       &forge.MR{Number: 42, Title: "Feat", State: "open", Source: "feat", Target: "develop", URL: "https://gitlab.example.com/group/proj/-/merge_requests/42", Blockers: []string{}},
@@ -156,6 +157,7 @@ func TestForgeFindsTheBranchsMR(t *testing.T) {
 // The first switch after the project opens asks the host for the new
 // branch's merge request.
 func TestForgeAsksAgainOnTheFirstSwitch(t *testing.T) {
+	t.Parallel()
 	s, ts, c, host, _, git := forgeTest(t)
 	host.set(forge.Found{MR: &forge.MR{Number: 1, State: "open", Blockers: []string{}}}, nil)
 	if v := forgeNow(t, c, ts); v.Branch != "feat" {
@@ -167,6 +169,7 @@ func TestForgeAsksAgainOnTheFirstSwitch(t *testing.T) {
 }
 
 func TestForgeCreateAsksToPushFirst(t *testing.T) {
+	t.Parallel()
 	_, ts, c, host, _, git := forgeTest(t)
 	git("commit", "-q", "--allow-empty", "-m", "Add the orders model\n\nbody")
 	host.set(forge.Found{}, nil)
@@ -192,6 +195,7 @@ func TestForgeCreateAsksToPushFirst(t *testing.T) {
 }
 
 func TestForgeStates(t *testing.T) {
+	t.Parallel()
 	_, ts, c, host, store, git := forgeTest(t)
 	mr := &forge.MR{Number: 3, State: "open", Blockers: []string{}}
 	host.set(forge.Found{MR: mr}, nil)
@@ -236,6 +240,7 @@ func TestForgeStates(t *testing.T) {
 }
 
 func TestForgeHosts(t *testing.T) {
+	t.Parallel()
 	_, ts, c, host, store, git := forgeTest(t)
 	var hv hostsView
 	getJSON(t, c, ts.URL+"/api/forge/hosts", &hv)

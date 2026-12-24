@@ -91,6 +91,7 @@ func TestInspectorAdded(t *testing.T) {
 
 // A run is queued, run in BigQuery, counted and kept with the session.
 func TestInspectorRun(t *testing.T) {
+	t.Parallel()
 	bq, calls := fakeScratchBQ(t)
 	_, ts, c := newScratchTest(t, frontend.Deps{}, bq)
 	body := map[string]any{"key": "mart.orders", "rows": []map[string]string{{"key": "raw.orders", "table": "p.raw.orders", "filter": "id = 7"}}}
