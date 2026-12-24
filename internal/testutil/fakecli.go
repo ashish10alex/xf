@@ -48,6 +48,7 @@ func FakeCLI(t testing.TB, name string) string {
 		fakeDir = dir
 	}
 	if fakeBuilt == "" {
+		ReadInputs(t, filepath.Join(moduleRoot(t), "internal", "testutil", "fakecli"))
 		bin := filepath.Join(fakeDir, "fakecli")
 		if runtime.GOOS == "windows" {
 			bin += ".exe"

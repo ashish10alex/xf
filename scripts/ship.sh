@@ -17,6 +17,11 @@
 # The check runs in a detached copy of the commit, so uncommitted edits in the
 # main checkout never get in; the push skips the pre-push hook, which would
 # only run the same check on the wrong tree.
+#
+# The copy is a worktree kept in .git/xf-ship between ships. Go's caches go by
+# a package's folder and its files' times, so a new folder each time would
+# build and test everything again. A test that hands a file to another program
+# must read it too, or the cache misses a change to it: testutil.ReadInputs.
 set -eu
 
 say() { echo "ship: $*" >&2; }
@@ -62,11 +67,38 @@ rm -f "$msg"
 # nvim tests compare the paths they're given with the ones nvim resolves.
 tmp=$(cd "$(mktemp -d "${TMPDIR:-/tmp}/xf-ship.XXXXXX")" && pwd -P)
 copy=$tmp/xf
-cleanup() { git -C "$main" worktree remove --force "$copy" 2>/dev/null || true; rm -rf "$tmp"; }
+git_dir=$(cd "$main" && cd "$(git rev-parse --git-common-dir)" && pwd -P)
+lock=$git_dir/xf-ship.lock
+locked=
+cleanup() {
+	if [ -n "$locked" ]; then
+		rmdir "$lock" 2>/dev/null || true
+	else
+		git -C "$main" worktree remove --force "$copy" 2>/dev/null || true
+	fi
+	rm -rf "$tmp"
+}
 trap cleanup EXIT
-git -C "$main" worktree add -q --detach "$copy" "$sha"
+trap 'exit 1' HUP INT TERM
+if mkdir "$lock" 2>/dev/null; then
+	locked=1
+	copy=$git_dir/xf-ship/xf
+else
+	say "another ship has the kept copy, so this one checks in a new one (slower)."
+	say "if no other ship is running, one was killed: rmdir $lock"
+fi
+# A kept copy moves to the commit, touching only the files that differ, and
+# loses anything a check left behind. One that can't is made again.
+if [ -z "$locked" ] || [ ! -e "$copy/.git" ] ||
+	! git -C "$copy" checkout -q --force --detach "$sha" ||
+	! git -C "$copy" clean -qffdx; then
+	git -C "$main" worktree remove --force "$copy" 2>/dev/null || true
+	rm -rf "$copy"
+	git -C "$main" worktree prune
+	git -C "$main" worktree add -q --detach "$copy" "$sha"
+fi
 
-say "just check on $sha (about 30s)"
+say "just check on $sha (3 to 30s, by how much changed)"
 if ! (cd "$copy" && just check) >"$tmp/check.log" 2>&1; then
 	grep -E '^(--- FAIL|FAIL|panic:|gofmt needed:)|_test\.go:[0-9]+:|\.go:[0-9]+:[0-9]+:|^ℹ fail|not ok' "$tmp/check.log" | head -40 >&2 || true
 	cp "$tmp/check.log" "$main/.git/ship-check.log"
