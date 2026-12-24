@@ -15,8 +15,20 @@ const fileOf = (id) => id.replace('p.x.', '') + '.sqlx';
 const json = (v) => new Response(JSON.stringify(v), { headers: { 'Content-Type': 'application/json' } });
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// A server whose action views take a while, as a big project's do.
-globalThis.fetch = async (url, opts = {}) => {
+// A server whose action views take a while, as a big project's do. It
+// counts the requests it is answering and notes when it last had one.
+let inFlight = 0, lastBusy = 0;
+globalThis.fetch = async (url, opts) => {
+  inFlight++;
+  try {
+    return await answer(url, opts);
+  } finally {
+    inFlight--;
+    lastBusy = performance.now();
+  }
+};
+
+const answer = async (url, opts = {}) => {
   const u = new URL(url, 'http://127.0.0.1');
   if (u.pathname === '/api/buffers/files') {
     const req = JSON.parse(opts.body);
@@ -42,7 +54,14 @@ async function at(file) {
   assert.equal(SRC.file, file);
 }
 
-const settle = () => wait(400);
+// settle waits until the page has asked for nothing for quietMs: longer
+// than the 80ms state.js and tree.js hold a refresh back, so one still to
+// come is waited for too.
+const quietMs = 120;
+async function settle() {
+  lastBusy = performance.now();
+  while (inFlight || performance.now() - lastBusy < quietMs) await wait(10);
+}
 
 beforeEach(() => {
   Object.assign(S, { mode: 'project', overlay: null, recent: [], back: [] });
