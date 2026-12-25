@@ -50,7 +50,7 @@ Without Node, `curl` fetches both for Claude Code (Codex looks in `~/.agents/ski
 curl -fsSL --create-dirs "https://xf.dataformtools.com/skills/{xf-checks,xf-run}/SKILL.md" -o "$HOME/.claude/skills/#1/SKILL.md"
 ```
 
-- [xf-checks](https://xf.dataformtools.com/skills/xf-checks/SKILL.md): run `xf cost` and `xf impact` on a branch, read their JSON, and ask the user about each critical change before fixing anything.
+- [xf-checks](https://xf.dataformtools.com/skills/xf-checks/SKILL.md): run `xf cost` and `xf impact` on a branch, read their JSON, fix the readers in the project that a requested change would break, and ask the user about the rest.
 - [xf-run](https://xf.dataformtools.com/skills/xf-run/SKILL.md): start every run as `xf run --dry-run --json`, and run for real only once the user approves.
 
 ## Benchmarks

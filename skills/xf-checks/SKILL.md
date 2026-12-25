@@ -12,7 +12,7 @@ Both commands compare the checked-out branch (uncommitted files included) with i
 1. **Ready the project.** From the project's root (or pass `--dir`):
    - When `command -v xf` finds nothing, xf isn't installed. Show the user one way to install it before running any check: `brew install --cask ashish10alex/tap/xf`, `curl -fsSL https://xf.dataformtools.com/install.sh | sh`, `winget install AshishAlex.xf --scope user` on Windows, or `go install github.com/ashish10alex/xf/cmd/xf@latest`.
    - `xf config` shows the settings it will use. Note `defaultBranch`, the base the checks compare with. Note `prodCompilerOptions` (Dataform) or `dbtProdTarget` (dbt): without one, the checks read the default targets, which may be dev tables, and their figures describe dev. Its value is the user's to give: never guess it from a project's name, and never save it yourself. In a Dataform project, run `xf impact` first, as it may name the project (`likelyProd`, step 2); otherwise ask the user for it.
-   - When `git branch --show-current` is the default branch itself, the checks compare it with itself and find nothing. Ask the user what to check before running anything, with 2 to 4 options and your recommendation first, as [Grilling critical risks](#grilling-critical-risks) says to ask:
+   - When `git branch --show-current` is the default branch itself, the checks compare it with itself and find nothing. Ask the user what to check before running anything, with 2 to 4 options and your recommendation first, as [Settling critical risks](#settling-critical-risks) says to ask:
      - another branch to check out, from `git branch --sort=-committerdate`;
      - another base to compare with, such as `main` when the default branch is `develop`: pass `--default-branch <base>` to every `xf` command after this;
      - this branch as it is, which shows only its unpushed commits and uncommitted files.
@@ -46,20 +46,28 @@ Both commands compare the checked-out branch (uncommitted files included) with i
    - When you do run `bq`, write `"${P}:dataset.table"`, with the braces: in zsh, macOS's default shell, `$P:raw.orders` applies `:r` to the variable, even in double quotes, and asks for `my-projectaw.orders`.
    - Quote `coverage.limits` as caveats in the report; do **not** run manual queries just to check `coverage.limits` on an otherwise clean report. For everything else, inspect `git diff` on the changed file(s) and each flagged reader's `filePath`, then report directly.
 
-4. **Grill** the user on each `critical` risk (and each `breaksConsumer` reader, and each deleted table a `consumer` still queries) before changing anything, as [Grilling critical risks](#grilling-critical-risks) says. Done when every one of them has a decision the user gave and confirmed, or, with no one to answer, is in the report as an open decision.
+4. **Settle** each `critical` risk (and each `breaksConsumer` reader, and each deleted table a `consumer` still queries), as [Settling critical risks](#settling-critical-risks) says: fix the ones that are yours to fix, and grill the user on the rest. Done when every one of them is fixed on the branch, has a decision the user gave, or, with no one to answer, is in the report as an open decision.
 
-5. **Report** to the user: the totals and what the branch adds, each risk with the file to change, and anything left unchecked. Carry out the plan from step 4, then run the check again until each risk reads `low` or is gone. A `consumer` stays in the report for as long as its past queries do, also after its dashboard is fixed: there the user's decision is what settles it.
+5. **Report** to the user: the totals and what the branch adds, each reader you fixed and how, each open risk with the file to change, each step prod needs at deploy, and anything left unchecked. Carry out the decisions from step 4, then run the check again until each risk reads `low` or is gone. A `consumer` stays in the report for as long as its past queries do, also after its dashboard is fixed: there the user's decision is what settles it.
 
-## Grilling critical risks
+## Settling critical risks
 
-A `critical` risk breaks a reader on merge, and whether that is acceptable is the user's decision. Find the facts first, yourself: why the branch removes it (`git diff $(git merge-base HEAD origin/<default branch>)` on the changed action's file) and how each reader uses it (its `filePath`, else its `excerpt`, else its `table`). Then ask in **rounds**, each round holding every question whose earlier answers are in:
+A `critical` risk breaks a reader on merge. Find the facts first, yourself: why the branch removes it (`git diff $(git merge-base HEAD origin/<default branch>)` on the changed action's file) and how each reader uses it (its `filePath`, else its `excerpt`, else its `table`).
 
-1. Per critical column or table: is the removal intended, or a mistake to put back?
+**Yours to fix, without asking**, when the user gave you the change to make (a ticket, "remove this column"), so the removal is intended:
+
+- **A reader in this project** (`filePath`) that can keep its own output columns and values: update it on this branch, such as reading the column from the model upstream that still has it. Make the smallest edit that does so, run the check again, and tell the user what you changed beyond the request.
+- **The table's own incremental run** (`change.breaksRun`): take the column out of its `uniqueKey` and the like. The deployed table may still need a rebuild or an `ALTER TABLE` before its next run: say so in the report with the one you recommend, as a deploy step for the user to run.
+- **A request that sets its own condition** ("remove it if nothing uses it"): when something does use it, keep the column and report who reads it and how.
+
+**Grill the user** on everything else: a reader outside this project, a fix that changes what a reader outputs, and every risk when you were asked to review a branch rather than change it. Ask in **rounds**, each round holding every question whose earlier answers are in:
+
+1. Per critical column or table, unless the user's request already says: is the removal intended, or a mistake to put back?
 2. Per reader of an intended removal:
    - in this project (`filePath`): update the reader on this branch, keep the column until the reader moves, or merge and let the reader break.
    - outside it: who owns it, and whether to keep the column until they move or merge and tell them.
 
-Give each question 2 to 4 options with your recommendation first, drawn from the facts (a reader this project owns and only selects the column is a quick update on this branch), and a line on each option's trade-off. Use the harness's question tool when it has one (Claude Code's `AskUserQuestion`, Codex's `request_user_input` in plan mode), in batches if it takes only a few questions at a time; otherwise write the round as a numbered list of questions with lettered options, end your reply there, and wait for the answers. When no one is there to answer (a CI job, a headless run), put each question in the report as an open decision with your recommendation, and change nothing.
+Give each question 2 to 4 options with your recommendation first, drawn from the facts, and a line on each option's trade-off. Use the harness's question tool when it has one (Claude Code's `AskUserQuestion`, Codex's `request_user_input` in plan mode), in batches if it takes only a few questions at a time; otherwise write the round as a numbered list of questions with lettered options, end your reply there, and wait for the answers. When no one is there to answer (a CI job, a headless run), put each question in the report as an open decision with your recommendation, and leave that risk as it is.
 
 ## The model highlighted in Rex
 
@@ -96,7 +104,7 @@ rex block ls --json | jq -r '.. | objects | select(.flavor? == "dev.xf.checks") 
 
   | `severity` | Means | Act |
   |---|---|---|
-  | `critical` | a dropped column or deleted table that something still reads, or a retype proven to break an in-repo reader (`checked: "breaks"`) | grill the user (step 4) |
+  | `critical` | a dropped column or deleted table that something still reads, or a retype proven to break an in-repo reader (`checked: "breaks"`) | settle it (step 4) |
   | `warning` | a retyped column that something still reads (or propagates output type changes via `propagates`), or a drop/deletion read only by external query-history consumers | check each reader. Treat one with `breaksConsumer: true` as a `critical` in step 4 and in your verdict. With `change.lossless` (such as `INT64` → `NUMERIC`) every value is kept and BigQuery casts by itself: a reader `checked` as `propagates` still runs, so what is left to say is which output types change |
   | `unknown` | its readers couldn't be looked up (`readersError`) | report it as unchecked: it is not safe |
   | `low` | nothing still reads it, widening within a type family (`change.widening`), or the base branch made the change (`change.onBase`) | nothing |

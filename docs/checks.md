@@ -765,6 +765,7 @@ curl -fsSL --create-dirs "https://xf.dataformtools.com/skills/{xf-checks,xf-run}
 ```
 
 A project's folder is shared with its team through git.
-The skill grills you on each critical change before fixing anything, with the agent's own question tool when it has one (T3 Code shows Claude Code's and Codex's), else as a numbered list in its reply.
+When you gave the agent the change to make, the skill has it fix the readers in your project that can keep their output, and tell you what it changed.
+It grills you on every other critical change before touching it, such as one a dashboard or a table outside the project still reads, with the agent's own question tool when it has one (T3 Code shows Claude Code's and Codex's), else as a numbered list in its reply.
 Then ask the agent what your branch costs, or whether it breaks anything downstream.
 Skills from `npx skills` or `curl` need installing again when you update xf, so they match the flags of the `xf` you run; `xf update` updates only those xf installed.
