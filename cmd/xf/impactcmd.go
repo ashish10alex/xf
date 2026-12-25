@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -354,6 +355,13 @@ func impactChecker(bq func(context.Context) (warehouse.Warehouse, error), dryRun
 		dr := newBillingDryRunner(dryRun, func(ctx context.Context) string {
 			return billingProject(ctx, bq, g.DefaultDatabase)
 		})
+		var likelyProd chan []string
+		if req.Unset != "" && req.ProdCompilerOptions == "" {
+			likelyProd = make(chan []string, 1)
+			named := append(config.ParseLineageProjects(req.LineageProjects), config.ParseLineageProjects(req.QueryHistoryProjects)...)
+			named = slices.DeleteFunc(named, func(p string) bool { return strings.EqualFold(p, "auto") || strings.EqualFold(p, "org") })
+			go func() { likelyProd <- impact.LikelyProd(ctx, g, res, named, tables.Schema) }()
+		}
 		report, err := impact.Run(ctx, res, g, impact.Deps{
 			Schema:        tables.Schema,
 			DryRun:        dr.run,
@@ -377,6 +385,9 @@ func impactChecker(bq func(context.Context) (warehouse.Warehouse, error), dryRun
 		}, progress)
 		if report != nil {
 			report.BilledIn = dr.billedIn()
+			if likelyProd != nil {
+				report.LikelyProd = <-likelyProd
+			}
 		}
 		return report, err
 	}

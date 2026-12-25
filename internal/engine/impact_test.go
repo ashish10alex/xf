@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -243,8 +244,9 @@ func TestColumnImpactKeepsAReportPerCompilerOptions(t *testing.T) {
 	}
 }
 
-// Whether prodCompilerOptions is set is the caller's to say, and no part of
-// what was checked: the kept report serves callers either way.
+// Whether prodCompilerOptions is set is the caller's to say. A report kept for
+// one who has it unset serves the others too, but not the other way around:
+// it didn't look for a likely prod project.
 func TestColumnImpactSaysTheSettingIsUnsetOnlyToTheCallerWhoSaidSo(t *testing.T) {
 	fi := &fakeImpact{
 		coverage: &impact.Coverage{
@@ -267,5 +269,53 @@ func TestColumnImpactSaysTheSettingIsUnsetOnlyToTheCallerWhoSaidSo(t *testing.T)
 	}
 	if r.Coverage == nil || len(r.Coverage.NotChecked) != 1 {
 		t.Fatalf("cached coverage.notChecked mutated: %+v", r.Coverage)
+	}
+
+	fi = &fakeImpact{}
+	e, ctx = impactEngine(t, loadGraph(t, "basic.json"), &sameChanges{}, fi)
+	for _, req := range []ImpactRequest{worktree, unset, worktree} {
+		if _, err := e.ColumnImpact(ctx, req, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if fi.count() != 2 {
+		t.Errorf("%d checks, want one for each", fi.count())
+	}
+}
+
+// movingChanges is sameChanges on a branch whose merge-base moves.
+type movingChanges struct {
+	sameChanges
+	base atomic.Value
+}
+
+func (m *movingChanges) Changes(ctx context.Context, req changes.Request, head []byte) (*changes.Result, error) {
+	res, err := m.sameChanges.Changes(ctx, req, head)
+	if res != nil {
+		res.MergeBase = m.base.Load().(string)
+	}
+	return res, err
+}
+
+// A fresh report made for a caller with prodCompilerOptions unset comes
+// before a stale one of the caller's own.
+func TestColumnImpactPrefersTheFreshReport(t *testing.T) {
+	fi, cs := &fakeImpact{}, &movingChanges{}
+	cs.base.Store("one")
+	e, ctx := impactEngine(t, loadGraph(t, "basic.json"), cs, fi)
+	unset := worktree
+	unset.Unset = "prodCompilerOptions"
+	if _, err := e.ColumnImpact(ctx, worktree, nil); err != nil {
+		t.Fatal(err)
+	}
+	cs.base.Store("two")
+	if r, err := e.ColumnImpact(ctx, worktree, nil); err != nil || !r.Stale {
+		t.Fatalf("after the merge-base moved: %+v, %v, want the stale report", r, err)
+	}
+	if _, err := e.ColumnImpact(ctx, unset, nil); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := e.ColumnImpact(ctx, worktree, nil); err != nil || r.Stale || fi.count() != 2 {
+		t.Errorf("got %+v, %v after %d checks, want the fresh report of the 2nd", r, err, fi.count())
 	}
 }

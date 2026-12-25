@@ -40,6 +40,7 @@ type viewDefRow struct {
 	fqn     string
 	project string
 	sql     string // stripped of comments and string literals
+	masked  string // from maskSQL, for excerptSQL
 }
 
 type tableViewRefs struct {
@@ -727,6 +728,7 @@ func (v *viewReadersSource) runBatch(ctx context.Context, bk viewBatchKey, datas
 			fqn:     proj + "." + ds + "." + name,
 			project: proj,
 			sql:     stripped,
+			masked:  maskSQL(def),
 		})
 	}
 	v.recordBatchOutcome(bk.billingProject, bk.viewProject, true, truncated)
@@ -770,11 +772,13 @@ func (v *viewReadersSource) columnLinks(ctx context.Context, table, column strin
 			out = append(out, ColumnLink{
 				Table:          vw.fqn,
 				DependencyType: Other,
+				Excerpt:        excerptSQL(vw.masked, column, tableLeaf(table)),
 			})
 		case viewSQLHasWildcard(vw.sql):
 			out = append(out, ColumnLink{
 				Table:          vw.fqn,
 				DependencyType: TableOnly,
+				Excerpt:        excerptSQL(vw.masked, column, tableLeaf(table)),
 			})
 		}
 	}
@@ -794,9 +798,31 @@ func (v *viewReadersSource) tableLinks(ctx context.Context, table string) []Colu
 		out = append(out, ColumnLink{
 			Table:          vw.fqn,
 			DependencyType: TableOnly,
+			Excerpt:        excerptSQL(vw.masked, tableLeaf(table)),
 		})
 	}
 	return out
+}
+
+// addExcerpts gives each of links that is a view outside the project the part
+// of its definition that names column (or table, when column is ""), so
+// readers Dataplex found say how they read it too.
+func (v *viewReadersSource) addExcerpts(ctx context.Context, links []ColumnLink, table, column string, skip func(string) bool) {
+	if v == nil || !slices.ContainsFunc(links, func(l ColumnLink) bool { return l.Excerpt == "" && !skip(l.Table) }) {
+		return
+	}
+	views := v.forTable(ctx, table).views
+	for i := range links {
+		if links[i].Excerpt != "" || skip(links[i].Table) {
+			continue
+		}
+		for _, vw := range views {
+			if strings.EqualFold(vw.fqn, links[i].Table) {
+				links[i].Excerpt = excerptSQL(vw.masked, column, tableLeaf(table))
+				break
+			}
+		}
+	}
 }
 
 func isViewIdentByte(b byte) bool {

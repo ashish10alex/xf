@@ -53,6 +53,30 @@ type verifyTask struct {
 	stillNamed  bool   // existing changed StillNamed reader on a Dropped column
 }
 
+// readerChecks is what verifyReaders did, for coverage.projectReaders and
+// coverage.notChecked.
+type readerChecks struct {
+	fromLineage int // see ProjectReadersCoverage
+	candidates  int
+	verified    int
+	capped      []string // tables left out by maxVerifyReaders
+}
+
+// readersTaken counts the open reader tables in the project that are taken as
+// lineage or the compile graph gave them: ones linked to the column, or, when
+// whole, to a deleted table. Most are certain; one linked through a nested
+// field's parent, or by name behind a SELECT * hop, is only likely. dryRun
+// says whether a reader gets a dry run instead.
+func readersTaken(readers []Reader, whole bool, dryRun func(reader string) bool) int {
+	seen := map[string]bool{}
+	for _, r := range readers {
+		if r.Consumer == nil && r.FilePath != "" && !IsSettled(r) && (whole || r.DependencyType != lineage.TableOnly) && !dryRun(r.Table) {
+			seen[r.Table] = true
+		}
+	}
+	return len(seen)
+}
+
 type verifyOutcome struct {
 	checked    string
 	propagates []PropagatedType
@@ -71,11 +95,10 @@ type verifyOutcome struct {
 //     or retyped column and are not yet in col.Readers (covering Dataplex
 //     failures and the ~2h lineage lag on newly created models).
 //
-// At most maxVerifyReaders dry runs execute per check. Returns (candidates,
-// verified, cappedTables) for coverage.projectReaders and coverage.notChecked.
-func verifyReaders(ctx context.Context, tables []Table, g *project.Graph, branchChanged map[project.ActionID]bool, rctx ReaderContext, wh string, deps Deps, progress func(done, total int)) (int, int, []string) {
+// At most maxVerifyReaders dry runs execute per check.
+func verifyReaders(ctx context.Context, tables []Table, g *project.Graph, branchChanged map[project.ActionID]bool, rctx ReaderContext, wh string, deps Deps, progress func(done, total int)) readerChecks {
 	if deps.OnDemand && !deps.VerifyOnDemand {
-		return 0, 0, nil // only the changed models wake a warehouse that bills
+		return readerChecks{} // only the changed models wake a warehouse that bills
 	}
 	var p1, p2, p3 []*verifyTask
 	type taskKey struct {
@@ -185,12 +208,23 @@ func verifyReaders(ctx context.Context, tables []Table, g *project.Graph, branch
 	}
 
 	checks := slices.Concat(p1, p2, p3)
-	totalCandidates := len(checks)
-	if totalCandidates == 0 {
-		return 0, 0, nil
+	found := readerChecks{candidates: len(checks)}
+	for ti := range tables {
+		t := &tables[ti]
+		if t.Deleted {
+			found.fromLineage += readersTaken(t.Readers, true, func(string) bool { return false })
+			continue
+		}
+		for ci := range t.Columns {
+			if col := &t.Columns[ci]; !col.Change.OnBase && !col.Change.Widening {
+				found.fromLineage += readersTaken(col.Readers, false, func(reader string) bool { return queued[taskKey{ti, ci, reader}] != nil })
+			}
+		}
+	}
+	if len(checks) == 0 {
+		return found
 	}
 	toRun := checks
-	var cappedTables []string
 	if len(toRun) > maxVerifyReaders {
 		cappedSeen := map[string]bool{}
 		for _, c := range toRun[maxVerifyReaders:] {
@@ -201,7 +235,7 @@ func verifyReaders(ctx context.Context, tables []Table, g *project.Graph, branch
 			short := ShortTable(name)
 			if !cappedSeen[short] {
 				cappedSeen[short] = true
-				cappedTables = append(cappedTables, short)
+				found.capped = append(found.capped, short)
 			}
 		}
 		toRun = toRun[:maxVerifyReaders]
@@ -260,14 +294,13 @@ func verifyReaders(ctx context.Context, tables []Table, g *project.Graph, branch
 		mu.Unlock()
 	})
 
-	verified := 0
 	// First apply updates to existing readers (index-stable before any appends).
 	for i, c := range toRun {
 		out := outcomes[i]
 		if out.checked == "" {
 			continue
 		}
-		verified++
+		found.verified++
 		for _, ri := range c.ris {
 			r := &tables[c.ti].Columns[c.ci].Readers[ri]
 			r.Checked = out.checked
@@ -303,7 +336,7 @@ func verifyReaders(ctx context.Context, tables []Table, g *project.Graph, branch
 			tables[ti].Columns[ci].Readers = RankReaders(tables[ti].Columns[ci].Readers)
 		}
 	}
-	return totalCandidates, verified, cappedTables
+	return found
 }
 
 // readerBaseSQL returns the dry-run SQL of reader before swapping changed.

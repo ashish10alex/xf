@@ -202,11 +202,14 @@ func impactVerdict(r *Report) string {
 		return "❔ Column impact couldn't be checked"
 	}
 	var dropped, breaksRun, deleted, retyped, unknown int
+	var outsideDropped, outsideDeleted int // read only by external consumers, so a warning
 	for _, t := range r.Impact.AtRisk {
 		if t.Deleted {
 			switch impact.TableSeverity(t) {
 			case impact.SeverityCritical:
 				deleted++
+			case impact.SeverityWarning:
+				outsideDeleted++
 			case impact.SeverityUnknown:
 				unknown++
 			}
@@ -220,7 +223,11 @@ func impactVerdict(r *Report) string {
 					dropped++
 				}
 			case impact.SeverityWarning:
-				retyped++
+				if c.Change.Kind == impact.Dropped {
+					outsideDropped++
+				} else {
+					retyped++
+				}
 			case impact.SeverityUnknown:
 				unknown++
 			}
@@ -245,8 +252,21 @@ func impactVerdict(r *Report) string {
 		return "🚨 " + count(dropped, "dropped column") + " still read"
 	case deleted > 0:
 		return "🚨 " + count(deleted, "deleted table") + " still read"
-	case retyped > 0:
-		return "⚠️ " + count(retyped, "retyped column") + " still read"
+	case retyped > 0 || outsideDropped > 0 || outsideDeleted > 0:
+		var parts []string
+		if outsideDropped > 0 {
+			parts = append(parts, count(outsideDropped, "dropped column"))
+		}
+		if outsideDeleted > 0 {
+			parts = append(parts, count(outsideDeleted, "deleted table"))
+		}
+		if len(parts) > 0 {
+			parts = []string{strings.Join(parts, " and ") + " still queried by external consumers"}
+		}
+		if retyped > 0 {
+			parts = append(parts, count(retyped, "retyped column")+" still read")
+		}
+		return "⚠️ " + strings.Join(parts, ", ")
 	case unknown > 0 && len(r.Impact.Unchecked) > 0:
 		return fmt.Sprintf("❔ the readers of %s couldn't be looked up, and %s not checked", count(unknown, "change"), count(len(r.Impact.Unchecked), "model"))
 	case unknown > 0:

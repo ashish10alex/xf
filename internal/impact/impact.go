@@ -70,6 +70,12 @@ type ColumnChange struct {
 	// same type family (e.g. INT -> BIGINT, FLOAT -> DOUBLE, VARCHAR(50) ->
 	// VARCHAR(200)), which counts as SeverityLow.
 	Widening bool `json:"widening,omitempty"`
+	// Lossless says a TypeChanged retype moves to another type that holds
+	// every value of the old one and that the warehouse casts to by itself
+	// (BigQuery's INT64 -> NUMERIC). Unlike Widening it doesn't lower the
+	// severity: a reader's own output type may change, and one that needs the
+	// old type, such as an integer array index, still breaks.
+	Lossless bool `json:"lossless,omitempty"`
 	// OnBase: the action at the merge-base already made this change, so it
 	// isn't this branch's: the table in BigQuery is behind the base branch.
 	// It counts as low whoever reads the column.
@@ -191,6 +197,9 @@ type Reader struct {
 	// Consumer is set when this reader is an external SELECT-only consumer
 	// (BI tool, reverse ETL, scheduled query or analyst) from query history.
 	Consumer *lineage.Consumer `json:"consumer,omitempty"`
+	// Excerpt is the part of an outside reader's SQL that names what it
+	// reads, literals masked (see lineage.ColumnLink.Excerpt).
+	Excerpt string `json:"excerpt,omitempty"`
 	// DisplayName is an optional human-readable label for a non-table entity
 	// reader (e.g. "Databricks Dashboard (Executive Revenue)").
 	DisplayName string `json:"displayName,omitempty"`
@@ -249,6 +258,9 @@ type Table struct {
 	// warehouse dry run (SchemaFromSQL when BigQuery denied the dry run and
 	// dropped columns were read from the SQL's outermost SELECT list).
 	SchemaFrom string `json:"schemaFrom,omitempty"`
+	// Redefined are the columns that keep their names and are computed from
+	// other columns than at the merge-base. BigQuery only.
+	Redefined []Redefined `json:"redefined,omitempty"`
 }
 
 // Unchecked is a table that couldn't be compared, and why.
@@ -338,6 +350,9 @@ type Report struct {
 	// to "": the changes were compared with the default targets, which may
 	// be dev tables.
 	Unset string `json:"unset,omitempty"`
+	// LikelyProd is, with Unset, the projects that may be prod (see the
+	// function LikelyProd), for the user to confirm.
+	LikelyProd []string `json:"likelyProd,omitempty"`
 	// DryRunIn is the project the branch's models were dry run in, "" when
 	// they ran in more than one.
 	DryRunIn string `json:"dryRunIn,omitempty"`
@@ -420,9 +435,14 @@ type CompiledLineageCoverage struct {
 	Status string `json:"status"` // "ok", "partial", "failed", "skipped"
 }
 
-// ProjectReadersCoverage is the in-repo compile-graph and dry-run reader
-// verification coverage.
+// ProjectReadersCoverage is how the readers in the project were settled, each
+// counted once per change it reads.
 type ProjectReadersCoverage struct {
+	// FromLineage is the open ones that lineage or the compile graph gave as
+	// reading what is dropped or deleted, taken as found, without a dry run.
+	// A retype's readers are all candidates.
+	FromLineage int `json:"fromLineage"`
+	// Candidates is those that needed a dry run, and Verified those it settled.
 	Candidates int `json:"candidates"`
 	Verified   int `json:"verified"`
 }
@@ -438,10 +458,14 @@ type QueryHistoryCoverage struct {
 
 // WithUnset returns a shallow copy of r with Unset set. When unset is
 // non-empty and r.Coverage is present, it clones Coverage so Coverage.NotChecked
-// records that default targets were compared, without mutating r.
+// records that default targets were compared, without mutating r. With the
+// setting set there is no prod to suggest, so LikelyProd goes.
 func (r *Report) WithUnset(unset string) *Report {
 	cp := *r
 	cp.Unset = unset
+	if unset == "" {
+		cp.LikelyProd = nil
+	}
 	if unset != "" && r.Coverage != nil {
 		cov := *r.Coverage
 		cov.NotChecked = append(slices.Clone(r.Coverage.NotChecked),
@@ -558,13 +582,14 @@ func AnnotateReader(link lineage.ColumnLink, name string, ctx ReaderContext, als
 			Column:         link.Column,
 			DependencyType: link.DependencyType,
 			Consumer:       link.Consumer,
+			Excerpt:        link.Excerpt,
 		}
 	}
 	table := link.Table
 	if ctx.ToProd != nil {
 		table = ctx.ToProd(table)
 	}
-	r := Reader{Table: table, Column: link.Column, DependencyType: link.DependencyType, PassThrough: link.PassThrough, Compiled: link.Compiled,
+	r := Reader{Table: table, Column: link.Column, DependencyType: link.DependencyType, PassThrough: link.PassThrough, Compiled: link.Compiled, Excerpt: link.Excerpt,
 		DisplayName: lineage.SanitizeMeta(link.DisplayName, 160), EntityURL: lineage.SafeJobURL(link.EntityURL)}
 	if len(link.Via) > 0 {
 		via := make([]string, len(link.Via))
@@ -584,9 +609,13 @@ func AnnotateReader(link lineage.ColumnLink, name string, ctx ReaderContext, als
 	}
 	if ctx.Deleted[table] {
 		r.DeletedOnBranch = true
+		r.Excerpt = "" // the SQL in prod isn't the branch's
 		return r
 	}
 	r.FilePath = ctx.ResolveFile(table)
+	if r.FilePath != "" {
+		r.Excerpt = "" // its file is there to read
+	}
 	// Only mark external/non-project tables as gone: a live action in this
 	// project will be rebuilt on the next run even if its table was dropped.
 	if link.Gone && r.FilePath == "" {
@@ -717,6 +746,7 @@ func RankReaders(readers []Reader) []Reader {
 				out[i].Consumer.LastSeen = r.Consumer.LastSeen
 				out[i].Consumer.SampleJobID = r.Consumer.SampleJobID
 				out[i].Consumer.SampleJobURL = r.Consumer.SampleJobURL
+				out[i].Excerpt = r.Excerpt
 			}
 		}
 	}
@@ -755,6 +785,18 @@ func OpenReaders(readers []Reader) int {
 		}
 	}
 	return n
+}
+
+// OpenReaderTables counts the tables and consumers still to look at. A table
+// has an entry in readers for each of its columns that reads the change.
+func OpenReaderTables(readers []Reader) int {
+	seen := map[string]bool{}
+	for _, r := range readers {
+		if !IsSettled(r) {
+			seen[r.Table] = true
+		}
+	}
+	return len(seen)
 }
 
 func tableWeight(t Table) int {
@@ -863,6 +905,17 @@ func hasOpenLineageReader(readers []Reader) bool {
 		}
 	}
 	return false
+}
+
+// BreaksConsumer says a query of an external consumer that xf saw run is
+// likely to fail once change lands: its SQL names the dropped column. It
+// leaves the severity a warning (see hasOpenLineageReader), as the consumer
+// may have moved on since. A TableOnly read (SELECT *, or a name that may be
+// another column's) isn't enough. Nor is a deleted table: Dataform and dbt
+// leave it in the warehouse, so its queries run on, on rows nothing updates.
+func BreaksConsumer(change ColumnChange, r Reader) bool {
+	return change.Kind == Dropped && !change.OnBase && r.DependencyType == lineage.Other &&
+		r.Consumer != nil && !r.Consumer.ColumnsExpanded && !IsSettled(r)
 }
 
 func hasBreakingReader(readers []Reader) bool {
@@ -1096,7 +1149,15 @@ func UnsetHint(r *Report) string {
 	if len(r.Against) > 0 {
 		targets += " (" + codeList(r.Against) + ")"
 	}
-	return "Compared with " + targets + ", which may be dev tables. Set `" + r.Unset + "` to compare with prod."
+	hint := "Compared with " + targets + ", which may be dev tables. Set `" + r.Unset + "` to compare with prod."
+	switch len(r.LikelyProd) {
+	case 0:
+	case 1:
+		hint += " `" + r.LikelyProd[0] + "` has tables of the same names, so that may be `--default-database=" + r.LikelyProd[0] + "`."
+	default:
+		hint += " " + codeList(r.LikelyProd) + " have tables of the same names: one of them may be prod's `--default-database`."
+	}
+	return hint
 }
 
 // codeList is "`a`, `b`".

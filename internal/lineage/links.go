@@ -52,6 +52,10 @@ type ColumnLink struct {
 	// Consumer is set when this reader is an external SELECT-only consumer
 	// (BI tool, reverse ETL, scheduled query or analyst) from query history.
 	Consumer *Consumer `json:"consumer,omitempty"`
+	// Excerpt is the part of the reader's SQL that names the column (or the
+	// table, for a table-level link), when a BigQuery view definition or query
+	// history gave it, with its literals masked (see excerptSQL).
+	Excerpt string `json:"excerpt,omitempty"`
 	// DisplayName is an optional human-readable label for a non-table entity
 	// reader (such as a Databricks Dashboard, Job, or Pipeline).
 	DisplayName string `json:"displayName,omitempty"`

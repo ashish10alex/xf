@@ -873,6 +873,7 @@ LEFT JOIN cols_agg ca
 			})
 			for col, cs := range agg.cols {
 				cCopy := c
+				cCopy.ColumnsExpanded = true
 				if cs.queries > 0 {
 					cCopy.Queries = cs.queries
 				}

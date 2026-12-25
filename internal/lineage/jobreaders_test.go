@@ -91,7 +91,7 @@ func TestJobHistoryBatchedDiscoveryAndFiltering(t *testing.T) {
 							"840",
 							"2026-11-20T12:00:00Z",
 							`-- Looker Query Context '{"explore":"orders","dashboard_id":"412"}'
-SELECT order_id, customer_tier FROM acme-prod.marts.fct_orders`,
+SELECT order_id, customer_tier FROM acme-prod.marts.fct_orders WHERE email = 'jo@acme.com' AND user_id = 90210`,
 							"[]",
 							"bquxjob_looker_1",
 							"acme-bi-real",
@@ -207,7 +207,14 @@ SELECT order_id, customer_tier FROM acme-prod.marts.fct_orders`,
 		looker.Consumer.SampleJobID != "bquxjob_looker_1" || looker.Consumer.SampleJobURL != wantLookerURL {
 		t.Errorf("unexpected Looker link: %+v (%+v)", looker, looker.Consumer)
 	}
+	if want := "SELECT order_id, customer_tier FROM acme-prod.marts.fct_orders WHERE email = ? AND user_id = ?"; looker.Excerpt != want {
+		t.Errorf("Looker excerpt = %q, want %q", looker.Excerpt, want)
+	}
 	tableau := byTool["Tableau"]
+	// The excerpt is of the query the sample job ran, not of the consumer's other one.
+	if want := "SELECT order_id, customer_tier FROM acme-prod.marts.fct_orders"; tableau.Excerpt != want {
+		t.Errorf("Tableau excerpt = %q, want %q", tableau.Excerpt, want)
+	}
 	// Only the 120-query dashboard reads customer_tier (the 500-query one only reads total_usd),
 	// and its sample job URL points to bquxjob_tab_2 (the query that actually read customer_tier).
 	wantTabURL := "https://console.cloud.google.com/bigquery?project=acme-bi&j=bq:EU:bquxjob_tab_2&page=queryresults"
@@ -231,6 +238,12 @@ SELECT order_id, customer_tier FROM acme-prod.marts.fct_orders`,
 	}
 	if len(tLinks) != 5 {
 		t.Fatalf("got %d table readers, want 5 (including Looker Studio and Carol): %+v", len(tLinks), tLinks)
+	}
+
+	for _, l := range tLinks {
+		if l.Excerpt == "" {
+			t.Errorf("table reader %s has no excerpt", l.Table)
+		}
 	}
 
 	// Verify only 1 BigQuery job was started, with xf_impact_ prefix, app=xf label, and maxBytesBilled.
@@ -622,5 +635,26 @@ func TestJobHistoryCoverageInfo(t *testing.T) {
 	_, _ = srcFail.ColumnLinks(context.Background(), "acme-prod.marts.orders", "tier")
 	if cov := srcFail.QueryHistoryCoverage(); cov == nil || cov.Status != "failed" || len(cov.Projects) != 0 {
 		t.Fatalf("failed coverage = %+v", cov)
+	}
+}
+
+// The excerpt is of the sample job's own SQL, also when another job has its
+// ID in another project, and there are never literals in what is kept.
+func TestJobHistoryExcerptIsTheSampleJobs(t *testing.T) {
+	row := func(last, sql, project string) []any {
+		return []any{"p.d.t", "jo@acme.com", "1", last, sql, "[]", "nightly", project}
+	}
+	byTable, _ := decodeJobHistoryRows([][]any{
+		row("2026-11-01T00:00:00Z", "SELECT old_col FROM p.d.t WHERE x = 'secret'", "one"),
+		row("2026-11-02T00:00:00Z", "SELECT new_col FROM p.d.t WHERE x = 'secret'", "two"),
+	}, 14, "p", "EU")
+	buckets := byTable["p.d.t"]
+	if len(buckets) != 1 || buckets[0].masked != "SELECT new_col FROM p.d.t WHERE x = ?" {
+		t.Fatalf("buckets = %+v, want one with the later job's SQL", buckets)
+	}
+	for _, q := range buckets[0].queries {
+		if strings.Contains(q.masked, "secret") {
+			t.Errorf("a literal is kept: %q", q.masked)
+		}
 	}
 }

@@ -1376,3 +1376,64 @@ func TestRunDisablePreOps(t *testing.T) {
 		}
 	}
 }
+
+// coverage.projectReaders says that the readers in the project were found by
+// lineage, not that there are none, and a table that reads the column into
+// two of its own counts once.
+func TestProjectReadersCountsThoseFromLineage(t *testing.T) {
+	orders := project.Target{Database: "p", Schema: "marts", Name: "orders"}
+	g := project.NewGraph([]*project.Action{
+		{ID: "p.marts.orders", Kind: project.KindTable, FileName: "definitions/orders.sqlx", Target: orders, Query: "SELECT order_id FROM raw"},
+		{ID: "p.rpt.daily", Kind: project.KindTable, FileName: "definitions/daily.sqlx",
+			Target:            project.Target{Database: "p", Schema: "rpt", Name: "daily"},
+			DependencyTargets: []project.Target{orders},
+			Query:             "SELECT SUM(discount) AS total, AVG(discount) AS mean FROM `p.marts.orders`"},
+	})
+	g.DefaultDatabase, g.DefaultLocation = "p", "EU"
+	res := &changes.Result{BaseRef: "origin/main", MergeBase: "abc1234", HeadRef: "feat", Head: changes.HeadWorktree,
+		Diff: changes.Diff{Changed: []changes.Changed{
+			{ID: "p.marts.orders", FileName: "definitions/orders.sqlx", Type: "table", Reasons: []changes.Reason{changes.ReasonSQL}},
+		}}}
+	report, err := Run(context.Background(), res, g, Deps{
+		Schema: func(context.Context, string) ([]warehouse.Column, error) {
+			return []warehouse.Column{f("order_id", "INT64"), f("discount", "NUMERIC")}, nil
+		},
+		DryRun: func(context.Context, string, string, string) (*warehouse.Check, error) {
+			return &warehouse.Check{Schema: []warehouse.Column{f("order_id", "INT64")}}, nil
+		},
+		Readers: &fakeSource{columnLinks: map[string][]lineage.ColumnLink{"p.marts.orders#discount": {
+			{Table: "p.rpt.daily", Column: "total", DependencyType: lineage.Other},
+			{Table: "p.rpt.daily", Column: "mean", DependencyType: lineage.Other},
+			{Table: "ext.bi.margin", Column: "discount", DependencyType: lineage.ExactCopy},
+		}}},
+	}, func(Progress) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := *report.Coverage.ProjectReaders, (ProjectReadersCoverage{FromLineage: 1}); got != want {
+		t.Errorf("projectReaders = %+v, want %+v", got, want)
+	}
+	readers := report.AtRisk[0].Columns[0].Readers
+	if len(readers) != 3 || OpenReaderTables(readers) != 2 {
+		t.Errorf("%d readers in %d tables, want 3 in 2: %+v", len(readers), OpenReaderTables(readers), readers)
+	}
+}
+
+// A reader is counted as taken from lineage or as a dry run, never as both.
+func TestReadersTaken(t *testing.T) {
+	const file = "definitions/a.sqlx"
+	readers := []Reader{
+		{Table: "p.a.linked", FilePath: file, DependencyType: lineage.Other},
+		{Table: "p.a.may_read", FilePath: file, DependencyType: lineage.TableOnly},
+		{Table: "p.a.dry_run", FilePath: file, DependencyType: lineage.Other, StillNamed: true},
+		{Table: "p.a.settled", FilePath: file, DependencyType: lineage.Other, ProbablyUpdated: true},
+		{Table: "ext.b.outside", DependencyType: lineage.Other},
+	}
+	dryRun := func(reader string) bool { return reader == "p.a.dry_run" }
+	if got := readersTaken(readers, false, dryRun); got != 1 {
+		t.Errorf("of a column: %d, want linked alone", got)
+	}
+	if got := readersTaken(readers, true, func(string) bool { return false }); got != 3 {
+		t.Errorf("of a deleted table: %d, want the three open ones in the project", got)
+	}
+}

@@ -534,6 +534,7 @@ func (s *Source) ColumnLinks(ctx context.Context, table, column string) ([]Colum
 			vl.Assertion = s.isAssertion(vl.Table)
 			found = append(found, vl)
 		}
+		s.viewReaders.addExcerpts(ctx, found, table, column, s.isProjectAction)
 	}
 	if s.jobHistory != nil {
 		found = append(found, s.jobHistory.columnLinks(ctx, table, column)...)
@@ -579,6 +580,7 @@ func (s *Source) TableOnlyReaders(ctx context.Context, table string, linked map[
 		}
 	}
 	wg.Wait()
+	s.viewReaders.addExcerpts(ctx, out, table, "", s.isProjectAction)
 	return out, searchErr
 }
 
@@ -615,6 +617,7 @@ func (s *Source) TableReaders(ctx context.Context, table string) ([]ColumnLink, 
 			vl.Assertion = s.isAssertion(vl.Table)
 			out = append(out, vl)
 		}
+		s.viewReaders.addExcerpts(ctx, out, table, "", s.isProjectAction)
 	}
 	if s.jobHistory != nil {
 		out = append(out, s.jobHistory.tableLinks(ctx, table)...)

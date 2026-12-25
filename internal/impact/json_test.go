@@ -81,7 +81,7 @@ func TestJSONCoverageAndWithUnset(t *testing.T) {
 		BilledIn: "acme-dev",
 		Coverage: &Coverage{
 			Lineage:        &LineageCoverage{Source: "dataplex", Projects: []string{"acme-prod"}, Status: "ok"},
-			ProjectReaders: &ProjectReadersCoverage{Candidates: 2, Verified: 2},
+			ProjectReaders: &ProjectReadersCoverage{FromLineage: 3, Candidates: 2, Verified: 2},
 			QueryHistory:   &QueryHistoryCoverage{Projects: []string{"acme-prod"}, Days: 14, BilledIn: []string{"acme-dev"}, Status: "ok"},
 			Limits:         []string{"views without Dataplex lineage (e.g. created outside DDL jobs)", "non-BigQuery consumers"},
 		},
@@ -122,10 +122,36 @@ func TestJSONCoverageAndWithUnset(t *testing.T) {
 	if lin := cov["lineage"].(map[string]any); lin["source"] != "dataplex" || lin["status"] != "ok" {
 		t.Errorf("lineage = %v", lin)
 	}
-	if pr := cov["projectReaders"].(map[string]any); pr["candidates"] != float64(2) || pr["verified"] != float64(2) {
+	if pr := cov["projectReaders"].(map[string]any); pr["fromLineage"] != float64(3) || pr["candidates"] != float64(2) || pr["verified"] != float64(2) {
 		t.Errorf("projectReaders = %v", pr)
 	}
 	if qh := cov["queryHistory"].(map[string]any); qh["status"] != "ok" || qh["days"] != float64(14) {
 		t.Errorf("queryHistory = %v", qh)
+	}
+}
+
+func TestJSONCountsOpenReaderTablesOnce(t *testing.T) {
+	data, err := JSON(&Report{AtRisk: []Table{{Table: "p.marts.orders", Type: "table", Columns: []Column{{Column: "discount", Change: ColumnChange{Kind: Dropped}, Readers: []Reader{
+		{Table: "p.rpt.daily", Column: "total"},
+		{Table: "p.rpt.daily", Column: "mean"},
+		{Table: "ext.bi.margin", Column: "discount"},
+		{Table: "p.rpt.moved", Column: "discount", ProbablyUpdated: true},
+	}}}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		AtRisk []struct {
+			Columns []struct {
+				OpenReaders int
+				Readers     []Reader
+			}
+		}
+	}
+	if err := json.Unmarshal(data, &got); err != nil {
+		t.Fatal(err)
+	}
+	if c := got.AtRisk[0].Columns[0]; c.OpenReaders != 2 || len(c.Readers) != 4 {
+		t.Errorf("openReaders = %d of %d entries, want 2 of 4", c.OpenReaders, len(c.Readers))
 	}
 }

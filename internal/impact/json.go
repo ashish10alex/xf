@@ -30,7 +30,27 @@ type jsonTable struct {
 // ImpactSeverity).
 type jsonColumn struct {
 	Column
-	Severity string `json:"severity"`
+	Severity string       `json:"severity"`
+	Readers  []jsonReader `json:"readers"`
+	// OpenReaders is how many tables and consumers are still to look at (see
+	// OpenReaderTables): fewer than the entries of Readers when a table reads
+	// the column into several of its own.
+	OpenReaders int `json:"openReaders"`
+}
+
+// jsonReader is a reader, saying of an external consumer whether the change
+// likely breaks it (see BreaksConsumer): its warning alone doesn't.
+type jsonReader struct {
+	Reader
+	BreaksConsumer bool `json:"breaksConsumer,omitempty"`
+}
+
+func jsonReaders(change ColumnChange, readers []Reader) []jsonReader {
+	out := make([]jsonReader, len(readers))
+	for i, r := range readers {
+		out[i] = jsonReader{Reader: r, BreaksConsumer: BreaksConsumer(change, r)}
+	}
+	return out
 }
 
 // JSON is the report for scripts: a document of JSONVersion with the
@@ -44,10 +64,8 @@ func JSON(r *Report) ([]byte, error) {
 	for _, t := range r.AtRisk {
 		jt := jsonTable{Table: t, Severity: severityNames[TableSeverity(t)], Columns: []jsonColumn{}}
 		for _, c := range t.Columns {
-			if c.Readers == nil {
-				c.Readers = []Reader{}
-			}
-			jt.Columns = append(jt.Columns, jsonColumn{Column: c, Severity: severityNames[ImpactSeverity(c.Change, c.Readers, c.ReadersError)]})
+			jt.Columns = append(jt.Columns, jsonColumn{Column: c, Severity: severityNames[ImpactSeverity(c.Change, c.Readers, c.ReadersError)],
+				Readers: jsonReaders(c.Change, c.Readers), OpenReaders: OpenReaderTables(c.Readers)})
 		}
 		out.AtRisk = append(out.AtRisk, jt)
 	}

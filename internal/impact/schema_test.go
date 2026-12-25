@@ -486,3 +486,38 @@ func TestDatabricksPreExpandedStructFieldsDiff(t *testing.T) {
 		t.Errorf("unchanged array<array<struct>> = %+v, want none", got)
 	}
 }
+
+func TestLosslessRetype(t *testing.T) {
+	for _, tc := range []struct {
+		wh, from, to string
+		want         bool
+	}{
+		{project.BigQuery, "INT64", "NUMERIC", true},
+		{project.BigQuery, "INT64", "BIGNUMERIC", true},
+		{project.BigQuery, "NUMERIC(10,2)", "BIGNUMERIC", true},
+		{project.BigQuery, "DATE", "DATETIME", true},
+		{project.BigQuery, "DATE", "TIMESTAMP", false},
+		{project.BigQuery, "INT64", "NUMERIC(10,2)", false},
+		{project.BigQuery, "INT64", "FLOAT64", false},
+		{project.BigQuery, "NUMERIC", "INT64", false},
+		{project.BigQuery, "FLOAT64", "NUMERIC", false},
+		{project.Databricks, "INT", "NUMERIC", false},
+	} {
+		if got := isLossless(tc.wh, tc.from, tc.to); got != tc.want {
+			t.Errorf("isLossless(%s, %s, %s) = %v, want %v", tc.wh, tc.from, tc.to, got, tc.want)
+		}
+	}
+	// It is said, and stays a warning: a reader's own output may change type.
+	diff := DiffSchemas([]warehouse.Column{{Name: "n", Type: "NUMERIC"}}, []warehouse.Column{{Name: "n", Type: "INTEGER"}})
+	if len(diff) != 1 || !diff[0].Change.Lossless || diff[0].Change.Widening {
+		t.Fatalf("diff = %+v, want one lossless retype that isn't a widening", diff)
+	}
+	readers := []Reader{{Table: "p.d.r", DependencyType: lineage.Other, Checked: CheckedPropagates}}
+	if got := ImpactSeverity(diff[0].Change, readers, ""); got != SeverityWarning {
+		t.Errorf("severity = %v, want warning", got)
+	}
+	md := Markdown(&Report{AtRisk: []Table{{Table: "p.d.t", Type: "table", Columns: []Column{{Column: "n", Change: diff[0].Change, Readers: readers}}}}})
+	if !strings.Contains(md, "(`INT64` → `NUMERIC`, keeps every value)") {
+		t.Errorf("Markdown doesn't say it keeps every value:\n%s", md)
+	}
+}

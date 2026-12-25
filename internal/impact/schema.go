@@ -98,6 +98,7 @@ func diffFields(wh, prefix string, dev, prod []warehouse.Column) []ColumnImpact 
 					From:     pDisp,
 					To:       dDisp,
 					Widening: isSafeWidening(wh, pKey, dKey),
+					Lossless: isLossless(wh, pKey, dKey),
 				},
 			})
 			continue
@@ -399,6 +400,25 @@ func isSafeWidening(wh, from, to string) bool {
 			isDecimalWidening(from, to, "NUMERIC") || isDecimalWidening(from, to, "BIGNUMERIC") {
 			return true
 		}
+	}
+	return false
+}
+
+// isLossless reports whether to is another type that holds every value of
+// from and that wh coerces it to implicitly. INT64 -> FLOAT64 isn't: it
+// rounds above 2^53.
+func isLossless(wh, from, to string) bool {
+	if wh != project.BigQuery {
+		return false
+	}
+	fromBase, _, _ := splitTypeParam(from)
+	switch to { // NUMERIC(p,s) may not have the digits
+	case "NUMERIC":
+		return fromBase == "INT64"
+	case "BIGNUMERIC":
+		return fromBase == "INT64" || fromBase == "NUMERIC"
+	case "DATETIME":
+		return fromBase == "DATE"
 	}
 	return false
 }

@@ -65,7 +65,7 @@ type ledgerAffected struct {
 	target      string // reader table name, external consumer label, or ownRun/error heading
 	isConsumer  bool   // external SELECT-only consumer (prose label, not a table identifier)
 	columns     []string
-	link        string // dependency kind: exact copy, derived, may read, reads the table, queries column
+	link        string // dependency kind: exact copy, derived, may read, reads the table, queries column (or the table), likely breaks
 	badge       string // ownRun status badge
 	passThrough bool
 	noteMD      string // status note or detail sentence, as Markdown
@@ -219,6 +219,7 @@ type readerGroup struct {
 	whole      bool // reads the whole table: the row's table is deleted or renamed
 	of         string
 	actionable bool // reads at least one change introduced by this branch (not OnBase-only or safe widening)
+	breaks     bool // an external consumer whose query likely fails (see BreaksConsumer)
 }
 
 // groupReaders gathers t's readers by reader table, in the order they come
@@ -226,7 +227,7 @@ type readerGroup struct {
 func groupReaders(t Table, of string) []*readerGroup {
 	var groups []*readerGroup
 	byTable := map[string]*readerGroup{}
-	add := func(r Reader, column string, whole, actionable bool) {
+	add := func(r Reader, column string, change ColumnChange, whole, actionable bool) {
 		g := byTable[r.Table]
 		if g == nil {
 			if r.Consumer != nil {
@@ -256,17 +257,18 @@ func groupReaders(t Table, of string) []*readerGroup {
 				}
 			}
 		}
+		g.breaks = g.breaks || BreaksConsumer(change, r)
 		if column != "" && !slices.Contains(g.columns, column) {
 			g.columns = append(g.columns, column)
 		}
 	}
 	for _, r := range t.Readers {
-		add(r, "", true, true)
+		add(r, "", ColumnChange{}, true, true)
 	}
 	for _, c := range t.Columns {
 		actionable := !(c.Change.OnBase && !c.Change.keyedHere()) && !(c.Change.Kind == TypeChanged && c.Change.Widening)
 		for _, r := range c.Readers {
-			add(r, c.Column, false, actionable)
+			add(r, c.Column, c.Change, false, actionable)
 		}
 	}
 	slices.SortStableFunc(groups, func(a, b *readerGroup) int {
@@ -295,9 +297,11 @@ func mergeGroups(groups []*readerGroup) []*readerGroup {
 			out = append(out, g)
 		case score(g) < score(out[i]):
 			g.actionable = g.actionable || out[i].actionable
+			g.breaks = g.breaks || out[i].breaks
 			out[i] = g
 		default:
 			out[i].actionable = out[i].actionable || g.actionable
+			out[i].breaks = out[i].breaks || g.breaks
 		}
 	}
 	slices.SortStableFunc(out, func(a, b *readerGroup) int {
@@ -316,20 +320,29 @@ func boolOrder(b bool) int {
 	return 0
 }
 
-func consumerLinkLabel(dep lineage.DependencyType) string {
-	if dep == lineage.TableOnly {
-		return "may read"
+// consumerLinkLabel is how an external consumer reads what the row changes,
+// and that its query likely fails (see BreaksConsumer).
+func consumerLinkLabel(g *readerGroup) string {
+	label := "queries column"
+	switch {
+	case g.whole:
+		label = "queries the table"
+	case g.reader.DependencyType == lineage.TableOnly:
+		label = "may read"
 	}
-	return "queries column"
+	if g.breaks {
+		label += ", likely breaks"
+	}
+	return label
 }
 
 // linkText is how a reader reads what the row changes.
 func linkText(g *readerGroup) string {
+	if g.reader.Consumer != nil {
+		return consumerLinkLabel(g)
+	}
 	if g.whole {
 		return "reads the table"
-	}
-	if g.reader.Consumer != nil {
-		return consumerLinkLabel(g.reader.DependencyType)
 	}
 	return LinkLabels[g.reader.DependencyType]
 }
@@ -425,7 +438,7 @@ func (n namer) affected(groups []*readerGroup, many, renamed bool) ([]string, []
 			}
 			how := map[lineage.DependencyType]string{lineage.ExactCopy: "as an exact copy", lineage.Other: "derived", lineage.TableOnly: "may read"}[g.reader.DependencyType]
 			if g.reader.Consumer != nil {
-				how = consumerLinkLabel(g.reader.DependencyType)
+				how = consumerLinkLabel(g)
 			}
 			reads += ", " + how
 		}
@@ -451,6 +464,18 @@ func cappedItems(items []ledgerAffected) []ledgerAffected {
 	return slices.Clone(items)
 }
 
+// retypeText is " (`INT64` → `NUMERIC`, keeps every value)".
+func retypeText(c ColumnChange) string {
+	why := ""
+	switch {
+	case c.Widening:
+		why = ", safe widening"
+	case c.Lossless:
+		why = ", keeps every value"
+	}
+	return " (`" + c.From + "` → `" + c.To + "`" + why + ")"
+}
+
 // columnChanges is what a table drops, retypes and adds, as Markdown: "drops
 // `a`, `b`; retypes `c` (`INT64` → `STRING`); adds `d`".
 func columnChanges(t Table, base string) []string {
@@ -458,11 +483,7 @@ func columnChanges(t Table, base string) []string {
 	for _, c := range t.Columns {
 		text := "`" + c.Column + "`"
 		if c.Change.Kind == TypeChanged {
-			if c.Change.Widening {
-				text += " (`" + c.Change.From + "` → `" + c.Change.To + "`, safe widening)"
-			} else {
-				text += " (`" + c.Change.From + "` → `" + c.Change.To + "`)"
-			}
+			text += retypeText(c.Change)
 		}
 		switch {
 		case c.Change.OnBase:
@@ -507,11 +528,7 @@ func structuredColumnChanges(t Table, base string) ([]ledgerChange, string) {
 	for _, c := range t.Columns {
 		text := "`" + c.Column + "`"
 		if c.Change.Kind == TypeChanged {
-			if c.Change.Widening {
-				text += " (`" + c.Change.From + "` → `" + c.Change.To + "`, safe widening)"
-			} else {
-				text += " (`" + c.Change.From + "` → `" + c.Change.To + "`)"
-			}
+			text += retypeText(c.Change)
 		}
 		switch {
 		case c.Change.OnBase && c.Change.Kind == Dropped:
@@ -990,6 +1007,9 @@ func BuildLedger(r *Report) Ledger {
 		if strings.TrimSpace(w) != "" {
 			l.Notes = append(l.Notes, "⚠ "+w)
 		}
+	}
+	if note := redefinedNote(r); note != "" {
+		l.Notes = append(l.Notes, note)
 	}
 	if note := accessDeniedNote(r); note != "" {
 		l.Notes = append(l.Notes, note)

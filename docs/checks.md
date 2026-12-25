@@ -64,6 +64,15 @@ Without it, a table you've already built from the branch in your default project
 Readers come from prod runs in the last 30 days, about two hours behind.
 Looking them up needs the Data Lineage API enabled and `roles/datalineage.viewer`.
 
+### Columns that change meaning
+
+A column can keep its name and type and still hold something else: `COALESCE(promo_code, 'NONE') AS code` where it was `COALESCE(discount_code, 'NONE') AS code`.
+No reader breaks, so it has no severity and no gate trips on it, but the report names such columns in a note, with what each is computed from now and what it was.
+xf compares the outermost `SELECT` list of each changed BigQuery table with the merge-base's.
+A source swapped in a CTE, a join or `FROM`, or a formula changed over the same columns, isn't named, nor anything in a `SELECT *` or a `UNION`.
+A column it can't be certain about, such as one with a subquery, a lambda or a named window, is left out, and so is a retyped one, which is at risk already.
+In a dbt project it is worked out only when the branch also drops or retypes a column, which is when xf compiles the merge-base.
+
 ### External and BI `SELECT`-only readers
 
 Table-to-table lineage (Dataplex on BigQuery, `OBJECTS_MODIFIED` on Snowflake, and table links in Databricks Unity Catalog) only records jobs that write to another table.
@@ -94,6 +103,9 @@ Until it is set, in a file or with the flag, every report says so: in `xf web`, 
 ```
 Compared with the project's default targets (`acme-dev`), which may be dev tables. Set `prodCompilerOptions` to compare with prod.
 ```
+
+In a Dataform project it adds the project that may be prod, when it finds one (`likelyProd` in the JSON): a project your declared sources, `lineageProjects` or `queryHistoryProjects` already name that has tables of the same dataset and name as most of the ones the branch changes.
+It only suggests: nothing is compared with that project until you set it.
 
 While it runs, the page lists the check's steps, as `xf impact` does on a terminal: those done with the time they took, the one running with a bar, and those to come.
 The check runs in the background engine: close the overlay and it carries on; open it again and the report is there, flagged when you've changed the branch since, until `c` checks again.
@@ -491,13 +503,24 @@ For `--fail-on`, severity order is `low < unknown < warning < critical`: `--fail
 | `severity` | Means |
 |---|---|
 | `critical` | 🚨 a dropped column or deleted table that something still reads |
-| `warning` | ⚠️ a retyped column that something still reads |
+| `warning` | ⚠️ a retyped column that something still reads, or a dropped column or deleted table that only external consumers (from query history) still read |
 | `unknown` | ❔ its readers couldn't be looked up |
 | `low` | ℹ️ nothing still reads it: no readers, only ones this branch probably updated, or the base branch made the change |
 
 A table's `severity` is its most urgent column's: in the report display an `unknown` mark (❔) shows above a `warning` (⚠️) so unresolved lineage stands out, whereas `--fail-on` gates in the order `unknown < warning < critical` so `--fail-on warning` doesn't fail builds on transient lineage lookup failures.
 A reader's `filePath` is set when it is an action of this project, and `changedOnBranch`, `probablyUpdated`, `stillNamed` and `deletedOnBranch` say what this branch does to it.
+On BigQuery, a reader outside the project that a view definition or query history gave has an `excerpt`: up to 240 characters of its SQL around the column (or the table, when it doesn't name the column or was found by its table alone), with comments removed and string and number literals shown as `?`.
+A reader has an entry for each of its own columns that reads the change; a column's `openReaders` counts the tables and consumers still to look at, each once.
+`coverage.projectReaders` counts the readers in the project, once per change they read: `fromLineage` those that lineage or the compile graph gave as reading a dropped column or deleted table, taken without a dry run, `candidates` those a dry run was to settle, and `verified` those it settled.
+`breaksConsumer` on a reader with a `consumer` means its recent query likely fails once the change lands: its SQL names the dropped column.
+The report says `likely breaks` there.
+It isn't set for a `SELECT *`, for a name that may be another column's, or on Snowflake, whose access records list every column of a `SELECT *` as read (`columnsExpanded` on the consumer).
+Nor is it set on a deleted table: Dataform and dbt leave the old one in the warehouse, so its queries run on, on rows nothing updates.
+The severity stays `warning`, so that `--fail-on critical` doesn't go on blocking a pull request after the dashboard is fixed, which query history can't show; use `--fail-on warning` to gate on it.
+`change.lossless` on a retype means the new type holds every value of the old one and BigQuery casts to it by itself (`INT64` to `NUMERIC` or `BIGNUMERIC`, `NUMERIC` to `BIGNUMERIC`, `DATE` to `DATETIME`).
+It stays a `warning` when something reads the column: a reader's output may change type too, and one that needs the old type breaks.
 `safe`, `new` and `unchecked` are the rest of the report.
+A table's `redefined` lists the columns that keep their name but that the branch computes from other columns, each with the columns it was computed `from` and is now (`to`); see [above](#columns-that-change-meaning).
 
 ```json
 {

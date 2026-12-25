@@ -10,6 +10,7 @@ import (
 	"github.com/ashish10alex/xf/internal/cost"
 	"github.com/ashish10alex/xf/internal/forge"
 	"github.com/ashish10alex/xf/internal/impact"
+	"github.com/ashish10alex/xf/internal/lineage"
 )
 
 const gib = int64(1) << 30
@@ -660,5 +661,24 @@ func TestTextIsBothReports(t *testing.T) {
 	r = &Report{ImpactError: "denied", Cost: &cost.Report{}}
 	if text := Text(r, Options{}, impact.TextOptions{Color: true}); !strings.HasPrefix(text, "\x1b[1mColumn impact\x1b[0m\n\x1b[1;33mCouldn't be checked: denied\x1b[0m\n\n\n\x1b[1mQuery cost\x1b[0m\n") {
 		t.Errorf("got:\n%q", text)
+	}
+}
+
+func TestVerdictExternalConsumersOnly(t *testing.T) {
+	looker := impact.Reader{Table: "external:looker", DependencyType: lineage.Other, Consumer: &lineage.Consumer{Tool: "Looker"}}
+	dropped := impact.Column{Column: "tier", Change: impact.ColumnChange{Kind: impact.Dropped}, Readers: []impact.Reader{looker}}
+	retyped := impact.Column{Column: "n", Change: impact.ColumnChange{Kind: impact.TypeChanged, From: "INT64", To: "STRING"}, Readers: []impact.Reader{looker}}
+	for _, tc := range []struct {
+		tables []impact.Table
+		want   string
+	}{
+		{[]impact.Table{{Table: "p.d.a", Columns: []impact.Column{dropped}}}, "⚠️ 1 dropped column still queried by external consumers · "},
+		{[]impact.Table{{Table: "p.d.a", Deleted: true, Readers: []impact.Reader{looker}}}, "⚠️ 1 deleted table still queried by external consumers · "},
+		{[]impact.Table{{Table: "p.d.a", Columns: []impact.Column{dropped, retyped}}}, "⚠️ 1 dropped column still queried by external consumers, 1 retyped column still read · "},
+		{[]impact.Table{{Table: "p.d.a", Deleted: true, Readers: []impact.Reader{looker}}, {Table: "p.d.b", Columns: []impact.Column{dropped}}}, "⚠️ 1 dropped column and 1 deleted table still queried by external consumers · "},
+	} {
+		if got := Verdict(&Report{Impact: &impact.Report{AtRisk: tc.tables}}, Options{}); !strings.HasPrefix(got, tc.want) {
+			t.Errorf("Verdict = %q, want it to start with %q", got, tc.want)
+		}
 	}
 }

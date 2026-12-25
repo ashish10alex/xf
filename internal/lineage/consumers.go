@@ -41,6 +41,10 @@ type Consumer struct {
 	// SampleJobURL is a console link to the most recent matching warehouse job
 	// (BigQuery Console or Databricks Query History) when constructible.
 	SampleJobURL string `json:"sampleJobUrl,omitempty"`
+	// ColumnsExpanded says the column came from access records that list each
+	// column of a SELECT * (Snowflake's ACCESS_HISTORY), so the consumer's SQL
+	// may not name it.
+	ColumnsExpanded bool `json:"columnsExpanded,omitempty"`
 }
 
 // ID returns a stable canonical identifier for ColumnLink.Table so
@@ -936,8 +940,10 @@ func compileIdentRE(parts []string) *regexp.Regexp {
 }
 
 // Match reports whether q references this column (best-effort static SQL
-// matching; comments and literals are ignored) and whether q uses SELECT *.
-func (m ColumnMatcher) Match(q StrippedQuery) (reads bool, isStar bool) {
+// matching; comments and literals are ignored) and, if not, whether it may:
+// it uses SELECT *, or names only the last part of a nested column, which
+// may be another column's (id, for shipping.id).
+func (m ColumnMatcher) Match(q StrippedQuery) (reads bool, mayRead bool) {
 	if m.full == nil || q.sql == "" {
 		return false, false
 	}
@@ -945,7 +951,7 @@ func (m ColumnMatcher) Match(q StrippedQuery) (reads bool, isStar bool) {
 		return true, false
 	}
 	if m.leaf != nil && matchesWithBoundary(q.sql, m.leaf) {
-		return true, false
+		return false, true
 	}
 	if q.hasStar {
 		return false, true
@@ -968,10 +974,16 @@ func isIdentRune(r rune) bool {
 }
 
 func matchesWithBoundary(s string, re *regexp.Regexp) bool {
+	_, ok := findWithBoundary(s, re)
+	return ok
+}
+
+// findWithBoundary is where s first has re as a whole identifier.
+func findWithBoundary(s string, re *regexp.Regexp) (int, bool) {
 	for from := 0; from <= len(s); {
 		loc := re.FindStringIndex(s[from:])
 		if loc == nil {
-			return false
+			return 0, false
 		}
 		start, end := from+loc[0], from+loc[1]
 		leftOK := start == 0
@@ -985,7 +997,7 @@ func matchesWithBoundary(s string, re *regexp.Regexp) bool {
 			rightOK = !isIdentRune(r)
 		}
 		if leftOK && rightOK {
-			return true
+			return start, true
 		}
 		_, size := utf8.DecodeRuneInString(s[start:])
 		if size <= 0 {
@@ -993,7 +1005,7 @@ func matchesWithBoundary(s string, re *regexp.Regexp) bool {
 		}
 		from = start + size
 	}
-	return false
+	return 0, false
 }
 
 // hasSelectStar reports whether stripped SQL contains a projection wildcard

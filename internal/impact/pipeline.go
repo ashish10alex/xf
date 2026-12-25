@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -350,9 +351,12 @@ func BuildPipeline(r *Report, l Ledger) []PipelineStep {
 		}
 		if cov.ProjectReaders != nil && lookupModels > 0 {
 			activeSources++
+			if n := cov.ProjectReaders.FromLineage; n > 0 {
+				readerChips = append(readerChips, "Repo readers from lineage: "+strconv.Itoa(n))
+			}
 			if cov.ProjectReaders.Candidates > 0 {
 				readerChips = append(readerChips, fmt.Sprintf("Repo dry-run verify: %d/%d", cov.ProjectReaders.Verified, cov.ProjectReaders.Candidates))
-			} else {
+			} else if cov.ProjectReaders.FromLineage == 0 {
 				readerChips = append(readerChips, "Repo DAG: checked")
 			}
 		}

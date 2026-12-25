@@ -397,11 +397,25 @@ func TestQueryReadsColumn(t *testing.T) {
 			wantStar:  false,
 		},
 		{
+			name:      "nested column by its full path",
+			sql:       "SELECT o.shipping.id FROM marts.fct_orders o",
+			col:       "shipping.id",
+			dblString: true,
+			wantRead:  true,
+		},
+		{
+			name:      "nested column's last part is another column",
+			sql:       "SELECT id, total FROM marts.fct_orders",
+			col:       "shipping.id",
+			dblString: true,
+			wantStar:  true,
+		},
+		{
 			name:      "nested struct leaf column match",
 			sql:       "SELECT address.zip FROM marts.fct_orders",
 			col:       "user.address.zip",
 			dblString: true,
-			wantRead:  true,
+			wantStar:  true, // may be another struct's
 		},
 		{
 			name:      "malformed trailing dot column never matches",

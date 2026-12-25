@@ -1,6 +1,7 @@
 package impact
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -161,5 +162,23 @@ func TestFormatTextVerboseShowsPipelineAndPreservesFullCountsWithAttention(t *te
 	coloured := FormatText(r, TextOptions{Color: true, Verbose: true})
 	if !strings.Contains(coloured, "\x1b[1mHow this report was generated:\x1b[0m") {
 		t.Errorf("expected ANSI bold heading in coloured verbose output:\n%q", coloured)
+	}
+}
+
+func TestPipelineNamesReadersFromLineage(t *testing.T) {
+	for _, tc := range []struct {
+		cov         ProjectReadersCoverage
+		has, hasNot string
+	}{
+		{ProjectReadersCoverage{}, "Repo DAG: checked", "Repo readers from lineage"},
+		{ProjectReadersCoverage{FromLineage: 3}, "Repo readers from lineage: 3", "Repo DAG: checked"},
+		{ProjectReadersCoverage{FromLineage: 1, Candidates: 2, Verified: 2}, "Repo dry-run verify: 2/2", "Repo DAG: checked"},
+	} {
+		r := samplePipelineReport()
+		r.Coverage.ProjectReaders = &tc.cov
+		got := fmt.Sprintf("%+v", BuildPipeline(r, BuildLedger(r)))
+		if !strings.Contains(got, tc.has) || strings.Contains(got, tc.hasNot) {
+			t.Errorf("%+v: want %q and not %q in %s", tc.cov, tc.has, tc.hasNot, got)
+		}
 	}
 }

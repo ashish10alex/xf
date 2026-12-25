@@ -42,4 +42,5 @@ Keeping one string means nothing migrates: existing files, CI flags and the TUI 
 - **A box for every name flag** (assertion dataset, location, prefix, suffixes, vars): complete, but a long form for a one-box answer; more flags covers the rest.
 - **Suggesting a prod project:** a list of the projects the Google login sees (a call, and long lists at large organisations), or `dev` swapped for `prod` in dev's name (wrong whenever names don't follow the pattern).
   The user chose to show dev's values only.
+  `xf impact` later came to name a likely prod project in its report while the setting is unset, going by where tables of the same names are rather than by names; the form is as it was.
 - **Compiling on the settings page too:** catches bad flags, at a compile per save.

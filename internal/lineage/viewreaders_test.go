@@ -250,6 +250,36 @@ func TestViewDefinitionsSkipsDataplexTrackedViewsAndProjectActions(t *testing.T)
 
 // B2 regression: a truncated INFORMATION_SCHEMA.VIEWS scan (exceeding the
 // 2000-row cap) must report status="partial" both on fresh runs and cache hits.
+func TestViewDefinitionsExcerptOnDataplexReaders(t *testing.T) {
+	const orders = "acme-prod.marts.orders"
+	search := &fakeSearch{links: map[string][]Link{
+		orders:                 {link(orders, "", "acme-prod.ext.tracked_v", ""), link(orders, "", "acme-prod.int.inrepo_v", "")},
+		orders + ".updated_at": {link(orders, "updated_at", "acme-prod.ext.tracked_v", "changed")},
+	}}
+	g := project.NewGraph([]*project.Action{
+		{ID: "acme-prod.int.inrepo_v", Kind: project.KindView, Target: project.Target{Database: "acme-prod", Schema: "int", Name: "inrepo_v"}},
+	})
+	exec := &fakeExec{pages: map[string][]*warehouse.Page{"acme-prod": {{Complete: true, Rows: [][]any{
+		{"acme-prod", "ext", "tracked_v", "SELECT updated_at AS changed FROM `acme-prod.marts.orders` WHERE region = 'EU'"},
+		{"acme-prod", "int", "inrepo_v", "SELECT updated_at FROM `acme-prod.marts.orders`"},
+	}}}}}
+	src := NewSource(search, fakeTables(map[string]string{orders: "EU"}), g, nil).WithViewDefinitions(exec, ViewReadersConfig{}, nil)
+	links, err := src.TableReaders(context.Background(), orders)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, l := range links {
+		got[l.Table] = l.Excerpt
+	}
+	if want := "SELECT updated_at AS changed FROM `acme-prod.marts.orders` WHERE region = ?"; got["acme-prod.ext.tracked_v"] != want {
+		t.Errorf("tracked view's excerpt = %q, want %q", got["acme-prod.ext.tracked_v"], want)
+	}
+	if got["acme-prod.int.inrepo_v"] != "" {
+		t.Errorf("a reader in the project has its file, not an excerpt: %q", got["acme-prod.int.inrepo_v"])
+	}
+}
+
 func TestViewDefinitionsTruncationReportsPartialFreshAndCached(t *testing.T) {
 	tables := fakeTables(map[string]string{
 		"acme-prod.marts.orders": "EU",

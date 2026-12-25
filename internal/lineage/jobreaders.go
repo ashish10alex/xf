@@ -66,6 +66,7 @@ type JobHistoryConfig struct {
 
 type bucketQuery struct {
 	stripped StrippedQuery
+	masked   string // from maskSQL, for excerptSQL
 	count    int
 	lastSeen string
 	jobID    string
@@ -76,6 +77,7 @@ type bucketQuery struct {
 // along with the distinct normalized SQL queries it ran.
 type consumerBucket struct {
 	consumer Consumer
+	masked   string // the SQL of the consumer's sample job, as bucketQuery.masked
 	queries  []bucketQuery
 }
 
@@ -470,7 +472,7 @@ func (j *jobHistorySource) fetchTables(ctx context.Context, tables []string, cal
 					dst := merged[id]
 					if dst == nil {
 						cp := b.consumer
-						dst = &consumerBucket{consumer: cp}
+						dst = &consumerBucket{consumer: cp, masked: b.masked}
 						merged[id] = dst
 						order = append(order, id)
 					} else {
@@ -479,6 +481,7 @@ func (j *jobHistorySource) fetchTables(ctx context.Context, tables []string, cal
 							dst.consumer.LastSeen = b.consumer.LastSeen
 							dst.consumer.SampleJobID = b.consumer.SampleJobID
 							dst.consumer.SampleJobURL = b.consumer.SampleJobURL
+							dst.masked = b.masked
 						}
 						if dst.consumer.User == "" {
 							dst.consumer.User = b.consumer.User
@@ -926,13 +929,14 @@ func decodeJobHistoryRows(rows [][]any, days int, defaultProject, location strin
 		cons.SampleJobID = jobID
 		cons.SampleJobURL = jobURL
 
+		masked := maskSQL(sampleQuery)
 		id := cons.ID()
 		if byTable[refTable] == nil {
 			byTable[refTable] = map[string]*consumerBucket{}
 		}
 		b := byTable[refTable][id]
 		if b == nil {
-			b = &consumerBucket{consumer: cons}
+			b = &consumerBucket{consumer: cons, masked: masked}
 			byTable[refTable][id] = b
 			orderByTable[refTable] = append(orderByTable[refTable], id)
 		} else {
@@ -941,6 +945,7 @@ func decodeJobHistoryRows(rows [][]any, days int, defaultProject, location strin
 				b.consumer.LastSeen = lastSeen
 				b.consumer.SampleJobID = jobID
 				b.consumer.SampleJobURL = jobURL
+				b.masked = masked
 			}
 			if b.consumer.User == "" {
 				b.consumer.User = cons.User
@@ -949,6 +954,7 @@ func decodeJobHistoryRows(rows [][]any, days int, defaultProject, location strin
 		if strings.TrimSpace(sampleQuery) != "" {
 			b.queries = append(b.queries, bucketQuery{
 				stripped: StripQueryForMatch(sampleQuery, true),
+				masked:   masked,
 				count:    count,
 				lastSeen: lastSeen,
 				jobID:    jobID,
@@ -1001,58 +1007,52 @@ func (j *jobHistorySource) columnLinks(ctx context.Context, table, column string
 	matcher := NewColumnMatcher(column)
 	var out []ColumnLink
 	for _, b := range tc.buckets {
-		directCount := 0
-		directLast, directJobID, directJobURL := "", "", ""
-		probableCount := 0
-		probableLast, probableJobID, probableJobURL := "", "", ""
-		for _, q := range b.queries {
-			r, s := matcher.Match(q.stripped)
-			if r {
+		directCount, probableCount := 0, 0
+		var direct, probable *bucketQuery // the newest of each
+		for i := range b.queries {
+			q := &b.queries[i]
+			r, star := matcher.Match(q.stripped)
+			switch {
+			case r && !q.stripped.HasJoin():
 				// On single-table queries an explicit column mention is a confirmed
 				// read (Other); on multi-table JOINs a bare column name could belong
 				// to another joined table, so classify as TableOnly (Warning).
-				if !q.stripped.HasJoin() {
-					directCount += q.count
-					if q.lastSeen > directLast || (q.lastSeen == directLast && directJobURL == "" && q.jobURL != "") {
-						directLast, directJobID, directJobURL = q.lastSeen, q.jobID, q.jobURL
-					}
-					continue
-				}
+				directCount += q.count
+				direct = newerQuery(direct, q)
+			case r || star:
 				probableCount += q.count
-				if q.lastSeen > probableLast || (q.lastSeen == probableLast && probableJobURL == "" && q.jobURL != "") {
-					probableLast, probableJobID, probableJobURL = q.lastSeen, q.jobID, q.jobURL
-				}
-			} else if s {
-				probableCount += q.count
-				if q.lastSeen > probableLast || (q.lastSeen == probableLast && probableJobURL == "" && q.jobURL != "") {
-					probableLast, probableJobID, probableJobURL = q.lastSeen, q.jobID, q.jobURL
-				}
+				probable = newerQuery(probable, q)
 			}
 		}
 		if directCount == 0 && probableCount == 0 {
 			continue
 		}
-		dep := Other
-		c := b.consumer
-		if directCount > 0 {
-			c.Queries = directCount + probableCount
-			c.LastSeen = directLast
-			c.SampleJobID = directJobID
-			c.SampleJobURL = directJobURL
-		} else {
-			dep = TableOnly
-			c.Queries = probableCount
-			c.LastSeen = probableLast
-			c.SampleJobID = probableJobID
-			c.SampleJobURL = probableJobURL
+		dep, sample := Other, direct
+		if direct == nil {
+			dep, sample = TableOnly, probable
 		}
+		c := b.consumer
+		c.Queries = directCount + probableCount
+		c.LastSeen = sample.lastSeen
+		c.SampleJobID = sample.jobID
+		c.SampleJobURL = sample.jobURL
 		out = append(out, ColumnLink{
 			Table:          c.ID(),
 			DependencyType: dep,
 			Consumer:       &c,
+			Excerpt:        excerptSQL(sample.masked, column, tableLeaf(table)),
 		})
 	}
 	return out
+}
+
+// newerQuery is the later run of a and b: a when they tie, unless only b has
+// a job link.
+func newerQuery(a, b *bucketQuery) *bucketQuery {
+	if a == nil || b.lastSeen > a.lastSeen || (b.lastSeen == a.lastSeen && a.jobURL == "" && b.jobURL != "") {
+		return b
+	}
+	return a
 }
 
 // tableLinks returns every external consumer that queried table (for deleted
@@ -1069,6 +1069,7 @@ func (j *jobHistorySource) tableLinks(ctx context.Context, table string) []Colum
 			Table:          c.ID(),
 			DependencyType: TableOnly,
 			Consumer:       &c,
+			Excerpt:        excerptSQL(b.masked, tableLeaf(table)),
 		})
 	}
 	return out

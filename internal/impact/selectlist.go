@@ -61,10 +61,25 @@ var selectReservedKeywords = map[string]bool{
 // the entire parse and returns (nil, false) so a bad parse can never produce
 // a false "dropped column" finding.
 func selectNames(sql string) ([]string, bool) {
+	list, ok := parseSelectList(sql)
+	return list.names, ok
+}
+
+// selectList is a query's outermost SELECT list: the output columns' names,
+// and the tokens of the item that gives each.
+type selectList struct {
+	names []string
+	items [][]selectTok
+	// setOp: the query is a UNION, INTERSECT or EXCEPT, of whose branches
+	// this is the first.
+	setOp bool
+}
+
+func parseSelectList(sql string) (selectList, bool) {
 	stripped := project.StripComments(sql)
 	toks, ok := tokenizeSelectSQL(stripped)
 	if !ok || len(toks) == 0 {
-		return nil, false
+		return selectList{}, false
 	}
 
 	// Allow a single trailing semicolon at the very end of the query.
@@ -72,7 +87,7 @@ func selectNames(sql string) ([]string, bool) {
 		toks = toks[:len(toks)-1]
 	}
 	if len(toks) == 0 {
-		return nil, false
+		return selectList{}, false
 	}
 
 	// Reject multi-statement scripts and pipe syntax at depth 0.
@@ -81,14 +96,14 @@ func selectNames(sql string) ([]string, bool) {
 			continue
 		}
 		if t.kind == stSemi || t.kind == stPipe {
-			return nil, false
+			return selectList{}, false
 		}
 	}
 
 	// Outermost query must begin with WITH or SELECT (reject parenthesized
 	// queries, FROM-first queries, DDL/DML, procedural statements, etc.).
 	if toks[0].depth != 0 || toks[0].kind != stIdent || (toks[0].lower != "with" && toks[0].lower != "select") {
-		return nil, false
+		return selectList{}, false
 	}
 
 	// Find the first depth-0 SELECT (CTE bodies sit at depth >= 1).
@@ -105,33 +120,35 @@ func selectNames(sql string) ([]string, bool) {
 			break
 		}
 		if t.lower == "from" || t.lower == "union" || t.lower == "intersect" || t.lower == "except" {
-			return nil, false
+			return selectList{}, false
 		}
 	}
 	if selIdx < 0 {
-		return nil, false
+		return selectList{}, false
 	}
 	if toks[0].lower == "with" && (selIdx == 0 || toks[selIdx-1].depth != 0 || toks[selIdx-1].kind != stRParen) {
-		return nil, false
+		return selectList{}, false
 	}
 
 	// Reject CORRESPONDING or set-op BY NAME (e.g. UNION ALL BY NAME) at depth 0
 	// without rejecting GROUP BY name or ORDER BY name.
+	setOp := false
 	for i := selIdx + 1; i < len(toks); i++ {
 		if toks[i].depth != 0 || toks[i].kind != stIdent {
 			continue
 		}
 		if toks[i].lower == "corresponding" {
-			return nil, false
+			return selectList{}, false
 		}
 		if toks[i].lower == "union" || toks[i].lower == "intersect" || toks[i].lower == "except" {
+			setOp = setOp || toks[i-1].kind != stStar // not SELECT * EXCEPT (...)
 			k := i + 1
 			if k < len(toks) && toks[k].depth == 0 && toks[k].kind == stIdent && (toks[k].lower == "all" || toks[k].lower == "distinct") {
 				k++
 			}
 			if k+1 < len(toks) && toks[k].depth == 0 && toks[k].kind == stIdent && toks[k].lower == "by" &&
 				toks[k+1].depth == 0 && toks[k+1].kind == stIdent && toks[k+1].lower == "name" {
-				return nil, false
+				return selectList{}, false
 			}
 		}
 	}
@@ -139,13 +156,13 @@ func selectNames(sql string) ([]string, bool) {
 	j := selIdx + 1
 	// Reject SELECT AS STRUCT / SELECT AS VALUE (before or after DISTINCT/ALL).
 	if j < len(toks) && toks[j].depth == 0 && toks[j].kind == stIdent && toks[j].lower == "as" {
-		return nil, false
+		return selectList{}, false
 	}
 	if j < len(toks) && toks[j].depth == 0 && toks[j].kind == stIdent && (toks[j].lower == "distinct" || toks[j].lower == "all") {
 		j++
 	}
 	if j < len(toks) && toks[j].depth == 0 && toks[j].kind == stIdent && toks[j].lower == "as" {
-		return nil, false
+		return selectList{}, false
 	}
 
 	// Split comma-separated projection items at depth 0 until FROM/WHERE/etc.
@@ -174,7 +191,7 @@ func selectNames(sql string) ([]string, bool) {
 				if (atEnd || isClauseEnd) && len(items) > 0 {
 					break
 				}
-				return nil, false
+				return selectList{}, false
 			}
 			items = append(items, item)
 			if atEnd || isClauseEnd {
@@ -184,7 +201,7 @@ func selectNames(sql string) ([]string, bool) {
 		}
 	}
 	if len(items) == 0 {
-		return nil, false
+		return selectList{}, false
 	}
 
 	names := make([]string, 0, len(items))
@@ -192,16 +209,16 @@ func selectNames(sql string) ([]string, bool) {
 	for _, item := range items {
 		name, ok := projectionItemName(item)
 		if !ok {
-			return nil, false
+			return selectList{}, false
 		}
 		low := strings.ToLower(name)
 		if seen[low] {
-			return nil, false
+			return selectList{}, false
 		}
 		seen[low] = true
 		names = append(names, name)
 	}
-	return names, true
+	return selectList{names: names, items: items, setOp: setOp}, true
 }
 
 func projectionItemName(item []selectTok) (string, bool) {
@@ -379,7 +396,7 @@ func tokenizeSelectSQL(sql string) ([]selectTok, bool) {
 			toks = append(toks, selectTok{kind: stQuoted, raw: raw, lower: strings.ToLower(raw), depth: depth})
 			i = j + 1
 		case c == '\'' || c == '"':
-			end, ok := scanQuotedString(sql, i, false)
+			end, ok := scanQuotedString(sql, i)
 			if !ok {
 				return nil, false
 			}
@@ -398,8 +415,7 @@ func tokenizeSelectSQL(sql string) ([]selectTok, bool) {
 			low := strings.ToLower(raw)
 			// String literal prefixes: r'...', b'...', rb'...', br'...'.
 			if j < len(sql) && (sql[j] == '\'' || sql[j] == '"') && (low == "r" || low == "b" || low == "rb" || low == "br") {
-				rawStr := strings.Contains(low, "r")
-				end, ok := scanQuotedString(sql, j, rawStr)
+				end, ok := scanQuotedString(sql, j)
 				if !ok {
 					return nil, false
 				}
@@ -434,7 +450,7 @@ func isIdentStart(c byte) bool {
 	return c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
 }
 
-func scanQuotedString(sql string, start int, raw bool) (int, bool) {
+func scanQuotedString(sql string, start int) (int, bool) {
 	quote := sql[start : start+1]
 	if strings.HasPrefix(sql[start:], strings.Repeat(quote, 3)) {
 		quote = strings.Repeat(quote, 3)
@@ -444,7 +460,7 @@ func scanQuotedString(sql string, start int, raw bool) (int, bool) {
 		if strings.HasPrefix(sql[j:], quote) {
 			return j + len(quote), true
 		}
-		if !raw && sql[j] == '\\' {
+		if sql[j] == '\\' { // also in a raw string, where \' doesn't end it
 			j += 2
 			continue
 		}

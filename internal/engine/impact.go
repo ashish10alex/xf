@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/ashish10alex/xf/internal/changes"
+	"github.com/ashish10alex/xf/internal/config"
 	"github.com/ashish10alex/xf/internal/impact"
 	"github.com/ashish10alex/xf/internal/project"
 )
@@ -74,6 +75,9 @@ type impactKey struct {
 	queryHistoryDays     string
 	queryHistoryMaxGB    string
 	disableDryRunPreOps  bool
+	// suggestProd: the check looks for a likely prod project too
+	// (impact.Report.LikelyProd), as prodCompilerOptions is unset.
+	suggestProd bool
 }
 
 // impactRun is one column impact check.
@@ -100,10 +104,17 @@ func (e *Engine) ColumnImpact(ctx context.Context, req ImpactRequest, progress f
 		return nil, errors.New("the base was not compiled")
 	}
 	sig := checkSignature(res, g)
-	key := impactKey{req.DefaultBranch, req.Head, req.DevCompilerOptions, req.ProdCompilerOptions, req.DbtProdTarget, req.DbtColumnLineage, req.LineageProjects, req.QueryHistoryProjects, req.QueryHistoryDays, req.QueryHistoryMaxGB, req.DisableDryRunPreOps}
+	key := impactKey{req.DefaultBranch, req.Head, req.DevCompilerOptions, req.ProdCompilerOptions, req.DbtProdTarget, req.DbtColumnLineage, req.LineageProjects, req.QueryHistoryProjects, req.QueryHistoryDays, req.QueryHistoryMaxGB, req.DisableDryRunPreOps, req.Unset == config.KeyProdCompilerOptions}
 
 	e.mu.Lock()
 	run := e.impacts[key]
+	if !key.suggestProd { // one that looked for it serves too
+		with := key
+		with.suggestProd = true
+		if w := e.impacts[with]; w != nil && (run == nil || run.sig != sig && w.sig == sig) {
+			run = w
+		}
+	}
 	if run == nil || req.Refresh && (run.sig != sig || !run.running()) {
 		run = e.startImpact(key, sig, req, res, g)
 	}

@@ -585,10 +585,14 @@ func Run(ctx context.Context, res *changes.Result, g *project.Graph, deps Deps, 
 	if deps.Now == nil {
 		deps.Now = time.Now
 	}
+	var baseAsked atomic.Bool
 	if base := deps.Base; base != nil {
 		// Asked for by every table at risk, at once: compiled once.
 		once := sync.OnceValues(func() (*project.Graph, error) { return base(ctx) })
-		deps.Base = func(context.Context) (*project.Graph, error) { return once() }
+		deps.Base = func(context.Context) (*project.Graph, error) {
+			baseAsked.Store(true)
+			return once()
+		}
 	}
 	var compiledAsked atomic.Bool
 	compiled := func() (*lineage.Compiled, error) { return nil, nil }
@@ -755,13 +759,22 @@ func Run(ctx context.Context, res *changes.Result, g *project.Graph, deps Deps, 
 	}
 	markGraphs(result.AtRisk, g)
 	wh := cmp.Or(deps.Warehouse, g.Warehouse, project.BigQuery)
-	prCandidates, prVerified, prCapped := verifyReaders(ctx, result.AtRisk, g, branchChanged, rctx, wh, deps, func(done, total int) {
+	inRepo := verifyReaders(ctx, result.AtRisk, g, branchChanged, rctx, wh, deps, func(done, total int) {
 		progress(Progress{Phase: "Dry running readers", Done: done, Total: total})
 	})
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	result.AtRisk = SortTables(result.AtRisk)
+	// Not worth compiling the merge-base for by itself.
+	built := len(result.Safe)+len(result.New) > 0 || slices.ContainsFunc(result.AtRisk, func(t Table) bool { return !t.Deleted })
+	if built && wh == project.BigQuery && deps.Base != nil && (deps.BaseReady || baseAsked.Load()) {
+		if base, err := deps.Base(ctx); err == nil && base != nil {
+			for _, tables := range [][]Table{result.AtRisk, result.Safe, result.New} {
+				markRedefined(tables, g, base)
+			}
+		}
+	}
 	// A renamed action and the one it was renamed from are one change.
 	pairs := 0
 	for _, d := range deleted {
@@ -798,7 +811,7 @@ func Run(ctx context.Context, res *changes.Result, g *project.Graph, deps Deps, 
 		New:          result.New,
 		Unchecked:    result.Unchecked,
 		Warnings:     result.Warnings,
-		Coverage:     buildCoverage(wh, against, result, deps, prCandidates, prVerified, prCapped),
+		Coverage:     buildCoverage(wh, against, result, deps, inRepo),
 		Against:      against,
 		DryRunIn:     dryRunIn(g, changed),
 		AuthAccount:  authAccount,
@@ -831,7 +844,7 @@ func Run(ctx context.Context, res *changes.Result, g *project.Graph, deps Deps, 
 	return report, nil
 }
 
-func buildCoverage(wh string, against []string, res *Result, deps Deps, prCandidates, prVerified int, prCapped []string) *Coverage {
+func buildCoverage(wh string, against []string, res *Result, deps Deps, inRepo readerChecks) *Coverage {
 	lineageSource := "dataplex"
 	switch wh {
 	case project.Databricks:
@@ -886,20 +899,21 @@ func buildCoverage(wh string, against []string, res *Result, deps Deps, prCandid
 				fmt.Sprintf("column types for %s (dry run denied; dropped columns checked from SQL SELECT list only)", strings.Join(staticModels, ", ")))
 		}
 		cov.ProjectReaders = &ProjectReadersCoverage{
-			Candidates: prCandidates,
-			Verified:   prVerified,
+			FromLineage: inRepo.fromLineage,
+			Candidates:  inRepo.candidates,
+			Verified:    inRepo.verified,
 		}
-		if len(prCapped) > 0 {
-			shown := prCapped
+		if len(inRepo.capped) > 0 {
+			shown := inRepo.capped
 			suffix := ""
 			if len(shown) > 5 {
 				suffix = fmt.Sprintf(", +%d more", len(shown)-5)
 				shown = shown[:5]
 			}
 			cov.NotChecked = append(cov.NotChecked,
-				fmt.Sprintf("%d in-repo reader check(s) skipped due to %d-run cap (%s%s)", len(prCapped), maxVerifyReaders, strings.Join(shown, ", "), suffix))
+				fmt.Sprintf("%d in-repo reader check(s) skipped due to %d-run cap (%s%s)", len(inRepo.capped), maxVerifyReaders, strings.Join(shown, ", "), suffix))
 		}
-		if inconclusive := prCandidates - len(prCapped) - prVerified; inconclusive > 0 {
+		if inconclusive := inRepo.candidates - len(inRepo.capped) - inRepo.verified; inconclusive > 0 {
 			cov.NotChecked = append(cov.NotChecked,
 				fmt.Sprintf("%d in-repo reader dry-run check(s) were inconclusive (see readers without checked)", inconclusive))
 		}
