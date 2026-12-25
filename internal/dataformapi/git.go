@@ -45,7 +45,7 @@ func ReadGit(ctx context.Context, dir string) (GitState, error) {
 	if g.Branch == "" {
 		g.SHA, _ = git("rev-parse", "--short", "HEAD")
 	}
-	g.Origin, _ = git("remote", "get-url", "origin")
+	g.Origin = Origin(ctx, dir)
 	if g.Branch != "" {
 		if _, err := git("rev-parse", "--verify", "--quiet", "refs/remotes/origin/"+g.Branch); err == nil {
 			g.RemoteBranch = true
@@ -79,6 +79,17 @@ func ReadGit(ctx context.Context, dir string) (GitState, error) {
 	}
 	g.Dirty = parsePorcelain(status)
 	return g, nil
+}
+
+// Origin is the URL of the origin remote of the checkout that holds dir, ""
+// when there is none. It is one quick git call, where ReadGit makes several
+// and its git status can wait a second for core.fsmonitor's daemon to start.
+func Origin(ctx context.Context, dir string) string {
+	out, err := cmdrun.Git(ctx, dir, "remote", "get-url", "origin").Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimRight(string(out), "\r\n")
 }
 
 // parseAheadBehind parses `git rev-list --left-right --count A...B`.

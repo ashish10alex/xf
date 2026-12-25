@@ -428,10 +428,10 @@ func defaultSetting(key string, l config.Loaded, root string) (value, from strin
 		return "(unset)", dataform.SettingsFile + " has no defaultLocation"
 	case config.KeyDataformRepo:
 		if root != "" {
-			if g, err := dataformapi.ReadGit(context.Background(), root); err == nil {
-				if name := dataformapi.RepoNameFromURL(g.Origin); name != "" {
-					return name, "origin remote"
-				}
+			// Only the origin, not ReadGit: opening a project in xf web
+			// waits for this.
+			if name := dataformapi.RepoNameFromURL(dataformapi.Origin(context.Background(), root)); name != "" {
+				return name, "origin remote"
 			}
 		}
 		return "(unset)", "no origin remote"
