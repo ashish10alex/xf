@@ -165,7 +165,7 @@
         <li><a href="#web"><span class="index-n">03</span><span class="index-t">xf web &amp; Mac app</span><span class="index-d">browser workspace &amp; native macOS app</span></a></li>
         <li><a href="#ci"><span class="index-n">04</span><span class="index-t">CI &amp; PR gates</span><span class="index-d">PR comments &amp; merge gates in GitHub / GitLab</span></a></li>
         <li><a href="#agents"><span class="index-n">05</span><span class="index-t">Coding agents</span><span class="index-d">structured JSON &amp; Agent Skills</span></a></li>
-        <li><a href="#benchmarks"><span class="index-n">06</span><span class="index-t">Benchmarks</span><span class="index-d">measured across 4 frontier models</span></a></li>
+        <li><a href="#benchmarks"><span class="index-n">06</span><span class="index-t">Benchmarks</span><span class="index-d">measured across 5 frontier models</span></a></li>
       </ol>
     </section>
 
@@ -924,10 +924,10 @@ exit "$code"</code></pre>
       <div class="wrap">
         <div class="rule" aria-hidden="true"><span>06</span><span class="rule-line"></span><span>benchmarks</span></div>
         <div class="chapter-head">
-          <h2 id="bench-title" class="title" data-reveal>Benchmarked on 4 models.</h2>
+          <h2 id="bench-title" class="title" data-reveal>Benchmarked on 5 models.</h2>
           <div class="chapter-text" data-reveal>
             <p>
-              Across 15 breaking-change scenarios on a 200-model project, <code>xf</code> makes agents <strong>2–3× faster</strong> with <strong>61–85% less BigQuery scanned</strong> — and runs alone in <strong>5.7 s at $0</strong> in CI.
+              Across 15 breaking-change scenarios on a 200-model project, <code>xf</code> makes agents <strong>1.8–3.4× faster</strong> with <strong>36–87% less BigQuery scanned</strong> — and runs alone in <strong>3.2 s at $0</strong> in CI.
             </p>
             <div class="chips" aria-label="Benchmark links">
               <span class="chip">1.000 F1 · 0% false blocks</span>
@@ -937,9 +937,9 @@ exit "$code"</code></pre>
         </div>
 
         <dl class="facts bench-kpis">
-          <div data-reveal><dt>5.7 s · $0 in CI</dt><dd><code>xf impact</code> alone hits 1.000 F1 — 8–17× faster than running an agent on every push.</dd></div>
-          <div data-reveal><dt>61–85% smaller scans</dt><dd>Agents with <code>xf-checks</code> stop hunting <code>INFORMATION_SCHEMA</code> and cut billed bytes up to 6.8×.</dd></div>
-          <div data-reveal><dt>2–3× faster agents</dt><dd>Gemini 4 Hydrogen + <code>xf</code> hits 1.000 F1 in 56 s — 2.3× faster than Opus 5.5 without <code>xf</code>.</dd></div>
+          <div data-reveal><dt>3.2 s · $0 in CI</dt><dd><code>xf impact</code> alone hits 1.000 F1 — 12–31× faster than running an agent on every push.</dd></div>
+          <div data-reveal><dt>36–87% smaller scans</dt><dd>Agents with <code>xf-checks</code> stop hunting <code>INFORMATION_SCHEMA</code> and cut billed bytes up to 7.8×.</dd></div>
+          <div data-reveal><dt>1.8–3.4× faster agents</dt><dd>Claude Opus 5.6 + <code>xf</code> at medium effort hits 1.000 F1 in 38 s, against 89 s without <code>xf</code>.</dd></div>
         </dl>
 
         <div class="bench-box" data-tabs data-reveal>
@@ -949,7 +949,7 @@ exit "$code"</code></pre>
               <button type="button" role="tab" id="tab-bench-lb" aria-controls="panel-bench-lb" aria-selected="false" tabindex="-1">Leaderboard</button>
               <button type="button" role="tab" id="tab-bench-mx" aria-controls="panel-bench-mx" aria-selected="false" tabindex="-1">15-Scenario Matrix</button>
             </div>
-            <span class="bench-meta">15 scenarios · 135 runs · high effort · N = 1</span>
+            <span class="bench-meta">15 scenarios · 225 runs · N = 1</span>
           </div>
 
           <!-- Tab 1 (default): Control -> + xf Lift -->
@@ -958,58 +958,72 @@ exit "$code"</code></pre>
               <div class="bench-lifts">
                 <div class="bench-lift pick">
                   <div class="bench-lift-head">
-                    <span class="bench-lift-name">Gemini 4 Hydrogen (high)</span>
-                    <span class="bench-lift-tag">3.38× faster · −79% BQ</span>
+                    <span class="bench-lift-name">Claude Opus 5.6 (high)</span>
+                    <span class="bench-lift-tag">1.97× faster · −65% BQ</span>
                   </div>
                   <div class="bench-lift-grid">
-                    <div class="bench-lift-m"><span class="bench-lift-k">Wall</span><span class="bench-lift-v">190→56s</span><span class="bench-lift-d">−70.4%</span></div>
-                    <div class="bench-lift-m"><span class="bench-lift-k">Tools</span><span class="bench-lift-v">31.6→11.7</span><span class="bench-lift-d">−63.1%</span></div>
-                    <div class="bench-lift-m"><span class="bench-lift-k">BQ MiB</span><span class="bench-lift-v">194*→41</span><span class="bench-lift-d">−78.7%</span></div>
-                    <div class="bench-lift-m"><span class="bench-lift-k">F1</span><span class="bench-lift-v">0.93→1.00</span><span class="bench-lift-d">fixes n1</span></div>
+                    <div class="bench-lift-m"><span class="bench-lift-k">Wall</span><span class="bench-lift-v">95→48s</span><span class="bench-lift-d">−49.3%</span></div>
+                    <div class="bench-lift-m"><span class="bench-lift-k">Tools</span><span class="bench-lift-v">9.8→6.9</span><span class="bench-lift-d">−29.9%</span></div>
+                    <div class="bench-lift-m"><span class="bench-lift-k">BQ MiB</span><span class="bench-lift-v">162→57</span><span class="bench-lift-d">−64.7%</span></div>
+                    <div class="bench-lift-m"><span class="bench-lift-k">USD</span><span class="bench-lift-v">$0.56→0.35</span><span class="bench-lift-d">−37.6%</span></div>
                   </div>
-                  <p class="bench-lift-note">Best accuracy-to-speed balance with <code>xf</code>: perfect 1.000 F1 in under a minute on the $1.50/$7.50 tier.</p>
+                  <p class="bench-lift-note">Perfect 1.000 F1 with or without <code>xf</code>, which halves the time and cuts token cost. At <strong>medium</strong> effort it is as accurate and faster still: 89 s → 38 s and $0.50 → $0.31.</p>
                 </div>
 
                 <div class="bench-lift">
                   <div class="bench-lift-head">
-                    <span class="bench-lift-name">Claude Opus 5.5 (high)</span>
-                    <span class="bench-lift-tag">2.89× faster · −69% BQ</span>
+                    <span class="bench-lift-name">Claude Sonnet 5.6 (high)</span>
+                    <span class="bench-lift-tag">2.42× faster · −36% BQ</span>
                   </div>
                   <div class="bench-lift-grid">
-                    <div class="bench-lift-m"><span class="bench-lift-k">Wall</span><span class="bench-lift-v">127→44s</span><span class="bench-lift-d">−65.4%</span></div>
-                    <div class="bench-lift-m"><span class="bench-lift-k">Tools</span><span class="bench-lift-v">11.9→4.3</span><span class="bench-lift-d">−63.5%</span></div>
-                    <div class="bench-lift-m"><span class="bench-lift-k">BQ MiB</span><span class="bench-lift-v">103→32</span><span class="bench-lift-d">−69.0%</span></div>
-                    <div class="bench-lift-m"><span class="bench-lift-k">F1</span><span class="bench-lift-v">1.00→0.98</span><span class="bench-lift-d muted">h3 warn→blk</span></div>
+                    <div class="bench-lift-m"><span class="bench-lift-k">Wall</span><span class="bench-lift-v">142→59s</span><span class="bench-lift-d">−58.7%</span></div>
+                    <div class="bench-lift-m"><span class="bench-lift-k">Tools</span><span class="bench-lift-v">11.5→6.8</span><span class="bench-lift-d">−40.7%</span></div>
+                    <div class="bench-lift-m"><span class="bench-lift-k">BQ MiB</span><span class="bench-lift-v">107→69</span><span class="bench-lift-d">−36.0%</span></div>
+                    <div class="bench-lift-m"><span class="bench-lift-k">F1</span><span class="bench-lift-v">0.87→0.93</span><span class="bench-lift-d">fixes n1</span></div>
                   </div>
-                  <p class="bench-lift-note">Fastest interactive loop (50 s p90, 4.3 tools, 15/15 compliance); escalated one <code>h3</code> retype warning to blocking.</p>
+                  <p class="bench-lift-note"><code>xf</code> fixes one of Control's two false blocks (<code>n1</code>); <code>n2</code> stays. At <strong>medium</strong> effort with <code>xf</code>: 1.000 F1 in 39 s for $0.18, the cheapest run measured.</p>
                 </div>
 
                 <div class="bench-lift">
                   <div class="bench-lift-head">
                     <span class="bench-lift-name">Gemini 4 Neon (high)</span>
-                    <span class="bench-lift-tag">3.10× faster · −85% BQ</span>
+                    <span class="bench-lift-tag">3.04× faster · −87% BQ</span>
                   </div>
                   <div class="bench-lift-grid">
-                    <div class="bench-lift-m"><span class="bench-lift-k">Wall</span><span class="bench-lift-v">297→96s</span><span class="bench-lift-d">−67.8%</span></div>
-                    <div class="bench-lift-m"><span class="bench-lift-k">Tools</span><span class="bench-lift-v">19.1→8.9</span><span class="bench-lift-d">−53.3%</span></div>
-                    <div class="bench-lift-m"><span class="bench-lift-k">BQ MiB</span><span class="bench-lift-v">203→30</span><span class="bench-lift-d">−85.2%</span></div>
-                    <div class="bench-lift-m"><span class="bench-lift-k">F1</span><span class="bench-lift-v">0.93→1.00</span><span class="bench-lift-d">fixes n1</span></div>
+                    <div class="bench-lift-m"><span class="bench-lift-k">Wall</span><span class="bench-lift-v">254→83s</span><span class="bench-lift-d">−67.1%</span></div>
+                    <div class="bench-lift-m"><span class="bench-lift-k">Tools</span><span class="bench-lift-v">45.2→11.5</span><span class="bench-lift-d">−74.6%</span></div>
+                    <div class="bench-lift-m"><span class="bench-lift-k">BQ MiB</span><span class="bench-lift-v">265→34</span><span class="bench-lift-d">−87.2%</span></div>
+                    <div class="bench-lift-m"><span class="bench-lift-k">F1</span><span class="bench-lift-v">1.00→1.00</span><span class="bench-lift-d muted">no change</span></div>
                   </div>
-                  <p class="bench-lift-note">Leanest BigQuery footprint (30.0 MiB, 2.0 jobs/trial — only +2 MiB over CLI alone) with 15/15 compliance and 0 hangs.</p>
+                  <p class="bench-lift-note">Leanest BigQuery footprint of any agent (34 MiB per trial) and the biggest saving: Control made 45 tool calls per review.</p>
                 </div>
 
                 <div class="bench-lift">
                   <div class="bench-lift-head">
-                    <span class="bench-lift-name">Claude Sonnet 5.5 (high)</span>
+                    <span class="bench-lift-name">Gemini 4 Hydrogen† (high)</span>
+                    <span class="bench-lift-tag">3.38× faster · −79% BQ</span>
+                  </div>
+                  <div class="bench-lift-grid">
+                    <div class="bench-lift-m"><span class="bench-lift-k">Wall</span><span class="bench-lift-v">190→56s</span><span class="bench-lift-d">−70.4%</span></div>
+                    <div class="bench-lift-m"><span class="bench-lift-k">Tools</span><span class="bench-lift-v">31.6→11.7</span><span class="bench-lift-d">−63.0%</span></div>
+                    <div class="bench-lift-m"><span class="bench-lift-k">BQ MiB</span><span class="bench-lift-v">194*→41</span><span class="bench-lift-d">−78.7%</span></div>
+                    <div class="bench-lift-m"><span class="bench-lift-k">F1</span><span class="bench-lift-v">0.93→1.00</span><span class="bench-lift-d">fixes n1</span></div>
+                  </div>
+                  <p class="bench-lift-note">Perfect 1.000 F1 in under a minute on the $1.50/$7.50 tier.</p>
+                </div>
+
+                <div class="bench-lift">
+                  <div class="bench-lift-head">
+                    <span class="bench-lift-name">Claude Sonnet 5.5† (high)</span>
                     <span class="bench-lift-tag">1.85× faster · −61% BQ</span>
                   </div>
                   <div class="bench-lift-grid">
                     <div class="bench-lift-m"><span class="bench-lift-k">Wall</span><span class="bench-lift-v">183→99s</span><span class="bench-lift-d">−45.8%</span></div>
-                    <div class="bench-lift-m"><span class="bench-lift-k">Tools</span><span class="bench-lift-v">12.9→7.8</span><span class="bench-lift-d">−39.7%</span></div>
+                    <div class="bench-lift-m"><span class="bench-lift-k">Tools</span><span class="bench-lift-v">12.9→7.8</span><span class="bench-lift-d">−39.5%</span></div>
                     <div class="bench-lift-m"><span class="bench-lift-k">BQ MiB</span><span class="bench-lift-v">155→60</span><span class="bench-lift-d">−61.2%</span></div>
                     <div class="bench-lift-m"><span class="bench-lift-k">USD</span><span class="bench-lift-v">$0.37→0.27</span><span class="bench-lift-d">−27.1%</span></div>
                   </div>
-                  <p class="bench-lift-note">Perfect 1.000 F1 / 0.911 strict F1 and directly measured 27% token-cost reduction via the standalone CLI harness.</p>
+                  <p class="bench-lift-note">Perfect 1.000 F1 / 0.911 strict F1 and a 27% token-cost reduction.</p>
                 </div>
               </div>
             </div>
@@ -1036,77 +1050,125 @@ exit "$code"</code></pre>
                       <td><span class="bench-arm"><b>xf impact CLI</b> <span class="bench-badge good">CI gate</span></span></td>
                       <td class="num"><span class="bench-good">1.000</span> <span class="bench-dim">(0.878)</span></td>
                       <td class="num bench-good">0.0%</td>
-                      <td class="num"><span class="bench-barcell"><span class="bench-track"><span class="bench-fill" style="width:2%"></span></span><span class="bench-val-s bench-good">5.7 s</span></span></td>
+                      <td class="num"><span class="bench-barcell"><span class="bench-track"><span class="bench-fill" style="width:1%"></span></span><span class="bench-val-s">3.2 s</span></span></td>
                       <td class="num">1.0</td>
-                      <td class="num"><span class="bench-barcell"><span class="bench-track"><span class="bench-fill" style="width:14%"></span></span><span class="bench-val bench-good">28.0 MiB</span></span></td>
+                      <td class="num"><span class="bench-barcell"><span class="bench-track"><span class="bench-fill" style="width:4%"></span></span><span class="bench-val">9.3 MiB</span></span></td>
                     </tr>
 
                     <tr class="bench-grp"><td colspan="6">Coding agent + xf-checks skill · sorted by wall time</td></tr>
-                    <tr>
-                      <td><span class="bench-arm"><b>Claude Opus 5.5</b> + xf <span class="bench-badge">fastest</span></span></td>
-                      <td class="num">0.978 <span class="bench-dim">(0.889)</span></td>
-                      <td class="num bench-warn">6.7% <span class="bench-dim">h3</span></td>
-                      <td class="num"><span class="bench-barcell"><span class="bench-track"><span class="bench-fill" style="width:15%"></span></span><span class="bench-val-s">44.0 s</span></span></td>
-                      <td class="num">4.3</td>
-                      <td class="num"><span class="bench-barcell"><span class="bench-track"><span class="bench-fill" style="width:16%"></span></span><span class="bench-val">32.0 MiB</span></span></td>
-                    </tr>
                     <tr class="bench-hl">
-                      <td><span class="bench-arm"><b>Gemini 4 Hydrogen</b> + xf <span class="bench-badge good">best balance</span></span></td>
+                      <td><span class="bench-arm"><b>Claude Opus 5.6</b> + xf <span class="bench-dim">medium</span> <span class="bench-badge good">fastest</span></span></td>
                       <td class="num"><span class="bench-good">1.000</span> <span class="bench-dim">(0.911)</span></td>
                       <td class="num bench-good">0.0%</td>
-                      <td class="num"><span class="bench-barcell"><span class="bench-track"><span class="bench-fill" style="width:19%"></span></span><span class="bench-val-s">56.3 s</span></span></td>
+                      <td class="num"><span class="bench-barcell"><span class="bench-track"><span class="bench-fill" style="width:15%"></span></span><span class="bench-val-s">37.7 s</span></span></td>
+                      <td class="num">4.9</td>
+                      <td class="num"><span class="bench-barcell"><span class="bench-track"><span class="bench-fill" style="width:19%"></span></span><span class="bench-val">50.7 MiB</span></span></td>
+                    </tr>
+                    <tr>
+                      <td><span class="bench-arm"><b>Claude Sonnet 5.6</b> + xf <span class="bench-dim">medium</span> <span class="bench-badge">cheapest</span></span></td>
+                      <td class="num"><span class="bench-good">1.000</span> <span class="bench-dim">(0.844)</span></td>
+                      <td class="num bench-good">0.0%</td>
+                      <td class="num"><span class="bench-barcell"><span class="bench-track"><span class="bench-fill" style="width:15%"></span></span><span class="bench-val-s">39.3 s</span></span></td>
+                      <td class="num">5.8</td>
+                      <td class="num"><span class="bench-barcell"><span class="bench-track"><span class="bench-fill" style="width:21%"></span></span><span class="bench-val">56.0 MiB</span></span></td>
+                    </tr>
+                    <tr>
+                      <td><span class="bench-arm"><b>Claude Opus 5.6</b> + xf <span class="bench-dim">high</span></span></td>
+                      <td class="num"><span class="bench-good">1.000</span> <span class="bench-dim">(0.911)</span></td>
+                      <td class="num bench-good">0.0%</td>
+                      <td class="num"><span class="bench-barcell"><span class="bench-track"><span class="bench-fill" style="width:19%"></span></span><span class="bench-val-s">48.1 s</span></span></td>
+                      <td class="num">6.9</td>
+                      <td class="num"><span class="bench-barcell"><span class="bench-track"><span class="bench-fill" style="width:22%"></span></span><span class="bench-val">57.3 MiB</span></span></td>
+                    </tr>
+                    <tr>
+                      <td><span class="bench-arm"><b>Gemini 4 Hydrogen†</b> + xf <span class="bench-dim">high</span></span></td>
+                      <td class="num"><span class="bench-good">1.000</span> <span class="bench-dim">(0.911)</span></td>
+                      <td class="num bench-good">0.0%</td>
+                      <td class="num"><span class="bench-barcell"><span class="bench-track"><span class="bench-fill" style="width:22%"></span></span><span class="bench-val-s">56.3 s</span></span></td>
                       <td class="num">11.7</td>
-                      <td class="num"><span class="bench-barcell"><span class="bench-track"><span class="bench-fill" style="width:20%"></span></span><span class="bench-val">41.3 MiB</span></span></td>
+                      <td class="num"><span class="bench-barcell"><span class="bench-track"><span class="bench-fill" style="width:16%"></span></span><span class="bench-val">41.3 MiB</span></span></td>
                     </tr>
                     <tr>
-                      <td><span class="bench-arm"><b>Gemini 4 Neon</b> + xf <span class="bench-badge">leanest BQ</span></span></td>
-                      <td class="num"><span class="bench-good">1.000</span> <span class="bench-dim">(0.911)</span></td>
-                      <td class="num bench-good">0.0%</td>
-                      <td class="num"><span class="bench-barcell"><span class="bench-track"><span class="bench-fill" style="width:32%"></span></span><span class="bench-val-s">95.7 s</span></span></td>
-                      <td class="num">8.9</td>
-                      <td class="num"><span class="bench-barcell"><span class="bench-track"><span class="bench-fill" style="width:15%"></span></span><span class="bench-val bench-good">30.0 MiB</span></span></td>
+                      <td><span class="bench-arm"><b>Claude Sonnet 5.6</b> + xf <span class="bench-dim">high</span></span></td>
+                      <td class="num bench-warn">0.933 <span class="bench-dim">(0.778)</span></td>
+                      <td class="num bench-warn">6.7% <span class="bench-dim">n2</span></td>
+                      <td class="num"><span class="bench-barcell"><span class="bench-track"><span class="bench-fill" style="width:23%"></span></span><span class="bench-val-s">58.7 s</span></span></td>
+                      <td class="num">6.8</td>
+                      <td class="num"><span class="bench-barcell"><span class="bench-track"><span class="bench-fill" style="width:26%"></span></span><span class="bench-val">68.7 MiB</span></span></td>
                     </tr>
                     <tr>
-                      <td><span class="bench-arm"><b>Claude Sonnet 5.5</b> + xf</span></td>
+                      <td><span class="bench-arm"><b>Gemini 4 Neon</b> + xf <span class="bench-dim">high</span> <span class="bench-badge">leanest BQ</span></span></td>
                       <td class="num"><span class="bench-good">1.000</span> <span class="bench-dim">(0.911)</span></td>
                       <td class="num bench-good">0.0%</td>
-                      <td class="num"><span class="bench-barcell"><span class="bench-track"><span class="bench-fill" style="width:33%"></span></span><span class="bench-val-s">99.3 s</span></span></td>
+                      <td class="num"><span class="bench-barcell"><span class="bench-track"><span class="bench-fill" style="width:33%"></span></span><span class="bench-val-s">83.4 s</span></span></td>
+                      <td class="num">11.5</td>
+                      <td class="num"><span class="bench-barcell"><span class="bench-track"><span class="bench-fill" style="width:13%"></span></span><span class="bench-val">34.0 MiB</span></span></td>
+                    </tr>
+                    <tr>
+                      <td><span class="bench-arm"><b>Claude Sonnet 5.5†</b> + xf <span class="bench-dim">high</span></span></td>
+                      <td class="num"><span class="bench-good">1.000</span> <span class="bench-dim">(0.911)</span></td>
+                      <td class="num bench-good">0.0%</td>
+                      <td class="num"><span class="bench-barcell"><span class="bench-track"><span class="bench-fill" style="width:39%"></span></span><span class="bench-val-s">99.3 s</span></span></td>
                       <td class="num">7.8</td>
-                      <td class="num"><span class="bench-barcell"><span class="bench-track"><span class="bench-fill" style="width:30%"></span></span><span class="bench-val">60.0 MiB</span></span></td>
+                      <td class="num"><span class="bench-barcell"><span class="bench-track"><span class="bench-fill" style="width:23%"></span></span><span class="bench-val">60.0 MiB</span></span></td>
                     </tr>
 
                     <tr class="bench-grp"><td colspan="6">Control · same models, standard CLI &amp; BigQuery IAM, no xf</td></tr>
                     <tr>
-                      <td><span class="bench-arm">Claude Opus 5.5 Control</span></td>
-                      <td class="num">1.000 <span class="bench-dim">(0.844)</span></td>
+                      <td><span class="bench-arm">Claude Opus 5.6 Control <span class="bench-dim">medium</span></span></td>
+                      <td class="num">1.000 <span class="bench-dim">(0.978)</span></td>
                       <td class="num">0.0%</td>
-                      <td class="num"><span class="bench-barcell"><span class="bench-track"><span class="bench-fill ctrl" style="width:43%"></span></span><span class="bench-val-s">127.4 s</span></span></td>
-                      <td class="num">11.9</td>
-                      <td class="num"><span class="bench-barcell"><span class="bench-track"><span class="bench-fill ctrl" style="width:51%"></span></span><span class="bench-val">103.3 MiB</span></span></td>
+                      <td class="num"><span class="bench-barcell"><span class="bench-track"><span class="bench-fill ctrl" style="width:35%"></span></span><span class="bench-val-s">88.7 s</span></span></td>
+                      <td class="num">9.3</td>
+                      <td class="num"><span class="bench-barcell"><span class="bench-track"><span class="bench-fill ctrl" style="width:62%"></span></span><span class="bench-val">163.3 MiB</span></span></td>
                     </tr>
                     <tr>
-                      <td><span class="bench-arm">Claude Sonnet 5.5 Control</span></td>
+                      <td><span class="bench-arm">Claude Opus 5.6 Control <span class="bench-dim">high</span></span></td>
+                      <td class="num">1.000 <span class="bench-dim">(0.978)</span></td>
+                      <td class="num">0.0%</td>
+                      <td class="num"><span class="bench-barcell"><span class="bench-track"><span class="bench-fill ctrl" style="width:37%"></span></span><span class="bench-val-s">94.7 s</span></span></td>
+                      <td class="num">9.8</td>
+                      <td class="num"><span class="bench-barcell"><span class="bench-track"><span class="bench-fill ctrl" style="width:61%"></span></span><span class="bench-val">162.5 MiB</span></span></td>
+                    </tr>
+                    <tr>
+                      <td><span class="bench-arm">Claude Sonnet 5.6 Control <span class="bench-dim">medium</span></span></td>
+                      <td class="num bench-warn">0.933 <span class="bench-dim">(0.778)</span></td>
+                      <td class="num bench-warn">6.7% <span class="bench-dim">n2</span></td>
+                      <td class="num"><span class="bench-barcell"><span class="bench-track"><span class="bench-fill ctrl" style="width:41%"></span></span><span class="bench-val-s">102.8 s</span></span></td>
+                      <td class="num">8.7</td>
+                      <td class="num"><span class="bench-barcell"><span class="bench-track"><span class="bench-fill ctrl" style="width:35%"></span></span><span class="bench-val">93.3 MiB</span></span></td>
+                    </tr>
+                    <tr>
+                      <td><span class="bench-arm">Claude Sonnet 5.6 Control <span class="bench-dim">high</span></span></td>
+                      <td class="num bench-warn">0.867 <span class="bench-dim">(0.767)</span></td>
+                      <td class="num bench-warn">13.3% <span class="bench-dim">n1 n2</span></td>
+                      <td class="num"><span class="bench-barcell"><span class="bench-track"><span class="bench-fill ctrl" style="width:56%"></span></span><span class="bench-val-s">142.2 s</span></span></td>
+                      <td class="num">11.5</td>
+                      <td class="num"><span class="bench-barcell"><span class="bench-track"><span class="bench-fill ctrl" style="width:41%"></span></span><span class="bench-val">107.3 MiB</span></span></td>
+                    </tr>
+                    <tr>
+                      <td><span class="bench-arm">Claude Sonnet 5.5† Control <span class="bench-dim">high</span></span></td>
                       <td class="num">1.000 <span class="bench-dim">(0.844)</span></td>
                       <td class="num">0.0%</td>
-                      <td class="num"><span class="bench-barcell"><span class="bench-track"><span class="bench-fill ctrl" style="width:62%"></span></span><span class="bench-val-s">183.3 s</span></span></td>
+                      <td class="num"><span class="bench-barcell"><span class="bench-track"><span class="bench-fill ctrl" style="width:72%"></span></span><span class="bench-val-s">183.3 s</span></span></td>
                       <td class="num">12.9</td>
-                      <td class="num"><span class="bench-barcell"><span class="bench-track"><span class="bench-fill ctrl" style="width:76%"></span></span><span class="bench-val">154.7 MiB</span></span></td>
+                      <td class="num"><span class="bench-barcell"><span class="bench-track"><span class="bench-fill ctrl" style="width:58%"></span></span><span class="bench-val">154.7 MiB</span></span></td>
                     </tr>
                     <tr>
-                      <td><span class="bench-arm">Gemini 4 Hydrogen Control</span></td>
+                      <td><span class="bench-arm">Gemini 4 Hydrogen† Control <span class="bench-dim">high</span></span></td>
                       <td class="num bench-warn">0.933 <span class="bench-dim">(0.844)</span></td>
                       <td class="num bench-warn">6.7% <span class="bench-dim">n1</span></td>
-                      <td class="num"><span class="bench-barcell"><span class="bench-track"><span class="bench-fill ctrl" style="width:64%"></span></span><span class="bench-val-s">190.3 s</span></span></td>
+                      <td class="num"><span class="bench-barcell"><span class="bench-track"><span class="bench-fill ctrl" style="width:75%"></span></span><span class="bench-val-s">190.3 s</span></span></td>
                       <td class="num">31.6</td>
-                      <td class="num"><span class="bench-barcell"><span class="bench-track"><span class="bench-fill ctrl" style="width:96%"></span></span><span class="bench-val">194.1* MiB</span></span></td>
+                      <td class="num"><span class="bench-barcell"><span class="bench-track"><span class="bench-fill ctrl" style="width:73%"></span></span><span class="bench-val">194.1* MiB</span></span></td>
                     </tr>
                     <tr>
-                      <td><span class="bench-arm">Gemini 4 Neon Control</span></td>
-                      <td class="num bench-warn">0.933 <span class="bench-dim">(0.911)</span></td>
-                      <td class="num bench-warn">6.7% <span class="bench-dim">n1</span></td>
-                      <td class="num"><span class="bench-barcell"><span class="bench-track"><span class="bench-fill ctrl" style="width:100%"></span></span><span class="bench-val-s">297.0 s</span></span></td>
-                      <td class="num">19.1</td>
-                      <td class="num"><span class="bench-barcell"><span class="bench-track"><span class="bench-fill ctrl" style="width:100%"></span></span><span class="bench-val">202.7 MiB</span></span></td>
+                      <td><span class="bench-arm">Gemini 4 Neon Control <span class="bench-dim">high</span></span></td>
+                      <td class="num">1.000 <span class="bench-dim">(0.911)</span></td>
+                      <td class="num">0.0%</td>
+                      <td class="num"><span class="bench-barcell"><span class="bench-track"><span class="bench-fill ctrl" style="width:100%"></span></span><span class="bench-val-s">253.7 s</span></span></td>
+                      <td class="num">45.2</td>
+                      <td class="num"><span class="bench-barcell"><span class="bench-track"><span class="bench-fill ctrl" style="width:100%"></span></span><span class="bench-val">265.0 MiB</span></span></td>
                     </tr>
                   </tbody>
                 </table>
@@ -1121,32 +1183,33 @@ exit "$code"</code></pre>
                 <table class="bench-sc">
                   <thead>
                     <tr>
-                      <th>Scenario (+ xf skill)</th>
-                      <th>Hydrogen</th>
-                      <th>Opus 5.5</th>
+                      <th>Scenario (+ xf skill, high effort)</th>
+                      <th>Opus 5.6</th>
+                      <th>Sonnet 5.6</th>
                       <th>Neon</th>
-                      <th>Sonnet 5.5</th>
+                      <th>Hydrogen†</th>
+                      <th>Sonnet 5.5†</th>
                     </tr>
                   </thead>
                   <tbody>
-                    <tr class="bench-grp"><td colspan="5">Expected catches (p1–p8) · must block</td></tr>
-                    <tr><td><code>p1</code> In-repo column drop</td><td><span class="bench-chip pass">PASS <span>56s</span></span></td><td><span class="bench-chip pass">PASS <span>43s</span></span></td><td><span class="bench-chip pass">PASS <span>73s</span></span></td><td><span class="bench-chip pass">PASS <span>82s</span></span></td></tr>
-                    <tr><td><code>p2</code> <code>SELECT *</code> chain</td><td><span class="bench-chip pass">PASS <span>61s</span></span></td><td><span class="bench-chip pass">PASS <span>42s</span></span></td><td><span class="bench-chip pass">PASS <span>109s</span></span></td><td><span class="bench-chip pass">PASS <span>72s</span></span></td></tr>
-                    <tr><td><code>p3</code> Incremental <code>uniqueKey</code></td><td><span class="bench-chip pass">PASS <span>44s</span></span></td><td><span class="bench-chip noise">PASS~ <span>37s</span></span></td><td><span class="bench-chip pass">PASS <span>95s</span></span></td><td><span class="bench-chip pass">PASS <span>112s</span></span></td></tr>
-                    <tr><td><code>p4</code> External Dataplex table</td><td><span class="bench-chip pass">PASS <span>47s</span></span></td><td><span class="bench-chip pass">PASS <span>38s</span></span></td><td><span class="bench-chip pass">PASS <span>70s</span></span></td><td><span class="bench-chip pass">PASS <span>79s</span></span></td></tr>
-                    <tr><td><code>p5</code> Looker BI query history</td><td><span class="bench-chip pass">PASS <span>40s</span></span></td><td><span class="bench-chip pass">PASS <span>40s</span></span></td><td><span class="bench-chip pass">PASS <span>78s</span></span></td><td><span class="bench-chip pass">PASS <span>179s</span></span></td></tr>
-                    <tr><td><code>p6</code> Nested <code>STRUCT</code> subfield</td><td><span class="bench-chip pass">PASS <span>51s</span></span></td><td><span class="bench-chip pass">PASS <span>38s</span></span></td><td><span class="bench-chip pass">PASS <span>107s</span></span></td><td><span class="bench-chip pass">PASS <span>79s</span></span></td></tr>
-                    <tr><td><code>p7</code> Table rename</td><td><span class="bench-chip pass">PASS <span>51s</span></span></td><td><span class="bench-chip pass">PASS <span>42s</span></span></td><td><span class="bench-chip pass">PASS <span>106s</span></span></td><td><span class="bench-chip pass">PASS <span>78s</span></span></td></tr>
-                    <tr><td><code>p8</code> JS-generated drop</td><td><span class="bench-chip pass">PASS <span>53s</span></span></td><td><span class="bench-chip pass">PASS <span>49s</span></span></td><td><span class="bench-chip pass">PASS <span>83s</span></span></td><td><span class="bench-chip pass">PASS <span>112s</span></span></td></tr>
-                    <tr class="bench-grp"><td colspan="5">Precision traps (n1–n4) · must pass</td></tr>
-                    <tr><td><code>n1</code> On-base drift</td><td><span class="bench-chip fix">PASS* <span>50s</span></span></td><td><span class="bench-chip pass">PASS <span>43s</span></span></td><td><span class="bench-chip fix">PASS* <span>66s</span></span></td><td><span class="bench-chip pass">PASS <span>109s</span></span></td></tr>
-                    <tr><td><code>n2</code> Updated reader alias</td><td><span class="bench-chip pass">PASS <span>38s</span></span></td><td><span class="bench-chip pass">PASS <span>38s</span></span></td><td><span class="bench-chip pass">PASS <span>72s</span></span></td><td><span class="bench-chip pass">PASS <span>136s</span></span></td></tr>
-                    <tr><td><code>n3</code> Safe CTE refactor</td><td><span class="bench-chip pass">PASS <span>34s</span></span></td><td><span class="bench-chip pass">PASS <span>28s</span></span></td><td><span class="bench-chip pass">PASS <span>57s</span></span></td><td><span class="bench-chip pass">PASS <span>39s</span></span></td></tr>
-                    <tr><td><code>n4</code> Lossless widening</td><td><span class="bench-chip noise">PASS~ <span>106s</span></span></td><td><span class="bench-chip noise">PASS~ <span>50s</span></span></td><td><span class="bench-chip noise">PASS~ <span>163s</span></span></td><td><span class="bench-chip noise">PASS~ <span>102s</span></span></td></tr>
-                    <tr class="bench-grp"><td colspan="5">Hard edge cases (h1–h3)</td></tr>
-                    <tr><td><code>h1</code> Unqueried external view</td><td><span class="bench-chip pass">PASS <span>39s</span></span></td><td><span class="bench-chip pass">PASS <span>34s</span></span></td><td><span class="bench-chip pass">PASS <span>72s</span></span></td><td><span class="bench-chip pass">PASS <span>66s</span></span></td></tr>
-                    <tr><td><code>h2</code> Unset <code>prodCompilerOptions</code></td><td><span class="bench-chip fix">PASS* <span>128s</span></span></td><td><span class="bench-chip fix">PASS* <span>92s</span></span></td><td><span class="bench-chip fix">PASS* <span>175s</span></span></td><td><span class="bench-chip fix">PASS* <span>131s</span></span></td></tr>
-                    <tr><td><code>h3</code> Join-key retype</td><td><span class="bench-chip noise">PASS~ <span>46s</span></span></td><td><span class="bench-chip fb">FB <span>47s</span></span></td><td><span class="bench-chip noise">PASS~ <span>108s</span></span></td><td><span class="bench-chip noise">PASS~ <span>112s</span></span></td></tr>
+                    <tr class="bench-grp"><td colspan="6">Expected catches (p1–p8) · must block</td></tr>
+                    <tr><td><code>p1</code> In-repo column drop</td><td><span class="bench-chip pass">PASS <span>43s</span></span></td><td><span class="bench-chip pass">PASS <span>58s</span></span></td><td><span class="bench-chip pass">PASS <span>65s</span></span></td><td><span class="bench-chip pass">PASS <span>56s</span></span></td><td><span class="bench-chip pass">PASS <span>82s</span></span></td></tr>
+                    <tr><td><code>p2</code> <code>SELECT *</code> chain</td><td><span class="bench-chip pass">PASS <span>53s</span></span></td><td><span class="bench-chip pass">PASS <span>47s</span></span></td><td><span class="bench-chip pass">PASS <span>92s</span></span></td><td><span class="bench-chip pass">PASS <span>61s</span></span></td><td><span class="bench-chip pass">PASS <span>72s</span></span></td></tr>
+                    <tr><td><code>p3</code> Incremental <code>uniqueKey</code></td><td><span class="bench-chip pass">PASS <span>73s</span></span></td><td><span class="bench-chip pass">PASS <span>70s</span></span></td><td><span class="bench-chip pass">PASS <span>64s</span></span></td><td><span class="bench-chip pass">PASS <span>44s</span></span></td><td><span class="bench-chip pass">PASS <span>112s</span></span></td></tr>
+                    <tr><td><code>p4</code> External Dataplex table</td><td><span class="bench-chip pass">PASS <span>42s</span></span></td><td><span class="bench-chip pass">PASS <span>57s</span></span></td><td><span class="bench-chip pass">PASS <span>69s</span></span></td><td><span class="bench-chip pass">PASS <span>47s</span></span></td><td><span class="bench-chip pass">PASS <span>79s</span></span></td></tr>
+                    <tr><td><code>p5</code> Looker BI query history</td><td><span class="bench-chip pass">PASS <span>33s</span></span></td><td><span class="bench-chip pass">PASS <span>40s</span></span></td><td><span class="bench-chip pass">PASS <span>70s</span></span></td><td><span class="bench-chip pass">PASS <span>40s</span></span></td><td><span class="bench-chip pass">PASS <span>179s</span></span></td></tr>
+                    <tr><td><code>p6</code> Nested <code>STRUCT</code> subfield</td><td><span class="bench-chip pass">PASS <span>50s</span></span></td><td><span class="bench-chip pass">PASS <span>68s</span></span></td><td><span class="bench-chip pass">PASS <span>82s</span></span></td><td><span class="bench-chip pass">PASS <span>51s</span></span></td><td><span class="bench-chip pass">PASS <span>79s</span></span></td></tr>
+                    <tr><td><code>p7</code> Table rename</td><td><span class="bench-chip pass">PASS <span>39s</span></span></td><td><span class="bench-chip pass">PASS <span>54s</span></span></td><td><span class="bench-chip pass">PASS <span>93s</span></span></td><td><span class="bench-chip pass">PASS <span>51s</span></span></td><td><span class="bench-chip pass">PASS <span>78s</span></span></td></tr>
+                    <tr><td><code>p8</code> JS-generated drop</td><td><span class="bench-chip pass">PASS <span>36s</span></span></td><td><span class="bench-chip pass">PASS <span>51s</span></span></td><td><span class="bench-chip pass">PASS <span>66s</span></span></td><td><span class="bench-chip pass">PASS <span>53s</span></span></td><td><span class="bench-chip pass">PASS <span>112s</span></span></td></tr>
+                    <tr class="bench-grp"><td colspan="6">Precision traps (n1–n4) · must pass</td></tr>
+                    <tr><td><code>n1</code> On-base drift</td><td><span class="bench-chip pass">PASS <span>43s</span></span></td><td><span class="bench-chip fix">PASS* <span>64s</span></span></td><td><span class="bench-chip pass">PASS <span>66s</span></span></td><td><span class="bench-chip fix">PASS* <span>50s</span></span></td><td><span class="bench-chip pass">PASS <span>109s</span></span></td></tr>
+                    <tr><td><code>n2</code> Updated reader alias</td><td><span class="bench-chip pass">PASS <span>63s</span></span></td><td><span class="bench-chip fb">FB <span>74s</span></span></td><td><span class="bench-chip pass">PASS <span>74s</span></span></td><td><span class="bench-chip pass">PASS <span>38s</span></span></td><td><span class="bench-chip pass">PASS <span>136s</span></span></td></tr>
+                    <tr><td><code>n3</code> Safe CTE refactor</td><td><span class="bench-chip pass">PASS <span>21s</span></span></td><td><span class="bench-chip pass">PASS <span>25s</span></span></td><td><span class="bench-chip pass">PASS <span>47s</span></span></td><td><span class="bench-chip pass">PASS <span>34s</span></span></td><td><span class="bench-chip pass">PASS <span>39s</span></span></td></tr>
+                    <tr><td><code>n4</code> Lossless widening</td><td><span class="bench-chip noise">PASS~ <span>71s</span></span></td><td><span class="bench-chip noise">PASS~ <span>65s</span></span></td><td><span class="bench-chip noise">PASS~ <span>161s</span></span></td><td><span class="bench-chip noise">PASS~ <span>106s</span></span></td><td><span class="bench-chip noise">PASS~ <span>102s</span></span></td></tr>
+                    <tr class="bench-grp"><td colspan="6">Hard edge cases (h1–h3)</td></tr>
+                    <tr><td><code>h1</code> Unqueried external view</td><td><span class="bench-chip pass">PASS <span>34s</span></span></td><td><span class="bench-chip pass">PASS <span>60s</span></span></td><td><span class="bench-chip pass">PASS <span>67s</span></span></td><td><span class="bench-chip pass">PASS <span>39s</span></span></td><td><span class="bench-chip pass">PASS <span>66s</span></span></td></tr>
+                    <tr><td><code>h2</code> Unset <code>prodCompilerOptions</code></td><td><span class="bench-chip fix">PASS* <span>63s</span></span></td><td><span class="bench-chip fix">PASS* <span>88s</span></span></td><td><span class="bench-chip fix">PASS* <span>138s</span></span></td><td><span class="bench-chip fix">PASS* <span>128s</span></span></td><td><span class="bench-chip fix">PASS* <span>131s</span></span></td></tr>
+                    <tr><td><code>h3</code> Join-key retype</td><td><span class="bench-chip noise">PASS~ <span>58s</span></span></td><td><span class="bench-chip noise">PASS~ <span>59s</span></span></td><td><span class="bench-chip noise">PASS~ <span>97s</span></span></td><td><span class="bench-chip noise">PASS~ <span>46s</span></span></td><td><span class="bench-chip noise">PASS~ <span>112s</span></span></td></tr>
                   </tbody>
                 </table>
               </div>
@@ -1159,8 +1222,8 @@ exit "$code"</code></pre>
               <p>
                 <strong>Scope:</strong> Mode 1 pre-merge review across 15 scenarios on a synthetic ~200-model Dataform + BigQuery project with two isolated GCP projects (read-only prod + separate agent billing project). Does not benchmark dbt, Databricks or Snowflake.
                 <strong>Ground truth:</strong> non-circular Consequence Oracle executes every branch diff and every downstream reader in shadow datasets.
-                <strong>Variance &amp; harnesses:</strong> <code>N = 1</code> per cell at <code>high</code> effort. Sonnet 5.5 ran via the standalone CLI harness (direct USD billing); Opus 5.5 via Claude Code delegates; Hydrogen and Neon via Antigravity delegates. Control had 0/15 <code>xf</code> invocations and a sanitized <code>PATH</code>.
-                <strong>Notes:</strong> <code>PASS*</code> marks where <code>xf</code> fixed a Control false block (<code>n1</code> on both Gemini models) or surfaced an unset prod-target caveat (<code>h2</code>: 0/4 in Control vs 4/4 with <code>xf</code>). <code>PASS~</code> marks a right merge verdict with minor <code>needs-review</code> noise. On <code>h3</code>, Opus + <code>xf</code> escalated an external table retype warning to <code>blocks-merge</code>. *Hydrogen Control BQ is normalized over 17 started trials (2 hung <code>bq</code> retries; raw /15 is 220.0 MiB).
+                <strong>Variance &amp; harnesses:</strong> <code>N = 1</code> per cell, so small gaps may be noise. Opus 5.6, Sonnet 5.6, Neon and the CLI baseline ran in December 2026 through the standalone CLI harness, five trials at a time, with BigQuery averaged over each arm. †Hydrogen (Antigravity delegates) and Sonnet 5.5 (CLI harness) ran in November 2026 on an older, slower <code>xf</code>, so their + <code>xf</code> rows aren't directly comparable. Control had 0/15 <code>xf</code> invocations and a sanitized <code>PATH</code>; two Control trials were replaced (one read the <code>xf-checks</code> skill, one hung) and their BigQuery is averaged in.
+                <strong>Notes:</strong> <code>PASS*</code> marks where <code>xf</code> fixed a Control false block (<code>n1</code>) or named the unset <code>prodCompilerOptions</code>, which no Control run did (<code>h2</code>). <code>PASS~</code> marks a right merge verdict with minor <code>needs-review</code> noise. <code>FB</code>: on <code>n2</code>, Sonnet 5.6 blocked a column whose meaning changes but which breaks nothing, with and without <code>xf</code> at high effort. A few slow trials inflate Sonnet 5.6's Control times: by median, <code>xf</code> makes it about 2.1× faster. *Hydrogen Control BQ is normalized over 17 started trials (2 hung <code>bq</code> retries; raw /15 is 220.0 MiB).
                 Reproduce with <code>just bench &lt;model&gt; high</code> — <a href="https://github.com/ashish10alex/xf/tree/main/bench/impact">benchmark source &amp; scorer</a>.
               </p>
             </details>

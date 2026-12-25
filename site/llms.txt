@@ -55,15 +55,19 @@ curl -fsSL --create-dirs "https://xf.dataformtools.com/skills/{xf-checks,xf-run}
 
 ## Benchmarks
 
-Evaluated across 15 pre-merge Dataform + BigQuery scenarios (~200-model synthetic project, Consequence Oracle ground truth, high reasoning effort, N=1 per cell; [bench/impact](https://github.com/ashish10alex/xf/tree/main/bench/impact)):
+Evaluated across 15 pre-merge Dataform + BigQuery scenarios (~200-model synthetic project, Consequence Oracle ground truth, N=1 per cell; [bench/impact](https://github.com/ashish10alex/xf/tree/main/bench/impact)):
 
-- `xf impact` CLI alone: `1.000` F1 (`0.878` strict), `0%` false blocks, `5.7 s`, `28.0 MiB` BigQuery billed, `$0` LLM cost.
-- Agents with `xf-checks` vs Control (no `xf`):
-  - Claude Opus 5.5: `44.0 s` vs `127.4 s` (`2.89×` faster), `32.0` vs `103.3 MiB` BQ (`-69%`), `4.3` vs `11.9` tools, `0.978` vs `1.000` F1 (`1` warning escalation on `h3`).
-  - Gemini 4 Hydrogen: `56.3 s` vs `190.3 s` (`3.38×` faster), `41.3` vs `194.1* MiB` BQ (`-79%`), `11.7` vs `31.6` tools, `1.000` vs `0.933` F1 (fixes Control `n1` on-base drift false block).
-  - Gemini 4 Neon: `95.7 s` vs `297.0 s` (`3.10×` faster), `30.0` vs `202.7 MiB` BQ (`-85%`), `8.9` vs `19.1` tools, `1.000` vs `0.933` F1 (fixes Control `n1` false block).
-  - Claude Sonnet 5.5: `99.3 s` vs `183.3 s` (`1.85×` faster), `60.0` vs `154.7 MiB` BQ (`-61%`), `7.8` vs `12.9` tools, `$0.27` vs `$0.37` (`-27%` USD), `1.000` F1 in both arms (`0.911` vs `0.844` strict).
-- Unset `prodCompilerOptions` caveat (`h2`): surfaced `0/4` in Control vs `4/4` with `xf`.
+- `xf impact` CLI alone: `1.000` F1 (`0.878` strict), `0%` false blocks, `3.2 s`, `9.3 MiB` BigQuery billed, `$0` LLM cost.
+- Agents with `xf-checks` vs Control (no `xf`), by reasoning effort. † measured in November 2026 on an older `xf`; the rest in December 2026:
+  - Claude Opus 5.6 (high): `48.1 s` vs `94.7 s` (`1.97×` faster), `57.3` vs `162.5 MiB` BQ (`-65%`), `6.9` vs `9.8` tools, `$0.35` vs `$0.56` (`-38%` USD), `1.000` vs `1.000` F1 (`0.911` vs `0.978` strict).
+  - Claude Opus 5.6 (medium): `37.7 s` vs `88.7 s` (`2.35×` faster), `50.7` vs `163.3 MiB` BQ (`-69%`), `4.9` vs `9.3` tools, `$0.31` vs `$0.50` (`-38%` USD), `1.000` vs `1.000` F1 (`0.911` vs `0.978` strict).
+  - Claude Sonnet 5.6 (high): `58.7 s` vs `142.2 s` (`2.42×` faster), `68.7` vs `107.3 MiB` BQ (`-36%`), `6.8` vs `11.5` tools, `$0.22` vs `$0.28` (`-19%` USD), `0.933` vs `0.867` F1 (`0.778` vs `0.767` strict; Control false blocks on `n1`, `n2`; `xf` false block on `n2`).
+  - Claude Sonnet 5.6 (medium): `39.3 s` vs `102.8 s` (`2.62×` faster), `56.0` vs `93.3 MiB` BQ (`-40%`), `5.8` vs `8.7` tools, `$0.18` vs `$0.25` (`-28%` USD), `1.000` vs `0.933` F1 (`0.844` vs `0.778` strict; Control false block on `n2`).
+  - Gemini 4 Neon (high): `83.4 s` vs `253.7 s` (`3.04×` faster), `34.0` vs `265.0 MiB` BQ (`-87%`), `11.5` vs `45.2` tools, `1.000` vs `1.000` F1 (`0.911` vs `0.911` strict).
+  - Gemini 4 Hydrogen† (high): `56.3 s` vs `190.3 s` (`3.38×` faster), `41.3` vs `194.1* MiB` BQ (`-79%`), `11.7` vs `31.6` tools, `1.000` vs `0.933` F1 (`0.911` vs `0.844` strict; Control false block on `n1`).
+  - Claude Sonnet 5.5† (high): `99.3 s` vs `183.3 s` (`1.85×` faster), `60.0` vs `154.7 MiB` BQ (`-61%`), `7.8` vs `12.9` tools, `$0.27` vs `$0.37` (`-27%` USD), `1.000` vs `1.000` F1 (`0.911` vs `0.844` strict).
+- No run in either arm missed a real break.
+- Unset `prodCompilerOptions` (`h2`): every run with `xf` named it, no Control run did.
 
 ## Docs
 

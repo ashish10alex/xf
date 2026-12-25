@@ -2195,6 +2195,7 @@ summary.imp-subhead { cursor: pointer; }
   background: color-mix(in srgb, var(--surface-2) 45%, var(--surface));
 }
 .bench-lift.pick {
+  grid-column: 1 / -1;
   border-color: color-mix(in srgb, var(--accent) 55%, var(--rule-2));
 }
 .bench-lift-head {
