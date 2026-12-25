@@ -182,6 +182,32 @@ def setup_trial_env(cfg: dict[str, str], tmp_root: Path, include_xf: bool, dev_d
     return env
 
 
+def make_agy_home(tmp_root: Path) -> Path:
+    """Build a HOME of symlinks to the real one, without the user's own xf skills.
+
+    `agy` lists the skills under HOME in every session, `--disable-slash-commands` included, so
+    Control would see xf-checks. The xf arm gets it from the repo, as with claude.
+    """
+    real, home = Path.home(), tmp_root / "home"
+
+    def mirror(rel: str, skip: set[str]) -> None:
+        (home / rel).mkdir(parents=True, exist_ok=True)
+        if (real / rel).is_dir():
+            for entry in (real / rel).iterdir():
+                if entry.name not in skip:
+                    (home / rel / entry.name).symlink_to(entry)
+
+    xf_skills = {d.name for d in (REPO_ROOT / "skills").iterdir()}
+    mirror(".", {".gemini", ".agents", ".claude"})
+    apps = [d.name for d in (real / ".gemini").iterdir() if (d / "skills").is_dir()]
+    mirror(".gemini", {*apps, "skills"})
+    for app in apps:
+        mirror(f".gemini/{app}", {"skills"})
+    for rel in (".gemini/skills", ".agents/skills", *(f".gemini/{app}/skills" for app in apps)):
+        mirror(rel, xf_skills)
+    return home
+
+
 def query_bq_bytes_billed(cfg: dict[str, str], start_iso: str, end_iso: str) -> dict[str, Any]:
     """Query BENCH_AGENT_PROJECT INFORMATION_SCHEMA.JOBS for bytes billed during this trial."""
     agent = cfg["BENCH_AGENT_PROJECT"]
@@ -226,16 +252,53 @@ def default_results_dir(arms: list[str], model: str, effort: str) -> Path:
     return WORK_DIR / f"results_{slug}"
 
 
+def normalize_agy_event(ev: dict[str, Any], seen_tools: set[int]) -> list[dict[str, Any]]:
+    """Translate one Antigravity stream event to Claude-shaped ones; `seen_tools` holds the tool steps already started."""
+    if ev.get("event") == "result":
+        res = ev.get("result") or {}
+        usage = res.get("usage") or {}
+        return [{
+            "type": "result", "session_id": res.get("conversation_id", ""), "result": res.get("response") or "",
+            "num_turns": res.get("num_turns", 0),
+            "usage": {
+                "input_tokens": usage.get("input_tokens", 0),
+                "output_tokens": usage.get("output_tokens", 0),
+                "cache_read_input_tokens": usage.get("cache_read_tokens", 0),
+            },
+        }]
+    step = ev.get("step_update") or {}
+    if step.get("step_type") == "agent_response":
+        return [{"type": "assistant", "message": {"content": [{"type": "text", "text": step.get("text_delta", "")}]}}]
+    if step.get("step_type") != "tool":
+        return []
+    info = step.get("tool_info") or {}
+    idx = step.get("step_index", -1)
+    out: list[dict[str, Any]] = []
+    if idx not in seen_tools:
+        seen_tools.add(idx)
+        out.append({"type": "assistant", "message": {"content": [{
+            "type": "tool_use", "id": str(idx), "name": step.get("tool_name", ""), "input": info.get("parameters") or {},
+        }]}})
+    if step.get("state") != "ACTIVE":
+        out.append({"type": "user", "message": {"content": [{
+            "type": "tool_result", "tool_use_id": str(idx), "content": info.get("output") or "",
+        }]}})
+    return out
+
+
 def parse_stream_json(raw_lines: list[str], true_readers: list[str], expected_col: str) -> dict[str, Any]:
     """Extract tokens, costs, wall/LLM/tool timings, tool calls, skill trigger, and exposure/ack timestamps."""
     events: list[tuple[float, dict[str, Any]]] = []
+    agy_tools: set[int] = set()
     # raw_lines are recorded as JSON objects {"ts": float, "event": {...}}
     for ln in raw_lines:
         if not ln.strip():
             continue
         try:
             rec = json.loads(ln)
-            events.append((rec["ts"], rec["event"]))
+            ev = rec["event"]
+            norm = normalize_agy_event(ev, agy_tools) if "event" in ev and "type" not in ev else [ev]
+            events.extend((rec["ts"], e) for e in norm)
         except Exception:
             continue
 
@@ -577,6 +640,8 @@ def run_agent_trial(
             )
 
         env = setup_trial_env(cfg, tmp_root, include_xf=include_xf, dev_dataset_suffix=dev_suffix)
+        if provider == "agy":
+            env["HOME"] = str(make_agy_home(tmp_root))
 
         true_readers = [c["reader"] for c in gt_entry.get("hard_breaks", [])]
 
