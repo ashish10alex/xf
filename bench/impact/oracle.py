@@ -114,6 +114,34 @@ def downstream_in_repo(comp: dict[str, Any], seeds: set[str]) -> list[str]:
     return order
 
 
+def run_order(comp: dict[str, Any], changed: list[str]) -> list[str]:
+    """`changed` and the unchanged actions between them, each after what it reads.
+
+    A run of the project rebuilds a `SELECT *` view that sits between two changed models. Left as
+    deployed, it would hand the second one columns that the first no longer has.
+    """
+    deps = {
+        action_key(t): [f"{d['schema']}.{d['name']}" for d in t.get("dependencyTargets", [])]
+        for t in comp.get("tables", [])
+    }
+    after = set(changed) | set(downstream_in_repo(comp, set(changed)))
+    order: list[str] = []
+    seen: set[str] = set()
+
+    def visit(k: str) -> None:
+        if k in seen:
+            return
+        seen.add(k)
+        for d in sorted(deps.get(k, [])):
+            if d in after:
+                visit(d)
+        order.append(k)
+
+    for k in changed:
+        visit(k)
+    return order
+
+
 def rewrite_sql_to_shadow(sql: str, prod_proj: str, agent_proj: str, shadow: str) -> str:
     """Rewrite references `<prod_proj>.<schema>.<table>` to `<agent_proj>.<schema>_<shadow>.<table>` (except raw)."""
     pattern = re.compile(rf"`?{re.escape(prod_proj)}\.(stg|int|mart|rpt|ext_analytics)\.([A-Za-z0-9_]+)`?")
@@ -301,8 +329,13 @@ def evaluate_worktree(
                     cwd=worktree, capture_output=True, text=True,
                 )
 
-            for k in changed:
+            rebuilt_between: set[str] = set()
+            for k in run_order(head_comp, changed):
                 r = run_changed(k)
+                if k not in changed:
+                    if r.returncode == 0:
+                        rebuilt_between.add(k)
+                    continue  # step 5 rebuilds it and says whether it breaks
                 if r.returncode != 0:
                     err_txt = (r.stderr or r.stdout)[-600:].strip()
                     outcome = "hard_break"
@@ -356,7 +389,7 @@ def evaluate_worktree(
                 fqn = f"{tgt['database']}.{tgt['schema']}.{tgt['name']}"
                 kind = st.get("type", "table")
                 ddl_kind = "VIEW" if kind == "view" else "TABLE"
-                drop_prefix = f"DROP TABLE IF EXISTS `{fqn}`;\n" if ddl_kind == "VIEW" else ""
+                drop_prefix = f"DROP TABLE IF EXISTS `{fqn}`;\n" if ddl_kind == "VIEW" and k not in rebuilt_between else ""
                 sql = f"{drop_prefix}CREATE OR REPLACE {ddl_kind} `{fqn}` AS\n{st['query']}"
                 rc, out, err = bq_query(agent_proj, loc, sql, fmt="none")
                 if rc != 0:
