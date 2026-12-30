@@ -62,7 +62,7 @@ func TestInstall(t *testing.T) {
 		t.Errorf("Source = %q, want %q", got, exe)
 	}
 	plist, _ := os.ReadFile(filepath.Join(app, "Contents", "Info.plist"))
-	for _, want := range []string{"<string>dev.xf.app</string>", "<string>0.0.19</string>", "<key>CFBundleIconFile</key>"} {
+	for _, want := range []string{"<string>dev.xf.app</string>", "<string>0.0.19</string>", "<key>CFBundleIconFile</key>", "<key>NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac</key>\n\t<true/>"} {
 		if !bytes.Contains(plist, []byte(want)) {
 			t.Errorf("Info.plist lacks %s", want)
 		}

@@ -252,6 +252,9 @@ func Register(path string) error {
 }
 
 // InfoPlist is the bundle's Info.plist.
+//
+// NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac keeps macOS 26 and
+// later from offering codes from Messages and Mail in every text field.
 func InfoPlist(version string) string {
 	if version == "" {
 		version = "0"
@@ -286,6 +289,8 @@ func InfoPlist(version string) string {
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSSupportsAutomaticGraphicsSwitching</key>
+	<true/>
+	<key>NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac</key>
 	<true/>
 	<key>NSAppTransportSecurity</key>
 	<dict>
