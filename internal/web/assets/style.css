@@ -1215,6 +1215,11 @@ mark.cur { background: var(--amber); color: var(--bg); }
 .picker { width: min(900px, 94vw); display: flex; flex-direction: column; min-height: 0; max-height: 100%; }
 .picker > * { flex: none; }
 .picker > .picker-list { flex: 0 1 auto; min-height: 0; }
+/* The keys, or a question in their place, wrap rather than being cut: the
+   list gives up the height, and no pane is here to shift. */
+.picker > .footer { height: auto; white-space: normal; }
+.picker > .footer .keys { flex-wrap: wrap; }
+@media (pointer: fine) { .picker > .footer .keys { row-gap: 5px; } }
 .picker h1 { font: 700 15px/1.4 var(--chrome); display: flex; align-items: center; }
 .picker-list { border: 1px solid var(--focus); border-radius: 6px; padding: 0 0 6px; background: var(--panel); box-shadow: 0 0 0 3px var(--focus-glow); overflow: auto; }
 .picker-list .query { display: flex; align-items: center; gap: 6px; padding: 8px 12px; margin-bottom: 4px; border-bottom: 1px solid var(--rule);
