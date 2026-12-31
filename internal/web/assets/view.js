@@ -2897,17 +2897,21 @@ function PickDetail({ p, words }) {
   return html`<div class="pick-detail"><span class="dim">${underline(p.path.slice(0, cut), words)}</span>${underline(p.path.slice(cut), words)}</div>`;
 }
 
+// boldCh is the ch a picker column needs for n letters: the selected row's
+// are bold, which WebKit draws about 5% wider.
+const boldCh = (n) => Math.ceil(n * 1.06) + 1;
+
 // Picker is the projects xf has opened: the page with none open, or with
 // overlay the list over a project's page that opens another (ADR 0008).
 function Picker({ overlay }) {
   // The columns line up: as wide as the longest name and backend.
-  const nameW = Math.max(14, ...S.picker.map((p) => (p.child ? p.worktree.length + 3 : p.name.length))) + 1;
+  const nameW = boldCh(Math.max(14, ...S.picker.map((p) => (p.child ? p.worktree.length + 3 : p.name.length))));
   // Each project's branch, "…" until the server has read them all.
   const pb = S.pickerBranches;
   const branchOf = (p) => (p.found ? p.branch : pb ? pb[p.root] || '' : '…');
   // A worktree's project under its main checkout's goes by its folder.
   const nameOf = (p) => (p.child ? '└ @' + p.worktree : p.name);
-  const branchW = Math.min(28, Math.max(1, ...S.picker.map((p) => branchOf(p).length))) + 1;
+  const branchW = boldCh(Math.min(28, Math.max(1, ...S.picker.map((p) => branchOf(p).length))));
   // No path column: the selected project's path is the line under the
   // search, whole, rather than a column too narrow to tell projects apart.
   const cols = `grid-template-columns:2ch ${nameW}ch ${branchW}ch minmax(9ch,1fr) auto`;
@@ -3157,7 +3161,7 @@ function FindList() {
   const fresh = f.rows.filter((r) => !r.known);
   const ticked = fresh.filter((r) => r.on).length;
   const known = f.rows.length - fresh.length;
-  const nameW = Math.min(36, Math.max(12, ...f.rows.map((r) => r.name.length))) + 1;
+  const nameW = boldCh(Math.min(36, Math.max(12, ...f.rows.map((r) => r.name.length))));
   const cols = `grid-template-columns:2ch 3ch ${nameW}ch 9ch minmax(0,1fr) auto`;
   const count = f.rows.length + ' found' + (f.searching ? ' so far' : '') + (known ? ' · ' + known + ' listed already' : '');
   const empty = f.error ? '' : f.searching ? 'looking in every folder below ' + f.shown + '…' : 'no Dataform or dbt projects in ' + f.shown;

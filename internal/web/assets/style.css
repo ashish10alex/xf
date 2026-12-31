@@ -1231,7 +1231,10 @@ mark.cur { background: var(--amber); color: var(--bg); }
 .pick-detail { flex-basis: 100%; padding-left: calc(1ch + 6px); font-size: 12px; overflow-wrap: anywhere; }
 .pick-row u { text-decoration-color: var(--amber); text-underline-offset: 3px; text-decoration-thickness: 1.5px; }
 .pick-row { display: grid; grid-template-columns: 2ch minmax(14ch, auto) 8ch 1fr auto; gap: 10px; padding: 1px 10px; cursor: pointer; }
-.pick-row.sel { background: var(--sel); font-weight: 600; }
+.pick-row.sel { background: var(--sel); }
+/* Bold on the cells, not the row: WebKit's bold is wider, and the row's ch
+   columns would grow with it, out of line with the other rows. */
+.pick-row.sel > * { font-weight: 600; }
 .pick-root { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pick-row.path-row { grid-template-columns: 2ch minmax(0, 1fr) auto; }
 .pick-row.path-row.more { cursor: default; }
