@@ -1,10 +1,10 @@
-/* The Kindle theme's type and layout. Its colours are internal/webtheme's,
-   as every theme's are; this is what a colour can't say: a book's type,
+/* The type and layout of Kindle and Kindle Dark. Their colours are
+   internal/webtheme's, as every theme's are; this is what a colour can't say: a book's type,
    panes as parts of one sheet of paper rather than boxes on it, and your
    place in the file along the foot (kindle.js). Every rule starts from
-   <html data-theme="kindle">, so no other theme sees any of it, nor does
-   the picker's swatch of this one. The browser fetches the fonts only
-   while the theme shows. Their licences are beside them. */
+   <html data-theme="kindle…">, so no other theme sees any of it, nor do
+   the picker's swatches of these. The browser fetches the fonts only
+   while one of them shows. Their licences are beside them. */
 
 @font-face {
   font-family: "Literata"; font-style: normal; font-weight: 400 700; font-display: swap;
@@ -59,86 +59,87 @@
 
 /* Line numbers in the compiled SQL and the editors' sizes follow --lh:
    theme.js's lineHeight reads it. */
-:root[data-theme="kindle"] {
+:root[data-theme^="kindle"] {
   --lh: 23px;
   --mono: "Courier Prime", "Courier New", "Fragment Mono", monospace;
   --sans: "Literata", Georgia, serif;
   --chrome: "Literata", Georgia, serif;
   --w-kw: 700; /* ink is one colour: weight says what a keyword is */
-  --focus-glow: rgba(28, 27, 24, 0.07);
+  --focus-glow: color-mix(in srgb, var(--fg) 7%, transparent);
   --badge-fg: var(--bg);
   --shadow: 0 10px 30px rgba(28, 27, 24, 0.16);
 }
-:root[data-theme="kindle"] body { font-size: 14px; }
-:root[data-theme="kindle"] :is(.cm-editor, .sql-scroll) { font-size: 15px; }
-:root[data-theme="kindle"] :is(.t-k, .t-kd, .t-kn, .t-kp, .t-kr, .t-nb, .t-nf) { font-weight: 700; }
-:root[data-theme="kindle"] .cm-lineNumbers .cm-gutterElement { font-family: var(--chrome); font-size: 11px; font-variant-numeric: tabular-nums; }
-:root[data-theme="kindle"] .gutter::before { font: 11px/1 var(--chrome); font-variant-numeric: tabular-nums; }
-:root[data-theme="kindle"] .gutter { border-right-color: transparent; }
+:root[data-theme="kindle-dark"] { --shadow: 0 10px 30px rgba(0, 0, 0, 0.55); }
+:root[data-theme^="kindle"] body { font-size: 14px; }
+:root[data-theme^="kindle"] :is(.cm-editor, .sql-scroll) { font-size: 15px; }
+:root[data-theme^="kindle"] :is(.t-k, .t-kd, .t-kn, .t-kp, .t-kr, .t-nb, .t-nf) { font-weight: 700; }
+:root[data-theme^="kindle"] .cm-lineNumbers .cm-gutterElement { font-family: var(--chrome); font-size: 11px; font-variant-numeric: tabular-nums; }
+:root[data-theme^="kindle"] .gutter::before { font: 11px/1 var(--chrome); font-variant-numeric: tabular-nums; }
+:root[data-theme^="kindle"] .gutter { border-right-color: transparent; }
 
 /* ---- panes: a rule over each, its title in italics on it ---- */
 
-:root[data-theme="kindle"] .pane { border: 0; border-top: 1px solid var(--rule); border-radius: 0; box-shadow: none; }
-:root[data-theme="kindle"] .pane.focused { border-top-color: var(--fg); box-shadow: 0 -1px 0 var(--fg); }
-:root[data-theme="kindle"] .pane.right-pane { border-top-color: transparent; box-shadow: none; }
-:root[data-theme="kindle"] .pane.pending { border-top-color: var(--amber); }
-:root[data-theme="kindle"] .pane-title { left: 0; right: 0; font: 400 13px/16px var(--chrome); letter-spacing: 0; }
-:root[data-theme="kindle"] .pane-title > :first-child { padding-left: 0; }
-:root[data-theme="kindle"] .pane-title .pane-name { font-style: italic; padding-right: 8px; }
-:root[data-theme="kindle"] .pane.focused .pane-title { font-weight: 600; }
+:root[data-theme^="kindle"] .pane { border: 0; border-top: 1px solid var(--rule); border-radius: 0; box-shadow: none; }
+:root[data-theme^="kindle"] .pane.focused { border-top-color: var(--fg); box-shadow: 0 -1px 0 var(--fg); }
+:root[data-theme^="kindle"] .pane.right-pane { border-top-color: transparent; box-shadow: none; }
+:root[data-theme^="kindle"] .pane.pending { border-top-color: var(--amber); }
+:root[data-theme^="kindle"] .pane-title { left: 0; right: 0; font: 400 13px/16px var(--chrome); letter-spacing: 0; }
+:root[data-theme^="kindle"] .pane-title > :first-child { padding-left: 0; }
+:root[data-theme^="kindle"] .pane-title .pane-name { font-style: italic; padding-right: 8px; }
+:root[data-theme^="kindle"] .pane.focused .pane-title { font-weight: 600; }
 /* What floats over the page keeps an edge of its own. */
-:root[data-theme="kindle"] .overlay.pane { border: 1px solid var(--fg); border-radius: 2px; box-shadow: var(--shadow); }
-:root[data-theme="kindle"] .overlay.pane .pane-title { left: 10px; right: 10px; }
-:root[data-theme="kindle"] .overlay.pane .pane-title > :first-child { padding-left: 4px; }
+:root[data-theme^="kindle"] .overlay.pane { border: 1px solid var(--fg); border-radius: 2px; box-shadow: var(--shadow); }
+:root[data-theme^="kindle"] .overlay.pane .pane-title { left: 10px; right: 10px; }
+:root[data-theme^="kindle"] .overlay.pane .pane-title > :first-child { padding-left: 4px; }
 
-:root[data-theme="kindle"] :is(button, input, select, textarea, kbd, .badge, .picker-list, .pal-row, .theme-row, .pick-row, .tgt-field, .tgt-chip,
+:root[data-theme^="kindle"] :is(button, input, select, textarea, kbd, .badge, .picker-list, .pal-row, .theme-row, .pick-row, .tgt-field, .tgt-chip,
   .ctx-menu, .ctx-row, .cm-tooltip, .cm-lens, .dock-handle, .dock-edge, .scm-commit, .scm-op, .swatch) { border-radius: 2px; }
-:root[data-theme="kindle"] kbd { border-bottom-width: 1px; background: transparent; }
-:root[data-theme="kindle"] .picker-list { box-shadow: none; }
-:root[data-theme="kindle"] .badge { background: var(--fg); font-weight: 700; }
-:root[data-theme="kindle"] .rail-count { background: var(--fg); color: var(--bg); }
-:root[data-theme="kindle"] .kind { font-size: 14px; font-weight: 600; font-variant-caps: all-small-caps; letter-spacing: 0.06em; }
+:root[data-theme^="kindle"] kbd { border-bottom-width: 1px; background: transparent; }
+:root[data-theme^="kindle"] .picker-list { box-shadow: none; }
+:root[data-theme^="kindle"] .badge { background: var(--fg); font-weight: 700; }
+:root[data-theme^="kindle"] .rail-count { background: var(--fg); color: var(--bg); }
+:root[data-theme^="kindle"] .kind { font-size: 14px; font-weight: 600; font-variant-caps: all-small-caps; letter-spacing: 0.06em; }
 
 /* The run line: the one thing to press is in reverse. */
-:root[data-theme="kindle"] .run-line { font-size: 13px; }
-:root[data-theme="kindle"] .run-btn:not(.danger, :disabled) { background: var(--fg); color: var(--bg); border-color: var(--fg); }
-:root[data-theme="kindle"] .run-btn:not(.danger, :disabled) :is(kbd, .dim, .verb) { color: var(--bg); border-color: currentColor; background: transparent; }
-:root[data-theme="kindle"] .run-btn:not(.danger, :disabled):hover { background: color-mix(in srgb, var(--fg) 82%, var(--bg)); }
+:root[data-theme^="kindle"] .run-line { font-size: 13px; }
+:root[data-theme^="kindle"] .run-btn:not(.danger, :disabled) { background: var(--fg); color: var(--bg); border-color: var(--fg); }
+:root[data-theme^="kindle"] .run-btn:not(.danger, :disabled) :is(kbd, .dim, .verb) { color: var(--bg); border-color: currentColor; background: transparent; }
+:root[data-theme^="kindle"] .run-btn:not(.danger, :disabled):hover { background: color-mix(in srgb, var(--fg) 82%, var(--bg)); }
 
 /* ---- a Markdown file, set as a page of a book ---- */
 
-:root[data-theme="kindle"] .md-doc { max-width: 34em; margin: 0 auto; padding: 22px 30px 60px; font: 400 18px/1.62 var(--sans); hyphens: auto; }
-:root[data-theme="kindle"] .md-doc :is(h1, h2, h3, h4, h5, h6) { font-weight: 500; border: 0; padding: 0; hyphens: none; text-wrap: balance; }
-:root[data-theme="kindle"] .md-doc h1 { font-size: 1.75em; line-height: 1.2; text-align: center; margin: 0.6em 0 1.1em; letter-spacing: -0.01em; }
-:root[data-theme="kindle"] .md-doc h2 { font-size: 1.3em; }
-:root[data-theme="kindle"] .md-doc h3 { font-size: 1.1em; font-style: italic; }
+:root[data-theme^="kindle"] .md-doc { max-width: 34em; margin: 0 auto; padding: 22px 30px 60px; font: 400 18px/1.62 var(--sans); hyphens: auto; }
+:root[data-theme^="kindle"] .md-doc :is(h1, h2, h3, h4, h5, h6) { font-weight: 500; border: 0; padding: 0; hyphens: none; text-wrap: balance; }
+:root[data-theme^="kindle"] .md-doc h1 { font-size: 1.75em; line-height: 1.2; text-align: center; margin: 0.6em 0 1.1em; letter-spacing: -0.01em; }
+:root[data-theme^="kindle"] .md-doc h2 { font-size: 1.3em; }
+:root[data-theme^="kindle"] .md-doc h3 { font-size: 1.1em; font-style: italic; }
 /* A paragraph after another is indented, not spaced. */
-:root[data-theme="kindle"] .md-doc > p:has(+ p) { margin-bottom: 0; }
-:root[data-theme="kindle"] .md-doc > p + p { text-indent: 1.5em; }
+:root[data-theme^="kindle"] .md-doc > p:has(+ p) { margin-bottom: 0; }
+:root[data-theme^="kindle"] .md-doc > p + p { text-indent: 1.5em; }
 /* A drop cap opens the file; flow-root keeps it in a one-line paragraph. */
-:root[data-theme="kindle"] .md-doc > h1:first-child + p { display: flow-root; }
-:root[data-theme="kindle"] .md-doc > h1:first-child + p::first-letter { float: left; font: 500 3.35em/0.8 var(--sans); padding: 0.07em 0.08em 0 0; }
-:root[data-theme="kindle"] .md-doc a { color: var(--fg); text-decoration: underline 1px; text-underline-offset: 3px; }
-:root[data-theme="kindle"] .md-doc code { padding: 0; background: none; hyphens: none; overflow-wrap: anywhere; }
-:root[data-theme="kindle"] .md-doc pre.md-code { padding: 2px 0 2px 18px; background: none; border-radius: 0; border-left: 2px solid var(--rule); }
-:root[data-theme="kindle"] .md-doc pre.md-code code { font-size: 15px; }
-:root[data-theme="kindle"] .md-doc :is(table, pre, .md-code-block) { hyphens: none; }
-:root[data-theme="kindle"] .md-doc table { font-size: 0.85em; }
-:root[data-theme="kindle"] .md-doc :is(th, td) { border-width: 0 0 1px; padding-left: 0; }
-:root[data-theme="kindle"] .md-doc th { background: none; border-bottom-color: var(--fg); text-align: left; }
+:root[data-theme^="kindle"] .md-doc > h1:first-child + p { display: flow-root; }
+:root[data-theme^="kindle"] .md-doc > h1:first-child + p::first-letter { float: left; font: 500 3.35em/0.8 var(--sans); padding: 0.07em 0.08em 0 0; }
+:root[data-theme^="kindle"] .md-doc a { color: var(--fg); text-decoration: underline 1px; text-underline-offset: 3px; }
+:root[data-theme^="kindle"] .md-doc code { padding: 0; background: none; hyphens: none; overflow-wrap: anywhere; }
+:root[data-theme^="kindle"] .md-doc pre.md-code { padding: 2px 0 2px 18px; background: none; border-radius: 0; border-left: 2px solid var(--rule); }
+:root[data-theme^="kindle"] .md-doc pre.md-code code { font-size: 15px; }
+:root[data-theme^="kindle"] .md-doc :is(table, pre, .md-code-block) { hyphens: none; }
+:root[data-theme^="kindle"] .md-doc table { font-size: 0.85em; }
+:root[data-theme^="kindle"] .md-doc :is(th, td) { border-width: 0 0 1px; padding-left: 0; }
+:root[data-theme^="kindle"] .md-doc th { background: none; border-bottom-color: var(--fg); text-align: left; }
 /* Zoomed, the text keeps its measure by the page's own padding, so a heading
    (whose em is bigger) and a bare image start where the text does. A table
    starts there too, and one too wide for the measure grows out both sides. */
-:root[data-theme="kindle"] .body.zoomed .md-preview { container-type: inline-size; }
-:root[data-theme="kindle"] .body.zoomed .md-doc { max-width: none; padding-inline: max(30px, calc((100% - 34em) / 2)); }
-:root[data-theme="kindle"] .body.zoomed .md-doc > table { position: relative; left: 50%; translate: -50%; width: max-content; min-width: 100%; max-width: min(1220px, calc(100cqw - 60px)); }
+:root[data-theme^="kindle"] .body.zoomed .md-preview { container-type: inline-size; }
+:root[data-theme^="kindle"] .body.zoomed .md-doc { max-width: none; padding-inline: max(30px, calc((100% - 34em) / 2)); }
+:root[data-theme^="kindle"] .body.zoomed .md-doc > table { position: relative; left: 50%; translate: -50%; width: max-content; min-width: 100%; max-width: min(1220px, calc(100cqw - 60px)); }
 
 /* ---- your place in the file, along the foot ---- */
 
 .loc { display: none; }
-:root[data-theme="kindle"] .loc:not(:empty) {
+:root[data-theme^="kindle"] .loc:not(:empty) {
   flex: none; display: flex; align-items: center; gap: 14px; padding: 8px 2px 0;
   color: var(--dim); font: 400 12.5px/18px var(--chrome); font-variant-numeric: tabular-nums;
 }
-:root[data-theme="kindle"] .loc i { flex: 1; height: 3px; background: linear-gradient(var(--fg), var(--fg)) 0 / var(--at, 0%) 3px no-repeat, linear-gradient(var(--rule), var(--rule)) 0 1px / 100% 1px no-repeat; }
-:root[data-theme="kindle"] .loc + .status { padding-top: 4px; }
+:root[data-theme^="kindle"] .loc i { flex: 1; height: 3px; background: linear-gradient(var(--fg), var(--fg)) 0 / var(--at, 0%) 3px no-repeat, linear-gradient(var(--rule), var(--rule)) 0 1px / 100% 1px no-repeat; }
+:root[data-theme^="kindle"] .loc + .status { padding-top: 4px; }

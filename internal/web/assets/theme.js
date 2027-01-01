@@ -32,7 +32,7 @@ const resolve = (c) => (c.theme !== 'auto' ? c.theme : darkScheme.matches ? c.da
 
 function show(id) {
   document.documentElement.setAttribute('data-theme', id);
-  if (id === 'kindle') import('./kindle.js').then((m) => m.start()).catch(() => {});
+  if (id.startsWith('kindle')) import('./kindle.js').then((m) => m.start()).catch(() => {});
 }
 
 // lineHeight is a code line's height in px: --lh, which kindle.css sets

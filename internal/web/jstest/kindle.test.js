@@ -1,4 +1,4 @@
-// The Kindle theme: its rules reach no other theme, its fonts are there,
+// The Kindle themes: their rules reach no other theme, their fonts are there,
 // and the place along the foot.
 
 import { test } from 'node:test';
@@ -8,13 +8,13 @@ import { placeOf } from '../assets/kindle.js';
 
 const css = readFileSync(new URL('../assets/kindle.css', import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
 
-test('every rule of kindle.css is the Kindle theme\'s alone', () => {
+test('every rule of kindle.css is the Kindle themes\' alone', () => {
   const rules = css.replace(/@font-face\s*\{[^}]*\}/g, '');
   const selectors = [...rules.matchAll(/([^{}]+)\{[^}]*\}/g)].map((m) => m[1].trim());
   assert.ok(selectors.length > 20);
   for (const s of selectors) {
     if (s === '.loc') continue; // hidden in the others
-    assert.ok(s.startsWith(':root[data-theme="kindle"]'), s);
+    assert.match(s, /^:root\[data-theme(\^="kindle"|="kindle-dark")\]/);
   }
 });
 

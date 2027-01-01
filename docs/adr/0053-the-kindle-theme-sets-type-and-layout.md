@@ -10,6 +10,7 @@ Kindle is a theme like the others in the picker and the config, but a page that 
 - **Its colours are in `internal/webtheme`** with the rest, so it is listed, checked and saved as they are.
 - **The rest is `kindle.css`**, where every rule starts from `<html data-theme="kindle">`, so no other theme can be changed by it.
   A test holds it to that.
+  Kindle Dark (`kindle-dark`) is the same page in other colours: the rules match any id that starts with `kindle`, and it overrides only the shadow.
 - **`kindle.js` loads only when the theme shows**: it draws the place in the file along the foot, and has the editors measure themselves again when the type changes.
   The page's first load has no room for what one theme needs.
 - **A code line's height is read from `--lh`** (`lineHeight` in `theme.js`), which was a constant in the compiled SQL pane.

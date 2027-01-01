@@ -119,6 +119,15 @@ var themes = []Theme{
 		Number: "#1c1b18", Constant: "#1c1b18", Comment: "#69665c", Operator: "#57544b", Name: "#2a2924",
 		Variable: "#3b3932", Property: "#3b3932",
 	}},
+	// The same page with the Kindle's dark mode on: warm grey ink on black.
+	{ID: "kindle-dark", Name: "Kindle Dark", Kind: Dark, Colors: Colors{
+		Bg: "#171613", Bg2: "#24221d", Panel: "#171613", Fg: "#d6d0c1", Dim: "#969082", Rule: "#45423a",
+		Focus: "#d6d0c1", Sel: "#2e2b25", Visual: "#413d34", Hit: "#5a4a17",
+		Amber: "#cfae62", Red: "#d98a7c", Green: "#9bb894", Blue: "#94b0c9", Purple: "#b5a5cf", Pink: "#cf9fb3",
+		Keyword: "#d6d0c1", Function: "#d6d0c1", Builtin: "#d6d0c1", Type: "#bdb7a8", String: "#a49e90",
+		Number: "#d6d0c1", Constant: "#d6d0c1", Comment: "#8f897b", Operator: "#a49e90", Name: "#cac4b5",
+		Variable: "#bdb7a8", Property: "#bdb7a8",
+	}},
 	{ID: "light-owl", Name: "Light Owl", Kind: Light, Colors: Colors{
 		Bg: "#f0f0f0", Bg2: "#e8e8e8", Panel: "#fbfbfb", Fg: "#403f53", Dim: "#7a8181", Rule: "#d9d9d9",
 		Focus: "#08916a", Sel: "#d3e8f8", Visual: "#e0e0e0", Hit: mix("#93a1a1", "#fbfbfb", 0.42),

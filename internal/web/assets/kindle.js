@@ -1,12 +1,12 @@
-// What the Kindle theme needs beyond kindle.css: your place in the file
-// along the foot of the page, and the editors measured again when its type
-// comes or goes. theme.js loads and starts it when the theme shows.
+// What the Kindle themes need beyond kindle.css: your place in the file
+// along the foot of the page, and the editors measured again when their type
+// comes or goes. theme.js loads and starts it when one of them shows.
 
 import { EditorView } from './vendor/codemirror.mjs';
 import { T, lineHeight } from './theme.js';
 
 const root = document.documentElement;
-const shown = () => root.getAttribute('data-theme') === 'kindle';
+const shown = () => (root.getAttribute('data-theme') || '').startsWith('kindle');
 const SCROLLERS = '.source-pane .cm-scroller, .sql-pane .md-preview, .sql-pane .sql-scroll';
 
 // placeOf is how far down a box scrolled there has been read, 0 to 1, and
