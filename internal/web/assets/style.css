@@ -1465,6 +1465,9 @@ body.sc-dragging { user-select: none; cursor: grabbing !important; }
 .sc-editor-pane.full { flex: 1; border-bottom: 0; }
 .sc-editor-pane.focused { box-shadow: inset 0 0 0 1px var(--focus), inset 0 0 12px var(--focus-glow); }
 .sc-toolbar { display: flex; align-items: center; gap: 12px; padding: 4px 10px; border-bottom: 1px solid var(--rule); background: var(--panel); }
+/* A long dry run error gives up the width, not the run button beside it. */
+.sc-toolbar .run-btn { flex: none; white-space: nowrap; }
+.sc-toolbar > .error { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sc-editor { flex: 1; min-height: 0; overflow: hidden; }
 .sc-editor .cm-editor { height: 100%; }
 .sc-editor .cm-editor.cm-focused { outline: none; }
