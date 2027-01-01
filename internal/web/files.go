@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ashish10alex/xf/internal/backend"
 	"github.com/ashish10alex/xf/internal/backend/cmdrun"
 	"github.com/ashish10alex/xf/internal/backend/watch"
 	"github.com/ashish10alex/xf/internal/project"
@@ -595,8 +596,13 @@ func walkTreeFiles(root string) (files, dirs, lazyDirs []string, err error) {
 }
 
 // watchFiles tells the pages when files under the root come, go or
-// change, until ctx is done.
+// change, until ctx is done. A plain folder can be anything, so one with
+// more files than the tree lists isn't watched: on a Mac each watched file
+// takes a descriptor. Its pages list the files again on focus.
 func (p *projectState) watchFiles(ctx context.Context) {
+	if p.tool == backend.Folder && moreFilesThan(ctx, p.deps.Root, maxTreeFiles) {
+		return
+	}
 	ch, err := watch.Watch(ctx, p.deps.Root, treeSpec, filesDebounce)
 	if err != nil {
 		return // the page lists the files again on focus
@@ -604,6 +610,25 @@ func (p *projectState) watchFiles(ctx context.Context) {
 	for range ch {
 		p.hub.send("files", struct{}{})
 	}
+}
+
+// moreFilesThan reports whether the watcher would watch more than n files
+// and folders under root, or ctx ended before it was known.
+func moreFilesThan(ctx context.Context, root string, n int) bool {
+	seen := 0
+	_ = filepath.WalkDir(root, func(at string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() && at != root && slices.Contains(treeWatchSkip, d.Name()) {
+			return filepath.SkipDir
+		}
+		if seen++; seen > n || ctx.Err() != nil {
+			return filepath.SkipAll
+		}
+		return nil
+	})
+	return seen > n || ctx.Err() != nil
 }
 
 // ---- making, renaming and deleting ----

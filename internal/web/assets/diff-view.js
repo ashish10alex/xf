@@ -13,7 +13,7 @@ import htm from './vendor/htm.mjs';
 import * as cm from './vendor/codemirror.mjs';
 import { S, redraw, say, hooks } from './state.js';
 import { createEditor, holdUnwrapped } from './editor.js';
-import { languageFor } from './sqlx.js';
+import { languageFor, loadLanguage } from './sqlx.js';
 import { gitHunks, oldSide, setOld, onHunks, setBase, baseOf, hunksOf, setDiffMode, jumpToHunk, stageHunk } from './git-hunks.js';
 import { sourceEditorDOM } from './source-editor.js';
 import * as sc from './scm.js';
@@ -22,10 +22,13 @@ const html = htm.bind(h);
 
 // langOf is a path's language, as the server's langOf names it.
 function langOf(path) {
+  if (/(^|\/)dockerfile(\.[^/]*)?$|\.dockerfile$/i.test(path)) return 'dockerfile';
   const ext = (path.match(/\.[^./]+$/) || [''])[0].toLowerCase();
-  return { '.sqlx': 'sqlx', '.js': 'js', '.sql': 'sql', '.json': 'json', '.ipynb': 'json', '.yaml': 'yaml', '.yml': 'yaml',
+  return { '.sqlx': 'sqlx', '.js': 'js', '.mjs': 'js', '.cjs': 'js', '.jsx': 'js', '.sql': 'sql', '.json': 'json', '.ipynb': 'json', '.yaml': 'yaml', '.yml': 'yaml',
     '.toml': 'toml', '.py': 'python', '.sh': 'shell', '.bash': 'shell', '.zsh': 'shell',
-    '.tf': 'hcl', '.tfvars': 'hcl', '.hcl': 'hcl' }[ext] || '';
+    '.tf': 'hcl', '.tfvars': 'hcl', '.hcl': 'hcl',
+    '.ts': 'typescript', '.mts': 'typescript', '.cts': 'typescript', '.tsx': 'typescript', '.go': 'go', '.rs': 'rust',
+    '.css': 'css', '.scss': 'css', '.less': 'css', '.html': 'html', '.htm': 'html' }[ext] || '';
 }
 const dbt = () => !!(S.boot && S.boot.backend === 'dbt');
 
@@ -50,7 +53,9 @@ function syncScroll(a, b) {
 // readOnly is a read-only editor of text in parent.
 function readOnly(parent, path, extra) {
   const ed = createEditor(parent, { readOnly: true, say, ...extra });
-  ed.setLanguage(languageFor(langOf(path), dbt()));
+  const lang = langOf(path);
+  ed.setLanguage(languageFor(lang, dbt()));
+  loadLanguage(lang, () => { if (ed.view.dom.isConnected) ed.setLanguage(languageFor(lang, dbt())); });
   return ed;
 }
 

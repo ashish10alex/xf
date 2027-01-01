@@ -73,11 +73,14 @@ func serveWeb(scratch bool, args []string) error {
 				"does closing every browser window for 45s (--web-auto-exit-seconds; 0 is off, as\n"+
 				"it is by default with --allow-host). A run going holds that off until it ends.")
 	} else {
-		commandUsage(fs, "xf web [flags]",
+		commandUsage(fs, "xf web [flags] [folder or file]",
 			"Open xf in a browser: each action's compiled SQL, columns, lineage, dry-run\n"+
 				"cost, source editor and Checks page, for the project in the working directory\n"+
 				"(or --dir), or outside any project, the projects xf has opened or xf search\n"+
 				"found.\n"+
+				"A folder that is no project opens to edit its files: the file tree, editor,\n"+
+				"search, source control and terminal. A file opens in the project it is in, or\n"+
+				"its folder.\n"+
 				"It listens on 127.0.0.1 only and answers only its own page (with --allow-host,\n"+
 				"the URL it prints carries a token every request needs). Runs belong to xf web,\n"+
 				"not to a tab. q in a project goes back to the projects, where typing a path\n"+
@@ -89,15 +92,16 @@ func serveWeb(scratch bool, args []string) error {
 	if help, err := parseArgs(fs, args); help || err != nil {
 		return err
 	}
-	if fs.NArg() > 0 {
-		return fmt.Errorf("unexpected arguments: %v (see %s --help)", fs.Args(), cmdName)
+	path, err := pathArg(fs, pf, scratch)
+	if err != nil {
+		return err
 	}
 	if v := *sf.values[config.KeyWebAutoExitSeconds]; v != "" {
 		if err := config.Check(config.KeyWebAutoExitSeconds, v); err != nil {
 			return fmt.Errorf("--%s: %w", config.Flags[config.KeyWebAutoExitSeconds], err)
 		}
 	}
-	o := webStart{cmdName: cmdName, port: *port, noOpen: *noOpen, app: *app, scratch: scratch}
+	o := webStart{cmdName: cmdName, port: *port, noOpen: *noOpen, app: *app, scratch: scratch, path: path}
 	if scratch {
 		wh, err := normalizeScratchWarehouse(*warehouseFlag)
 		if err != nil {
@@ -128,6 +132,9 @@ type webStart struct {
 	warehouse, project, location string
 	// check opens the Checks page on that tab ("impact" or "cost").
 	check string
+	// path is the folder or file to open, "" for the working directory's
+	// project (folder.go).
+	path string
 	// native shows the page in the Mac app's own windows (xf app), not a
 	// browser.
 	native bool
@@ -192,9 +199,9 @@ func startWeb(pf projectFlags, sf *settingFlags, o webStart) error {
 		}
 		cfg.Project = p
 	} else {
-		root, name, err := pf.find()
+		root, name, file, err := o.find(pf)
 		switch {
-		case errors.Is(err, backend.ErrNoProject) && *pf.dir == "" && *pf.backend == "" && o.check == "":
+		case errors.Is(err, backend.ErrNoProject) && *pf.dir == "" && *pf.backend == "" && o.path == "" && o.check == "":
 			if o.scratch {
 				if wh := inferScratchWarehouse(sf, o.project, o.location); wh != "" {
 					p, err := standaloneScratch(sf, wh, o.project, o.location, true)
@@ -218,6 +225,9 @@ func startWeb(pf projectFlags, sf *settingFlags, o webStart) error {
 				p.ScratchProject, p.ScratchLocation = o.project, o.location
 			}
 			p.StartCheck = o.check
+			if file != "" {
+				p.Deps.Resume.File = file
+			}
 			cfg.Project = p
 		}
 	}
@@ -359,6 +369,9 @@ func openWebProject(sf *settingFlags, root, name string) (*web.Project, error) {
 	if err != nil {
 		return nil, err
 	}
+	if name == backend.Folder {
+		return openWebFolder(root, settings)
+	}
 	b, err := openWebBackend(name, root, settings)
 	if err != nil {
 		return nil, err
@@ -421,6 +434,14 @@ func openWebProject(sf *settingFlags, root, name string) (*web.Project, error) {
 	p.ScratchConfirmGB, _ = strconv.ParseFloat(settings.ScratchConfirmGB, 64)
 	p.USDPerTiB = deps.USDPerTiB
 	p.DisableDryRunPreOps = settings.DisableDryRunPreOps == "true"
+	applyPageSettings(p, settings)
+	keepSession(p, root, name)
+	return p, nil
+}
+
+// applyPageSettings gives p the settings of the page itself: its editors,
+// panes and keys.
+func applyPageSettings(p *web.Project, settings config.Loaded) {
 	p.SourceAutosaveMs, _ = strconv.Atoi(settings.SourceAutosaveMs)
 	p.DiffStyle = settings.DiffStyle
 	p.PythonLanguageServer = settings.PythonLanguageServer
@@ -432,6 +453,11 @@ func openWebProject(sf *settingFlags, root, name string) (*web.Project, error) {
 	p.ShowHiddenFiles = settings.ShowHiddenFiles != "false"
 	p.VimMode = settings.VimMode == "true"
 	p.VimKeys = vimKeys(settings.Settings)
+}
+
+// keepSession restores what xf last showed of the project at root, opened
+// as name's, and saves what it shows next.
+func keepSession(p *web.Project, root, name string) {
 	if dir := sessionDir(); dir != "" {
 		file := session.Path(dir, root)
 		_ = session.Visit(file, root, name, time.Now())
@@ -445,7 +471,6 @@ func openWebProject(sf *settingFlags, root, name string) (*web.Project, error) {
 			}
 		}
 	}
-	return p, nil
 }
 
 // nvimTermEnv is what xf web's terminal tab adds to its shells'

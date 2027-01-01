@@ -93,7 +93,8 @@ func TestPathRows(t *testing.T) {
 ~/repos/.wcache`},
 		{"~/repos/both", `~/repos/both dataform
 ~/repos/both dbt`},
-		{"~/repos/wasm", `~/repos/wasm (not a project)`},
+		{"~/repos/wasm", `~/repos/wasm (not a project)
+~/repos/wasm folder (edit its files)`},
 		{"~/repos/wfile", `~/repos/wfile (not a folder)`},
 		{"~/repos/warehouse/", `~/repos/warehouse/ dataform (opened before)`},
 	} {
@@ -112,6 +113,8 @@ func TestPathRows(t *testing.T) {
 
 func TestPathRowsCapsFolders(t *testing.T) {
 	home := t.TempDir()
+	t.Setenv("HOME", home) // which no row opens as a plain folder
+	t.Setenv("USERPROFILE", home)
 	for i := range maxPathRows + 7 {
 		if err := os.Mkdir(filepath.Join(home, fmt.Sprintf("d%03d", i)), 0o755); err != nil {
 			t.Fatal(err)

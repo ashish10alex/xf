@@ -292,6 +292,8 @@ func Links(backend string) []string {
 		return append(dataform, both...)
 	case "dbt":
 		return append(dbt, both...)
+	case "folder": // a plain folder (ADR 0054), whose packages are its own affair
+		return both
 	}
 	return append(append(dataform, dbt...), both...)
 }

@@ -43,6 +43,13 @@ To open one xf hasn't opened before, type its path in the list's search (`~/…`
 Enter on a folder that is no project finds the projects in it instead, as `xf search` does (the list's *find the projects in a folder* link starts at `~/`, and so does the button when xf knows no projects yet): they list as the search finds them, each ticked unless xf lists it already; `space` (or a click) ticks and unticks one, `ctrl+a` ticks all or none, and enter (or *Add*) adds the ticked ones to the list, not opened yet, marked new.
 `esc` stops a search still going, keeping what it found, and again goes back to the folder.
 Started outside any project with none opened yet, xf web starts on that list.
+
+`xf web <folder>` opens a folder that is no project, to edit its files: the file tree, editor, search, source control and terminal, with no actions, and pane 2 only beside a Markdown file.
+`xf web <file>` opens the file in the Dataform or dbt project it is in, or else in its folder.
+In the list of projects, type the folder's path and pick its `folder` row (`↓` then enter); it is then listed with the projects.
+`xf app` takes a folder or a file too.
+Your home folder and a whole disk can't be opened, and a folder of more than 20,000 files shows changes made outside xf when you come back to the window, not as they happen ([why](adr/0054-xf-web-opens-plain-folders.md)).
+
 To reach xf web from another device on your tailnet, proxy to it with `tailscale serve` and pass the Tailscale name to `--allow-host`: the URL xf web prints then carries a token, which every request needs, from this machine too.
 A request a proxy forwarded without `--allow-host` (one with `X-Forwarded-For` or `Forwarded`) is turned away. ctrl+c in the terminal, or in the list of projects, stops xf web.
 So does closing every browser window: once the last one has been closed for 45 seconds, xf web (and `xf scratch`) stops by itself, and opening the URL again before then carries on (a reload is back well within that).
@@ -425,6 +432,9 @@ With vim's keys, out of insert mode, it lands on a cell rather than in its text:
 While a cell has the keys, a bar over the table adds and removes rows and columns, cycles the column's alignment (none, left, center, right) and has `edit as text`, which turns the grids off and puts the cursor at that cell's text.
 A table you type or paste as text stays text until the cursor leaves it; a table in a fenced code block, and every table of a read-only file, stays text.
 See [ADR 0049](adr/0049-xf-web-edits-markdown-tables-as-grids.md).
+
+**Other languages (xf web only).**
+TypeScript, JavaScript, Go, Rust, CSS, HTML and Dockerfiles are coloured in the source pane and in differences, as well as SQL, YAML, JSON, TOML, shell and Terraform; the CSS and scripts inside an HTML file are not.
 
 **Image files (xf web only).**
 Opening an image file (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.avif`, `.bmp`, `.ico`, `.svg`) from the file tree, `cmd+p`, or a Markdown link previews it in the source pane, with zoom (`+`/`-` or `ctrl`/`cmd` + scroll), fit (`0`/`f`), actual size (`1` or double-click), click-and-drag pan, background switching (`b`: checker, dark, light), and dimensions, format and size metadata.

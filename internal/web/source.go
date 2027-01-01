@@ -79,7 +79,8 @@ type sourceView struct {
 	Text string `json:"text"`
 	Hash string `json:"hash"`
 	// Lang is "sqlx", "js", "sql", "json", "yaml", "toml", "python",
-	// "shell", "hcl" (Terraform), "markdown", or "" for anything else.
+	// "shell", "hcl" (Terraform), "markdown", "typescript", "go", "rust",
+	// "css", "html", "dockerfile", or "" for anything else.
 	Lang string `json:"lang"`
 	// ReadOnly is why the file can't be saved from the pane, "" when it
 	// can.
@@ -193,11 +194,24 @@ func (f *sourceFile) encode(text string) []byte {
 }
 
 func langOf(file string) string {
+	if base := strings.ToLower(filepath.Base(file)); base == "dockerfile" || strings.HasPrefix(base, "dockerfile.") {
+		return "dockerfile"
+	}
 	switch strings.ToLower(filepath.Ext(file)) {
 	case ".sqlx":
 		return "sqlx"
-	case ".js":
+	case ".js", ".mjs", ".cjs", ".jsx":
 		return "js"
+	case ".ts", ".mts", ".cts", ".tsx":
+		return "typescript"
+	case ".go":
+		return "go"
+	case ".rs":
+		return "rust"
+	case ".css", ".scss", ".less":
+		return "css"
+	case ".html", ".htm":
+		return "html"
 	case ".sql":
 		return "sql"
 	case ".json", ".ipynb":
@@ -214,6 +228,8 @@ func langOf(file string) string {
 		return "hcl"
 	case ".md", ".markdown":
 		return "markdown"
+	case ".dockerfile":
+		return "dockerfile"
 	}
 	return ""
 }

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/ashish10alex/xf/internal/backend"
 	"github.com/ashish10alex/xf/internal/config"
 	"github.com/ashish10alex/xf/internal/frontend"
 	"github.com/ashish10alex/xf/internal/project"
@@ -141,12 +142,24 @@ var (
 func settingsKeys(tool string) []string {
 	var out []string
 	for _, k := range config.Keys {
-		if tool == "dbt" && slices.Contains(dataformOnly, k) || tool == "dataform" && slices.Contains(dbtOnly, k) {
+		if tool == backend.DBT && slices.Contains(dataformOnly, k) || tool == backend.Dataform && slices.Contains(dbtOnly, k) ||
+			tool == backend.Folder && !folderHas(k) {
 			continue
 		}
 		out = append(out, k)
 	}
 	return out
+}
+
+// folderHas says a plain folder has a use for key: not for a tool's, a
+// warehouse's or the checks', nor for those of the preview panel, which it
+// shows beside Markdown alone. Its .sql files format, so sqlfluff's stay.
+func folderHas(key string) bool {
+	switch settingMetas[key].section {
+	case "Dataform", "dbt", "BigQuery", "Databricks", "Snowflake", "Checks":
+		return false
+	}
+	return key != config.KeyAutoHidePane2 && key != config.KeyPane2Tab && key != config.KeyEditor
 }
 
 // usageDefault is the "(default: …)" a flag's usage ends with, which the

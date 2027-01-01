@@ -6,7 +6,7 @@
 
 import * as cm from './vendor/codemirror.mjs';
 import { createEditor, formatText, jumpToError, inserting, vimMode, openLinkAtCursor } from './editor.js';
-import { languageFor } from './sqlx.js';
+import { languageFor, loadLanguage } from './sqlx.js';
 import { gitHunks, jumpToHunk, undoHunk, stageHunk } from './git-hunks.js';
 import { SRC, setSourceEditor, save, discard, recreateDeleted, closeDeleted, onEdit, onMode, onLeave, sourceJumps, altFile, altFileName, showingImage, imageZoom, imageReset, imageCycleBg, toggleImageSource } from './source.js';
 import { S, redraw, setFocus, hooks, say, openPalette, post } from './state.js';
@@ -356,7 +356,10 @@ function mountSourceEditor(parent) {
   });
   hooks.sourceLanguage = (v) => (v ? languageFor(v.lang, dbt()) : languageFor('', false));
   hooks.sourceShown = (v) => {
-    if (v) ed.setLanguage(languageFor(v.lang, dbt()));
+    if (v) {
+      ed.setLanguage(languageFor(v.lang, dbt()));
+      loadLanguage(v.lang, () => { if (SRC.view && SRC.view.lang === v.lang) ed.setLanguage(languageFor(v.lang, dbt())); });
+    }
     blameShown(ed.view, v, true);
     tablesShown(ed.view, v);
   };

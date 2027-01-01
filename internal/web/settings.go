@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 
+	"github.com/ashish10alex/xf/internal/backend"
 	"github.com/ashish10alex/xf/internal/config"
 )
 
@@ -183,7 +184,9 @@ func (s *Server) settingsTarget(r *http.Request) (*projectState, string, string)
 func (s *Server) settingsAnswer(p *projectState, root, tool string) settingsAnswer {
 	a := settingsAnswer{SettingsView: s.cfg.Settings.View(root, tool), Root: root, Tool: tool, Pending: []string{}}
 	if p != nil {
-		a.Warehouse = p.warehouseKind()
+		if p.tool != backend.Folder { // which builds in none
+			a.Warehouse = p.warehouseKind()
+		}
 		for _, k := range a.Keys {
 			if was, ok := p.openedWith[k.Key]; ok && was != k.Value {
 				a.Pending = append(a.Pending, k.Key)

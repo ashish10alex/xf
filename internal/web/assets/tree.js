@@ -15,7 +15,7 @@
 // open in xf web (ADR 0008), to switch to another. The rail's icons (ADR
 // 0035) switch between the four; the header names the one showing.
 
-import { S, get, post, redraw, hooks, setFocus, selectAction, showPlainFile, onMac, copy, absPath, say, openNewWorktree, askCloseListed } from './state.js';
+import { S, get, post, redraw, hooks, setFocus, selectAction, showPlainFile, plainFolder, onMac, copy, absPath, say, openNewWorktree, askCloseListed } from './state.js';
 import { SRC } from './source.js';
 import { part } from './workspace.js';
 import { askRemoveWorktreeHere, openFoundRow, projectTabRows, switchProject } from './picker.js';
@@ -76,7 +76,8 @@ function restore() {
   rowsCache = null;
   try {
     const v = JSON.parse(localStorage.getItem(storeKey()) || '{}');
-    T.shown = !!v.shown && !phone(); // on a phone it would cover the page
+    // A plain folder's files are all there is to start from: shown at first.
+    T.shown = (v.shown ?? plainFolder()) && !phone(); // on a phone it would cover the page
     T.width = v.width || 0;
     if (v.view === 'scm' || v.view === 'search' || v.view === 'projects') T.view = v.view;
     for (const d of v.open || []) T.open[d] = true;

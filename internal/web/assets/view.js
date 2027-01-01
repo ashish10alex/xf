@@ -730,7 +730,7 @@ function SourcePane() {
   const bits = [];
   if (SRC.file) bits.push(SRC.deleted ? html`<span class="src-deleted-name">${SRC.file}</span>` : SRC.file);
   let msg = '';
-  if (!v && !S.plainFile && !S.openingFile && !SRC.file) msg = 'no action selected';
+  if (!v && !S.plainFile && !S.openingFile && !SRC.file) msg = st.plainFolder() ? 'no file open' : 'no action selected';
   else if (v && !v.file) msg = 'this action has no file of its own';
   else if (SRC.error) msg = SRC.error;
   else if (SRC.loading && !SRC.view) msg = 'loading…';
@@ -1020,7 +1020,8 @@ function LogPane() {
   const previewTab = S.caps.scratch;
   let title = 'log', body;
   const jobs = st.jobsShown();
-  if (tabs || termTab || previewTab) {
+  if (st.plainFolder()) title = termTab ? termTabs() : 'log';
+  else if (tabs || termTab || previewTab) {
     const n = jobs ? jobs.rows.length : 0;
     const tab = (id, label) => html`<span class=${'tab' + (S.logTab === id ? ' on' : '')}
       onMouseDown=${(e) => { e.stopPropagation(); S.logTab = id; st.setFocus('log'); if (id === 'history') st.get('/api/history').then((hv) => { S.history = hv; redraw(); }); redraw(); }}>${label}</span>`;
@@ -1072,16 +1073,18 @@ function StatusLine() {
   useTick((s && s.compiling) || !!scm.G.busy, 100);
   const parts = [];
   if (b.target) parts.push('target ' + b.target);
-  if (s && s.hasGraph) {
+  const folder = st.plainFolder(); // nothing compiles there
+  if (s && s.hasGraph && !folder) {
     parts.push(s.actions + ' actions');
     if (s.coreVersion) parts.push((b.backend === 'dbt' ? 'dbt ' : 'core ') + s.coreVersion);
   }
-  if (s && s.compiledAt) {
+  if (s && s.compiledAt && !folder) {
     const t = new Date(s.compiledAt);
     parts.push(`compiled ${t.toTimeString().slice(0, 8)} (${s.took.toFixed(1)}s)${s.saved ? ', saved' : ''}`);
   }
   let state;
-  if (!s || s.compiling) {
+  if (folder) state = '';
+  else if (!s || s.compiling) {
     state = html`${s && s.outdated ? html`<span class="warn">outdated · </span>` : ''}<span class="warn">${spinner()} compiling…${s && (s.reason || s.outdated) ? ' (' + (s.reason || s.outdated) + ')' : ''}</span>`;
   } else if (s.errors > 0) {
     state = html`${s.stale ? html`<span class="warn">stale · </span>` : ''}<button class="link error" onClick=${() => { st.showErrorsOrSay(); redraw(); }}>✗ ${s.errors} compile error${s.errors === 1 ? '' : 's'} (e)</button>`;
@@ -1091,7 +1094,7 @@ function StatusLine() {
   const r = S.run;
   return html`<div class="status">
     <span class="badge">${b.backend.toUpperCase()}</span>
-    <${ProjectButton} /><span class="dim"> · </span><${BranchIndicator} /><span class="dim status-parts" onMouseMove=${st.cutTitle(parts.join(' · '))}>${parts.map((p) => p + ' · ').join('')}</span>${state}
+    <${ProjectButton} />${(!folder || (S.branch && S.branch.length > 0)) && html`<span class="dim"> · </span>`}<${BranchIndicator} /><span class="dim status-parts" onMouseMove=${st.cutTitle(parts.join(' · '))}>${parts.map((p) => p + ' · ').join('')}</span>${state}
     ${r && r.running && html`<span class="dim"> · </span><span class="warn">▶ running ${r.short}${r.api ? ' in GCP' : ''} (ctrl+c cancels)</span>`}
     ${scm.busyShown() && html`<span class="dim"> · </span><span class="warn git-busy" title="Source Control's ✕ (ctrl+g) stops it">${spinner()} git: ${scm.busyShown()}…</span>`}
     <span class="spacer"></span>
@@ -1148,7 +1151,7 @@ function BranchIndicator() {
   const title = [...detail, (detail.length ? '\n' : '') + 'B switches branch'].join('\n');
   return html`<button class="link branch-ind" title=${title} onClick=${() => st.openBranches()}>${parts.map((p) =>
     html`<span class=${p.tone || ''}>${p.text}</span>`)}</button>${S.caps.changed && html`<button class="link base-ind dim"
-    title="R, I and C compare with this branch · click to change it" onClick=${() => { st.openBase(); redraw(); }}> vs ${S.boot.defaultBranch}</button>`}<span class="dim"> · </span><${ForgePill} />`;
+    title="R, I and C compare with this branch · click to change it" onClick=${() => { st.openBase(); redraw(); }}> vs ${S.boot.defaultBranch}</button>`}${!st.plainFolder() && html`<span class="dim"> · </span>`}<${ForgePill} last=${st.plainFolder()} />`;
 }
 
 // Keys is a bar of keys and what they do. A tap on a key presses it, for
@@ -1205,7 +1208,7 @@ function Footer() {
   else if (S.focus === 'sql' && vimOn() && b.visual) list = [['y', 'copy selection'], ['esc', 'cancel']];
   else if (S.focus === 'sql' && b.hlHits) list = [['esc', 'clear search']];
   else if (S.focus === 'source' && SRC.editing) list = [['ctrl+w', 'leave editor'], [st.saveKey, 'save'], ...(S.caps.scratch ? [[previewKeyLabel, 'preview']] : []), ['ctrl+shift+o', 'symbols'], ['right-click', 'menu']];
-  else if (S.focus === 'source') list = [['enter', 'edit'], ...(S.caps.scratch ? [[previewKeyLabel, 'preview']] : []), ['E', 'hide source']];
+  else if (S.focus === 'source') list = [['enter', 'edit'], ...(S.caps.scratch ? [[previewKeyLabel, 'preview']] : []), ...(st.plainFolder() ? [] : [['E', 'hide source']])];
   else if (S.focus === 'actions') list = target(S.view);
   else if (S.focus === 'lineage') {
     const rows = st.lineageRows();
@@ -1247,7 +1250,7 @@ function Footer() {
     return html`<div class="footer"><${Keys} list=${[[st.paletteKey, 'find'], [st.commandsKey, 'commands'],
       [st.onMac ? '⌘z' : 'alt+z', S.zoomed ? 'unzoom' : 'zoom'], [st.logTabLabel, 'next tab'], ['ctrl+shift+`', 'new'], [st.termCloseLabel, 'close'], ['ctrl+j', 'hide'], ['ctrl+1', 'source']]} /></div>`;
   }
-  list = [[st.paletteKey, 'find'], ...find, ...list, ['r', 'run'], ['?', 'help'], ...(S.zoomed ? [['esc', 'unzoom']] : ['actions', 'lineage', 'run', 'defer', 'sql'].includes(S.focus) ? [['esc', 'projects']] : [])];
+  list = [[st.paletteKey, 'find'], ...find, ...list, ...(st.plainFolder() ? [] : [['r', 'run']]), ['?', 'help'], ...(S.zoomed ? [['esc', 'unzoom']] : ['actions', 'lineage', 'run', 'defer', 'sql'].includes(S.focus) ? [['esc', 'projects']] : [])];
   return html`<div class="footer"><${Keys} list=${list} /></div>`;
 }
 
@@ -1373,7 +1376,7 @@ export function Palette() {
   return html`<${Modal} title=${title} cls="palette">
     <div class="query">
       <span class="prompt">${(commands || symbols || projects) ? '' : '>'}</span>
-      <input value=${p.query} placeholder=${projects ? 'find open project' : symbols ? 'find symbol, table or :line' : commands ? 'find command' : files ? 'find file · # action · > command · @ symbol' : 'find action'} spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off"
+      <input value=${p.query} placeholder=${projects ? 'find open project' : symbols ? 'find symbol, table or :line' : commands ? 'find command' : files ? (st.plainFolder() ? 'find file · > command · @ symbol' : 'find file · # action · > command · @ symbol') : 'find action'} spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off"
         ref=${(e) => e && document.activeElement !== e && !st.pageFindHasKeys() && e.focus()}
         onInput=${(e) => st.setPaletteQuery(e.currentTarget.value)}
         onKeyDown=${(e) => {
@@ -1445,17 +1448,31 @@ export function Palette() {
       : symbols
       ? [['enter', 'jump'], ['↑/↓', 'move'], ...(kinds.length > 1 ? [['tab', 'filter by kind']] : []), ['esc', 'cancel']]
       : files
-      ? [['enter', 'open'], ['↑/↓', 'move'], ['#', 'actions'], ['$kind', 'find one kind'], ['>', 'commands'], ['@', 'symbols'], ['esc', 'cancel']]
+      ? [['enter', 'open'], ['↑/↓', 'move'], ...(st.plainFolder() ? [] : [['#', 'actions'], ['$kind', 'find one kind']]), ['>', 'commands'], ['@', 'symbols'], ['esc', 'cancel']]
       : [['enter', 'select'], ['↑/↓', 'move'], ['$kind', 'find one kind'], ['>', 'commands'], ['ctrl+shift+o', 'symbols in model'], ['@', 'symbols'], ['esc', 'cancel']]} /></div>
   <//>`;
 }
 
+// folderLacksKeys and folderLacksHelp are the keys and the sections of the
+// ? overlay a plain folder has no use for.
+const folderLacksKeys = ['# in it', '$kind', ']', '[', 'i', 'E', 's', 'e', 'L', 'O', 'M', 'ctrl+c'];
+const folderLacksHelp = /^(run|actions|sql|columns|target|lineage|log|b compare|M dependency)/;
+
 // helpSections lists every key for the ? overlay, leaving out what this
 // project can't do.
 function helpSections() {
+  const cols = projectHelp();
+  if (!st.plainFolder()) return cols;
+  return cols.map((col) => col.filter(([title]) => !folderLacksHelp.test(title))
+    .map(([title, list]) => [title, title === 'global' || title === 'panes' ? list.filter(([key]) => !folderLacksKeys.includes(key))
+      : title === '1 source' ? list.filter(([, desc]) => !/^(card of|go to definition|peek references|back from)/.test(desc))
+        .map(([key, desc]) => [key, desc.replace('definition, references of a ref, card, ', '').replace(/; also the Scratch editor/, '')]) : list]));
+}
+
+function projectHelp() {
   const c = S.caps;
   const global = [[st.paletteKey, st.paletteKeyMovesDown ? 'find file (again: down the list)' : 'find file'], ['# in it', 'find action'], ['/', 'search the focused pane'], ['$kind', 'find one kind'], [st.commandsKey + ' or >', 'commands'], [']', 'next action in file'], ['[', 'prev action in file'],
-    [st.saveKey, 'save and compile'], ['i', 'incremental/full'], ['E', 'show/hide source'], ['ctrl+,', 'settings and project info'], ['s', 'scratch query from this model'], ...(c.scratch ? [[previewKeyLabel, 'preview the selected action\'s rows (log pane\'s preview tab)']] : []), ['e', 'errors'], ...(c.terminal ? [['ctrl+j/⌘j', 'show/hide the panel (bottom or right), on its last tab'], [st.termKeyLabel, 'show/hide terminal'], ['ctrl+shift+`', 'new terminal, in a tab of its own'], [st.termCloseLabel + ' in it', 'close that terminal'], [st.onMac ? '⌘z/⌥z in it' : 'alt+z in it', 'zoom terminal'], ['L', 'show/hide log']] : [['ctrl+j/⌘j', 'show/hide log']])];
+    [st.saveKey, st.plainFolder() ? 'save' : 'save and compile'], ['i', 'incremental/full'], ['E', 'show/hide source'], ['ctrl+,', 'settings and project info'], ['s', 'scratch query from this model'], ...(c.scratch ? [[previewKeyLabel, 'preview the selected action\'s rows (log pane\'s preview tab)']] : []), ['e', 'errors'], ...(c.terminal ? [['ctrl+j/⌘j', 'show/hide the panel (bottom or right), on its last tab'], [st.termKeyLabel, 'show/hide terminal'], ['ctrl+shift+`', 'new terminal, in a tab of its own'], [st.termCloseLabel + ' in it', 'close that terminal'], [st.onMac ? '⌘z/⌥z in it' : 'alt+z in it', 'zoom terminal'], ['L', 'show/hide log']] : [['ctrl+j/⌘j', 'show/hide log']])];
   if (c.branches) global.push(['B', 'switch branch']);
   if (c.follow) global.push(['F', 'follow editor on/off']);
   if (c.open) global.push(['o', 'open in editor']);
@@ -1469,7 +1486,7 @@ function helpSections() {
   if (c.check) run.push(['K', 'check the model on the Databricks SQL warehouse (starts it when stopped)']);
   if (c.run) run.push(['d', 'deps'], ['D', 'dependents'], ['f', 'full refresh']);
   if (c.api) run.push(['a', 'run via Dataform API']);
-  const panes = [[st.onMac ? '⌘b' : 'ctrl+b', 'show/hide the file tree'], ['ctrl+g', 'show/hide source control'], [st.projectsKey, 'show/hide open projects'], [st.revealKey, 'show the open file in the file tree'], [search.searchKey + (st.onMac ? '/ctrl+shift+f' : ''), 'search in files'], ['F4/shift+F4', 'next/prev search match'], ...(globalThis.xfApp ? [['⌘f/ctrl+f', 'find in page (⌘g / ⇧⌘g: next/prev, ⌘e: use selection)']] : []), ['ctrl+0', 'file tree / source control / search'], ['ctrl+1', 'source (left)'], ['ctrl+2', 'inspector / sql (right)'], ['ctrl+3', st.panelRight() ? 'panel (right)' : 'log (bottom)'], [st.rightKey(), 'show/hide the preview panel (right)'],
+  const panes = [[st.onMac ? '⌘b' : 'ctrl+b', 'show/hide the file tree'], ['ctrl+g', 'show/hide source control'], [st.projectsKey, 'show/hide open projects'], [st.revealKey, 'show the open file in the file tree'], [search.searchKey + (st.onMac ? '/ctrl+shift+f' : ''), 'search in files'], ['F4/shift+F4', 'next/prev search match'], ...(globalThis.xfApp ? [['⌘f/ctrl+f', 'find in page (⌘g / ⇧⌘g: next/prev, ⌘e: use selection)']] : []), ['ctrl+0', 'file tree / source control / search'], ['ctrl+1', 'source (left)'], ['ctrl+2', st.plainFolder() ? 'Markdown preview (right)' : 'inspector / sql (right)'], ['ctrl+3', st.panelRight() ? 'panel (right)' : st.plainFolder() ? 'terminal (bottom)' : 'log (bottom)'], [st.rightKey(), 'show/hide the preview panel (right)'],
     [st.onMac ? '⌘z/ctrl+z' : 'ctrl+z', 'zoom the whole preview panel, from any of its sections'], ['esc', 'unzoom'], ['O', 'lineage tab (again: the sql)'], ['M', 'dependency graph of the action (a page)'], ...(c.terminal ? [['ctrl+j/⌘j', 'show/hide the panel (bottom or right), on its last tab'], [st.termKeyLabel, 'show/hide terminal'], ['ctrl+shift+`', 'new terminal, in a tab of its own'], [st.termCloseLabel + ' in it', 'close that terminal'], [st.onMac ? '⌘z/⌥z in it' : 'alt+z in it', 'zoom terminal'], ['L', 'show/hide log']] : [['ctrl+j/⌘j', 'show/hide log']])];
   const target = [['u', 'open in ' + st.tablesSite()], ['y', 'copy `table` name'], ['Y', 'copy file path (again: absolute)']];
   const log = [['g', 'top'], ['G', 'bottom'], ['u', 'open run in browser (or its title\'s workflow ↗)'], [st.onMac ? '⌘z/ctrl+z' : 'ctrl+z/alt+z', 'zoom the log pane, on any tab'], ['y', 'copy the run\'s command for a terminal']];
@@ -2867,7 +2884,7 @@ function Project() {
   } else {
     body = html`<div class=${'body' + (logRight ? ' panel-right' : '')}>
       ${!SRC.shown ? rightPane : st.rightShown() ? html`<div class="workspace">${panes.source}<${VSplitter} />${rightPane}</div>`
-        : html`<div class="workspace right-hidden">${panes.source}${dockHandle(false)}</div>`}
+        : html`<div class="workspace right-hidden">${panes.source}${(!st.plainFolder() || preview) && dockHandle(false)}</div>`}
       ${S.showLog && (logRight ? html`<${PanelVSplitter} />` : html`<${Splitter} id="log" below=${true} />`)}
       ${S.showLog && panes.log}
     </div>`;
@@ -2949,7 +2966,7 @@ function Picker({ overlay }) {
           onMouseMove=${() => { if (S.pickerCursor !== i) { S.pickerCursor = i; redraw(); } }}
           onClick=${(e) => st.pickProject(i, false, e.shiftKey)}>
         <span class="lead">${i === S.pickerCursor ? '▸' : ''}</span>
-        <span class=${'pick-name' + (p.child ? ' pick-child' : '') + (p.found ? ' dim' : '')} title=${p.child ? p.name : undefined} onMouseMove=${p.child ? undefined : st.cutTitle(p.name)}>${underline(nameOf(p), words)}</span><span class="pick-meta"><span class="pick-branch" onMouseMove=${st.cutTitle(branchOf(p))}>${branchOf(p)}</span><span class=${'kind-word ' + (p.backend === 'dbt' ? 'k-inc' : 'k-tbl')}>${underline(p.backend, words)}</span></span><span class="dim pick-when"><${Badges} p=${p} />${p.when}</span></div>`)}`}
+        <span class=${'pick-name' + (p.child ? ' pick-child' : '') + (p.found ? ' dim' : '')} title=${p.child ? p.name : undefined} onMouseMove=${p.child ? undefined : st.cutTitle(p.name)}>${underline(nameOf(p), words)}</span><span class="pick-meta"><span class="pick-branch" onMouseMove=${st.cutTitle(branchOf(p))}>${branchOf(p)}</span><span class=${'kind-word ' + toolClass(p.backend)}>${underline(p.backend, words)}</span></span><span class="dim pick-when"><${Badges} p=${p} />${p.when}</span></div>`)}`}
       </div>`;
   const f = S.find;
   const sp = S.scratchPick;
@@ -3065,6 +3082,9 @@ function alsoOpenIn(key) {
   return ws.length > 1 ? ws.slice(0, -1).join(', ') + ' and ' + ws[ws.length - 1] : ws[0] || '';
 }
 
+// toolClass colors a picker row's tool.
+const toolClass = (tool) => (tool === 'dbt' ? 'k-inc' : tool === 'folder' ? 'dim' : 'k-tbl');
+
 // openWord is what a picker row says of a project a tab shows: this
 // tab's, the browser window that shows it, or just open (no window of
 // this browser shows it).
@@ -3132,7 +3152,7 @@ function PathRows() {
     const find = S.canFind && r.search && !r.backend;
     const label = find && !r.folder
       ? html`<span class="find-go">⌕ find projects in it</span>`
-      : html`${r.backend && html`<span class=${'kind-word ' + (r.backend === 'dbt' ? 'k-inc' : 'k-tbl')}>${r.backend}</span>`}${r.note && html` <span class="dim">${r.note}</span>`}${find && sel && html`<span class="dim">enter finds projects in it · tab goes in</span>`}`;
+      : html`${r.backend && html`<span class=${'kind-word ' + toolClass(r.backend)}>${r.backend}</span>`}${r.note && html` <span class="dim">${r.note}</span>`}${find && sel && html`<span class="dim">enter finds projects in it · tab goes in</span>`}`;
     return html`<div class=${'pick-row path-row' + (sel ? ' sel' : '') + (r.more ? ' more' : '') + (find && !r.folder ? ' find-row-go' : '')}
     ref=${(e) => { if (e && sel) scrollNearest(e); }}
     onMouseMove=${() => { if (S.pickerCursor !== i) { S.pickerCursor = i; redraw(); } }}

@@ -10,7 +10,7 @@
 // without changes reloads when the file changes on disk.
 
 import { EditorView, Vim, getCM, searchKeymap } from './vendor/codemirror.mjs';
-import { S, get, post, redraw, hooks, setFocus, followPending, selectAction, selFile, goBack, showPlainFile, rightKey, say } from './state.js';
+import { S, get, post, redraw, hooks, setFocus, followPending, selectAction, selFile, goBack, showPlainFile, rightKey, plainFolder, say } from './state.js';
 import { setBase, baseOf } from './git-hunks.js';
 import { part } from './workspace.js';
 import { noteBuffer, noteAction, dropBuffer } from './buffers.js';
@@ -850,6 +850,7 @@ export function conflictKey(k) {
 // ---- showing and focusing the pane ----
 
 export function toggleSource() {
+  if (plainFolder()) { say('a folder has only its source to show'); return; }
   if (SRC.shown && SRC.dirty) { say(unsavedIn(SRC.file)); return; }
   // Pane 1 and pane 2 are never both hidden.
   if (SRC.shown && S.rightHidden) { say('preview panel hidden: ' + rightKey() + ' shows it'); return; }
@@ -963,6 +964,14 @@ hooks.sourceReturn = returnToSource;
 hooks.toggleSource = toggleSource;
 hooks.conflictKey = conflictKey;
 hooks.sourceShownNow = () => SRC.shown;
+// A plain folder always shows the source, and the choice made in projects
+// comes back with the next one.
+let shownInProjects = null; // the choice, while a folder is open
+hooks.sourceAlways = (on) => {
+  if (on) { shownInProjects ??= SRC.shown; SRC.shown = true; return; }
+  if (shownInProjects !== null) SRC.shown = shownInProjects;
+  shownInProjects = null;
+};
 // sourceLang is the language of the file the pane shows, '' for none.
 hooks.sourceLang = () => (SRC.shown && SRC.view && SRC.view.file === SRC.file
   ? SRC.view.lang

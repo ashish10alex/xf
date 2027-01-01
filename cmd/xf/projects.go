@@ -31,13 +31,13 @@ func commandUses() *commanduse.Store {
 }
 
 // rememberedProjects are the projects xf has opened before that are still
-// projects, most recent first.
+// projects, and the plain folders, most recent first.
 func rememberedProjects() []session.Project {
 	dir := sessionDir()
 	if dir == "" {
 		return nil
 	}
-	return session.Projects(dir, backend.Detect)
+	return session.Projects(dir, backend.DetectOrFolder)
 }
 
 // interactive says someone is at a terminal to answer prompts.

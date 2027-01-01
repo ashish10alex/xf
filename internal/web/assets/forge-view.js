@@ -12,11 +12,13 @@ const F = fg.F;
 
 // ForgePill is the status line's: "!42 ✓", "+ MR", "⚿ connect <host>"…; a
 // click opens Source Control at the section.
-export function ForgePill() {
+// last is for a line that ends with it, which the " · " then comes before.
+export function ForgePill({ last } = {}) {
   const p = fg.pill();
   if (!p) return null;
-  return html`<button class=${'link forge-pill ' + p.tone + (p.stale ? ' stale' : '') + (p.going ? ' going' : '')} title=${p.title}
-    onClick=${() => p.run()}>${p.text}</button><span class="dim"> · </span>`;
+  const dot = html`<span class="dim"> · </span>`;
+  return html`${last && dot}<button class=${'link forge-pill ' + p.tone + (p.stale ? ' stale' : '') + (p.going ? ' going' : '')} title=${p.title}
+    onClick=${() => p.run()}>${p.text}</button>${!last && dot}`;
 }
 
 const pad2 = (n) => String(n).padStart(2, '0');

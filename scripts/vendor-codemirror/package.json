@@ -1,9 +1,9 @@
 {
   "name": "xf-vendor-codemirror",
   "private": true,
-  "description": "Builds internal/web/assets/vendor/codemirror.mjs, the editor of xf web's Scratch view and source pane: run `npm install && npm run build` here.",
+  "description": "Builds internal/web/assets/vendor/codemirror.mjs, the editor of xf web's Scratch view and source pane, and modes.mjs, the languages it loads when a file needs one: run `npm install && npm run build` here.",
   "scripts": {
-    "build": "esbuild entry.js --bundle --minify --format=esm --target=es2022 --legal-comments=none --outfile=../../internal/web/assets/vendor/codemirror.mjs"
+    "build": "esbuild entry.js --bundle --minify --format=esm --target=es2022 --legal-comments=none --outfile=../../internal/web/assets/vendor/codemirror.mjs && esbuild modes.js --bundle --minify --format=esm --target=es2022 --legal-comments=none --outfile=../../internal/web/assets/vendor/modes.mjs"
   },
   "dependencies": {
     "@codemirror/autocomplete": "6.18.6",

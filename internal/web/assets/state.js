@@ -759,9 +759,10 @@ export function isOnDemandWarehouse(caps = S.caps) {
 }
 
 // syncProjectAuth fetches Google sign-in alerts for BigQuery projects, and
-// clears any picker Google alerts when entering a Databricks/Snowflake project.
+// clears any picker Google alerts when entering a Databricks/Snowflake
+// project or a plain folder.
 export function syncProjectAuth(caps = S.caps) {
-  if (isOnDemandWarehouse(caps)) {
+  if (isOnDemandWarehouse(caps) || plainFolder()) {
     ++authSeq; // cancel any in-flight /api/picker/auth response
     S.pickerAuth = null;
     return;
@@ -780,6 +781,7 @@ export function startProject(p, ws, popout = false) {
   if (hooks.vimMode) hooks.vimMode(p.vimMode);
   if (hooks.wrapLines) hooks.wrapLines(p.wrapLines);
   S.caps = p.caps;
+  if (hooks.sourceAlways) hooks.sourceAlways(plainFolder());
   syncProjectAuth(S.caps);
   S.terms = [];
   S.termId = 0;
@@ -1045,7 +1047,8 @@ export function setState(st, first) {
     if (S.plainFile) { S.restoring = null; adoptPlainFile(); return; }
     if (S.restoring && takeRestoring(st)) return;
     // The file with no action shown last, when it is still there.
-    if (S.boot.resume.file) { showPlainFile(S.boot.resume.file); return; }
+    // xf web <file> asks for one this way, which can have an action.
+    if (S.boot.resume.file) { showPlainFile(S.boot.resume.file); adoptPlainFile(); return; }
     const resume = S.boot.resume.selected;
     if (resume) { selectAction(resume, { ...openedOn(st), file: S.openingFile || S.boot.resume.selectedFile || '' }); return; }
     if (st.focus) { selectAction(st.focus); return; }
@@ -1054,6 +1057,10 @@ export function setState(st, first) {
   }
   if (st.hasGraph && S.following && S.pendingEditor) showEditorFile(S.pendingEditor);
 }
+
+// plainFolder says the page is on a plain folder (ADR 0054), which has files,
+// git and a terminal but no actions: what shows or runs those is left out.
+export const plainFolder = () => !!(S.boot && S.boot.backend === 'folder');
 
 export const hasErrors = () => S.state && S.state.errors > 0;
 
@@ -1604,8 +1611,9 @@ const autoHidden = () => autoHides() && S.rightPeek !== S.plainFile;
 // the page is never empty (the source pane's choice is the same for every
 // project, pane 2's is not). While the compile fails it shows, for its
 // errors tab, unless ⌥⌘b hid it during that failure: no file has an
-// action then, so autoHidePane2 would hide it beside every file.
-export const rightShown = () => !sourceShown() || (hasErrors() ? !S.errHidden : !(S.rightHidden || autoHidden()));
+// action then, so autoHidePane2 would hide it beside every file. In a plain
+// folder it has only a Markdown file's preview to show.
+export const rightShown = () => plainFolder() ? previewShown() && !S.rightHidden : !sourceShown() || (hasErrors() ? !S.errHidden : !(S.rightHidden || autoHidden()));
 
 // fitFocus gives the keys to the source pane when pane 2, which had them,
 // has gone.
@@ -1615,7 +1623,10 @@ export function fitFocus() {
   setFocus('source');
 }
 
-function sayRightHidden() { say('preview panel hidden: ' + rightKey() + ' shows it'); }
+function sayRightHidden() {
+  say(plainFolder() && !previewShown() ? nothingToPreview : 'preview panel hidden: ' + rightKey() + ' shows it');
+}
+const nothingToPreview = 'nothing to preview: in a folder the preview panel is for Markdown files';
 
 // homeFocus is where the keys go when the pane that had them goes away.
 const homeFocus = () => (rightShown() ? 'sql' : 'source');
@@ -1629,6 +1640,7 @@ const homeFocus = () => (rightShown() ? 'sql' : 'source');
 // for a clean compile.
 export function toggleRight() {
   if (!sourceShown()) { say('source is hidden: E shows it'); return; }
+  if (plainFolder() && !previewShown()) { say(nothingToPreview); return; }
   if (hasErrors()) { S.errHidden = !S.errHidden; fitFocus(); return; }
   if (!rightShown()) {
     setRightHidden(false);
@@ -1720,7 +1732,7 @@ export function togglePanel() {
     leaveLog();
     return;
   }
-  if (!logTabs().includes(S.logTab)) S.logTab = 'log';
+  if (!logTabs().includes(S.logTab)) S.logTab = logTabs()[0];
   S.showLog = true;
   setFocus('log');
 }
@@ -1729,6 +1741,7 @@ export function togglePanel() {
 // them to the source editor in vim's normal mode, as VS Code's terminal
 // hands them back to the editor.
 export function toggleLog() {
+  if (plainFolder()) { togglePanel(); return; }
   if (S.logTab === 'term') {
     S.logTab = 'log';
     if (S.showLog) { setFocus('log'); return; }
@@ -1929,6 +1942,7 @@ export function pageFindKey(e, { inEditor = false, inTerm = false, inInput = fal
 
 function focusLog() {
   if (S.showLog) setFocus('log');
+  else if (plainFolder()) say('the panel is hidden: ctrl+j shows it');
   else say('no log yet: r runs the selected action (L shows the log)');
 }
 
@@ -2670,8 +2684,16 @@ function currentBranchHint() {
   return name.startsWith('(detached') ? '' : name;
 }
 
+// folderLacks are the titles of the commands a plain folder has no use for.
+const folderLacks = /^(Check: |Dependency graph: |Git: compare with branch|View: (columns|lineage|log|toggle source)$|Go to: (another action|actions|sql|lineage|next action|previous action|log)|Peek: references)/;
+
 // commands are what the palette's ">" lists.
 function commands() {
+  const out = projectCommands();
+  return plainFolder() ? out.filter((c) => !folderLacks.test(c.title)) : out;
+}
+
+function projectCommands() {
   const out = [];
   const add = (title, key, run, state) => out.push({ title, key, run, state });
   const toggle = (title, on, key, f) => add(title, key, f, on ? 'on' : 'off');
@@ -2807,7 +2829,7 @@ function commands() {
   if (hooks.sourceCommands) for (const [label, key, f, state] of hooks.sourceCommands()) add(label, key, f, state);
   if (hooks.bufferCommands) for (const [label, key, f, state] of hooks.bufferCommands()) add(label, key, f, state);
   if (v) add('SQL: search', '/', searchSQLFromPalette);
-  if (shownFile()) add('Go to: symbol in model', 'ctrl+shift+o', openSymbols);
+  if (shownFile()) add(plainFolder() ? 'Go to: symbol in file' : 'Go to: symbol in model', 'ctrl+shift+o', openSymbols);
   add('Go to: file', paletteKey, () => openPalette());
   if (S.state && S.state.hasGraph) add('Go to: another action', paletteKey + ' #', () => openPalette('#'));
   if (paneActions().length > 1) {
@@ -3375,9 +3397,9 @@ export function handleKey(k) {
       if (S.zoomed) { S.zoomed = false; return true; }
       S.flash = prevFlash === S.flash ? '' : S.flash;
       return true;
-    case '/': say(`/ searches the SQL, columns or source: ${paletteKey} then # goes to an action`); return true;
-    case ']': cycleInFile(1); return true;
-    case '[': cycleInFile(-1); return true;
+    case '/': if (!plainFolder()) say(`/ searches the SQL, columns or source: ${paletteKey} then # goes to an action`); return true;
+    case ']': if (!plainFolder()) cycleInFile(1); return true;
+    case '[': if (!plainFolder()) cycleInFile(-1); return true;
     case 'L': toggleLog(); return true;
     case 'ctrl+j': togglePanel(); return true;
     case 'ctrl+`': if (S.caps.terminal) toggleTerm(); return true;
@@ -3390,7 +3412,7 @@ export function handleKey(k) {
     // are ⌥⌘←/→ (ADR 0023). Elsewhere tab does nothing, so the browser
     // doesn't move focus either.
     case 'tab': case 'shift+tab':
-      if (S.focus === 'sql' || S.focus === 'lineage') nextSQLTab(k === 'tab' ? 1 : -1);
+      if (!plainFolder() && (S.focus === 'sql' || S.focus === 'lineage')) nextSQLTab(k === 'tab' ? 1 : -1);
       return true;
     case 'ctrl+0': hooks.treeFocus(); return true;
     case 'ctrl+1': {
@@ -3407,6 +3429,7 @@ export function handleKey(k) {
   // Pane 2 keys only apply when focused outside pane 1 (source) and the
   // file tree.
   if (S.focus === 'source' || S.focus === 'tree') return false;
+  if (plainFolder()) return S.focus === 'log' && logKey(k);
   switch (k) {
     // c switches the columns and the sql; only saveKey compiles (ADR 0017).
     case 'c': columnsOrSQL(); return true;

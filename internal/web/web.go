@@ -771,9 +771,9 @@ func (s *Server) openIn() string {
 
 // pick opens a project, unless it is open, and answers with its key,
 // which the tab that picked it (or a new one) then names in its URL. It
-// is a remembered project, or with backend that tool's project at root,
-// which xf then remembers: one it has opened before through another path
-// opens as it was.
+// is a remembered project, or with backend that tool's project at root (or
+// the plain folder there, ADR 0054), which xf then remembers: one it has
+// opened before through another path opens as it was.
 func (s *Server) pick(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Root    string `json:"root"`
@@ -792,7 +792,7 @@ func (s *Server) pick(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.Backend != "" {
-		if _, err := backend.Detect(pr.Root, req.Backend); err != nil {
+		if _, err := backend.DetectOrFolder(pr.Root, req.Backend); err != nil {
 			writeError(w, err)
 			return
 		}

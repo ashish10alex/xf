@@ -586,7 +586,8 @@ const otherLanguages = {};
 // languageFor is the language of a file the server calls lang ("sqlx",
 // "js", "sql", "json", "yaml", "toml", "python", "shell", "hcl",
 // "markdown"); dbt says
-// a .sql file is a dbt model's. Anything else is plain text.
+// a .sql file is a dbt model's. Anything else is plain text, and so are
+// lateModes' until loadLanguage has them.
 export function languageFor(lang, dbt) {
   switch (lang) {
     case 'sqlx': return sqlxLanguage;
@@ -595,4 +596,16 @@ export function languageFor(lang, dbt) {
   }
   if (!otherModes[lang]) return plainLanguage;
   return (otherLanguages[lang] ||= cm.StreamLanguage.define(otherModes[lang]));
+}
+
+// lateModes are the languages of vendor/modes.mjs, which isn't in the first
+// load: the first file in one fetches it.
+const lateModes = ['typescript', 'go', 'rust', 'css', 'html', 'dockerfile'];
+
+// loadLanguage fetches lang's mode, if languageFor hasn't it yet, then calls
+// done. It says whether it had to: nothing is called when it didn't.
+export function loadLanguage(lang, done) {
+  if (!lateModes.includes(lang) || otherModes[lang]) return false;
+  import('./vendor/modes.mjs').then((m) => { Object.assign(otherModes, m); done(); }).catch(() => { /* stays plain text */ });
+  return true;
 }

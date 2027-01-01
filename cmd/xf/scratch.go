@@ -24,8 +24,8 @@ import (
 	"github.com/ashish10alex/xf/internal/web"
 )
 
-// noEngine is the engine of xf scratch outside a project: it compiles
-// nothing, and reports a project with no actions.
+// noEngine is the engine of xf scratch outside a project, and of a plain
+// folder: it compiles nothing, and reports a project with no actions.
 type noEngine struct{}
 
 func (noEngine) Subscribe() (<-chan engine.State, func()) {

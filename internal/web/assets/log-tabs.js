@@ -1,7 +1,7 @@
 // The log pane's tabs: the run's log, its jobs, the kept runs, the
 // preview of an action's rows (preview.js) and the terminal's shells.
 
-import { S, copy, get, hooks, openLink, post, redraw, say, setFocus, showTerm, termFocused, togglePanel } from './state.js';
+import { S, copy, get, hooks, openLink, plainFolder, post, redraw, say, setFocus, showTerm, termFocused, togglePanel } from './state.js';
 
 export const hasTabs = () => S.caps.history;
 
@@ -12,6 +12,7 @@ export function jobsShown() {
 
 // logTabs are the log pane's tabs, in the order ⌥⌘→ and t go round them.
 export function logTabs() {
+  if (plainFolder()) return [S.caps.terminal ? 'term' : 'log']; // nothing runs there to log
   const tabs = hasTabs() ? ['log', 'jobs', 'history'] : ['log'];
   if (S.caps.scratch) tabs.push('preview');
   if (S.caps.terminal) tabs.push('term');

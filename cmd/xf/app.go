@@ -32,10 +32,11 @@ func runApp(args []string) error {
 	pf := addProjectFlags(fs)
 	sf := addSettingFlags(fs, config.Keys...)
 	port := fs.Int("port", 0, "the `port` to listen on, on 127.0.0.1 (default: any free port)")
-	commandUsage(fs, "xf app [flags]\n       xf app install [--dir dir]\n       xf app uninstall [--dir dir]",
+	commandUsage(fs, "xf app [flags] [folder or file]\n       xf app install [--dir dir]\n       xf app uninstall [--dir dir]",
 		"Open xf web in a Mac app of its own: native windows with xf's icon in the Dock\n"+
 			"and ⌘Tab, rather than a browser's. It opens the project in the working directory\n"+
-			"(or --dir), or outside any project, the projects xf has opened.\n"+
+			"(or --dir), or outside any project, the projects xf has opened. Like xf web, it\n"+
+			"takes a folder or a file to open.\n"+
 			"xf app install writes xf.app in ~/Applications (or --dir), which starts it from\n"+
 			"Spotlight, Launchpad or the Dock with no terminal; it runs the xf that installed\n"+
 			"it, so an upgrade of that xf is the app's too. xf app uninstall removes it.\n"+
@@ -43,8 +44,9 @@ func runApp(args []string) error {
 	if help, err := parseArgs(fs, args); help || err != nil {
 		return err
 	}
-	if fs.NArg() > 0 {
-		return fmt.Errorf("unexpected arguments: %v (see xf app --help)", fs.Args())
+	path, err := pathArg(fs, pf, false)
+	if err != nil {
+		return err
 	}
 	if v := *sf.values[config.KeyWebAutoExitSeconds]; v != "" {
 		if err := config.Check(config.KeyWebAutoExitSeconds, v); err != nil {
@@ -54,7 +56,7 @@ func runApp(args []string) error {
 	if runtime.GOOS != "darwin" {
 		return macapp.ErrNotMac
 	}
-	return startWeb(pf, sf, webStart{cmdName: "xf app", port: *port, native: true})
+	return startWeb(pf, sf, webStart{cmdName: "xf app", port: *port, native: true, path: path})
 }
 
 // parseEnv reads env -0's output after mark, leaving out the variables

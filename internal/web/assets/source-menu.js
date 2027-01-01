@@ -15,7 +15,7 @@
 // the rest always show, dimmed with the reason when they can't be done.
 
 import * as cm from './vendor/codemirror.mjs';
-import { S, redraw, hooks, copy, onMac, absPath, openLink, say } from './state.js';
+import { S, redraw, hooks, copy, onMac, absPath, openLink, plainFolder, say } from './state.js';
 import { SRC, isLibraryFile } from './source.js';
 import { vimKey, clipCopy, clipText, jumpToError } from './editor.js';
 import { hunkUnder, undoHunk, stageHunk, jumpToHunk } from './git-hunks.js';
@@ -123,7 +123,7 @@ async function itemsFor(view, range, wasInsert) {
   // The table items take the ref under the cursor, else this file's action
   // (as y and u do in the actions pane). No key is shown for those: in the
   // editor they type, or are vim's.
-  const ref = python ? null : await refUnder(view).catch(() => null);
+  const ref = python || plainFolder() ? null : await refUnder(view).catch(() => null);
   const name = ref ? '`' + [ref.project, ref.dataset, ref.table].filter(Boolean).join('.') + '`' : action ? '`' + action.id + '`' : '';
   const url = ref ? ref.consoleUrl : action ? action.consoleUrl : '';
   const table = [
@@ -150,7 +150,10 @@ async function itemsFor(view, range, wasInsert) {
   // The whole file's SQL and config block, whatever the click was on (ADR 0024).
   const fmt = [{ label: 'Format File', key: vimOn() ? ':format' : '', off: hooks.unformatable ? hooks.unformatable() : '', run: () => hooks.formatSource && hooks.formatSource(), stay: true }];
 
-  return [...nav, '-', ...move, '-', ...(git.length ? [...git, '-'] : []), ...table, '-', ...paths, '-', ...fmt, '-', ...clip];
+  // A plain folder has no refs or tables, and most of its files no format.
+  const folder = plainFolder();
+  return [...(folder && !python ? [] : [...nav, '-']), ...move, '-', ...(git.length ? [...git, '-'] : []), ...(folder ? [] : [...table, '-']), ...paths, '-',
+    ...(folder && fmt[0].off ? [] : [...fmt, '-']), ...clip];
 }
 
 // noTable is why there is no table to open: an operation without

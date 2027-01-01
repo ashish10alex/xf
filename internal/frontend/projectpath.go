@@ -27,8 +27,9 @@ type PathRow struct {
 	// for a folder row the typed folder and the folder's name.
 	Root string `json:"root,omitempty"`
 	Path string `json:"path"`
-	// Backend is the tool whose project Root is the root of, "" for
-	// none. A root of both tools has a row for each.
+	// Backend is the tool whose project Root is the root of, backend.Folder
+	// for the row that opens it as a plain folder, "" for none. A root of
+	// both tools has a row for each.
 	Backend string `json:"backend,omitempty"`
 	// Folder is a row of the folders the query completes to, not the
 	// folder typed; More, the row saying how many more there are.
@@ -140,7 +141,8 @@ func PathRows(home, q string, remembered []session.Project) []PathRow {
 }
 
 // folderRows are the rows of the folder at root, typed as path: one for
-// each tool whose project root it is, or one saying why it is none.
+// each tool whose project root it is, or one saying why it is none, and
+// for the folder typed (folder false) one that opens it as a plain folder.
 func folderRows(root, path string, folder bool, known map[string]string) []PathRow {
 	row := PathRow{Root: root, Path: path, Folder: folder}
 	info, err := os.Stat(root)
@@ -173,10 +175,19 @@ func folderRows(root, path string, folder bool, known map[string]string) []PathR
 	if i := strings.Index(row.Why, "; run xf"); i >= 0 {
 		row.Why = row.Why[:i] // the hint is for the command line
 	}
+	out = []PathRow{row}
 	if !folder {
-		row.Note = "not a project"
+		out[0].Note = "not a project"
+		// It can still be opened to edit its files (ADR 0054).
+		if backend.CheckFolder(root) == nil {
+			note := "edit its files"
+			if row.Note != "" {
+				note += " · " + row.Note
+			}
+			out = append(out, PathRow{Root: root, Path: path, Backend: backend.Folder, Note: note})
+		}
 	}
-	return []PathRow{row}
+	return out
 }
 
 // separators are the characters a path query's folders are split by.

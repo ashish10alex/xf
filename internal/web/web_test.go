@@ -762,7 +762,7 @@ func TestPickerPath(t *testing.T) {
 	for _, r := range b.Paths {
 		got = append(got, r.Path+" "+r.Backend)
 	}
-	want := []string{"~/repos/ ", "~/repos/both dataform", "~/repos/both dbt", "~/repos/shop dbt", "~/repos/plain "}
+	want := []string{"~/repos/ ", "~/repos/ folder", "~/repos/both dataform", "~/repos/both dbt", "~/repos/shop dbt", "~/repos/plain "}
 	if !slices.Equal(got, want) || b.Total != 1 || len(b.Picker) != 0 {
 		t.Fatalf("paths = %q (total %d), want %q", got, b.Total, want)
 	}
@@ -780,6 +780,9 @@ func TestPickerPath(t *testing.T) {
 	if code := pick(plain, "dbt"); code != http.StatusUnprocessableEntity {
 		t.Errorf("a folder of no project: %d, want 422", code)
 	}
+	if code := pick(filepath.Join(plain, "nope"), "folder"); code != http.StatusUnprocessableEntity {
+		t.Errorf("a plain folder that isn't there: %d, want 422", code)
+	}
 	if code := pick("repos/both", "dbt"); code != http.StatusNotFound {
 		t.Errorf("a relative path: %d, want 404", code)
 	}
@@ -789,6 +792,10 @@ func TestPickerPath(t *testing.T) {
 	postJSON(t, c, ts.URL+"/api/close", nil, nil)
 	if code := pick(shop+string(filepath.Separator), "dbt"); code != http.StatusOK || opened[1].Root != shop {
 		t.Errorf("a remembered project by another spelling: %d, opened %+v, want it as remembered", code, opened[1])
+	}
+	postJSON(t, c, ts.URL+"/api/close", nil, nil)
+	if code := pick(plain, "folder"); code != http.StatusOK || len(opened) != 3 || opened[2].Root != plain || opened[2].Backend != "folder" {
+		t.Errorf("a plain folder: %d, opened %+v", code, opened)
 	}
 }
 

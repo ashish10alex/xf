@@ -178,6 +178,7 @@ const logKey = (st) => st ? [st.head, st.branch, st.upstream, st.ahead, st.behin
 // reload has overtaken is dropped, so an old answer never stays on screen.
 let logSeq = 0;
 async function loadLog(more) {
+  if (G.st && G.st.notGit) return; // no commits to ask for
   const n = more ? logSeq : ++logSeq;
   const key = logKey(G.st);
   try {
