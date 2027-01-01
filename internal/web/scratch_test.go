@@ -94,6 +94,14 @@ func fakeScratchBQ(t *testing.T) (*bigquery.Client, *[]string) {
 				calls = append(calls, "JOB "+string(raw))
 			}
 			if req.Configuration.DryRun {
+				if strings.Contains(req.Configuration.Query.Query, "REJECTED") {
+					http.Error(w, `{"error":{"message":"Unrecognized name: REJECTED at [1:8]"}}`, 400)
+					return
+				}
+				if strings.Contains(req.Configuration.Query.Query, "DENIED") {
+					http.Error(w, `{"error":{"message":"Access Denied"}}`, 403)
+					return
+				}
 				bytes, stmt := "1000", "SELECT"
 				switch {
 				case strings.Contains(req.Configuration.Query.Query, "BIG"):
@@ -269,6 +277,16 @@ func TestScratchDryRunGuards(t *testing.T) {
 	}
 	if del := dry("DELETE FROM t WHERE TRUE"); !del.Writes || del.StatementType != "DELETE" {
 		t.Errorf("delete = %+v, want a write", del)
+	}
+	// Only a lone query BigQuery turns down is known to do nothing when run.
+	for sql, want := range map[string]bool{
+		"SELECT REJECTED;": true, "-- a note\nWITH x AS (SELECT REJECTED) SELECT * FROM x": true,
+		"SELECT DENIED": false, "DELETE FROM REJECTED WHERE TRUE": false,
+		"SELECT 1; DELETE FROM t WHERE REJECTED": false, "CREATE TABLE d.t AS SELECT 1; SELECT REJECTED": false,
+	} {
+		if v := dry(sql); v.OK || v.Error == "" || v.Rejected != want {
+			t.Errorf("%s: %+v, want rejected %v", sql, v, want)
+		}
 	}
 	if empty := dry("  "); empty.OK || empty.Error == "" {
 		t.Errorf("empty = %+v", empty)

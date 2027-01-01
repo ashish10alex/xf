@@ -195,8 +195,9 @@ Its other ctrl keys are vim's (`ctrl+v` selects a block, `ctrl+d` scrolls half a
 `cmd+shift+p` (`ctrl+shift+p` elsewhere) opens the palette on Scratch's own commands, from the editor too: run or cancel, a new or deleted scratch, its project or location, *Format*, refreshing what is known of tables, the recent results, the result's CSV, its job in BigQuery, clearing filters or sort, copying a cell or row, the scratch list and results, the theme, the settings, switching project and going back.
 Cancelled, it gives the keys back to where they were.
 
-While you edit, a dry run shows what the query would scan; it never blocks a run.
+While you edit, a dry run shows what the query would scan.
 It turns amber at 20 GiB and red at 50 GiB, where running asks first; any statement that isn't a `SELECT` (DML, DDL, scripts) asks too.
+When the dry run fails, so the size isn't known, running dry runs it again and asks if that fails too; a lone `SELECT` BigQuery rejects (a typo, a table that isn't there) runs without asking, to show its error, as it scans nothing.
 Set `scratchWarnGB` and `scratchConfirmGB` in `.xf/config.json` to change the sizes.
 Results page in from BigQuery 500 rows at a time as you scroll; INT64, NUMERIC and BIGNUMERIC keep every digit, TIMESTAMPs show microseconds, and nested values show as the BigQuery console shows them: a STRUCT column as a column per field (`EVENT.ID`, `EVENT.AT`), and an array's elements as lines down its row, the row's other columns on its first line.
 JSON, RANGE, GEOGRAPHY, INTERVAL and BYTES have their own cells; click any cell for its column's whole value as a tree.

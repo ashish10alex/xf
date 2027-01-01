@@ -1639,12 +1639,13 @@ export function scheduleDry(ms, tab = activeTab()) {
 
 // dryRunNow dry-runs the scope, the SQL the next run would run, and
 // resolves with the answer. Edits made while it runs start a later one;
-// this one's answer is then not shown.
-export async function dryRunNow(tab = activeTab()) {
+// this one's answer is then not shown. retry asks again after a failure.
+export async function dryRunNow(tab = activeTab(), retry = false) {
   if (!tab || tab.closed || !tab.cur || tab !== activeTab() || !ed || ed.block()) return null;
   const sql = ed.scope();
   if (!sql.trim()) { tab.dry = null; redraw(); return null; }
-  if (tab.dry && tab.dry.sql === sql && !tab.dry.stale) return tab.dryPromise || tab.dry;
+  const failed = tab.dry && !tab.dry.pending && !tab.dry.ok;
+  if (tab.dry && tab.dry.sql === sql && !tab.dry.stale && !(retry && failed)) return tab.dryPromise || tab.dry;
   const seq = ++tab.drySeq;
   const keep = tab.dry && tab.dry.sql !== sql ? { ...tab.dry, stale: true } : tab.dry;
   tab.dry = { ...(keep || {}), sql, pending: true };
@@ -1804,7 +1805,7 @@ export function showJob(ctx, job, sql, fresh) {
 }
 
 // runScratch runs the scope, asking first when the dry run says it costs a
-// lot or changes data. force skips the asking.
+// lot or changes data, or can't say. force skips the asking.
 export async function runScratch(force) {
   const tab = activeTab();
   if (!tab.cur || !ed) return;
@@ -1817,20 +1818,26 @@ export async function runScratch(force) {
   await flushSave(tab);
   if (tab.closed) return;
   if (!force) {
-    const d = await dryRunNow(tab);
+    const d = await dryRunNow(tab, true);
     if (tab.closed) return;
-    if (d && d.ok) {
-      const why = [];
+    const unknown = 'so what this scans, and whether it changes data, isn\'t known';
+    const why = [];
+    let danger = true;
+    if (!d || d.sql !== sql) why.push(`The dry run wasn't of this SQL, ${unknown}.`);
+    else if (!d.ok) {
+      if (!d.rejected) why.push(`The dry run failed, ${unknown}: ${(d.error || 'no reason given').split('\n')[0]}`);
+    } else {
+      danger = d.bytes >= d.confirmBytes || d.writes;
       if (d.bytes >= d.confirmBytes) why.push(`The dry run says this scans ${fmtBytes(d.bytes)}${d.cost ? ` (≈ ${d.cost} on demand)` : ''}.`);
       if (d.writes) why.push(`This is ${d.statementType === 'SCRIPT' ? 'a script, which may change data' : 'a ' + d.statementType + ' statement, which changes data'}${d.tables && d.tables.length ? ': it reads ' + d.tables.slice(0, 3).join(', ') + (d.tables.length > 3 ? '…' : '') : ''}.`);
-      if (why.length) {
-        // The prompt takes its answer from the page's keys, which the
-        // editor would otherwise swallow.
-        if (tab === activeTab()) { ed.blur(); SC.focus = 'results'; }
-        tab.confirm = { sql, why, danger: d.bytes >= d.confirmBytes || d.writes };
-        redraw();
-        return;
-      }
+    }
+    if (why.length) {
+      // The prompt takes its answer from the page's keys, which the
+      // editor would otherwise swallow.
+      if (tab === activeTab()) { ed.blur(); SC.focus = 'results'; }
+      tab.confirm = { sql, why, danger };
+      redraw();
+      return;
     }
   }
   tab.confirm = null;

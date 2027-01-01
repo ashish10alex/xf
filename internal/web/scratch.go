@@ -618,8 +618,12 @@ func selectColumns(d dialect, proj, dataset, table string, schema []warehouse.Co
 // ---- the dry run ----
 
 type scratchDryView struct {
-	OK            bool   `json:"ok"`
-	Error         string `json:"error,omitempty"`
+	OK    bool   `json:"ok"`
+	Error string `json:"error,omitempty"`
+	// Rejected says BigQuery turned down a lone query, as it would the run:
+	// nothing would be scanned or changed. After any other failure the page
+	// asks before it runs.
+	Rejected      bool   `json:"rejected,omitempty"`
 	Auth          bool   `json:"auth,omitempty"`
 	AuthFix       *fix   `json:"authFix,omitempty"`
 	Bytes         int64  `json:"bytes"`
@@ -665,6 +669,14 @@ func noDryRun(v scratchDryView, sql string) scratchDryView {
 	}
 	v.Text = "no dry run"
 	return v
+}
+
+// loneQuery says sql is one statement that only reads. A script's dry run can
+// fail where its run wouldn't (on a table an earlier statement creates), so
+// any semicolon but a last one makes it no lone query, in a string or not.
+func loneQuery(sql string) bool {
+	sql = strings.TrimRight(sql, "; \t\r\n")
+	return !strings.Contains(sql, ";") && warehouse.StatementType(sql) == "SELECT"
 }
 
 // readOnlyStatements are the statement types that change nothing.
@@ -748,6 +760,7 @@ func (p *projectState) scratchDryRun(w http.ResponseWriter, r *http.Request) {
 			v.Error = err.Error()
 			if apiErr, ok := errors.AsType[*warehouse.APIError](err); ok {
 				v.Error = apiErr.Message
+				v.Rejected = (apiErr.Status == http.StatusBadRequest || apiErr.Status == http.StatusNotFound) && loneQuery(req.SQL)
 			}
 		}
 		writeJSON(w, v)

@@ -18,6 +18,7 @@ import {
   tabLabel, tabLabels, onEdit, canCloseTab, saveScratchWorkspace, restoreScratchWorkspace,
 } from '../assets/scratch.js';
 
+let dryAnswer; // the dry run's answer, when a test sets one
 const okJSON = (v) => ({ ok: true, status: 200, text: async () => JSON.stringify(v), json: async () => v });
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
@@ -59,6 +60,7 @@ beforeEach(() => {
   cancels = [];
   createdSeq = 0;
   jobHandlers = {};
+  dryAnswer = null;
   ed = makeMockEditor();
   setEditor(ed);
 
@@ -97,6 +99,7 @@ beforeEach(() => {
       return okJSON({ ok: true });
     }
     if (u === '/api/scratch/dryrun') {
+      if (dryAnswer) return okJSON(dryAnswer());
       return okJSON({ ok: true, bytes: 100, warnBytes: 1e9, confirmBytes: 2e9, writes: false, statementType: 'SELECT' });
     }
     if (u === '/api/scratch/run') {
@@ -233,6 +236,33 @@ test('queries can run concurrently across tabs and finish independently', async 
   assert.equal(tabB.run.phase, 'done');
   assert.deepEqual(tabB.run.rows, [['job_scratch_b']]);
   assert.equal(anyRunning(), false);
+});
+
+test('a run asks first when its dry run failed, unless BigQuery rejected a lone query', async () => {
+  await openScratchView('scratch_a');
+  const tab = activeTab();
+  let asked = 0;
+  dryAnswer = () => { asked++; return { ok: false, error: 'Access Denied\nmore', bytes: 0, writes: false }; };
+  await runScratch();
+  assert.equal(tab.run, null, 'nothing ran');
+  assert.match(SC.confirm.why[0], /dry run failed.*isn't known: Access Denied$/);
+  assert.equal(SC.confirm.danger, true);
+  dismissConfirm();
+
+  // The failure isn't kept: running again dry runs again.
+  await runScratch();
+  assert.equal(asked, 2);
+  assert.equal(tab.run, null);
+  await confirmRun();
+  assert.ok(tab.run, 'a yes runs it');
+  await tick(); await tick();
+
+  tab.run = null;
+  dryAnswer = () => ({ ok: false, rejected: true, error: 'Syntax error', bytes: 0, writes: false });
+  await runScratch();
+  assert.equal(SC.confirm, null);
+  assert.ok(tab.run, 'its run shows the error');
+  await tick(); await tick();
 });
 
 test('closing a tab with a running query asks confirmation and cancels on confirm', async () => {
