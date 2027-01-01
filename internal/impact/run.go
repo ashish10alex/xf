@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -122,6 +123,7 @@ type Result struct {
 	lineageOK      int
 	lineagePartial int
 	lineageFailed  int
+	lineageDenied  []string // projects, sorted
 }
 
 // inBatches runs run on every item with up to size workers running at once,
@@ -239,7 +241,14 @@ func Build(ctx context.Context, candidates []Candidate, src Readers, rctx Reader
 	var lineageOK, lineagePartial, lineageFailed atomic.Int64
 	// countLineage counts a lookup for the lineage channel's coverage; the
 	// view-definition scan has a status of its own.
+	var deniedMu sync.Mutex
+	denied := map[string]bool{}
 	countLineage := func(links []lineage.ColumnLink, err error) {
+		for _, p := range lineage.DeniedProjects(err) {
+			deniedMu.Lock()
+			denied[p] = true
+			deniedMu.Unlock()
+		}
 		switch {
 		case err == nil || lineage.OnlyViewScanFailed(err):
 			lineageOK.Add(1)
@@ -420,6 +429,7 @@ func Build(ctx context.Context, candidates []Candidate, src Readers, rctx Reader
 		lineageOK:      int(lineageOK.Load()),
 		lineagePartial: int(lineagePartial.Load()),
 		lineageFailed:  int(lineageFailed.Load()),
+		lineageDenied:  slices.Sorted(maps.Keys(denied)),
 	}
 	for _, t := range atRisk {
 		t.Columns = SortColumns(t.Columns)
@@ -491,7 +501,8 @@ type Deps struct {
 	// falls back to g.Warehouse, then BigQuery.
 	Warehouse string
 	// AuthAccount returns the active warehouse/GCP account email for report
-	// hints when a dry run is denied. Optional; called only on access denial.
+	// hints when a dry run or a lineage search is denied. Optional; called
+	// only then.
 	AuthAccount func(ctx context.Context) string
 	// DisablePreOps leaves Dataform pre_operations out of dry-run scripts.
 	DisablePreOps bool
@@ -560,6 +571,26 @@ func producesTable(a *project.Action) bool {
 // tableTypes are the types of deleted actions that had a table to lose:
 // the compile output's, and dbt's action kinds.
 var tableTypes = map[string]bool{"table": true, "view": true, "incremental": true, project.KindMaterializedView.String(): true}
+
+// ChangedModels counts the tables, views and incremental tables of g that
+// res changes, and those it deletes: what column impact compares. A renamed
+// action and the one it was renamed from are one change.
+func ChangedModels(res *changes.Result, g *project.Graph) int {
+	n := 0
+	changed := map[project.ActionID]bool{}
+	for _, c := range res.Changed {
+		if a := g.Actions[c.ID]; a != nil && producesTable(a) {
+			changed[c.ID] = true
+			n++
+		}
+	}
+	for _, d := range res.Deleted {
+		if tableTypes[d.Type] && !changed[d.RenamedTo] {
+			n++
+		}
+	}
+	return n
+}
 
 // actionSQL is everything the action runs, incremental runs included, for
 // checking whether it still names a column.
@@ -817,13 +848,6 @@ func Run(ctx context.Context, res *changes.Result, g *project.Graph, deps Deps, 
 			}
 		}
 	}
-	// A renamed action and the one it was renamed from are one change.
-	pairs := 0
-	for _, d := range deleted {
-		if d.RenamedTo != "" && changedTables[string(d.RenamedTo)] {
-			pairs++
-		}
-	}
 	against := projectsOf(candidates, deps.ProdTarget != nil)
 	var deniedTables []string
 	var anyAccessDenied bool
@@ -840,14 +864,15 @@ func Run(ctx context.Context, res *changes.Result, g *project.Graph, deps Deps, 
 	}
 	slices.Sort(deniedTables)
 	var authAccount string
-	if anyAccessDenied && deps.AuthAccount != nil {
+	if (anyAccessDenied || len(result.lineageDenied) > 0) && deps.AuthAccount != nil {
 		actx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		authAccount = strings.TrimSpace(deps.AuthAccount(actx))
 		cancel()
 	}
 	report := &Report{
 		Comparison:   ComparisonOf(res),
-		ChangedCount: len(changed) + len(deleted) - pairs,
+		NoChanges:    res.OnDefaultMessage(),
+		ChangedCount: ChangedModels(res, g),
 		AtRisk:       result.AtRisk,
 		Safe:         result.Safe,
 		New:          result.New,
@@ -923,6 +948,7 @@ func buildCoverage(wh string, against []string, res *Result, deps Deps, inRepo r
 			Source:   lineageSource,
 			Projects: lineageProjects,
 			Status:   lineageStatus,
+			Denied:   res.lineageDenied,
 		},
 	}
 	if !deps.OnDemand || deps.VerifyOnDemand {

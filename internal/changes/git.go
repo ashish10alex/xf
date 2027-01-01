@@ -118,6 +118,11 @@ func ResolveBase(ctx context.Context, dir, branch string, head Head) (Base, erro
 	return b, nil
 }
 
+// HeadCommit is the SHA checked out in dir.
+func HeadCommit(ctx context.Context, dir string) (string, error) {
+	return git(ctx, dir, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
+}
+
 // ChangedFiles lists the files under dir, relative to it and with forward
 // slashes, that differ from the merge-base of branch and HEAD or that git
 // doesn't track yet. Without that merge-base (no such branch) they are the

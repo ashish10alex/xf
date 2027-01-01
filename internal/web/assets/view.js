@@ -1481,6 +1481,7 @@ function projectHelp() {
   if (c.run) run.push(['r', 'run']);
   if (c.changed) run.push(['R', 'run changed actions']);
   if (c.run) run.push(['T', 'run tags']);
+  if (c.impact || c.cost) run.push(['Check this branch', st.checkNames() + ', with one press (the button over the panes, or ' + st.commandsKey + ' Check: this branch)']);
   if (c.impact) run.push(['I', 'column impact of changes']);
   if (c.cost) run.push(['C', 'query cost of changes']);
   if (c.check) run.push(['K', 'check the model on the Databricks SQL warehouse (starts it when stopped)']);
@@ -2281,7 +2282,7 @@ export function ImpactPipeline({ steps, signature }) {
   </div>`;
 }
 
-function ImpactReport({ o }) {
+export function ImpactReport({ o }) {
   const r = o.report;
   const pg = r && r.page;
   if (!pg) return null;
@@ -2294,7 +2295,9 @@ function ImpactReport({ o }) {
         ? html`<${ImpactPipeline} steps=${pg.Pipeline} signature=${r.signature} />`
         : pg.Explain && html`<p class="explain">${raw(pg.Explain)}</p>`}
       ${r.unset && html`<p class="warn">${r.unset}</p>`}
-      ${r.empty ? html`<p class="dim">No table, view or incremental table changed.</p>` : wrapTable(html`<table class="grid ledger">
+      ${pg.Access && html`<p class="imp-access"><span class="warn">⚠ ${pg.Access.Text}</span>
+        <button type="button" class="run-btn" title=${pg.Access.Request} onClick=${() => { st.copy(pg.Access.Request, 'copied a request to send to an admin'); }}>Copy a request for an admin</button></p>`}
+      ${r.empty ? pg.Verdict !== 'none' && html`<p class="dim">No table, view or incremental table changed.</p>` : wrapTable(html`<table class="grid ledger">
         <thead><tr><th>#</th><th></th><th>Model</th><th>What changed</th><th>Who is affected</th></tr></thead>
         <tbody>${pg.Rows.map((row) => html`<tr>
           <td class="dim">${row.Number}</td><td><span class=${'mark m-' + row.Class}>${row.Label}</span></td>
@@ -2478,6 +2481,7 @@ function NotEstimated({ n }) {
 
 function ProdPrompt() {
   const p = S.prod;
+  const busy = st.prodBusy(p);
   useTick(p.saving, 100);
   const key = (e) => {
     e.stopPropagation(); // the prompt has the keys
@@ -2489,13 +2493,13 @@ function ProdPrompt() {
     <div class="prod" tabindex="-1" onKeyDown=${key}>
       <p class="dim">The checks compare the branch with the tables this project's prod runs build. Left empty, they use its default targets: if those are dev tables, a run of the branch there hides what it drops.</p>
       <p>Where this project's prod runs build:</p>
-      <${ProdForm} holder=${p} options="" disabled=${p.saving} focus=${true} suggest=${true}
-        onInput=${() => { p.err = ''; }} onDone=${(enter) => { if (enter && !p.saving) st.answerProd(false); }} />
+      <${ProdForm} holder=${p} options="" disabled=${busy} focus=${true} suggest=${true}
+        onInput=${() => { p.err = ''; }} onDone=${(enter) => { if (enter) st.answerProd(false); }} />
       ${p.saving && html`<p class="warn">${spinner()} ${empty ? 'saving…' : 'compiling with these options…'}</p>`}
       ${p.err && html`<pre class="error">${errLines}</pre><p class="dim">More flags are flags of dataform compile, such as --vars=env=prod.</p>`}
       <div class="buttons">
-        <button class="run-btn" disabled=${p.saving} onClick=${() => st.answerProd(false)}><kbd>enter</kbd> save to .xf/config.json</button>
-        <button class="plain" onClick=${() => st.answerProd(true)}><kbd>esc</kbd> not now</button>
+        <button class="run-btn" disabled=${busy} onClick=${() => st.answerProd(false)}><kbd>enter</kbd> save to .xf/config.json</button>
+        <button class="plain" disabled=${busy} onClick=${() => st.answerProd(true)}><kbd>esc</kbd> not now</button>
       </div>
     </div>
   <//>`;
@@ -2855,6 +2859,26 @@ function RightPane({ children }) {
   </section>`;
 }
 
+// BranchCheck is the line over the panes that checks the branch: the
+// button, what changed and what is billed (ADR 0010). It takes its room
+// from the panes, so it is one line, or a few on a narrow window.
+export function BranchCheck() {
+  if (st.plainFolder() || !(S.caps.impact || S.caps.cost)) return null;
+  if (S.branch && !S.branch.length) return null; // not a git repository
+  const { count, compared, none } = st.branchLine();
+  const [bills, more] = none ? ['', ''] : st.branchBills();
+  const names = st.checkNames();
+  // A press leaves the focus where it was, so the editor has it on coming
+  // back; on the button, enter and space are its own, not the panes'.
+  return html`<section class="branch-check" aria-label="Check this branch">
+    <button type="button" class="run-btn" aria-describedby=${bills ? 'bc-what bc-bills' : 'bc-what'} title=${names[0].toUpperCase() + names.slice(1) + ' of what this branch changes' + (!bills && more ? '. ' + more : '')}
+      onMouseDown=${(e) => e.preventDefault()} onKeyDown=${(e) => { if (e.key === 'Enter' || e.key === ' ') e.stopPropagation(); }}
+      onClick=${() => { st.checkBranch(); redraw(); }}>Check this branch</button>
+    <span id="bc-what" class=${'bc-what' + (none ? ' bc-none' : '')} title=${none || [count, compared].filter(Boolean).join(' · ')}>${none || html`${count && html`<b>${count}</b>`}${count && compared ? ' · ' : ''}<span class="dim">${compared}</span>`}</span>
+    ${bills && html`<span id="bc-bills" class="bc-bills dim" title=${more}>${bills}</span>`}
+  </section>`;
+}
+
 // Project lays the panes out: when the source pane is open it takes the full
 // height on the left (1) while actions, lineage, run and the compiled SQL
 // sit inside the right-hand pane (2); the log spans the full width across the bottom.
@@ -2900,6 +2924,7 @@ function Project() {
   return html`<div class="app">
     <div class=${'compile-bar' + (compiling ? ' on' : '')}></div>
     ${!S.setupDismissed && html`<${AuthWarning} cls="project-setup-warn" onDismiss=${() => { S.setupDismissed = true; redraw(); }} />`}
+    ${!S.zoomed && html`<${BranchCheck} />`}
     ${body}
     <div class="loc" ref=${() => T.drawn && T.drawn()}></div>
     <${StatusLine} />

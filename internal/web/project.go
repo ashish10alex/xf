@@ -45,6 +45,8 @@ type projectState struct {
 	hub  *hub
 	save func(session.Session)
 	tool string
+	// ctx is the project's, done once it has closed, which stop does.
+	ctx  context.Context
 	stop func()
 	// name is what the project goes by (projectName), and worktree where
 	// it is when in a worktree, fixed while it is open.
@@ -171,6 +173,20 @@ type projectState struct {
 	// base is the branch R, I and C compare with: deps.DefaultBranch until
 	// b or the settings page changes it (see base.go).
 	base string
+	// comparing is what the checkout compares with now and head its commit,
+	// read at open and again when git moves (readComparison): nil until
+	// read, and empty when they can't be. headWatched is set while a move
+	// would be seen, and movedAt from when the commit moved until the files
+	// it brought are known to be compiled (see branchChangesLocked).
+	comparing   *changes.Base
+	head        string
+	headWatched bool
+	movedAt     time.Time
+	settle      *time.Timer // calls headSettled for movedAt
+	compareMu   sync.Mutex  // one readComparison at a time
+	// priming is set while primeWhileAsked runs, and primeAgain when it is to
+	// ask the engine once more.
+	priming, primeAgain bool
 
 	run runState
 	// def is defer to prod (defer.go).
@@ -226,7 +242,7 @@ func newProjectState(deps frontend.Deps, h *hub, save func(session.Session)) *pr
 	p.sess.Root = deps.Root
 	p.st.Compiling, p.st.Started = true, deps.Now()
 	ctx, cancel := context.WithCancel(context.Background())
-	p.stop = cancel
+	p.ctx, p.stop = ctx, cancel
 	states, unsubscribe := deps.Engine.Subscribe()
 	go func() {
 		defer unsubscribe()
@@ -246,9 +262,7 @@ func newProjectState(deps frontend.Deps, h *hub, save func(session.Session)) *pr
 		go p.followEditor(ctx)
 	}
 	go p.watchFiles(ctx)
-	if deps.ChangedActions != nil {
-		go p.primeChanges()
-	}
+	p.primeChanges()
 	go p.loadHistory()
 	go p.watchHead(ctx)
 	go p.watchSCM(ctx)
@@ -261,6 +275,9 @@ func (p *projectState) close() {
 	p.mu.Lock()
 	run := p.run
 	terms := p.terms
+	if p.settle != nil {
+		p.settle.Stop()
+	}
 	p.mu.Unlock()
 	for _, t := range terms {
 		t.close()
@@ -317,14 +334,6 @@ func cloneSession(s session.Session) session.Session {
 		s.Inspector = m
 	}
 	return s
-}
-
-// primeChanges tells the engine the default branch once, so the markers
-// show when a base compiled earlier today is on disk.
-func (p *projectState) primeChanges() {
-	ctx, cancel := context.WithTimeout(context.Background(), changedTimeout)
-	defer cancel()
-	_, _ = p.deps.ChangedActions(ctx, changesRequest(p.baseBranch(), false, false))
 }
 
 // setState takes the engine's state. A new compile drops the failed dry
@@ -461,6 +470,9 @@ type stateView struct {
 	Changed    []project.ActionID `json:"changed"`
 	Comparison string             `json:"comparison,omitempty"`
 	ImpactSig  string             `json:"impactSig,omitempty"`
+	// BranchChanges is what the branch changes, which Check this branch
+	// counts; nil while that isn't known to be current.
+	BranchChanges *branchChanges `json:"branchChanges,omitempty"`
 	// Editor is the editor's active file, "" when none said.
 	Editor string `json:"editor,omitempty"`
 	// Defer is whether defer to prod is on, and DeferError why it isn't
@@ -500,6 +512,7 @@ func (p *projectState) stateViewLocked() stateView {
 		}
 		v.Comparison = c.Comparison()
 	}
+	v.BranchChanges = p.branchChangesLocked()
 	errs, auth := p.dryRunErrorsLocked()
 	v.DryRunErrors, v.DryRunAuth, v.DryRunByFile = len(errs), auth, dryRunsByFile(errs)
 	v.Warnings = len(p.warningsLocked())

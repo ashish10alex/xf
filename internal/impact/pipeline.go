@@ -493,6 +493,9 @@ func BuildPipeline(r *Report, l Ledger) []PipelineStep {
 }
 
 func ledgerVerdict(r *Report, l Ledger) string {
+	if r.NoChanges != "" && len(l.Rows) == 0 {
+		return "none"
+	}
 	v := "ok"
 	if l.HasVerdict {
 		v = map[Severity]string{

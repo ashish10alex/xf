@@ -181,7 +181,8 @@ type State struct {
 	Changes *changes.Result
 	// ImpactSignature is Changes' impact.Signature, when column impact or
 	// query cost is on: a report on the working tree with another
-	// signature is out of date.
+	// signature is out of date. It is "" from when a compile replaces Graph
+	// until Changes, still the last graph's, have been worked out again.
 	ImpactSignature string
 	// Defer is whether defer to prod is on (see Engine.SetDefer).
 	Defer bool
@@ -218,7 +219,7 @@ func (s State) Finish(g *project.Graph, err error, took time.Duration, at time.T
 	default:
 		s.Err, s.Errors, s.Stale = nil, g.Errors, false
 		s.Graph, s.CompiledAt, s.Took = g, at, took
-		s.Saved = false
+		s.Saved, s.ImpactSignature = false, ""
 	}
 	return s
 }
@@ -247,9 +248,13 @@ type Engine struct {
 	mu     sync.Mutex
 	state  State
 	// branch is the default branch Changes are worked out against, set by
-	// the last ChangedActions request; "" until one.
+	// the last ChangedActions request without Compile; "" until one.
 	branch string
-	subs   map[*subscriber]struct{}
+	// changesRuns counts the times the working tree's Changed Actions were
+	// worked out, and changesShown is the number of the last one shown, with
+	// a result or none (see setChanges).
+	changesRuns, changesShown uint64
+	subs                      map[*subscriber]struct{}
 	// firstDone is closed once the first compile has finished, good or not,
 	// or at Start when there is nothing to compile or a current saved
 	// compile was loaded.
@@ -608,8 +613,10 @@ var ErrNoChanges = errors.New("run changed is not available")
 // last good compile would hide the latest edits.
 var ErrStale = errors.New("the project has compile errors: fix them first (e shows them)")
 
-// ChangedActions works out the Changed Actions req asks for, and makes
-// req.DefaultBranch the branch State.Changes follows. For the working tree
+// ChangedActions works out the Changed Actions req asks for. Without
+// req.Compile it makes req.DefaultBranch the branch State.Changes follows.
+// With it, as a run or a check asks, it does so only when there is none yet:
+// the base may have been changed since that began. For the working tree
 // it waits for the first compile, and for the one under way when a staged
 // graph is on show, and compares the current graph; with
 // req.Compile it refuses while the project has compile errors. A base
@@ -627,7 +634,9 @@ func (e *Engine) changedActions(ctx context.Context, req changes.Request) (*chan
 	}
 	if req.DefaultBranch != "" {
 		e.mu.Lock()
-		e.branch = req.DefaultBranch
+		if !req.Compile || e.branch == "" {
+			e.branch = req.DefaultBranch
+		}
 		e.mu.Unlock()
 	}
 	if req.Head == changes.HeadPushed {
@@ -649,11 +658,25 @@ func (e *Engine) changedActions(ctx context.Context, req changes.Request) (*chan
 	if st.Graph == nil || st.Graph.HasErrors() {
 		return nil, nil, ErrStale
 	}
+	// Numbered after the waits above: what counts is when git is read.
+	e.mu.Lock()
+	e.changesRuns++
+	run := e.changesRuns
+	e.mu.Unlock()
 	res, err := e.cfg.Changes.Changes(ctx, req, st.Graph.JSON)
-	if err == nil {
-		e.setChanges(st.Graph, res)
+	if err != nil {
+		if ctx.Err() == nil { // nobody stopped it: as in refreshChanges
+			e.setChanges(st.Graph, nil, req.DefaultBranch, run)
+		}
+		return nil, st.Graph, err
 	}
-	return res, st.Graph, err
+	if !e.setChanges(st.Graph, res, req.DefaultBranch, run) && req.Compile {
+		// Too late to show, but the base it compiled is cached now, which a
+		// later run may have gone without. That run never compiles, so this
+		// happens once.
+		go e.refreshChanges(context.WithoutCancel(ctx), e.State().Graph)
+	}
+	return res, st.Graph, nil
 }
 
 // refreshChanges works out g's Changed Actions from cached bases only, once
@@ -663,6 +686,8 @@ func (e *Engine) changedActions(ctx context.Context, req changes.Request) (*chan
 func (e *Engine) refreshChanges(ctx context.Context, g *project.Graph) {
 	e.mu.Lock()
 	branch := e.branch
+	e.changesRuns++
+	run := e.changesRuns
 	e.mu.Unlock()
 	if branch == "" || e.cfg.Changes == nil {
 		return
@@ -674,21 +699,29 @@ func (e *Engine) refreshChanges(ctx context.Context, g *project.Graph) {
 	if err != nil {
 		res = nil // not a repository any more, a failed base, …: no markers
 	}
-	e.setChanges(g, res)
+	e.setChanges(g, res, branch, run)
 }
 
-// setChanges shows res as g's Changed Actions, unless a newer compile has
-// replaced g.
-func (e *Engine) setChanges(g *project.Graph, res *changes.Result) {
+// setChanges shows res, which run worked out against branch, as g's Changed
+// Actions; nil, when it failed or its base isn't cached, shows none. It
+// refuses, and says so, when a newer compile has replaced g, the base is
+// another branch now, or a later run shows already: that one read git
+// since, on another branch maybe.
+func (e *Engine) setChanges(g *project.Graph, res *changes.Result, branch string, run uint64) (ok bool) {
 	sig := ""
 	if res != nil && (e.cfg.Impact != nil || e.cfg.Cost != nil) {
 		sig = impact.Signature(res, g)
 	}
 	e.updateIf(func(s State) (State, bool) {
-		if s.Graph != g || s.Changes == res {
+		if s.Graph != g || branch != e.branch || run < e.changesShown {
+			return s, false
+		}
+		ok, e.changesShown = true, run
+		if s.Changes == res {
 			return s, false
 		}
 		s.Changes, s.ImpactSignature = res, sig
 		return s, true
 	})
+	return ok
 }

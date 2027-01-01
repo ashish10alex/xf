@@ -713,14 +713,14 @@ func CostReportWith(r *cost.Report, o cost.Options) CostView {
 	if p := r.PastRuns; p != nil {
 		v.Past, v.Footnote = pastView(r), PastFootnote
 		if len(p.Runs) == 0 {
-			v.Empty = "Nothing to show: the branch changes no model."
+			v.Empty = r.Empty()
 		} else {
 			v.Summary, v.Verdict = cost.Summary(r, o)
 		}
 		return v
 	}
 	if len(r.Actions) == 0 {
-		v.Empty = "Nothing to estimate: the branch changes no action with a query to dry run."
+		v.Empty = r.Empty()
 	} else {
 		v.Summary, v.Verdict = costVerdict(r, o)
 	}

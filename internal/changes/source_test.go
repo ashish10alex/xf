@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/ashish10alex/xf/internal/backend/dataform"
+	"github.com/ashish10alex/xf/internal/gitscm"
 	"github.com/ashish10alex/xf/internal/project"
 	"github.com/ashish10alex/xf/internal/testutil"
 )
@@ -273,12 +274,50 @@ func TestChangesOnDefaultBranch(t *testing.T) {
 	if !res.OnDefaultBranch || len(res.Changed) != 0 {
 		t.Fatalf("result = %+v", res)
 	}
-	if msg := res.NoChangesMessage(); !strings.HasPrefix(msg, "You're on main, the branch Run Changed compares against") {
-		t.Errorf("message = %q", msg)
+	const want = "You're on main, so there are no branch changes to check. Switch to a branch, or edit a model and run this again."
+	if msg := res.NoChangesMessage(); msg != want || res.OnDefaultMessage() != want {
+		t.Errorf("message = %q, %q", msg, res.OnDefaultMessage())
+	}
+	// The pushed commit has no edits in it, so editing a model wouldn't help.
+	res.Head = HeadPushed
+	if msg := res.OnDefaultMessage(); msg != "You're on main, so there are no branch changes to check. Switch to a branch and run this again." {
+		t.Errorf("pushed message = %q", msg)
+	}
+	res.Head = HeadWorktree
+	// Edits on main are changes like any other.
+	for name, d := range map[string]Diff{
+		"changed":  {Changed: []Changed{{ID: "p.d.a"}}},
+		"deleted":  {Deleted: []Deleted{{ID: "p.d.a"}}},
+		"declared": {Declared: []DeclChange{{}}},
+	} {
+		edited := *res
+		edited.Diff = d
+		if msg := edited.OnDefaultMessage(); msg != "" {
+			t.Errorf("%s on main: message = %q", name, msg)
+		}
 	}
 	res.OnDefaultBranch, res.HeadRef, res.BaseRef = false, "feat/orders", "origin/main"
 	if msg := res.NoChangesMessage(); msg != "No changed actions in feat/orders vs origin/main" {
 		t.Errorf("message = %q", msg)
+	}
+}
+
+// The default branch the message names is the one worked out for the
+// repository: master, where origin/HEAD points to it.
+func TestChangesOnADefaultBranchOfAnotherName(t *testing.T) {
+	t.Parallel()
+	r := newRepo(t)
+	r.git("branch", "-m", "main", "master")
+	r.git("update-ref", "refs/remotes/origin/master", "HEAD")
+	r.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/master")
+	branch, _ := gitscm.DefaultBranch(t.Context(), r.root, "")
+	fc := &fakeCompiler{}
+	res, err := r.source(fc, "").Changes(t.Context(), Request{DefaultBranch: branch, Head: HeadWorktree, Compile: true}, r.head(fc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if msg := res.OnDefaultMessage(); res.BaseRef != "origin/master" || !strings.HasPrefix(msg, "You're on master, so there are no branch changes to check.") {
+		t.Errorf("base %q, message = %q", res.BaseRef, msg)
 	}
 }
 

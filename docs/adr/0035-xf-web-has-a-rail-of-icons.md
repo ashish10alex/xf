@@ -13,6 +13,10 @@ The gear that sat on the first pane's border, top right, moved to the rail's foo
 
 The column's header lost its tabs (files, source control, search, projects) and its ✕, which the rail does: it is a title like every pane's, `0` and the view it shows, with that view's count (changed files, matches, open projects) and the tree's notes (not git, first 20000).
 
+Amended 2027-01-01 ([#16](https://github.com/ashish10alex/xf/issues/16)): an icon between the projects' and the terminal's opens the Checks page (ADR 0010), on the tab shown last.
+It stands for two keys, so its title names both, `Checks: column impact (I), query cost (C)`, or the one the project has.
+The page covers the rail, so the icon is never lit.
+
 ## Why
 
 Nothing on the page showed that the file tree, Search, Source Control, the other projects or the terminal were there: a new user, most of all one from VS Code who doesn't use vim's keys, had to know a key or find it in the palette.

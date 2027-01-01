@@ -74,12 +74,24 @@ func (r *Result) Title() string {
 }
 
 // NoChangesMessage explains an empty result. On the default branch itself
-// there is nothing to compare unless files were edited.
+// it is OnDefaultMessage.
 func (r *Result) NoChangesMessage() string {
-	if r.OnDefaultBranch {
-		return fmt.Sprintf("You're on %s, the branch Run Changed compares against, so there is nothing to compare. Switch to a feature branch, or edit files.", r.DefaultBranch)
+	return cmp.Or(r.OnDefaultMessage(), "No changed actions "+r.Comparison())
+}
+
+// OnDefaultMessage is what to say when the default branch itself is checked
+// out with nothing changed, so there is nothing to compare; "" otherwise. Run
+// Changed, column impact and query cost all say it, as "nothing to fix" would
+// read as a pass.
+func (r *Result) OnDefaultMessage() string {
+	if !r.OnDefaultBranch || len(r.Changed)+len(r.Deleted)+len(r.Declared) > 0 {
+		return ""
 	}
-	return "No changed actions " + r.Comparison()
+	next := "Switch to a branch, or edit a model and run this again."
+	if r.Head == HeadPushed { // edits aren't in it until they are pushed
+		next = "Switch to a branch and run this again."
+	}
+	return fmt.Sprintf("You're on %s, so there are no branch changes to check. %s", r.DefaultBranch, next)
 }
 
 // Find returns the change to action id, if it changed.

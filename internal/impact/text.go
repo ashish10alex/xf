@@ -129,6 +129,9 @@ func FormatText(r *Report, opts TextOptions) string {
 	b.WriteString(p.paint(plain(l.Title), ansiBold) + "\n")
 	// Green only when every model was fully checked and nothing is to fix.
 	summary := []string{ansiBold, ansiGreen}
+	if r.NoChanges != "" {
+		summary = []string{ansiBold} // nothing was checked
+	}
 	for _, row := range l.Rows {
 		if row.Mark() == "❔" || row.unchecked {
 			summary = []string{ansiBold, ansiYellow}
@@ -145,7 +148,7 @@ func FormatText(r *Report, opts TextOptions) string {
 			summary = []string{ansiBold, ansiYellow}
 		}
 	}
-	b.WriteString(p.paint(l.Summary, summary...) + "\n")
+	b.WriteString(p.paint(ansi.Wrap(l.Summary, prose, 0, ""), summary...) + "\n")
 	b.WriteString(ansi.Wrap(plain(l.Context), prose, 0, "") + "\n")
 	hint := UnsetHint(r)
 	if hint != "" {
@@ -157,6 +160,8 @@ func FormatText(r *Report, opts TextOptions) string {
 	switch {
 	case len(l.Rows) == 0 && l.Hidden > 0:
 		b.WriteString("\nNothing needs attention.\n" + p.paint(ansi.Wrap(l.HiddenLine(), prose, 0, ""), ansiDim) + "\n")
+		return b.String()
+	case len(l.Rows) == 0 && r.NoChanges != "": // the summary says it
 		return b.String()
 	case len(l.Rows) == 0:
 		b.WriteString(p.paint("No table, view or incremental table changed.", ansiDim) + "\n")

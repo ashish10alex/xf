@@ -262,7 +262,7 @@ func pastUnsetHint(r *Report) string {
 func pastSummary(r *Report, o Options) (line, verdict string) {
 	switch p := r.PastRuns; {
 	case len(p.Runs) == 0:
-		return "Nothing to show: the branch changes no model.", ""
+		return r.Empty(), ""
 	case r.GateTripped(o):
 		verdict = VerdictFix
 	case p.UnfilteredCount() > 0 || p.PartitionsUnreadCount() > 0:
@@ -349,7 +349,7 @@ func pastMarkdown(r *Report, o Options) string {
 		lines = append(lines, "⚠️ "+p.Why, "")
 	}
 	if len(p.Runs) == 0 {
-		lines = append(lines, "Nothing to show: the branch changes no model.")
+		lines = append(lines, r.Empty())
 		return strings.Join(lines, "\n") + "\n"
 	}
 	whCell := func(run PastRun) string {

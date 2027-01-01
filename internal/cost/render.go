@@ -505,6 +505,15 @@ func verdictStyles(verdict string) []string {
 	return []string{ansiBold}
 }
 
+// Empty is what a report with no action to estimate, or no past run to
+// show, says.
+func (r *Report) Empty() string {
+	if r.PastRuns != nil {
+		return cmp.Or(r.NoChanges, "Nothing to show: the branch changes no model.")
+	}
+	return cmp.Or(r.NoChanges, "Nothing to estimate: the branch changes no action with a query to dry run.")
+}
+
 // Summary is what a run of the branch comes to, in a line, and its verdict,
 // "" for past runs with nothing to say about them.
 func Summary(r *Report, o Options) (line, verdict string) {
@@ -521,7 +530,10 @@ func Summary(r *Report, o Options) (line, verdict string) {
 	est := r.Estimated()
 	switch {
 	case len(r.Actions) == 0:
-		return "Nothing to estimate: the branch changes no action with a query to dry run.", verdict
+		if r.NoChanges != "" && verdict == VerdictOK {
+			verdict = "" // nothing was checked
+		}
+		return r.Empty(), verdict
 	case est == 0:
 		return "Cost unknown: " + plural(len(r.Actions), "changed action", "changed actions") + " could not be estimated.", verdict
 	}
@@ -900,7 +912,7 @@ func Markdown(r *Report, o Options) string {
 		}
 	}
 	if len(r.Actions) == 0 {
-		lines = append(lines, "", "Nothing to estimate: the branch changes no action with a query to dry run.")
+		lines = append(lines, "", r.Empty())
 	}
 	if len(estimated) > 0 {
 		lines = append(lines, "", "| Action | Type | Full build (dry run) | Incremental (dry run) | Change | Notes |", "| --- | --- | ---: | ---: | ---: | --- |")
@@ -1270,7 +1282,9 @@ type jsonGate struct {
 type jsonReport struct {
 	Version    int                `json:"version"`
 	Comparison *impact.Comparison `json:"comparison,omitempty"`
-	Compiled   string             `json:"compiledWith,omitempty"`
+	// NoChanges says why there are no actions on the default branch.
+	NoChanges string `json:"noChanges,omitempty"`
+	Compiled  string `json:"compiledWith,omitempty"`
 	// DryRunIn is the project the dry runs ran in, with their location.
 	DryRunIn string `json:"dryRunIn,omitempty"`
 	// BilledIn is the billing project dry-run jobs were submitted to when it
@@ -1334,7 +1348,7 @@ func JSON(r *Report, o Options) ([]byte, error) {
 		return &jsonEstimate{Bytes: e.Bytes, Accuracy: e.Accuracy, USD: o.USD(e.Bytes)}
 	}
 	total, bound := r.Total()
-	out := jsonReport{Version: JSONVersion, Comparison: r.Comparison, Compiled: r.Compiled, DryRunIn: r.DryRunIn, BilledIn: r.BilledIn, Unset: r.Unset, Actions: []jsonAction{},
+	out := jsonReport{Version: JSONVersion, Comparison: r.Comparison, NoChanges: r.NoChanges, Compiled: r.Compiled, DryRunIn: r.DryRunIn, BilledIn: r.BilledIn, Unset: r.Unset, Actions: []jsonAction{},
 		TotalBytes: total, TotalBound: boundName(bound), TotalUSD: o.USD(total), USDPerTiB: o.price(),
 		EstimatedActions: r.Estimated(), ChangedActions: len(r.Actions), Unestimated: r.Unestimated(),
 		StandIns: r.StandIns, Prerequisites: r.Prerequisites, ProdRisks: r.ProdRisks, BlockingRoots: r.BlockingRoots, ProdUnbuiltNote: r.ProdUnbuiltNote,

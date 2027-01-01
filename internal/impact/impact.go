@@ -330,8 +330,12 @@ type Comparison struct {
 // Report is the column impact of a branch.
 type Report struct {
 	Comparison *Comparison `json:"comparison,omitempty"`
+	// NoChanges is said in place of a verdict when the default branch is
+	// checked out with nothing changed (changes.Result.OnDefaultMessage):
+	// nothing was checked, so nothing passed.
+	NoChanges string `json:"noChanges,omitempty"`
 	// ChangedCount is the changed or deleted tables, views and
-	// incremental tables.
+	// incremental tables (see ChangedModels).
 	ChangedCount int `json:"changedCount"`
 	// AtRisk are the tables with dropped or retyped columns, or deleted,
 	// most-read first.
@@ -360,7 +364,8 @@ type Report struct {
 	// differs from DryRunIn (e.g. after a bigquery.jobs.create 403 on prod).
 	BilledIn string `json:"billedIn,omitempty"`
 	// AuthAccount is the Google account whose credentials ran the check,
-	// populated when BigQuery denied a dry run so the report can name it.
+	// populated when BigQuery denied a dry run or Data Lineage a search, so
+	// the report, or the request for an admin, can name it.
 	AuthAccount string `json:"authAccount,omitempty"`
 	// DeniedTables are the distinct upstream tables BigQuery denied access to
 	// during dry runs, in project.dataset.table form.
@@ -426,6 +431,9 @@ type LineageCoverage struct {
 	Source   string   `json:"source"`
 	Projects []string `json:"projects,omitempty"`
 	Status   string   `json:"status"` // "ok", "partial", "failed", "skipped"
+	// Denied are the projects whose Dataplex lineage the user may not
+	// search, sorted: readers only it knows of are missing.
+	Denied []string `json:"denied,omitempty"`
 }
 
 // CompiledLineageCoverage is the coverage of the column lineage worked out

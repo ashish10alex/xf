@@ -67,21 +67,55 @@ type webStep struct {
 	Tone       string   `json:",omitempty"`
 }
 
+// webAccess is the Dataplex lineage the user may not search, as plain text:
+// Text says what that means for the report, and Request is a message to send
+// to an admin.
+type webAccess struct {
+	Text, Request string
+}
+
+// lineageAccess is nil when every search was let through.
+func lineageAccess(r *Report) *webAccess {
+	if r.Coverage == nil || r.Coverage.Lineage == nil || len(r.Coverage.Lineage.Denied) == 0 {
+		return nil
+	}
+	denied := r.Coverage.Lineage.Denied
+	label := "Project: "
+	if len(denied) > 1 {
+		label = "Projects: "
+	}
+	lines := []string{
+		"Hi, could you give me read access to Data Lineage in Google Cloud? xf uses it to find the tables and views that read a column before a change drops it.",
+		"",
+		label + strings.Join(denied, ", "),
+		"Role for me: " + lineage.Role + " (Data Lineage Viewer)",
+		"API to enable, if it isn't yet: " + lineage.API,
+	}
+	if acct := strings.TrimSpace(r.AuthAccount); acct != "" {
+		lines = append(lines, "My account: "+acct)
+	}
+	return &webAccess{
+		Text:    "xf may not search Data Lineage in " + strings.Join(denied, ", ") + ", so some readers may be missing from this report.",
+		Request: strings.Join(lines, "\n"),
+	}
+}
+
 // webData is the report as the page lays it out; every string but
-// Verdict is HTML.
+// Verdict and Access's is HTML.
 type webData struct {
 	Title, Summary, Context string
 	// Explain says in a sentence what was compared with what; "" when
 	// no model was.
 	Explain      string
 	Pipeline     []webStep `json:",omitempty"`
-	Verdict      string    // fix, review, unknown or ok
+	Verdict      string    // fix, review, unknown, ok, or none: nothing was checked
 	Rows         []webRow
 	Readers      []webReader
 	ReadersTotal int
 	MoreReaders  int
 	Legend       []webLegend
 	Notes        []string
+	Access       *webAccess `json:",omitempty"`
 }
 
 type webLegend struct {
@@ -222,6 +256,7 @@ func pageData(r *Report) webData {
 		Verdict:      ledgerVerdict(r, l),
 		ReadersTotal: l.ReadersTotal,
 		MoreReaders:  l.MoreReaders,
+		Access:       lineageAccess(r),
 	}
 	if len(l.Rows) > 0 {
 		for _, s := range BuildPipeline(r, l) {
