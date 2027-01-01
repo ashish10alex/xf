@@ -1552,11 +1552,11 @@ func setKeys(path string, values map[string]string, remove string, replace bool)
 // path that is a link, as a worktree's config is (worktree.Link), writes the
 // file it links to, there or not, and stays a link.
 func WriteFile(path string, data []byte) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
 	path, err := linked(path)
 	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
 	// An existing file's permissions are set once it is written: until then

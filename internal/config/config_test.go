@@ -273,7 +273,7 @@ func TestWriteFileThroughDanglingLink(t *testing.T) {
 		t.Skip("links need a privilege there")
 	}
 	dir := t.TempDir()
-	for _, l := range [][2]string{{"config.json", "next.json"}, {"next.json", filepath.Join(dir, "own.json")}, {"round.json", "round.json"}} {
+	for _, l := range [][2]string{{"config.json", "next.json"}, {"next.json", filepath.Join(dir, "sub", "own.json")}, {"round.json", "round.json"}} {
 		if err := os.Symlink(l[1], filepath.Join(dir, l[0])); err != nil {
 			t.Fatal(err)
 		}
@@ -281,7 +281,7 @@ func TestWriteFileThroughDanglingLink(t *testing.T) {
 	if err := WriteFile(filepath.Join(dir, "config.json"), []byte("{}")); err != nil {
 		t.Fatal(err)
 	}
-	if fi, err := os.Lstat(filepath.Join(dir, "own.json")); err != nil || !fi.Mode().IsRegular() {
+	if fi, err := os.Lstat(filepath.Join(dir, "sub", "own.json")); err != nil || !fi.Mode().IsRegular() {
 		t.Errorf("the file linked to: %v, %v", fi, err)
 	}
 	if l, err := os.Readlink(filepath.Join(dir, "config.json")); err != nil || l != "next.json" {
