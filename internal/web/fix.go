@@ -1,6 +1,7 @@
 package web
 
 import (
+	"cmp"
 	"net/http"
 	"os"
 	"os/exec"
@@ -8,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/ashish10alex/xf/internal/check"
 	"github.com/ashish10alex/xf/internal/diagnose"
 	"github.com/ashish10alex/xf/internal/gcpauth"
 )
@@ -20,6 +22,9 @@ type fix struct {
 	Command string `json:"command,omitempty"`
 	Note    string `json:"note,omitempty"`
 	NoRun   bool   `json:"noRun,omitempty"`
+	// Step is the step of the setup list the command does, "" for none: the
+	// page shows it there alone while the list is up (setup.go).
+	Step string `json:"step,omitempty"`
 	// core says the command is dataform install, after which the project
 	// compiles again.
 	core bool
@@ -35,10 +40,10 @@ func (p *projectState) fixLocked(missing bool) *fix {
 	if missing {
 		if p.install.Prereq != nil {
 			if pr := p.install.Prereq(); pr != nil {
-				return &fix{Why: pr.Why, Command: pr.Command, Note: pr.Note, NoRun: pr.NoRun || pr.Command == ""}
+				return &fix{Why: pr.Why, Command: pr.Command, Note: pr.Note, NoRun: pr.NoRun || pr.Command == "", Step: check.StepNode}
 			}
 		}
-		return &fix{Why: p.tool + " isn't installed", Command: p.install.Command}
+		return &fix{Why: p.tool + " isn't installed", Command: p.install.Command, Step: check.StepDataform}
 	}
 	if p.tool != "dataform" || !diagnose.NeedsCoreInstall(p.st.Err.Error()) {
 		return nil
@@ -61,8 +66,9 @@ func (p *projectState) authFixLocked() *fix {
 	if gcpauth.GcloudFound() {
 		return &fix{
 			Why:     "dry runs need Google credentials",
-			Command: gcpauth.LoginCommand,
+			Command: cmp.Or(p.setup.command(gcpauth.StepSignIn), gcpauth.LoginCommand),
 			Note:    "xf retries automatically once you sign in",
+			Step:    gcpauth.StepSignIn,
 		}
 	}
 	if cmd := gcpauth.GcloudInstallCommand(); cmd != "" {
@@ -70,12 +76,14 @@ func (p *projectState) authFixLocked() *fix {
 			Why:     "dry runs need Google credentials — gcloud isn't installed",
 			Command: cmd,
 			Note:    "then " + gcpauth.LoginHint,
+			Step:    gcpauth.StepGcloud,
 		}
 	}
 	return &fix{
 		Why:   "dry runs need Google credentials — gcloud isn't installed",
 		Note:  gcpauth.GcloudInstallHint() + ", then " + gcpauth.LoginHint,
 		NoRun: true,
+		Step:  gcpauth.StepGcloud,
 	}
 }
 
@@ -130,7 +138,8 @@ func shellQuote(s string) string {
 }
 
 // termFix is POST /api/term/fix: the errors tab's fix, or with run the
-// log's, run in the terminal tab's shell term (0: the first).
+// log's, or the setup list's step (setup.go), run in the terminal tab's
+// shell term (0: the first). The page names what to run, never the command.
 func (p *projectState) termFix(w http.ResponseWriter, r *http.Request) {
 	if !termSupported {
 		http.Error(w, "the terminal tab needs macOS or Linux", http.StatusNotFound)
@@ -139,9 +148,20 @@ func (p *projectState) termFix(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Run  bool `json:"run"`
 		Auth bool `json:"auth"`
-		Term int  `json:"term"`
+		// Step is a step of the setup list, or a sign-in alert's.
+		Step string `json:"step"`
+		Term int    `json:"term"`
 	}
 	if !readJSON(w, r, &req) {
+		return
+	}
+	if req.Step != "" {
+		term := 0
+		command, err := p.stepCommand(req.Step)
+		if err == nil {
+			term, err = p.runStep(req.Step, command, req.Term)
+		}
+		answerStep(w, term, err)
 		return
 	}
 	missing := p.cliMissing()
@@ -162,6 +182,11 @@ func (p *projectState) termFix(w http.ResponseWriter, r *http.Request) {
 	p.mu.Unlock()
 	if f == nil || f.Command == "" || f.NoRun {
 		http.Error(w, "nothing to fix", http.StatusConflict)
+		return
+	}
+	if f.Step != "" && p.setup.look != nil {
+		term, err := p.runStep(f.Step, f.Command, req.Term)
+		answerStep(w, term, err)
 		return
 	}
 	if f.core {

@@ -20,9 +20,11 @@ const NodeInstallURL = "https://nodejs.org"
 
 // NodeInstallCommand returns a standard CLI command to install Node.js/npm on
 // platforms that have one available, or "" elsewhere (use NodeInstallURL).
-func NodeInstallCommand() string { return nodeInstallCommand(runtime.GOOS, exec.LookPath) }
+func NodeInstallCommand() string { return NodeInstallCommandFor(runtime.GOOS, exec.LookPath) }
 
-func nodeInstallCommand(goos string, lookPath func(string) (string, error)) string {
+// NodeInstallCommandFor is NodeInstallCommand on a computer running goos,
+// whose programs lookPath finds.
+func NodeInstallCommandFor(goos string, lookPath func(string) (string, error)) string {
 	if goos == "darwin" && lookPath != nil {
 		if _, err := lookPath("brew"); err == nil {
 			return "brew install node"
@@ -35,7 +37,7 @@ func nodeInstallCommand(goos string, lookPath func(string) (string, error)) stri
 func NodeInstallHint() string { return nodeInstallHint(runtime.GOOS, exec.LookPath) }
 
 func nodeInstallHint(goos string, lookPath func(string) (string, error)) string {
-	if cmd := nodeInstallCommand(goos, lookPath); cmd != "" {
+	if cmd := NodeInstallCommandFor(goos, lookPath); cmd != "" {
 		return "install Node.js (`" + cmd + "`, or " + NodeInstallURL + ")"
 	}
 	return "install Node.js (" + NodeInstallURL + ")"

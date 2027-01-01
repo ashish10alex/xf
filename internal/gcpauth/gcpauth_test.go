@@ -181,7 +181,7 @@ func TestADCNeedsReauthentication(t *testing.T) {
 		t.Errorf("amber rows of %q are wrong", rows)
 	}
 	want := []Alert{{Message: "xf's Google sign-in needs reauthentication", Command: LoginCommand,
-		Note: "xf's BigQuery, lineage and Dataform API calls fail until then"}}
+		Note: "xf's BigQuery, lineage and Dataform API calls fail until then", Step: StepSignIn}}
 	if alerts := Alerts(got, CLI{Account: "me@home.example"}); !reflect.DeepEqual(alerts, want) {
 		t.Errorf("alerts = %+v, want %+v", alerts, want)
 	}
@@ -207,7 +207,7 @@ func TestGcloudNeedsReauthentication(t *testing.T) {
 	if !Warn(rows[0]) || !Warn(rows[1]) {
 		t.Errorf("rows %q aren't amber", rows)
 	}
-	want := []Alert{{Message: "gcloud needs reauthentication", Command: CLILoginCommand, Note: "xf's own calls still work; bq and gcloud commands don't"}}
+	want := []Alert{{Message: "gcloud needs reauthentication", Command: CLILoginCommand, Note: "xf's own calls still work; bq and gcloud commands don't", Step: StepCLILogin}}
 	if alerts := Alerts(adc, got); !reflect.DeepEqual(alerts, want) {
 		t.Errorf("alerts = %+v, want %+v", alerts, want)
 	}
@@ -291,17 +291,17 @@ func TestGcloudInstallHintsByOSAndCI(t *testing.T) {
 	}
 	noBrew := func(string) (string, error) { return "", os.ErrNotExist }
 
-	if got := gcloudInstallCommand("darwin", hasBrew); got != "brew install --cask gcloud-cli" {
+	if got := GcloudInstallCommandFor("darwin", hasBrew); got != "brew install --cask gcloud-cli" {
 		t.Errorf("darwin+brew cmd = %q", got)
 	}
-	if got := gcloudInstallCommand("darwin", noBrew); got != "" {
+	if got := GcloudInstallCommandFor("darwin", noBrew); got != "" {
 		t.Errorf("darwin without brew cmd = %q, want empty", got)
 	}
 	if got := gcloudInstallHint("darwin", noBrew); strings.Contains(got, "brew") || !strings.Contains(got, GcloudInstallURL) {
 		t.Errorf("darwin without brew hint = %q", got)
 	}
 	for _, goos := range []string{"linux", "windows"} {
-		if got := gcloudInstallCommand(goos, hasBrew); got != "" {
+		if got := GcloudInstallCommandFor(goos, hasBrew); got != "" {
 			t.Errorf("%s cmd = %q, want empty", goos, got)
 		}
 		if got := gcloudInstallHint(goos, hasBrew); strings.Contains(got, "brew") || !strings.Contains(got, GcloudInstallURL) {
@@ -335,5 +335,35 @@ func TestOfflineLookupSkipsNetwork(t *testing.T) {
 	cli := l.Gcloud(context.Background())
 	if cli.Account != "me@home.example" || cli.SignInError != "" {
 		t.Errorf("offline Gcloud = %+v, want no token check", cli)
+	}
+}
+
+// A browser opened over SSH or without a display isn't seen, so the login
+// prints its link instead.
+func TestHeadlessLogin(t *testing.T) {
+	for _, c := range []struct {
+		goos string
+		env  string
+		want bool
+	}{
+		{"darwin", "", false}, {"windows", "", false}, {"linux", "", true},
+		{"linux", "DISPLAY", false}, {"linux", "WAYLAND_DISPLAY", false},
+		{"darwin", "SSH_CONNECTION", true}, {"linux", "SSH_TTY", true}, {"windows", "SSH_CONNECTION", true},
+	} {
+		got := Headless(c.goos, func(name string) string {
+			if name == c.env {
+				return "set"
+			}
+			return ""
+		})
+		if got != c.want {
+			t.Errorf("Headless(%s with $%s) = %v, want %v", c.goos, c.env, got, c.want)
+		}
+	}
+	if got := LoginCommandFor(false); got != LoginCommand {
+		t.Errorf("with a browser: %q", got)
+	}
+	if got := LoginCommandFor(true); got != LoginCommand+" --no-launch-browser" {
+		t.Errorf("without: %q", got)
 	}
 }

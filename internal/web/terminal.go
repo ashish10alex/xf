@@ -30,7 +30,7 @@ const termRingSize = 128 << 10
 const termExited = "\r\n\x1b[2m[process exited · press enter to restart]\x1b[0m\r\n"
 
 // terminal is one of a project's shells. mu guards every field but the
-// first five.
+// first six.
 type terminal struct {
 	id  int
 	dir string
@@ -44,14 +44,21 @@ type terminal struct {
 	// named is told, with no lock held, each time name changes; nil
 	// tells no one.
 	named func()
+	// ended is told, with no lock held, once a command that ran in the shell
+	// has ended; nil tells no one.
+	ended func()
 
 	mu sync.Mutex
+	// ran is set while a command runs, as last seen.
+	ran bool
 	// name is what the shell's tab is called: the command running, else
 	// the shell's own name; "" before it starts and once it ends.
 	name    string
 	pty     *os.File
 	cmd     *exec.Cmd
 	running bool
+	// path is xf's PATH when the shell started (see stale).
+	path    string
 	started bool // once a shell has started, a new one waits for enter
 	closed  bool
 	ring    []byte
@@ -84,9 +91,17 @@ func (t *terminal) startLocked() error {
 	if err != nil {
 		return err
 	}
-	t.pty, t.cmd, t.running, t.started = m, cmd, true, true
+	t.pty, t.cmd, t.running, t.started, t.path = m, cmd, true, true, os.Getenv("PATH")
 	go t.pump(m, cmd)
 	return nil
+}
+
+// stale says the shell started before xf's PATH got the folders it has now
+// (toolpath.Refresh), so it can't run what was installed there.
+func (t *terminal) stale() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.running && t.path != os.Getenv("PATH")
 }
 
 // pump sends the shell's output on until it ends.
@@ -135,7 +150,12 @@ func (t *terminal) noteName(c string) {
 	}
 	changed := n != t.name
 	t.name = n
+	ended := t.ran && c == ""
+	t.ran = c != ""
 	t.mu.Unlock()
+	if ended && t.ended != nil {
+		t.ended()
+	}
 	if changed && t.named != nil {
 		t.named()
 	}
@@ -344,6 +364,7 @@ func (p *projectState) addTerminalLocked() *terminal {
 	})
 	t.id = p.termNext
 	t.named = func() { p.sendTerms() }
+	t.ended = func() { go p.setupAfterCommand() }
 	p.terms = append(p.terms, t)
 	return t
 }

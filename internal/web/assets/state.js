@@ -147,6 +147,9 @@ export const S = {
   // warns of (gcpauth.Alerts), null until the server has looked.
   pickerAuth: null,
   setupDismissed: false,
+  // setup is how this computer is set up for a Dataform project (setup.go's
+  // setupView), null until the server has looked.
+  setup: null,
   // key is the project this tab shows, as its URL names it (?project=),
   // '' on the projects; every request names it (ADR 0008).
   key: '',
@@ -736,15 +739,42 @@ export async function start() {
 let authSeq = 0;
 export function checkPickerAuth() {
   const seq = ++authSeq;
+  // A Dataform project's sign-in is looked at with the rest of its setup.
+  if (S.mode === 'project' && S.caps.setup) {
+    const key = S.key;
+    get('/api/setup').then((v) => { if (key === S.key) { takeSetup(v); redraw(); } }).catch(() => {});
+    return;
+  }
   get('/api/picker/auth').then((a) => { if (seq === authSeq) { S.pickerAuth = a; redraw(); } }).catch(() => {});
 }
+// takeSetup takes the setup's steps, from an answer or a "setup" event,
+// unless a later one has come. The banner has their sign-in problems.
+export function takeSetup(v) {
+  if (S.setup && v.seq < S.setup.seq) return;
+  S.setup = v;
+  S.pickerAuth = v.alerts;
+}
+
+// setupShown is whether the setup list shows, over the panes: while a step
+// is left to do. Until the server has looked there is nothing to say.
+export const setupShown = () => S.mode === 'project' && !!S.setup && S.setup.unfinished && !S.setupDismissed;
+
+// showSetup shows the setup list again once dismissed, and gives its first
+// button the keys.
+export function showSetup() {
+  S.setupDismissed = false;
+  S.zoomed = false;
+  redraw();
+  setTimeout(() => { const b = document.querySelector('.setup .fix-run, .setup .fix-copy'); if (b) b.focus(); }, 60);
+}
+
 window.addEventListener('focus', () => {
   // Back from a terminal that may have logged in again: xf web looks for
   // a new Google login, and on one every page retries its failed dry runs
   // and says so (credentials.go).
   if (S.mode === 'project') {
     post('/api/credentials').catch(() => {});
-    if (S.pickerAuth && S.pickerAuth.length) checkPickerAuth();
+    if ((S.pickerAuth && S.pickerAuth.length) || (S.setup && S.setup.unfinished)) checkPickerAuth();
   }
   if (S.mode === 'picker' && S.pickerAuth && S.pickerAuth.length) checkPickerAuth();
   if (S.mode === 'picker' || S.overlay === 'projects' || S.leftovers.length) readLeftovers();
@@ -776,6 +806,7 @@ export function startProject(p, ws, popout = false) {
   S.mode = 'project';
   S.boot = p;
   S.setupDismissed = false;
+  S.setup = null;
   if (hooks.vimKeys) hooks.vimKeys(p.vimKeys);
   noteVimMode(p.vimMode);
   if (hooks.vimMode) hooks.vimMode(p.vimMode);
@@ -898,6 +929,7 @@ function openEvents() {
   });
   on('inspector', (ev) => S.mode === 'project' && hooks.inspectorEvent && hooks.inspectorEvent(ev));
   on('credentials', (m) => S.mode === 'project' && say(m.text));
+  on('setup', (v) => S.mode === 'project' && takeSetup(v));
   on('run', onRun);
   on('log', onLog);
   on('history', (h) => { S.history = h; if (S.historyCursor >= h.rows.length) S.historyCursor = Math.max(h.rows.length - 1, 0); });
@@ -983,6 +1015,8 @@ async function resync() {
     S.run = b.project.run;
     S.history = b.project.history;
     setState(b.project.state, false);
+    S.setup = null; // xf web may have started again, and count anew
+    if (S.caps.setup) checkPickerAuth();
     readBranch();
     if (hooks.forgeStart) hooks.forgeStart();
     // Shells opened or closed while the stream was down.
@@ -1053,7 +1087,7 @@ export function setState(st, first) {
     if (resume) { selectAction(resume, { ...openedOn(st), file: S.openingFile || S.boot.resume.selectedFile || '' }); return; }
     if (st.focus) { selectAction(st.focus); return; }
     if (S.following && S.pendingEditor) { showEditorFile(S.pendingEditor); return; }
-    if (S.overlay !== 'errors' && !scratchShowing() && !toTerm) openPalette();
+    if (S.overlay !== 'errors' && !scratchShowing() && !toTerm && !setupShown()) openPalette();
   }
   if (st.hasGraph && S.following && S.pendingEditor) showEditorFile(S.pendingEditor);
 }
@@ -2702,6 +2736,7 @@ function projectCommands() {
   const add = (title, key, run, state) => out.push({ title, key, run, state });
   const toggle = (title, on, key, f) => add(title, key, f, on ? 'on' : 'off');
   const v = S.view;
+  if (S.setup && S.setup.unfinished) add('Setup: finish setting up', '', showSetup, S.setup.steps.filter((x) => x.state === 'done').length + ' of ' + S.setup.steps.length + ' done');
   const p = v && v.run;
   if (S.caps.run && p && p.actions.length && !running()) {
     const runWith = (d, dd) => () => { S.flags.deps = d; S.flags.dependents = dd; refreshView(); setTimeout(startRun, 150); };
@@ -3677,7 +3712,7 @@ export { vim, toggleColumns, toggleIncremental, toggleFlag, startRun, toggleLine
 export { backToMergeList, canConfirmMerge, cancelWorktreeName, closeBase, closeMerge, confirmMerge, fetchBases, fetchBranches, fetchMerge, moveBase, moveBranches, moveMerge, nameWorktree, newBranchName, openBase, openBranches, openMerge, openNewWorktree, openSCMFromMerge, openWorktree, pickBase, selectMergeBranch, setBaseQuery, setBranchesQuery, setMergeQuery, setWorktreeName, switchBranch, toggleMergeRef, worktreeFolder } from './branches.js';
 export { answerDefer, deferGroups, deferOn, toggleDefer } from './checks.js';
 export { answerProd, prodBusy, checkNames, branchBills, branchLine, changedCursorRows, changedListed, changedPreview, checkBranch, checkStale, checksKey, checksTabs, closeChecks, closeChecksPopout, dockChecks, openChanged, openChecks, openCost, openImpact, openTags, popoutChecks, requestChanged, runTags, scrollOverlay, setTagsQuery, tagsRun, toggleTag } from './checks.js';
-export { actOnErrorRow, errorGroups, errorKinds, errorRows, errorsTabShown, pickSQLTab, runFix, runLogFix, showErrorsTab, sqlTabOn } from './errors-tab.js';
+export { actOnErrorRow, errorGroups, errorKinds, errorRows, errorsTabShown, fixHere, pickSQLTab, runFix, runLogFix, runStep, showErrorsTab, sqlTabOn } from './errors-tab.js';
 export { activeTerm, termLabel, clearHistory, closeTerm, closeWatch, JOB_COLS, loadTerms, newTerm, nextTerm, nextTermId, jobsRows, jobsShown, logTabs, nextJobsSort, openURL, scrollLog, setJobsQuery, shownJobs, sortJobsBy, submitWatch, takePageTermFocus, termPage, togglePageTerm, togglePageTermZoom } from './log-tabs.js';
 export { addFound, askStopLeftover, leftWords, openLeftover, closeScratchPicker, leaveFind, openScratchPicker, openScratchWarehouse, pickProject, pickScratchWarehouse, pickerKey, setPickerQuery, toggleFound } from './picker.js';
 export { endSQLSearch, setSQLSearchQuery } from './sql-pane.js';

@@ -409,10 +409,10 @@ func TestResolveBinary(t *testing.T) {
 			return "", exec.ErrNotFound
 		}
 		noBrew := func(string) (string, error) { return "", exec.ErrNotFound }
-		if got := nodeInstallCommand("darwin", hasBrew); got != "brew install node" {
+		if got := NodeInstallCommandFor("darwin", hasBrew); got != "brew install node" {
 			t.Errorf("darwin+brew = %q", got)
 		}
-		if got := nodeInstallCommand("darwin", noBrew); got != "" {
+		if got := NodeInstallCommandFor("darwin", noBrew); got != "" {
 			t.Errorf("darwin without brew = %q", got)
 		}
 		for _, goos := range []string{"linux", "windows"} {

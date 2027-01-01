@@ -22,25 +22,6 @@ func TestAppArgs(t *testing.T) {
 	}
 }
 
-func TestParseEnv(t *testing.T) {
-	out := []byte("Last login: today\nwelcome!\n__xf_env__PATH=/opt/homebrew/bin:/usr/bin\x00HOME=/Users/me\x00PWD=/\x00SHLVL=2\x00_=/usr/bin/env\x00MULTI=a\nb\x00junk\x00")
-	env, ok := parseEnv(out, "__xf_env__")
-	if !ok {
-		t.Fatal("no environment")
-	}
-	if env["PATH"] != "/opt/homebrew/bin:/usr/bin" || env["HOME"] != "/Users/me" || env["MULTI"] != "a\nb" {
-		t.Errorf("env = %v", env)
-	}
-	for _, k := range []string{"PWD", "SHLVL", "_", "junk"} {
-		if _, ok := env[k]; ok {
-			t.Errorf("%s kept", k)
-		}
-	}
-	if _, ok := parseEnv([]byte("PATH=/x\x00"), "__xf_env__"); ok {
-		t.Error("output without the mark read")
-	}
-}
-
 func TestLoginEnvCache(t *testing.T) {
 	dir := t.TempDir()
 	home := filepath.Join(dir, "home")

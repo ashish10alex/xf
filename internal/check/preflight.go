@@ -400,7 +400,7 @@ func noBase(p Probes, branch string) Line {
 		exit, _ := errors.AsType[*exec.ExitError](err)
 		switch {
 		case errors.Is(err, exec.ErrNotFound):
-			l.Detail, l.Fix = "git isn't on PATH", "install Git (https://git-scm.com/downloads)"
+			l.Detail, l.Fix = "git isn't on PATH", "install Git ("+GitInstallURL+")"
 			return l
 		case exit != nil && strings.Contains(string(exit.Stderr), "not a git repository"):
 			l.Detail, l.Fix = "the project isn't in a Git repository", "run xf in a Git clone of the project: it compares your branch with "+p.Base

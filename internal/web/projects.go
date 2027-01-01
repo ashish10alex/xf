@@ -463,6 +463,7 @@ func (s *Server) adoptWithKey(opened *Project, forcedKey string) *openProject {
 	p.name, p.worktree = projectName(p.deps.Root), worktreeView(p.deps.Root)
 	p.editor = opened.Editor
 	p.install = opened.InstallCLI
+	p.setup.look = opened.Setup
 	p.forgeCfg = s.cfg.Forge
 	p.setScratch(opened)
 	if p.standalone {

@@ -236,6 +236,9 @@ type Project struct {
 	// opened without it (a Dataform project with no dataform on PATH);
 	// nil when it has one.
 	InstallCLI *InstallCLI
+	// Setup looks at how the computer is set up for the project (setup.go),
+	// for a Dataform project; nil lists no steps.
+	Setup func(ctx context.Context) Setup
 }
 
 // InstallCLI is the CLI a project opened without: pane 2's errors tab

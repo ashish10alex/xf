@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"flag"
 	"fmt"
 	"os"
@@ -57,28 +56,6 @@ func runApp(args []string) error {
 		return macapp.ErrNotMac
 	}
 	return startWeb(pf, sf, webStart{cmdName: "xf app", port: *port, native: true, path: path})
-}
-
-// parseEnv reads env -0's output after mark, leaving out the variables
-// that belong to the shell that printed them.
-func parseEnv(out []byte, mark string) (map[string]string, bool) {
-	i := bytes.LastIndex(out, []byte(mark))
-	if i < 0 {
-		return nil, false
-	}
-	env := map[string]string{}
-	for _, kv := range bytes.Split(out[i+len(mark):], []byte{0}) {
-		k, v, ok := strings.Cut(string(kv), "=")
-		if !ok || k == "" {
-			continue
-		}
-		switch k {
-		case "_", "PWD", "OLDPWD", "SHLVL", "PS1", "PS2":
-			continue
-		}
-		env[k] = v
-	}
-	return env, len(env) > 0
 }
 
 // appInstall is xf app install (or with remove, uninstall).

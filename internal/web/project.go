@@ -117,6 +117,8 @@ type projectState struct {
 	// installed @dataform/core changes; nil for none.
 	coreFix  *coreFix
 	cliFound bool
+	// setup is the setup list (setup.go), which has its own lock.
+	setup setupList
 	// warehouse runs scratch queries; nil can't. scratchWarnGB and
 	// scratchConfirmGB are the dry run sizes the Scratch view colours and
 	// asks at, 0 for the defaults.
@@ -633,6 +635,9 @@ type capabilities struct {
 	// Check says the project's models are checked when asked (K), not
 	// dry run on their own: a Databricks project (ADR 0042).
 	Check bool `json:"check,omitempty"`
+	// Setup says the page lists the steps that set the computer up
+	// (setup.go).
+	Setup bool `json:"setup,omitempty"`
 	// Warehouse is where the project builds: bigquery or databricks.
 	Warehouse string `json:"warehouse"`
 }
@@ -650,7 +655,7 @@ func (p *projectState) capsLocked() capabilities {
 		Info: d.Info != nil, Open: d.Open != nil, Follow: d.Editor != nil, History: d.Runs != nil,
 		DryRun: d.DryRun != nil, Table: d.Table != nil, Editor: p.editor != nil, Scratch: p.warehouse != nil,
 		Branches: d.Branches != nil, Terminal: termSupported, Watch: d.WatchWorkflow != nil, Defer: p.deferCaps(),
-		Inspector: p.warehouse != nil && d.DryRun != nil && !p.standalone, Warehouse: project.BigQuery,
+		Inspector: p.warehouse != nil && d.DryRun != nil && !p.standalone, Warehouse: project.BigQuery, Setup: p.setup.look != nil,
 	}
 	if wk := p.warehouseKindLocked(); wk == project.Databricks || wk == project.Snowflake {
 		// Scratch queries, the inspector and column impact (I) run on the
@@ -784,6 +789,7 @@ func (s *Server) projectRoutes(mux *http.ServeMux) {
 	route("POST /api/term/new", (*projectState).termNew)
 	route("POST /api/term/close", (*projectState).termClose)
 	route("POST /api/term/fix", (*projectState).termFix)
+	route("GET /api/setup", (*projectState).setupSteps)
 	route("POST /api/term/resize", (*projectState).termResize)
 	route("GET /api/term/state", (*projectState).termState)
 	route("GET /api/git", (*projectState).git)
