@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/ashish10alex/xf/internal/changes"
 	"github.com/ashish10alex/xf/internal/check"
 	"github.com/ashish10alex/xf/internal/config"
+	"github.com/ashish10alex/xf/internal/cost"
 	"github.com/ashish10alex/xf/internal/diagnose"
 	"github.com/ashish10alex/xf/internal/lineage"
 	"github.com/ashish10alex/xf/internal/warehouse"
@@ -78,9 +80,10 @@ func (s setupCheck) explain(ctx context.Context, err error) error {
 }
 
 // stopped says a check that ended with err was stopped by its setup: no
-// CLI, no @dataform/core, no base branch or no Google credentials. The CLI
-// and the branch are looked at here, in milliseconds and with no network. An
-// error from xf serve is only text, so the other two are told by theirs: a
+// CLI, no @dataform/core, no base branch, no Google credentials or no
+// permission to dry run. The CLI and the branch are looked at here, in
+// milliseconds and with no network. An error from xf serve is only text, so
+// the others are told by the text of theirs: a
 // compile can fail for its own reasons where @dataform/core isn't installed
 // too, and that error must show.
 func (s setupCheck) stopped(ctx context.Context, err error) bool {
@@ -92,7 +95,8 @@ func (s setupCheck) stopped(ctx context.Context, err error) bool {
 		return true
 	}
 	text := err.Error()
-	return diagnose.NeedsCoreInstall(text) || strings.Contains(text, warehouse.ErrAuth.Error()) || strings.Contains(text, lineage.ErrAuth.Error())
+	return diagnose.NeedsCoreInstall(text) || slices.ContainsFunc([]error{warehouse.ErrAuth, lineage.ErrAuth, cost.ErrRefused},
+		func(e error) bool { return strings.Contains(text, e.Error()) })
 }
 
 // dataformVersion is the version of the Dataform CLI at bin.

@@ -20,6 +20,10 @@ import (
 	"github.com/ashish10alex/xf/internal/warehouse"
 )
 
+// ErrRefused is Run's error when BigQuery refused every dry run whatever the
+// SQL, for the credentials or a missing permission.
+var ErrRefused = errors.New("BigQuery refused every dry run")
+
 // dryRunBatch is how many dry runs start at once, as impact's does.
 const dryRunBatch = 24
 
@@ -1407,9 +1411,9 @@ func Run(ctx context.Context, res *changes.Result, head Head, deps Deps, progres
 	// failures would pass any limit.
 	if len(items) > 0 && !slices.ContainsFunc(failures, func(err error) bool { return !denied(err) }) {
 		if errors.Is(failures[0], warehouse.ErrAuth) {
-			return nil, fmt.Errorf("BigQuery refused every dry run: %w (%s)", failures[0], gcpauth.AuthHint())
+			return nil, fmt.Errorf("%w: %w (%s)", ErrRefused, failures[0], gcpauth.AuthHint())
 		}
-		return nil, fmt.Errorf("BigQuery refused every dry run: %w", failures[0])
+		return nil, fmt.Errorf("%w: %w", ErrRefused, failures[0])
 	}
 
 	r.analyzeSafetyAndRoots(ctx, head.Graph, heads, estimated, metas, report)

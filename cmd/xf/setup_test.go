@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,9 +18,14 @@ import (
 	"github.com/ashish10alex/xf/internal/changes"
 	"github.com/ashish10alex/xf/internal/check"
 	"github.com/ashish10alex/xf/internal/config"
+	"github.com/ashish10alex/xf/internal/cost"
+	"github.com/ashish10alex/xf/internal/engine"
+	"github.com/ashish10alex/xf/internal/frontend"
 	"github.com/ashish10alex/xf/internal/gcpauth"
 	"github.com/ashish10alex/xf/internal/gitscm"
+	"github.com/ashish10alex/xf/internal/impact"
 	"github.com/ashish10alex/xf/internal/lineage"
+	"github.com/ashish10alex/xf/internal/project"
 	"github.com/ashish10alex/xf/internal/warehouse"
 )
 
@@ -82,6 +89,19 @@ func TestDefaultBranchOfMasterRepository(t *testing.T) {
 	if b := defaultBranch(t.Context(), root, settings); b != "main" {
 		t.Errorf("the setting lost to origin/HEAD: %q", b)
 	}
+
+	// xf web's base picker keeps what the team committed: a CI checkout may
+	// have no origin/HEAD.
+	var deps frontend.Deps
+	addChangesDeps(&deps, root, settings, nil)
+	for _, branch := range []string{"master", "main", "master"} {
+		if err := deps.SaveBranch(branch); err != nil {
+			t.Fatal(err)
+		}
+		if keys, err := config.ReadKeys(filepath.Join(root, config.ProjectFile)); err != nil || keys[config.KeyDefaultBranch] != branch {
+			t.Errorf("picked %s: %v, the file says %q", branch, err, keys[config.KeyDefaultBranch])
+		}
+	}
 }
 
 func TestFindFrom(t *testing.T) {
@@ -127,6 +147,7 @@ func TestExplainSetup(t *testing.T) {
 	bad := config.Loaded{Settings: config.Settings{DataformBin: filepath.Join(root, "nope")}, Sources: map[string]string{config.KeyDataformBin: "test"}}
 	signedOut := gcpauth.ADC{Error: "no Application Default Credentials"}
 	signedIn := gcpauth.ADC{Type: "authorized_user"}
+	denied := &warehouse.APIError{Status: http.StatusForbidden, Message: "Access Denied: User does not have bigquery.jobs.create permission in project acme-dev."}
 	for _, c := range []struct {
 		name, tool, base, dir, err string
 		settings                   config.Loaded
@@ -154,6 +175,10 @@ func TestExplainSetup(t *testing.T) {
 			probes: true, want: []string{"Dataform CLI"}},
 		{name: "in CI", err: warehouse.ErrAuth.Error(), settings: good, adc: signedOut, edit: func(p *check.Probes) { p.AsYou = false },
 			probes: true, want: []string{"Google"}},
+		{name: "no permission to dry run", err: fmt.Errorf("%w: %w", cost.ErrRefused, denied).Error(), settings: good, adc: signedIn,
+			edit:   func(p *check.Probes) { p.DryRun = func(context.Context, string, string) error { return denied } },
+			probes: true, want: []string{"BigQuery jobs in acme-dev"}, web: "xf web"},
+		{name: "no access to the tables", err: fmt.Errorf("%w: Access Denied: Table acme-prod:marts.orders", cost.ErrRefused).Error(), settings: good, adc: signedIn, probes: true},
 		{name: "a dbt project", tool: backend.DBT, err: warehouse.ErrAuth.Error(), settings: good, adc: signedOut},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -202,5 +227,58 @@ func TestExplainSetup(t *testing.T) {
 				t.Errorf("web = %q, want %q", setup.web, c.web)
 			}
 		})
+	}
+}
+
+// expiredBQ is BigQuery with a login that is there, and has expired.
+type expiredBQ struct{ warehouse.Warehouse }
+
+var errExpired = fmt.Errorf("%w: Token has been expired or revoked.", warehouse.ErrAuth)
+
+func (expiredBQ) Table(context.Context, string, string, string) (*warehouse.Table, error) {
+	return nil, errExpired
+}
+func (expiredBQ) DefaultProject() string { return "" }
+
+// A login file that is there but expired gets xf impact's checklist, not a
+// report of models that weren't checked.
+func TestImpactWithAnExpiredLogin(t *testing.T) {
+	root := gitProject(t, true)
+	adc := filepath.Join(t.TempDir(), "adc.json")
+	if err := os.WriteFile(adc, []byte(`{"type":"authorized_user","client_id":"id","client_secret":"secret","refresh_token":"expired"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(gcpauth.EnvFile, adc)
+	target := project.Target{Database: "acme-dev", Schema: "marts", Name: "orders"}
+	g := project.NewGraph([]*project.Action{{ID: target.ID(), Target: target, Kind: project.KindTable, Query: "select 1 as id"}})
+	g.DefaultDatabase = "acme-dev"
+	res := &changes.Result{BaseRef: "origin/master", MergeBase: "abc1234", HeadRef: "feat",
+		Diff: changes.Diff{Changed: []changes.Changed{{ID: target.ID(), Type: "table", Reasons: []changes.Reason{changes.ReasonSQL}}}}}
+	refused := func(context.Context, string, string, string) (*warehouse.Check, error) { return nil, errExpired }
+	base := &changes.Source{Root: root, Compile: func(context.Context, string) (*project.Graph, error) { return nil, errors.New("not compiled") }}
+	impactOf := impactChecker(func(context.Context) (warehouse.Warehouse, error) { return expiredBQ{}, nil }, refused, "", root, base, nil)
+
+	report, err := impactOf(t.Context(), engine.ImpactRequest{}, res, g, func(impact.Progress) {})
+	if report != nil || !errors.Is(err, warehouse.ErrAuth) {
+		t.Fatalf("got %+v, %v", report, err)
+	}
+	exe, err2 := os.Executable()
+	if err2 != nil {
+		t.Fatal(err2)
+	}
+	s := newSetupCheck(backend.Dataform, root, "master", changes.HeadWorktree, config.Loaded{Settings: config.Settings{DataformBin: exe}, Sources: map[string]string{config.KeyDataformBin: "test"}}, "")
+	s.probes = func() check.Probes {
+		return fakeProbes(func(p *check.Probes) {
+			p.Bin = ""
+			p.ADC = func(context.Context) gcpauth.ADC { return gcpauth.ADC{Type: "authorized_user"} }
+			p.DryRun = func(context.Context, string, string) error { return errExpired }
+		})(t.Context(), root, config.Loaded{})
+	}
+	setup, ok := errors.AsType[*setupError](s.explain(t.Context(), errors.New(err.Error()))) // as xf serve sends it: text
+	if !ok || setup.web != "xf web" {
+		t.Fatalf("no checklist for %v", err)
+	}
+	if text := setup.pre.SetupText(false, 0, setup.web); !strings.Contains(text, "expired or revoked") || !strings.Contains(text, gcpauth.AuthHintFor(true)) {
+		t.Errorf("the checklist doesn't say how to sign in:\n%s", text)
 	}
 }

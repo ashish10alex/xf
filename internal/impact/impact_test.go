@@ -12,6 +12,7 @@ import (
 
 	"github.com/ashish10alex/xf/internal/backend/dataform"
 	"github.com/ashish10alex/xf/internal/changes"
+	"github.com/ashish10alex/xf/internal/gcpauth"
 	"github.com/ashish10alex/xf/internal/lineage"
 	"github.com/ashish10alex/xf/internal/project"
 	"github.com/ashish10alex/xf/internal/warehouse"
@@ -1298,5 +1299,80 @@ func TestRunTellsARunBreakTheBaseBranchMadeFromOneThisBranchMakes(t *testing.T) 
 		if strings.Contains(Text(report, false, false), "nobody") {
 			t.Errorf("%s: says nobody, though the run breaks", tc.name)
 		}
+	}
+}
+
+// Credentials BigQuery refuses fail the check, with how to sign in: every
+// call is refused alike, so a report would only list what wasn't checked.
+func TestRunStopsWhenTheCredentialsAreRefused(t *testing.T) {
+	expired := fmt.Errorf("%w: Token has been expired or revoked.", warehouse.ErrAuth)
+	denied := &warehouse.APIError{Status: 403, Message: "Access Denied: Table p:marts.orders"}
+	orders := []changes.Changed{{ID: "p.marts.orders", Type: "table", Reasons: []changes.Reason{changes.ReasonSQL}}}
+	gone := []changes.Deleted{{ID: "p.marts.customers", Type: "table"}}
+	cols := []warehouse.Column{f("order_id", "INT64"), f("discount", "INT64")}
+	for _, c := range []struct {
+		name           string
+		changed        []changes.Changed
+		deleted        []changes.Deleted
+		schema, dryRun error
+		unchecked      bool // Deps.AuthStops isn't set
+		want           error
+	}{
+		{name: "changed, both refused", changed: orders, schema: expired, dryRun: expired, want: warehouse.ErrAuth},
+		{name: "changed, its dry run refused", changed: orders, dryRun: expired, want: warehouse.ErrAuth},
+		{name: "deleted", deleted: gone, schema: expired, want: warehouse.ErrAuth},
+		{name: "nothing changed", schema: expired, dryRun: expired},
+		{name: "no access", changed: orders, deleted: gone, schema: denied, dryRun: denied},
+		{name: "dbt and the others", changed: orders, deleted: gone, schema: expired, dryRun: expired, unchecked: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			g := graph(t, "SELECT order_id FROM src", "SELECT day FROM x")
+			res := &changes.Result{BaseRef: "origin/main", MergeBase: "abcdef123456", HeadRef: "feat", Diff: changes.Diff{Changed: c.changed, Deleted: c.deleted}}
+			report, err := Run(t.Context(), res, g, Deps{
+				AuthStops: !c.unchecked,
+				Schema:    func(context.Context, string) ([]warehouse.Column, error) { return cols, c.schema },
+				DryRun: func(context.Context, string, string, string) (*warehouse.Check, error) {
+					return &warehouse.Check{Schema: cols[:1]}, c.dryRun
+				},
+				Readers: emptyReaders{},
+			}, func(Progress) {})
+			if c.want != nil {
+				if !errors.Is(err, c.want) || report != nil || !strings.Contains(err.Error(), "expired") || !strings.Contains(err.Error(), gcpauth.AuthHint()) {
+					t.Fatalf("got %+v, %v", report, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if n := len(c.changed) + len(c.deleted); len(report.Unchecked) != n {
+				t.Errorf("unchecked %+v, want %d", report.Unchecked, n)
+			}
+		})
+	}
+}
+
+// A login that expires while the merge-base or the readers are dry run fails
+// the check too, rather than report what was done by then.
+func TestRunStopsWhenTheLoginExpiresPartWay(t *testing.T) {
+	g := graph(t, "SELECT order_id FROM src", "SELECT day FROM x")
+	res := &changes.Result{BaseRef: "origin/main", MergeBase: "abcdef123456", HeadRef: "feat",
+		Diff: changes.Diff{Changed: []changes.Changed{{ID: "p.marts.orders", Type: "table", Reasons: []changes.Reason{changes.ReasonSQL}}}}}
+	base := graph(t, "SELECT order_id, discount FROM src", "SELECT day FROM x")
+	cols := []warehouse.Column{f("order_id", "INT64"), f("discount", "INT64")}
+	report, err := Run(t.Context(), res, g, Deps{
+		AuthStops: true,
+		Base:      func(context.Context) (*project.Graph, error) { return base, nil },
+		Schema:    func(context.Context, string) ([]warehouse.Column, error) { return cols, nil },
+		DryRun: func(_ context.Context, _, _, sql string) (*warehouse.Check, error) {
+			if strings.Contains(sql, "discount") {
+				return nil, warehouse.ErrAuth
+			}
+			return &warehouse.Check{Schema: cols[:1]}, nil
+		},
+		Readers: emptyReaders{},
+	}, func(Progress) {})
+	if !errors.Is(err, warehouse.ErrAuth) {
+		t.Errorf("got %+v, %v", report, err)
 	}
 }

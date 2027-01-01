@@ -288,18 +288,14 @@ func TestSetProjectBranchDropsTheKeyWhenItIsInherited(t *testing.T) {
 	if got, ok := keys()[KeyDefaultBranch]; ok {
 		t.Errorf("set trunk, the user's: the file still says %q", got)
 	}
-	// origin/HEAD says master: master is inherited, main isn't.
+	// origin/HEAD says master, in this clone alone: both are written.
 	if _, err := UnsetUserKey(KeyDefaultBranch); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := SetProjectBranch(root, "main", "master"); err != nil || keys()[KeyDefaultBranch] != "main" {
-		t.Errorf("set main over origin's master: %v, the file says %q", err, keys()[KeyDefaultBranch])
-	}
-	if _, err := SetProjectBranch(root, "master", "master"); err != nil {
-		t.Fatal(err)
-	}
-	if got, ok := keys()[KeyDefaultBranch]; ok {
-		t.Errorf("set master, origin's: the file still says %q", got)
+	for _, branch := range []string{"main", "master", "master", "develop"} {
+		if _, err := SetProjectBranch(root, branch, "master"); err != nil || keys()[KeyDefaultBranch] != branch {
+			t.Errorf("set %s where origin/HEAD is master: %v, the file says %q", branch, err, keys()[KeyDefaultBranch])
+		}
 	}
 	if _, err := SetProjectBranch(root, "", DefaultBranch); err == nil {
 		t.Error("an empty branch was taken")

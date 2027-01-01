@@ -370,6 +370,7 @@ func impactChecker(bq func(context.Context) (warehouse.Warehouse, error), dryRun
 			ToProd:        toAction,
 			ProdTarget:    prodTarget,
 			DisablePreOps: req.DisableDryRunPreOps,
+			AuthStops:     true,
 			AuthAccount: func(ctx context.Context) string {
 				return gcpauth.Lookup{}.ADC(ctx).Account
 			},

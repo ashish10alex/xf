@@ -1298,23 +1298,25 @@ func UnsetProjectKey(root, key string) (string, error) {
 
 // SetProjectBranch makes branch the defaultBranch of the project at root:
 // it takes the key out of the project file when the user's file, or else
-// fallback, the branch used when nothing is set (gitscm.DefaultBranch),
-// already says branch, so a later change there reaches the project;
-// otherwise it sets it.
-func SetProjectBranch(root, branch, fallback string) (string, error) {
+// DefaultBranch, already says branch, so a later change there reaches the
+// project; otherwise it sets it. unset is the branch used here when nothing
+// is set (gitscm.DefaultBranch). Where origin/HEAD makes that another branch
+// than DefaultBranch, the key is always written: origin/HEAD is this clone's
+// own, and a CI checkout may have none.
+func SetProjectBranch(root, branch, unset string) (string, error) {
 	if strings.TrimSpace(branch) == "" {
 		return "", errors.New("no branch named")
 	}
 	if err := Check(KeyDefaultBranch, branch); err != nil {
 		return "", err
 	}
-	inherited := fallback
+	inherited := branch == DefaultBranch && unset == DefaultBranch
 	if path, err := userFile(); err == nil {
 		if keys, err := ReadKeys(path); err == nil && keys[KeyDefaultBranch] != "" {
-			inherited = keys[KeyDefaultBranch]
+			inherited = branch == keys[KeyDefaultBranch]
 		}
 	}
-	if branch == inherited {
+	if inherited {
 		return UnsetProjectKey(root, KeyDefaultBranch)
 	}
 	return SetProjectKey(root, KeyDefaultBranch, branch)

@@ -11,7 +11,7 @@ It compares with your default branch: `defaultBranch` when it is set, else the b
 That is its copy on origin, such as `origin/main`, or your local one when there's no remote, and xf never fetches.
 The status line says what it compares with (`⎇ feat vs main`).
 To compare with another branch, press `b` in `R`, `I` or `C` (in xf web, or click the branch in R's title, the Checks page or the status line): it lists your branches, the base first, each aged by origin's copy, and `ctrl+r` fetches origin.
-The pick applies at once to `R`, `I` and `C`, and is saved as the project's `defaultBranch` in `.xf/config.json` (taken out again when it matches your own config or the default branch); another xf open on the project picks it up when it next starts.
+The pick applies at once to `R`, `I` and `C`, and is saved as the project's `defaultBranch` in `.xf/config.json` (taken out again when your own config says the same, or when it is `main`, unless `origin/HEAD` points to another branch); another xf open on the project picks it up when it next starts.
 With `a` on (API runs), it compares what you pushed, since that is what Dataform runs.
 
 A renamed file whose action takes its name from the file gives the action a new name, so the table it builds is a new one.
