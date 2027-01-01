@@ -126,9 +126,12 @@
 :root[data-theme="kindle"] .md-doc table { font-size: 0.85em; }
 :root[data-theme="kindle"] .md-doc :is(th, td) { border-width: 0 0 1px; padding-left: 0; }
 :root[data-theme="kindle"] .md-doc th { background: none; border-bottom-color: var(--fg); text-align: left; }
-/* Zoomed, a wide table still has the window; the text keeps its measure. */
-:root[data-theme="kindle"] .body.zoomed .md-doc { max-width: 1280px; }
-:root[data-theme="kindle"] .body.zoomed .md-doc > :not(table) { max-width: 34em; margin-left: auto; margin-right: auto; }
+/* Zoomed, the text keeps its measure by the page's own padding, so a heading
+   (whose em is bigger) and a bare image start where the text does. A table
+   starts there too, and one too wide for the measure grows out both sides. */
+:root[data-theme="kindle"] .body.zoomed .md-preview { container-type: inline-size; }
+:root[data-theme="kindle"] .body.zoomed .md-doc { max-width: none; padding-inline: max(30px, calc((100% - 34em) / 2)); }
+:root[data-theme="kindle"] .body.zoomed .md-doc > table { position: relative; left: 50%; translate: -50%; width: max-content; min-width: 100%; max-width: min(1220px, calc(100cqw - 60px)); }
 
 /* ---- your place in the file, along the foot ---- */
 
