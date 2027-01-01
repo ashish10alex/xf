@@ -16,4 +16,4 @@ People who open a terminal in `definitions/` got an error, so without `--dir` a 
   `Detect`'s other callers mean one folder: `xf search` and the picker list roots, and `xf lsp` is given its root by the editor.
 - **`xf web`, `xf app` and `xf scratch` open the project they are started in**, where a subfolder used to open the picker or a scratch of its own.
   `xf web <folder>` still opens that folder as a plain one (ADR 0054), since it was named.
-- **`xf init` looks only in the working directory**, since it writes a file there.
+- **`xf init` finds the project the same way**, and saves to the root it found: it names the project, and at a terminal asks before it writes (ADR 0056).

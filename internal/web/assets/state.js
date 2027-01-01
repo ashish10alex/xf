@@ -1489,6 +1489,10 @@ function copyTarget(ref) {
   copy(name, 'copied ' + name);
 }
 
+// openRoot is the open project's root, '' for none: what is kept for one
+// project is checked against it before it is used.
+export const openRoot = () => (S.mode === 'project' && S.boot && S.boot.root) || '';
+
 // absPath is file (relative to the root, with /) as the system writes it.
 export const absPath = (file) => S.boot.root + S.boot.sep + file.split('/').join(S.boot.sep);
 

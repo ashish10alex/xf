@@ -7,6 +7,7 @@ package config
 import (
 	"bytes"
 	"cmp"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1239,8 +1240,8 @@ func display(path, root, home string) string {
 // SetProjectKey sets key to value in the project file of root, keeping the
 // other keys as they are written, and creates the file when there is none.
 // The file is rewritten with the known keys in the documented order, then
-// any others. Unlike Marshal it writes an empty value: for
-// prodCompilerOptions, "" says the default targets are prod.
+// any others. An empty value is written too: for prodCompilerOptions, ""
+// says the default targets are prod.
 func SetProjectKey(root, key, value string) (string, error) {
 	path := filepath.Join(root, ProjectFile)
 	return path, setKey(path, key, value, false)
@@ -1547,25 +1548,29 @@ func setKeys(path string, values map[string]string, remove string, replace bool)
 
 // WriteFile writes data as the config file at path in one step, a
 // temporary file renamed over it, making the file and its folder when there
-// are none and keeping its permissions. A path that is a link, as a
-// worktree's config is (worktree.Link), writes the file it links to and
-// stays a link.
+// are none and keeping its permissions; the umask limits a new file's. A
+// path that is a link, as a worktree's config is (worktree.Link), writes the
+// file it links to, there or not, and stays a link.
 func WriteFile(path string, data []byte) error {
-	if real, err := filepath.EvalSymlinks(path); err == nil {
-		path = real
-	}
-	mode := os.FileMode(0o644)
-	if fi, err := os.Stat(path); err == nil {
-		mode = fi.Mode().Perm()
-	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".xf-save-*.tmp")
+	path, err := linked(path)
 	if err != nil {
 		return err
 	}
-	name := tmp.Name()
+	// An existing file's permissions are set once it is written: until then
+	// nobody else can read what may be a private file.
+	old, statErr := os.Stat(path)
+	perm := os.FileMode(0o644)
+	if statErr == nil {
+		perm = 0o600
+	}
+	name := filepath.Join(filepath.Dir(path), ".xf-save-"+rand.Text()+".tmp")
+	tmp, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
+	if err != nil {
+		return err
+	}
 	defer func() { _ = os.Remove(name) }() // a no-op once renamed
 	if _, err := tmp.Write(data); err != nil {
 		_ = tmp.Close()
@@ -1574,10 +1579,36 @@ func WriteFile(path string, data []byte) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	if err := os.Chmod(name, mode); err != nil {
-		return err
+	if statErr == nil {
+		if err := os.Chmod(name, old.Mode().Perm()); err != nil {
+			return err
+		}
 	}
 	return os.Rename(name, path)
+}
+
+// linked is the file path leads to, through links when it is one: the last
+// one's target need not exist.
+func linked(path string) (string, error) {
+	real, err := filepath.EvalSymlinks(path)
+	if err == nil {
+		return real, nil
+	}
+	to, linkErr := os.Readlink(path)
+	if linkErr != nil {
+		return path, nil // no link: a new file
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return "", err // links that go round
+	}
+	if !filepath.IsAbs(to) {
+		dir, err := filepath.EvalSymlinks(filepath.Dir(path))
+		if err != nil {
+			return "", err
+		}
+		to = filepath.Join(dir, to)
+	}
+	return linked(to)
 }
 
 // IsSet reports whether key was set by a file or a flag, even to "".

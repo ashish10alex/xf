@@ -18,11 +18,11 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/ashish10alex/xf/internal/backend/cmdrun"
 	"github.com/ashish10alex/xf/internal/backend/dataform"
 	"github.com/ashish10alex/xf/internal/config"
 	"github.com/ashish10alex/xf/internal/dataformapi"
 	"github.com/ashish10alex/xf/internal/gcpauth"
+	"github.com/ashish10alex/xf/internal/gitscm"
 )
 
 // initKeys are the settings xf init saves, in the order it shows them.
@@ -38,8 +38,8 @@ func runInit(args []string) error {
 	pf := addProjectFlags(fs)
 	sf := addSettingFlags(fs, append([]string{config.KeyDataformBin}, initKeys...)...)
 	commandUsage(fs, "xf init [flags]", `Works out the settings a Dataform project's team shares, shows where each
-came from, and asks before it saves them to .xf/config.json at the project
-root. Commit the file. They are:
+came from, and asks before it saves them to .xf/config.json at the project's
+root, also from a folder inside it. Commit the file. They are:
 
   prodCompilerOptions  where prod builds, which xf impact, xf cost and xf
                        check compare with: from the Dataform repository's
@@ -326,8 +326,8 @@ func (s *initSetup) findAll(ctx context.Context) error {
 	origin := dataformapi.Origin(ctx, s.root)
 	if v, from := s.known(config.KeyDefaultBranch); v != "" {
 		s.found[config.KeyDefaultBranch] = initValue{value: v, known: true, from: from}
-	} else if b := originHead(ctx, s.root); b != "" {
-		s.found[config.KeyDefaultBranch] = initValue{value: b, known: true, from: "origin/HEAD"}
+	} else if b, from := gitscm.DefaultBranch(ctx, s.root, ""); from == gitscm.FromOriginHEAD {
+		s.found[config.KeyDefaultBranch] = initValue{value: b, known: true, from: from}
 	} else if origin == "" {
 		s.found[config.KeyDefaultBranch] = initValue{from: "no origin remote", hint: "--default-branch sets it"}
 	} else {
@@ -340,16 +340,6 @@ func (s *initSetup) findAll(ctx context.Context) error {
 		return nil
 	}
 	return s.findProd(ctx)
-}
-
-// originHead is the branch origin/HEAD names, origin's default one, or ""
-// when the clone doesn't say. xf init reads it here and nowhere else.
-func originHead(ctx context.Context, dir string) string {
-	out, err := cmdrun.Git(ctx, dir, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD").Output()
-	if err != nil {
-		return ""
-	}
-	return strings.TrimPrefix(strings.TrimSpace(string(out)), "origin/")
 }
 
 // findRepository works out the Dataform repository's name and region. A

@@ -9,7 +9,7 @@
 // project reopens, which a banner offers. The gear at the top and , open
 // it; ctrl+q leaves it.
 
-import { S, get, getLines, post, redraw, hooks, fitFocus, pane2Default, say, termFocused } from './state.js';
+import { S, get, getLines, post, redraw, openRoot, hooks, fitFocus, pane2Default, say, termFocused } from './state.js';
 import { setVimKeys, setVimMode, setWrap, setLocalClipboard } from './editor.js';
 
 export const GIT = 'Git'; // defaultBranch, diffStyle, the hosts and their tokens (forge-view.js), then forgePollSeconds
@@ -23,6 +23,8 @@ export const SET = {
   tab: 'user',     // the scope: user (Global) or project
   mode: 'ui',      // ui (the cards) or json (the file's text)
   data: null,      // the server's settings: levels, warnings, keys, pending
+  dataRoot: '',    // the open project's root (openRoot) data and prodForm are for
+  prodForm: null,  // the prod form's boxes (ProdRow in settings-view.js)
   error: '',       // why they couldn't be read
   cursor: 0,       // the selected card among those shown
   reveal: false,   // scroll the selected card into view on the next draw
@@ -59,9 +61,22 @@ export const jsonOf = (level) => fileState(level || levelName());
 // hasDraft says whether level (or any level) has JSON not saved yet.
 export const hasDraft = (level) => (level ? fileState(level).draft !== null : Object.values(SET.json).some((j) => j.draft !== null));
 
+// dropOthers forgets the settings and the prod form of a project that is no
+// longer the open one, so the page never draws, or saves, them in this one.
+function dropOthers() {
+  const root = openRoot();
+  if (SET.dataRoot === root) return;
+  SET.dataRoot = root;
+  SET.data = null;
+  SET.prodForm = null;
+  SET.error = '';
+}
+
 // openSettings shows the page, on view when given, else the one it showed
 // last: in a project both levels, else the user's.
 export async function openSettings(view, opts = {}) {
+  dropOthers();
+  const root = openRoot();
   SET.open = true;
   if (view) SET.view = view;
   SET.cursor = 0;
@@ -91,6 +106,7 @@ export async function openSettings(view, opts = {}) {
     });
   }
   await load();
+  if (root !== openRoot()) return;
   if (!hasProject() && SET.tab === 'project') SET.tab = 'user';
   if (SET.mode === 'json') loadFile(levelName());
   await info;
@@ -245,13 +261,15 @@ export function closeDiscarding() {
   closeSettings(true);
 }
 
+// load reads the settings. An answer that comes once another project is
+// open is dropped, as save's and saveFile's are.
 async function load() {
-  try {
-    SET.data = await get('/api/settings');
-    SET.error = '';
-  } catch (e) {
-    SET.error = e.message;
-  }
+  const root = openRoot();
+  let data = null, error = '';
+  try { data = await get('/api/settings'); } catch (e) { error = e.message; }
+  if (root !== openRoot()) return;
+  if (data) SET.data = data;
+  SET.error = error;
   redraw();
   if (hasProject()) readPyrefly();
 }
@@ -445,14 +463,17 @@ export async function save(k, value, unset, force) {
     redraw();
     return;
   }
+  const root = openRoot();
   try {
     const a = await post('/api/settings', { level: levelName(), key: k.key, value: unset ? '' : value, unset: !!unset });
+    if (root !== openRoot()) return;
     SET.data = a;
     delete SET.drafts[key];
     delete SET.errors[key];
     SET.failed = '';
     SET.saved = (unset ? 'took ' + k.key + ' out of ' : 'saved ' + k.key + ' to ') + a.saved;
   } catch (e) {
+    if (root !== openRoot()) return;
     SET.errors[key] = e.message;
     SET.failed = k.key + ': ' + e.message;
   }
@@ -778,8 +799,10 @@ export async function saveFile(level) {
   if (bad.length) { setMarks(level, bad, 'not saved: line ' + bad[0].line + ': ' + bad[0].message); return; }
   j.saving = true;
   redraw();
+  const root = openRoot();
   try {
     const a = await post('/api/settings/file', { level, text, hash: j.hash });
+    if (root !== openRoot()) return;
     const { file, marks, ...answer } = a;
     SET.data = answer;
     Object.assign(j, { base: file.text, hash: file.hash, found: true, conflict: null });
@@ -791,6 +814,7 @@ export async function saveFile(level) {
     // Asked to close while it saved: nothing is left to ask about.
     if (SET.closing && !hasDraft()) closeSettings(true);
   } catch (e) {
+    if (root !== openRoot()) return;
     if (e.kind === 'conflict' && e.data && e.data.current) {
       j.conflict = e.data.current;
       j.status = 'not saved: the file changed on disk';

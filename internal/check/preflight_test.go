@@ -220,6 +220,17 @@ func TestPreflightProdSetting(t *testing.T) {
 	if pre.CostIn != "acme-dev" || pre.Stops() {
 		t.Errorf("unset: cost dry runs in %q, stops %v", pre.CostIn, pre.Stops())
 	}
+	// At a terminal xf init works it out; it does that for Dataform alone.
+	p.AsYou = true
+	if l := line(t, Run(context.Background(), p), "Prod project", "not set"); !strings.Contains(l.Fix, "run `xf init`") {
+		t.Errorf("unset, as you: %+v", l)
+	}
+	dbt := p
+	dbt.Dbt, dbt.Prod = true, Prod{Key: "dbtProdTarget"}
+	if l := line(t, Run(context.Background(), dbt), "dbtProdTarget", "not set"); strings.Contains(l.Fix, "xf init") {
+		t.Errorf("unset in dbt: %+v", l)
+	}
+	p.AsYou = false
 	p.Prod = Prod{Key: "prodCompilerOptions", Set: true, Value: "--default-database=acme-prod", Source: ".xf/config.json", Untracked: true}
 	if l := line(t, Run(context.Background(), p), "Prod project", "which git doesn't track"); l.Status != Warn {
 		t.Errorf("untracked: %+v", l)

@@ -2,7 +2,7 @@
 
 xf works with no config.
 To share a Dataform project's settings with your team, commit a `.xf/config.json` at the project root.
-`xf init` works them out, shows where each came from, and asks before it saves them:
+`xf init`, run in the project or a folder inside it, works them out, shows where each came from, and asks before it saves them:
 
 ```text
 $ xf init

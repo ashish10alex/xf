@@ -6,7 +6,7 @@
 import { h } from './vendor/preact.mjs';
 import { useEffect } from './vendor/hooks.mjs';
 import htm from './vendor/htm.mjs';
-import { S, get, redraw } from './state.js';
+import { S, get, redraw, openRoot } from './state.js';
 import { splitOptions, joinOptions, sameAsDev, boxHint, suggestions } from './prod-options.js';
 
 const html = htm.bind(h);
@@ -38,14 +38,12 @@ let releasesRoot = '';
 let releasesAsked = '';
 let releasesSeq = 0;
 
-const rootNow = () => (S.mode === 'project' && S.boot && S.boot.root) || '';
-
 // releasesNow are the open project's release configurations, null until
 // they are known.
-export const releasesNow = () => (prodReleases && releasesRoot === rootNow() ? prodReleases : null);
+export const releasesNow = () => (prodReleases && releasesRoot === openRoot() ? prodReleases : null);
 
 export async function askReleases() {
-  const root = rootNow();
+  const root = openRoot();
   if (!root || releasesAsked === root) return;
   const seq = ++releasesSeq;
   releasesAsked = root;
@@ -53,15 +51,15 @@ export async function askReleases() {
   let v = null;
   try { v = await get('/api/target/suggest'); } catch { /* the form works without them */ }
   if (seq !== releasesSeq) return; // a later request's answer is the one
-  if (!v || v.why || root !== rootNow()) releasesAsked = '';
-  if (!v || root !== rootNow()) return;
+  if (!v || v.why || root !== openRoot()) releasesAsked = '';
+  if (!v || root !== openRoot()) return;
   prodReleases = v.releases;
   releasesRoot = root;
   redraw();
 }
 
 function useReleases(wanted) {
-  const root = rootNow();
+  const root = openRoot();
   useEffect(() => { if (wanted) askReleases(); }, [wanted, root]);
   return wanted ? releasesNow() : null;
 }
@@ -92,10 +90,11 @@ export function Suggest({ holder, f, releases, disabled, unset, onInput }) {
 // prodFields are a form's boxes for options, kept on holder so a redraw
 // doesn't lose what was typed: holder.fields, and holder.more for whether
 // more flags is open. They are of the project open then: another's start
-// again from its own options.
+// again from its own options, and nobody is editing them yet.
 export function prodFields(holder, options) {
-  const root = rootNow();
+  const root = openRoot();
   if (!holder.fields || holder.root !== root) {
+    if (holder.root !== root) holder.editing = false;
     holder.root = root;
     holder.fields = splitOptions(options || '');
     holder.more = !!holder.fields.more;

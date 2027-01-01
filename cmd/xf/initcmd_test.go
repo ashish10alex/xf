@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ashish10alex/xf/internal/backend"
 	"github.com/ashish10alex/xf/internal/config"
 	"github.com/ashish10alex/xf/internal/dataformapi"
 )
@@ -55,7 +56,8 @@ func initProject(t *testing.T, git bool) string {
 	}
 	if git {
 		for _, args := range [][]string{{"init", "-q"}, {"remote", "add", "origin", "git@example.com:acme/orders.git"},
-			{"symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"}} {
+			{"-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "--no-verify", "-m", "start"},
+			{"update-ref", "refs/remotes/origin/main", "HEAD"}, {"symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"}} {
 			if out, err := exec.Command("git", append([]string{"-C", root}, args...)...).CombinedOutput(); err != nil {
 				t.Fatalf("git %v: %v\n%s", args, err, out)
 			}
@@ -412,6 +414,49 @@ func TestRunInitLeavesTheUsersSettingsOut(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantFile(t, root, `"defaultBranch": "trunk"`)
+}
+
+// From a folder of the project it saves to the project's root, as the other
+// commands find it; an explicit --dir must be the root.
+func TestRunInitFromASubfolder(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	root, err := filepath.EvalSymlinks(initProject(t, true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sub := filepath.Join(root, "definitions")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"--yes", "--dataform-repo", "orders", "--dataform-location", "europe-west2", "--prod-compiler-options", ""}
+	if err := runInit(append(args, "--dir", sub)); !errors.Is(err, backend.ErrNoProject) {
+		t.Errorf("--dir on a folder inside the project: %v", err)
+	}
+	t.Chdir(sub)
+	if err := runInit(args); err != nil {
+		t.Fatal(err)
+	}
+	wantFile(t, root, locLine, repoLine, branchLine, `"prodCompilerOptions": ""`)
+	if got := projectFile(t, sub); got != "" {
+		t.Errorf("saved in the subfolder:\n%s", got)
+	}
+}
+
+// Only what origin/HEAD says is offered as the default branch: not the
+// fallback the other commands use.
+func TestInitNamesNoBranchGitDoesNot(t *testing.T) {
+	root := initProject(t, true)
+	if out, err := exec.Command("git", "-C", root, "symbolic-ref", "-d", "refs/remotes/origin/HEAD").CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	s, out := testInit(root, oneRegion(), "")
+	if err := s.run(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	wantFile(t, root, locLine, repoLine)
+	if !strings.Contains(out.String(), "this clone has no origin/HEAD") {
+		t.Errorf("printed\n%s", out)
+	}
 }
 
 func TestRunInitDbtAsBefore(t *testing.T) {

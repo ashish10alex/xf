@@ -266,6 +266,51 @@ func TestWriteFileThroughLink(t *testing.T) {
 	}
 }
 
+// A link whose file isn't there yet gets the file, as a plain write gives
+// it, and one that leads round to itself is an error.
+func TestWriteFileThroughDanglingLink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("links need a privilege there")
+	}
+	dir := t.TempDir()
+	for _, l := range [][2]string{{"config.json", "next.json"}, {"next.json", filepath.Join(dir, "own.json")}, {"round.json", "round.json"}} {
+		if err := os.Symlink(l[1], filepath.Join(dir, l[0])); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := WriteFile(filepath.Join(dir, "config.json"), []byte("{}")); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Lstat(filepath.Join(dir, "own.json")); err != nil || !fi.Mode().IsRegular() {
+		t.Errorf("the file linked to: %v, %v", fi, err)
+	}
+	if l, err := os.Readlink(filepath.Join(dir, "config.json")); err != nil || l != "next.json" {
+		t.Errorf("the link is %q, %v", l, err)
+	}
+	if err := WriteFile(filepath.Join(dir, "round.json"), []byte("{}")); err == nil {
+		t.Error("wrote through a link to itself")
+	}
+}
+
+// A read-only file may refuse the write (it does on Windows, where the
+// temporary file is then read-only too), but nothing is left beside it.
+func TestWriteFileReadOnlyLeavesNothingBehind(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(path, []byte("old"), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	want := "new"
+	if err := WriteFile(path, []byte("new")); err != nil {
+		want = "old"
+	}
+	if b, _ := os.ReadFile(path); string(b) != want {
+		t.Errorf("the file is %q, want %q", b, want)
+	}
+	if files, _ := os.ReadDir(filepath.Dir(path)); len(files) != 1 {
+		t.Errorf("left beside the file: %v", files)
+	}
+}
+
 func TestSetProjectKeyKeepsTheOtherKeysAndWritesAnEmptyValue(t *testing.T) {
 	f := newFixture(t)
 	// No file yet: it is created.

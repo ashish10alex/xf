@@ -119,15 +119,12 @@ func TestFindFrom(t *testing.T) {
 		t.Errorf("at the root: %q, %v, said %q", got, err, said.String())
 	}
 
-	// --dir keeps its meaning, and xf init writes only where it is run.
+	// --dir keeps its meaning.
 	none := ""
 	if _, _, err := (projectFlags{dir: &sub, backend: &none}).find(); !errors.Is(err, backend.ErrNoProject) {
 		t.Errorf("--dir looked above: %v", err)
 	}
 	t.Chdir(sub)
-	if _, _, err := (projectFlags{dir: &none, backend: &none}).findHere(); !errors.Is(err, backend.ErrNoProject) {
-		t.Errorf("findHere looked above: %v", err)
-	}
 	if got, err := watchRoot(""); err != nil || got != root {
 		t.Errorf("xf watch: %q, %v", got, err)
 	}

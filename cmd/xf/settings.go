@@ -170,7 +170,7 @@ type settingFlags struct {
 	fs     *flag.FlagSet
 	values map[string]*string // by config key
 	config *string
-	// noProject skips the project file (xf init replaces it).
+	// noProject skips the project file (xf init reads that by itself).
 	noProject bool
 	// remote: xf web answers other hosts (--allow-host), so auto-exit is
 	// off unless a flag or the user's file sets it.
