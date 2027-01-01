@@ -50,8 +50,7 @@ func runBundle() error {
 	// After the login shell's environment, which may move the state folder
 	// (XDG_STATE_HOME), so app.log sits beside the page log.
 	if dir := sessionDir(); dir != "" {
-		log := filepath.Join(filepath.Dir(dir), "app.log")
-		if f, err := os.OpenFile(log, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644); err == nil {
+		if f, err := openAppLog(filepath.Dir(dir)); err == nil {
 			// The descriptors too, so a crash's trace and AppKit's own
 			// messages land there as well.
 			_ = syscall.Dup2(int(f.Fd()), 1)
@@ -92,6 +91,15 @@ func runBundle() error {
 		fmt.Fprintln(os.Stderr, "xf app:", err)
 	}
 	return err
+}
+
+// openAppLog opens app.log in the state folder dir to add to, making dir
+// when nothing has yet: the app can be the first xf to run here.
+func openAppLog(dir string) (*os.File, error) {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, err
+	}
+	return os.OpenFile(filepath.Join(dir, "app.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 }
 
 // loadLoginEnv sets xf's environment to the one the user's login shell
