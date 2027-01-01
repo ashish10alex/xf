@@ -463,8 +463,9 @@ Matches in the file the source pane shows change in its editor, where `u` undoes
 A match whose file changed after the search is skipped, not replaced elsewhere.
 See [ADR 0016](adr/0016-xf-web-searches-files-with-cmd-shift-f.md).
 
-xf web has themes of its own: xf Light and xf Dark (its own look), One Dark Pro, Dracula, GitHub Light, Dark and Dark Dimmed, Tokyo Night, Storm and Day, Catppuccin Latte, Frappé, Macchiato and Mocha, Night Owl and Light Owl, Nord, Ayu Light, Mirage and Dark, Monokai Pro Classic and Shades of Purple.
+xf web has themes of its own: xf Light and xf Dark (its own look), One Dark Pro, Dracula, GitHub Light, Dark and Dark Dimmed, Tokyo Night, Storm and Day, Catppuccin Latte, Frappé, Macchiato and Mocha, Night Owl and Light Owl, Nord, Ayu Light, Mirage and Dark, Monokai Pro Classic, Shades of Purple and Kindle.
 Each one colours the whole page, not only the code, with the theme's own palette; the focused pane is the theme's green and what is under way its yellow.
+Kindle changes the type and layout too, to read like a page on a Kindle: book and typewriter fonts, rules instead of boxes, code told apart by weight rather than colour, a Markdown preview set as a book's page, and how far down the file you are along the foot (see [ADR 0053](adr/0053-the-kindle-theme-sets-type-and-layout.md)).
 The `◐` button, or `>` *View: colour theme*, lists them: moving through the list shows each one, enter keeps it (saved as `webTheme`) and esc goes back.
 `auto` follows your browser's colour scheme: picking it goes on to ask for the theme to show while the browser is light (`webThemeLight`, xf Light by default) and then the one for dark (`webThemeDark`, xf Dark by default), each previewed as you move; esc on the way keeps what you had.
 `webTheme` values from before, `light` and `dark`, still mean xf's own.

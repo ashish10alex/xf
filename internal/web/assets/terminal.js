@@ -56,7 +56,15 @@ async function load() {
   ({ Terminal, FitAddon, WebLinksAddon } = await import('./vendor/xterm.mjs'));
   // Each terminal takes on each theme shown: one picked, one the picker
   // previews, or auto's other one.
-  new MutationObserver(() => { for (const s of sessions.values()) if (s.term) s.term.options.theme = termTheme(); })
+  new MutationObserver(() => {
+    const font = cssVar('--mono') || 'monospace';
+    for (const s of sessions.values()) if (s.term) s.term.options.theme = termTheme();
+    // xterm measures a font when it is set, so the font has to be here.
+    document.fonts.load('13px ' + font).catch(() => {}).then(() => {
+      if (font !== (cssVar('--mono') || 'monospace')) return; // another theme since
+      for (const s of sessions.values()) if (s.term && s.term.options.fontFamily !== font) { s.term.options.fontFamily = font; fitNow(s); }
+    });
+  })
     .observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
   hooks.termsChanged = prune;
 }

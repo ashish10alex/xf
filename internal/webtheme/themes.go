@@ -109,6 +109,16 @@ var themes = []Theme{
 		Number: "#0550ae", Constant: "#0550ae", Comment: "#6e7781", Operator: "#cf222e", Name: "#1f2328",
 		Variable: "#953800", Property: "#0550ae",
 	}},
+	// Ink on a Kindle's paper, lit a little warm: the code is ink alone, and
+	// what needs noticing a faded tint. Its type and layout are kindle.css.
+	{ID: "kindle", Name: "Kindle", Kind: Light, Colors: Colors{
+		Bg: "#ebe6d8", Bg2: "#dfd8c9", Panel: "#ebe6d8", Fg: "#1c1b18", Dim: "#625f56", Rule: "#b9b4a6",
+		Focus: "#1c1b18", Sel: "#d8d3c5", Visual: "#cbc5b5", Hit: "#e6d68f",
+		Amber: "#6f5208", Red: "#8a2a20", Green: "#37553a", Blue: "#2b4964", Purple: "#51426a", Pink: "#743b54",
+		Keyword: "#1c1b18", Function: "#1c1b18", Builtin: "#1c1b18", Type: "#3b3932", String: "#57544b",
+		Number: "#1c1b18", Constant: "#1c1b18", Comment: "#69665c", Operator: "#57544b", Name: "#2a2924",
+		Variable: "#3b3932", Property: "#3b3932",
+	}},
 	{ID: "light-owl", Name: "Light Owl", Kind: Light, Colors: Colors{
 		Bg: "#f0f0f0", Bg2: "#e8e8e8", Panel: "#fbfbfb", Fg: "#403f53", Dim: "#7a8181", Rule: "#d9d9d9",
 		Focus: "#08916a", Sel: "#d3e8f8", Visual: "#e0e0e0", Hit: mix("#93a1a1", "#fbfbfb", 0.42),

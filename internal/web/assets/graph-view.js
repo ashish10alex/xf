@@ -27,17 +27,17 @@ const PAD = 26, ROOT_W = 44;
 // charWidths are the names' and the lines' under them, in the page's
 // monospace font, measured once it has loaded (a fair guess before, or
 // with no canvas).
-let charW = null;
+let charW = null, charFont = '';
 function charWidths() {
-  if (charW) return charW;
   const guess = { name: 7.4, sub: 6.7 };
   try {
     const mono = getComputedStyle(document.documentElement).getPropertyValue('--mono').trim();
+    if (charW && charFont === mono) return charW;
     const cx = document.createElement('canvas').getContext('2d');
     if (!mono || !cx) return guess;
     const m = (font) => { cx.font = font; return cx.measureText('0'.repeat(20)).width / 20; };
     const w = { name: m('600 12px ' + mono), sub: m('11px ' + mono) };
-    if (!document.fonts || document.fonts.status === 'loaded') charW = w;
+    if (!document.fonts || document.fonts.status === 'loaded') { charW = w; charFont = mono; }
     return w;
   } catch { return guess; }
 }

@@ -97,9 +97,9 @@ const theme = EditorView.theme({
 });
 
 const highlight = cm.syntaxHighlighting(cm.HighlightStyle.define([
-  { tag: tags.keyword, color: 'var(--t-kw)' },
-  { tag: [tags.function(tags.variableName), tags.function(tags.propertyName)], color: 'var(--t-fn)' },
-  { tag: tags.standard(tags.name), color: 'var(--t-builtin)' },
+  { tag: tags.keyword, color: 'var(--t-kw)', fontWeight: 'var(--w-kw, inherit)' },
+  { tag: [tags.function(tags.variableName), tags.function(tags.propertyName)], color: 'var(--t-fn)', fontWeight: 'var(--w-kw, inherit)' },
+  { tag: tags.standard(tags.name), color: 'var(--t-builtin)', fontWeight: 'var(--w-kw, inherit)' },
   { tag: [tags.string, tags.special(tags.string)], color: 'var(--t-str)' },
   { tag: tags.number, color: 'var(--t-num)' },
   { tag: [tags.bool, tags.null, tags.atom], color: 'var(--t-const)' },

@@ -51,7 +51,7 @@ import { SET, openSettings } from './settings.js';
 import { ThemeButton, ThemePicker } from './theme-view.js';
 import { WindowsPill, WindowsList, startTearDrag, wasDragged } from './windows-view.js';
 import { windowOf, windowsOn } from './windows.js';
-import { T } from './theme.js';
+import { T, lineHeight } from './theme.js';
 
 const { S, vim, redraw } = st;
 
@@ -77,7 +77,6 @@ export function scrollNearest(el) {
 }
 const html = htm.bind(h);
 
-const LH = 20; // a code line's height in px, as style.css sets --lh
 const kindClass = (short) => 'k-' + (short || '').replace(/\W/g, '');
 
 // Pane is a box with its title set into the top border, lazygit style,
@@ -368,16 +367,16 @@ export function sqlCopyText(b, sel, box, first, last, vimEnabled = vimOn()) {
 
 // sqlScrollTarget is the pixel scrollTop for a vim buffer offset, clamped to
 // the container's maximum scrollTop so the last line stays flush at the bottom.
-export function sqlScrollTarget(offset, scrollHeight, clientHeight, lh = LH) {
+export function sqlScrollTarget(offset, scrollHeight, clientHeight, lh) {
   const maxTop = Math.max(scrollHeight - clientHeight, 0);
   return Math.min(Math.max(offset * lh, 0), maxTop);
 }
 
 // sqlScrollOffset maps a .sql-scroll element's pixel scrollTop back to a vim
-// buffer offset. When clientHeight isn't a multiple of LH, the browser clamps
-// scrollTop below (lineCount - height) * LH at the bottom; treating maxTop as
+// buffer offset. When clientHeight isn't a multiple of lh, the browser clamps
+// scrollTop below (lineCount - height) * lh at the bottom; treating maxTop as
 // the maximum offset keeps the cursor and visual selection on the last line.
-export function sqlScrollOffset(scrollTop, scrollHeight, clientHeight, lineCount, height, lh = LH) {
+export function sqlScrollOffset(scrollTop, scrollHeight, clientHeight, lineCount, height, lh) {
   const maxOff = Math.max(lineCount - height, 0);
   const maxTop = Math.max(scrollHeight - clientHeight, 0);
   if (maxTop > 0 && scrollTop >= maxTop - 0.5) return maxOff;
@@ -387,6 +386,7 @@ export function sqlScrollOffset(scrollTop, scrollHeight, clientHeight, lineCount
 function SQLBody() {
   const b = S.buf;
   const v = S.view;
+  const lh = lineHeight();
   const focused = S.focus === 'sql';
   const vimEnabled = vimOn();
   const el = useRef(null);
@@ -398,7 +398,7 @@ function SQLBody() {
     const box = el.current;
     if (!box) return undefined;
     const measure = () => {
-      const hgt = Math.max(Math.floor(box.clientHeight / LH), 1);
+      const hgt = Math.max(Math.floor(box.clientHeight / lh), 1);
       if (hgt !== b.height) {
         b.height = hgt;
         if (vimOn()) vim.follow(b);
@@ -412,12 +412,12 @@ function SQLBody() {
     const ro = new ResizeObserver(measure);
     ro.observe(box);
     return () => ro.disconnect();
-  }, [!!v]);
+  }, [!!v, lh]);
 
   useLayoutEffect(() => {
     const box = el.current;
     if (!box) return;
-    const wantTop = sqlScrollTarget(b.offset, box.scrollHeight, box.clientHeight);
+    const wantTop = sqlScrollTarget(b.offset, box.scrollHeight, box.clientHeight, lh);
     const prev = box.scrollTop;
     if (Math.abs(prev - wantTop) > 0.5) {
       box.scrollTop = wantTop;
@@ -464,7 +464,7 @@ function SQLBody() {
     const rect = box.getBoundingClientRect();
     const gutter = box.querySelector('.gutter');
     const g = gutter ? gutter.getBoundingClientRect().width : 0;
-    const row = Math.floor((e.clientY - rect.top + box.scrollTop) / LH);
+    const row = Math.floor((e.clientY - rect.top + box.scrollTop) / lh);
     const col = Math.floor((e.clientX - rect.left + box.scrollLeft - g - 8) / charW.current);
     return [Math.min(Math.max(row, 0), n - 1), Math.max(col, 0)];
   };
@@ -472,7 +472,7 @@ function SQLBody() {
   for (let r = first; r < last; r++) {
     const tokens = v.sql.lines[r] || [];
     const marks = v.sql.empty ? [] : marksOf(b, r, focused, vimEnabled);
-    rows.push(html`<div class=${'code-line' + (vimEnabled && r === b.row && focused ? ' current' : '')} style=${'top:' + r * LH + 'px'} key=${r}>
+    rows.push(html`<div class=${'code-line' + (vimEnabled && r === b.row && focused ? ' current' : '')} style=${'top:' + r * lh + 'px'} key=${r}>
       ${!v.sql.empty && html`<span class="gutter" data-line=${r + 1} aria-hidden="true" style=${'width:' + (gw + 2) + 'ch'}></span>`}
       <span class=${'code' + (v.sql.empty ? ' dim' : '')}>${codeLine(tokens, b.text[r] ? b.text[r].length : 0, marks)}</span>
     </div>`);
@@ -485,7 +485,7 @@ function SQLBody() {
           return;
         }
         syncedTop.current = null;
-        const off = sqlScrollOffset(box.scrollTop, box.scrollHeight, box.clientHeight, b.text.length, b.height);
+        const off = sqlScrollOffset(box.scrollTop, box.scrollHeight, box.clientHeight, b.text.length, b.height, lh);
         if (off !== b.offset) { vim.scrollView(b, off - b.offset); redraw(); }
       }}
       onMouseDown=${(e) => {
@@ -512,7 +512,7 @@ function SQLBody() {
         redraw();
       }}>
     <span class="probe" aria-hidden="true">0000000000</span>
-    <div class="sql-lines" style=${'height:' + n * LH + 'px'}>${rows}</div>
+    <div class="sql-lines" style=${'height:' + n * lh + 'px'}>${rows}</div>
   </div>`;
 }
 
@@ -2884,6 +2884,7 @@ function Project() {
     <div class=${'compile-bar' + (compiling ? ' on' : '')}></div>
     ${!S.setupDismissed && html`<${AuthWarning} cls="project-setup-warn" onDismiss=${() => { S.setupDismissed = true; redraw(); }} />`}
     ${body}
+    <div class="loc" ref=${() => T.drawn && T.drawn()}></div>
     <${StatusLine} />
     <${Footer} />
     <${Overlay} />

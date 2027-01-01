@@ -7,12 +7,14 @@
 // T is the theme state: choice is { theme, light, dark } as the server
 // has it, own the theme keys the project's own config file sets (they win
 // over the user's), themes every theme ({ id, name, kind }), and pick the
-// open picker, or null.
+// open picker, or null. drawn, once kindle.js sets it, is called when a
+// project's page is drawn.
 export const T = {
   choice: { theme: 'auto', light: 'xf-light', dark: 'xf-dark' },
   own: [],
   themes: [],
   pick: null,
+  drawn: null,
 };
 
 // api is what state.js gives: post, redraw, say and inProject.
@@ -28,7 +30,22 @@ const darkScheme = window.matchMedia('(prefers-color-scheme: dark)');
 // as the browser's colour scheme is.
 const resolve = (c) => (c.theme !== 'auto' ? c.theme : darkScheme.matches ? c.dark : c.light);
 
-function show(id) { document.documentElement.setAttribute('data-theme', id); }
+function show(id) {
+  document.documentElement.setAttribute('data-theme', id);
+  if (id === 'kindle') import('./kindle.js').then((m) => m.start()).catch(() => {});
+}
+
+// lineHeight is a code line's height in px: --lh, which kindle.css sets
+// too. It is read once per theme shown.
+let lhOf = null, lh = 20;
+export function lineHeight() {
+  const id = document.documentElement.getAttribute('data-theme');
+  if (id !== lhOf) {
+    lhOf = id;
+    lh = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--lh')) || 20;
+  }
+  return lh;
+}
 
 // The theme this browser last showed, before the server says.
 try {
