@@ -30,7 +30,9 @@ xf check               # both, as a pull request comment and CI gate
 xf web                 # the project in your browser
 ```
 
-The checks only dry run and read metadata: free, and nothing is run.
+The checks never run your models: they dry run your SQL and read metadata.
+On BigQuery, dry runs are free, but when a branch drops, retypes or deletes something, `xf impact` and `xf check` also run a small billed query on `INFORMATION_SCHEMA.VIEWS` to find the views that read it.
+On Databricks and Snowflake, column impact uses your SQL warehouse, which bills while it runs.
 
 ## Docs
 
