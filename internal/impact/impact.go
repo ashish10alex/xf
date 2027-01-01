@@ -364,7 +364,8 @@ type Report struct {
 	// differs from DryRunIn (e.g. after a bigquery.jobs.create 403 on prod).
 	BilledIn string `json:"billedIn,omitempty"`
 	// AuthAccount is the Google account whose credentials ran the check,
-	// populated when BigQuery denied a dry run so the report can name it.
+	// populated when BigQuery denied a dry run or Data Lineage a search, so
+	// the report, or the request for an admin, can name it.
 	AuthAccount string `json:"authAccount,omitempty"`
 	// DeniedTables are the distinct upstream tables BigQuery denied access to
 	// during dry runs, in project.dataset.table form.

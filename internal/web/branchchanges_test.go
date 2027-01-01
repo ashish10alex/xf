@@ -19,13 +19,22 @@ func branchState(c *changes.Result) engine.State {
 	return engine.State{Graph: testGraph(), Compiles: 1, CompiledAt: time.Now(), Changes: c, ImpactSignature: "sig"}
 }
 
+// at is the comparison c's changes are of.
+func at(c *changes.Result) *changes.Base {
+	return &changes.Base{HeadRef: c.HeadRef, BaseRef: c.BaseRef, MergeBase: c.MergeBase}
+}
+
+func countedProject(c *changes.Result) *projectState {
+	return &projectState{base: "main", st: branchState(c), comparing: at(c), headWatched: true, hub: newHub()}
+}
+
 func featChanges() *changes.Result {
 	return &changes.Result{DefaultBranch: "main", BaseRef: "origin/main", MergeBase: "abc", HeadRef: "feat/orders", Head: changes.HeadWorktree,
 		Diff: changes.Diff{Changed: []changes.Changed{{ID: "p.mart.orders"}, {ID: "p.mart.customers"}, {ID: "p.mart.orders_assertions_uniqueKey_0"}}}}
 }
 
 func TestBranchChangesOnlyWhenCurrent(t *testing.T) {
-	p := &projectState{base: "main", st: branchState(featChanges())}
+	p := countedProject(featChanges())
 	if got := p.branchChangesLocked(); got == nil || *got != (branchChanges{Head: "feat/orders", Models: 2, Others: 1}) {
 		t.Fatalf("changes = %+v", got)
 	}
@@ -43,9 +52,11 @@ func TestBranchChangesOnlyWhenCurrent(t *testing.T) {
 		"merge-base moved": func(p *projectState) {
 			p.comparing = &changes.Base{HeadRef: "feat/orders", BaseRef: "origin/main", MergeBase: "def"}
 		},
-		"git can't tell": func(p *projectState) { p.comparing = &changes.Base{} },
+		"git not read yet": func(p *projectState) { p.comparing = nil },
+		"git not watched":  func(p *projectState) { p.headWatched = false },
+		"git can't tell":   func(p *projectState) { p.comparing = &changes.Base{} },
 	} {
-		p := &projectState{base: "main", st: branchState(featChanges())}
+		p := countedProject(featChanges())
 		behind(p)
 		if got := p.branchChangesLocked(); got != nil {
 			t.Errorf("%s: a count that may be stale is shown: %+v", name, got)
@@ -56,7 +67,7 @@ func TestBranchChangesOnlyWhenCurrent(t *testing.T) {
 func TestBranchChangesOnTheDefaultBranch(t *testing.T) {
 	c := featChanges()
 	c.HeadRef, c.OnDefaultBranch = "main", true
-	p := &projectState{base: "main", st: branchState(c)}
+	p := countedProject(c)
 	if got := p.branchChangesLocked(); got == nil || got.None != "" || got.Models != 2 {
 		t.Errorf("edits on main = %+v", got)
 	}
@@ -77,7 +88,7 @@ func TestFollowComparison(t *testing.T) {
 	gitRepo(t, dir, "add", ".")
 	gitRepo(t, dir, "commit", "-q", "-m", "a")
 	gitRepo(t, dir, "checkout", "-q", "-b", "feat/orders")
-	at, err := changes.ResolveBase(context.Background(), dir, "main", changes.HeadWorktree)
+	base, err := changes.ResolveBase(context.Background(), dir, "main", changes.HeadWorktree)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,10 +106,11 @@ func TestFollowComparison(t *testing.T) {
 		<-asked
 	}
 	c := featChanges()
-	c.HeadRef, c.BaseRef, c.MergeBase = at.HeadRef, at.BaseRef, at.MergeBase
+	c.HeadRef, c.BaseRef, c.MergeBase = base.HeadRef, base.BaseRef, base.MergeBase
 	count := func() *branchChanges { p.mu.Lock(); defer p.mu.Unlock(); return p.branchChangesLocked() }
 	p.mu.Lock()
 	p.st = branchState(c)
+	p.headWatched = true // as watchHead sets it
 	p.mu.Unlock()
 
 	p.followComparison(context.Background())
@@ -110,6 +122,8 @@ func TestFollowComparison(t *testing.T) {
 		t.Error("nothing moved, but the engine was asked")
 	}
 
+	// A new branch at the same commit: no file changed, so no compile is
+	// waited for.
 	gitRepo(t, dir, "checkout", "-q", "-b", "feat/two")
 	p.followComparison(context.Background())
 	if got := count(); got != nil {
@@ -122,5 +136,57 @@ func TestFollowComparison(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Error("the engine wasn't asked")
+	}
+	two := *c
+	two.HeadRef = "feat/two"
+	p.setState(branchState(&two))
+	if got := count(); got == nil || got.Head != "feat/two" {
+		t.Errorf("the new branch's count = %+v", got)
+	}
+
+	// A commit that brings other files: the graph is still of the old ones.
+	gitRepo(t, dir, "commit", "-q", "--allow-empty", "-m", "b")
+	p.followComparison(context.Background())
+	if got := count(); got != nil {
+		t.Errorf("a count of the last commit's graph is shown: %+v", got)
+	}
+}
+
+// git moves HEAD before the file watcher starts a compile, so the last
+// commit's graph gets compared as the new branch's. That count never shows.
+func TestBranchChangesWaitForACompileSinceTheMove(t *testing.T) {
+	moved := time.Now()
+	started := func(after time.Duration) engine.State {
+		st := branchState(featChanges())
+		st.Started = moved.Add(after)
+		return st
+	}
+	p := countedProject(featChanges())
+	p.movedAt = moved
+	count := func() *branchChanges { return p.branchChangesLocked() }
+
+	p.st = started(-time.Minute)
+	if got := count(); got != nil {
+		t.Errorf("the old graph's count under the new branch's name: %+v", got)
+	}
+	p.st = started(time.Second)
+	p.st.Compiling = true
+	if got := count(); got != nil {
+		t.Errorf("shown while the compile runs: %+v", got)
+	}
+	p.st.Compiling = false
+	if count() == nil {
+		t.Error("not back after a compile begun since the move")
+	}
+
+	// A move that changed no file starts no compile: the graph still holds.
+	p.st = started(-time.Minute)
+	p.headSettled(moved.Add(-time.Second)) // an earlier move's
+	if got := count(); got != nil {
+		t.Errorf("shown before this move settled: %+v", got)
+	}
+	p.headSettled(moved)
+	if count() == nil {
+		t.Error("not back once no compile came")
 	}
 }

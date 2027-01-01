@@ -501,7 +501,8 @@ type Deps struct {
 	// falls back to g.Warehouse, then BigQuery.
 	Warehouse string
 	// AuthAccount returns the active warehouse/GCP account email for report
-	// hints when a dry run is denied. Optional; called only on access denial.
+	// hints when a dry run or a lineage search is denied. Optional; called
+	// only then.
 	AuthAccount func(ctx context.Context) string
 	// DisablePreOps leaves Dataform pre_operations out of dry-run scripts.
 	DisablePreOps bool
@@ -863,7 +864,7 @@ func Run(ctx context.Context, res *changes.Result, g *project.Graph, deps Deps, 
 	}
 	slices.Sort(deniedTables)
 	var authAccount string
-	if anyAccessDenied && deps.AuthAccount != nil {
+	if (anyAccessDenied || len(result.lineageDenied) > 0) && deps.AuthAccount != nil {
 		actx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		authAccount = strings.TrimSpace(deps.AuthAccount(actx))
 		cancel()

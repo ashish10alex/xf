@@ -171,11 +171,16 @@ type projectState struct {
 	// base is the branch R, I and C compare with: deps.DefaultBranch until
 	// b or the settings page changes it (see base.go).
 	base string
-	// comparing is what the checkout compares with now, read again when git
-	// moves (followComparison); nil until it first does, and empty when it
-	// can't be read.
-	comparing *changes.Base
-	compareMu sync.Mutex // one followComparison at a time
+	// comparing is what the checkout compares with now and head its commit,
+	// read at open and again when git moves (readComparison): nil until
+	// read, and empty when they can't be. headWatched is set while a move
+	// would be seen, and movedAt from when the commit moved until the files
+	// it brought are known to be compiled (see branchChangesLocked).
+	comparing   *changes.Base
+	head        string
+	headWatched bool
+	movedAt     time.Time
+	compareMu   sync.Mutex // one followComparison at a time
 
 	run runState
 	// def is defer to prod (defer.go).

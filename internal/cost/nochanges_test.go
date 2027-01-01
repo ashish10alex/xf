@@ -50,3 +50,22 @@ func TestNothingChangedOnTheDefaultBranchIsNotAPass(t *testing.T) {
 		t.Errorf("on a branch: %q, %q", line, verdict)
 	}
 }
+
+// Past runs (Databricks, Snowflake) say the same as an estimate.
+func TestNoPastRunsOnTheDefaultBranch(t *testing.T) {
+	for _, c := range []struct{ noChanges, want string }{
+		{"You're on main.", "You're on main."},
+		{"", "Nothing to show: the branch changes no model."},
+	} {
+		r := &Report{NoChanges: c.noChanges, PastRuns: &PastRuns{Source: "Snowflake Query History", Runs: []PastRun{}}}
+		line, verdict := Summary(r, Options{})
+		if r.Empty() != c.want || line != c.want || verdict != "" {
+			t.Errorf("summary = %q, %q; empty = %q", line, verdict, r.Empty())
+		}
+		for name, out := range map[string]string{"text": Text(r, Options{}), "markdown": Markdown(r, Options{})} {
+			if !strings.Contains(out, c.want) || c.noChanges != "" && strings.Contains(out, "Nothing to show") {
+				t.Errorf("%s:\n%s", name, out)
+			}
+		}
+	}
+}

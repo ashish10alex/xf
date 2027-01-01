@@ -8,7 +8,7 @@ import { diagSetup, drew, drawFailed, note, requestStart } from './diag.js';
 import { T, applyTheme, themeHooks, openThemePicker, themeName } from './theme.js';
 import { part, setWorkspaceRoot, saveWorkspace, workspaceOf, restoreParts, unsavedNow, clearSessionWorkspace } from './workspace.js';
 import { baseKey, branchesKey, closeBase, closeMerge, mergeKey, onBase, onBranch, openBase, openBranches, openMerge, openNewWorktree, readBranch } from './branches.js';
-import { answerProd, askDefer, changedKey, checkBranch, checkKey, closeChecks, closeChecksPopout, deferAskKey, deferOn, dockChecks, onProgress, openChanged, openCheck, openChecksPopout, openCost, openImpact, openTags, popoutChecks, recheckShowing, removeProxies, requestChanged, runTags, scrollOverlay, toggleDefer, toggleTag } from './checks.js';
+import { answerProd, askDefer, changedKey, checkBranch, checkKey, checkNames, closeChecks, closeChecksPopout, deferAskKey, deferOn, dockChecks, onProgress, openChanged, openCheck, openChecksPopout, openCost, openImpact, openTags, popoutChecks, recheckShowing, removeProxies, requestChanged, runTags, scrollOverlay, toggleDefer, toggleTag } from './checks.js';
 import { errorsTabKey, errorsTabShown, nextSQLTab, pickSQLTab, readErrors, showErrorsTab, sqlTabOn } from './errors-tab.js';
 import { clearHistory, closeTerm, closeWatch, hasTabs, jobsTableKey, loadTerms, logKey, logTabs, newTerm, nextTab, nextTerm, nextTermId, openKept, openURL, openWatch, setTerms, termLabel, togglePageTerm, togglePageTermZoom } from './log-tabs.js';
 import { askRemoveWorktreeHere, closeScratchPicker, cycleProject, nextOpenProject, openByName, openScratchPicker, readLeftovers, openScratchWarehouse, pickScratchWarehouse, pickerKey, readOpenWorktrees, setPickerQuery, stopFind, switchProject } from './picker.js';
@@ -800,7 +800,7 @@ export function startProject(p, ws, popout = false) {
   S.rightHidden = readRightHidden();
   S.errHidden = false;
   if (!rightShown() && rightPanes.includes(S.focus)) S.focus = 'source';
-  S.checks = null; S.checksPopout = false; S.impact = null; S.cost = null; // another project's checks
+  S.checks = null; S.checksPopout = false; S.impact = null; S.cost = null; S.prod = null; // another project's checks
   resetPaletteFiles();
   if (S.inspector && hooks.closeInspector) hooks.closeInspector();
   // Another project's graph: its view names actions this one hasn't.
@@ -2751,7 +2751,7 @@ function projectCommands() {
       add('Databricks: choose the SQL warehouse checks run on', '', openWarehousePicker);
     }
   }
-  if (S.caps.impact || S.caps.cost) add('Check: this branch (column impact and query cost)', '', checkBranch);
+  if (S.caps.impact || S.caps.cost) add(`Check: this branch (${checkNames()})`, '', checkBranch);
   if (S.caps.impact) {
     add('Check: column impact of changes', 'I', openImpact);
     add('Check: open column impact in new window', '', () => popoutChecks({ which: 'impact', fresh: true }));
@@ -3676,7 +3676,7 @@ export { vim, toggleColumns, toggleIncremental, toggleFlag, startRun, toggleLine
 // What other modules take from here, now kept in modules of their own.
 export { backToMergeList, canConfirmMerge, cancelWorktreeName, closeBase, closeMerge, confirmMerge, fetchBases, fetchBranches, fetchMerge, moveBase, moveBranches, moveMerge, nameWorktree, newBranchName, openBase, openBranches, openMerge, openNewWorktree, openSCMFromMerge, openWorktree, pickBase, selectMergeBranch, setBaseQuery, setBranchesQuery, setMergeQuery, setWorktreeName, switchBranch, toggleMergeRef, worktreeFolder } from './branches.js';
 export { answerDefer, deferGroups, deferOn, toggleDefer } from './checks.js';
-export { answerProd, branchBills, branchLine, changedCursorRows, changedListed, changedPreview, checkBranch, checkStale, checksKey, checksTabs, closeChecks, closeChecksPopout, dockChecks, openChanged, openChecks, openCost, openImpact, openTags, popoutChecks, requestChanged, runTags, scrollOverlay, setTagsQuery, tagsRun, toggleTag } from './checks.js';
+export { answerProd, prodBusy, checkNames, branchBills, branchLine, changedCursorRows, changedListed, changedPreview, checkBranch, checkStale, checksKey, checksTabs, closeChecks, closeChecksPopout, dockChecks, openChanged, openChecks, openCost, openImpact, openTags, popoutChecks, requestChanged, runTags, scrollOverlay, setTagsQuery, tagsRun, toggleTag } from './checks.js';
 export { actOnErrorRow, errorGroups, errorKinds, errorRows, errorsTabShown, pickSQLTab, runFix, runLogFix, showErrorsTab, sqlTabOn } from './errors-tab.js';
 export { activeTerm, termLabel, clearHistory, closeTerm, closeWatch, JOB_COLS, loadTerms, newTerm, nextTerm, nextTermId, jobsRows, jobsShown, logTabs, nextJobsSort, openURL, scrollLog, setJobsQuery, shownJobs, sortJobsBy, submitWatch, takePageTermFocus, termPage, togglePageTerm, togglePageTermZoom } from './log-tabs.js';
 export { addFound, askStopLeftover, leftWords, openLeftover, closeScratchPicker, leaveFind, openScratchPicker, openScratchWarehouse, pickProject, pickScratchWarehouse, pickerKey, setPickerQuery, toggleFound } from './picker.js';

@@ -69,6 +69,12 @@ func (p *projectState) watchHead(ctx context.Context) {
 	if err != nil {
 		return // not a repository, or no watch: focus still reads it
 	}
+	if p.deps.ChangedActions != nil {
+		p.mu.Lock()
+		p.headWatched = true
+		p.mu.Unlock()
+		p.readComparison(ctx) // what the first move is seen against
+	}
 	for range ch {
 		p.sendBranch()
 		p.followComparison(ctx)

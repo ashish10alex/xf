@@ -371,7 +371,7 @@ var errNoSnowflakeCostWarehouse = fmt.Errorf("%w: reading Snowflake Query Histor
 // executes on the virtual warehouse and may resume a suspended one.
 func (w *projectWarehouse) snowflakeCost(ctx context.Context, res *changes.Result, g *project.Graph, target string, progress func(cost.Progress)) (*cost.Report, error) {
 	target = cmp.Or(target, w.dbtTarget().Name)
-	report := &cost.Report{Comparison: impact.ComparisonOf(res), Actions: []cost.Action{},
+	report := &cost.Report{Comparison: impact.ComparisonOf(res), NoChanges: res.OnDefaultMessage(), Actions: []cost.Action{},
 		PastRuns: &cost.PastRuns{Source: "Snowflake Query History", Target: target, Days: snowflake.HistoryDays, NoReadRows: true, Runs: []cost.PastRun{}}}
 	var models []*project.Action
 	var changed []changes.Changed
@@ -500,7 +500,7 @@ func (w *projectWarehouse) snowflakeImpact(ctx context.Context, g *project.Graph
 // names the node and target of each query it runs in a comment.
 func (w *projectWarehouse) databricksCost(ctx context.Context, res *changes.Result, g *project.Graph, target string, progress func(cost.Progress)) (*cost.Report, error) {
 	target = cmp.Or(target, w.dbtTarget().Name)
-	report := &cost.Report{Comparison: impact.ComparisonOf(res), Actions: []cost.Action{},
+	report := &cost.Report{Comparison: impact.ComparisonOf(res), NoChanges: res.OnDefaultMessage(), Actions: []cost.Action{},
 		PastRuns: &cost.PastRuns{Source: "Databricks Query History", Target: target, Days: databricks.HistoryDays, Runs: []cost.PastRun{}}}
 	var models []*project.Action
 	var changed []changes.Changed

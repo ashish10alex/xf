@@ -102,6 +102,7 @@ func TestDeniedLineageOffersARequestForAnAdmin(t *testing.T) {
 	res := &changes.Result{BaseRef: "origin/main", MergeBase: "abcdef123456", HeadRef: "feat", Head: changes.HeadWorktree, Diff: changes.Diff{
 		Changed: []changes.Changed{{ID: "p.marts.orders", FileName: "definitions/orders.sqlx", Type: "table", Reasons: []changes.Reason{changes.ReasonSQL}}},
 	}}
+	asked := 0
 	run := func(readers Readers) *Report {
 		r, err := Run(context.Background(), res, graph(t, "SELECT 1 AS a", "SELECT 1"), Deps{
 			Schema: func(context.Context, string) ([]warehouse.Column, error) {
@@ -110,7 +111,8 @@ func TestDeniedLineageOffersARequestForAnAdmin(t *testing.T) {
 			DryRun: func(context.Context, string, string, string) (*warehouse.Check, error) {
 				return &warehouse.Check{Schema: []warehouse.Column{f("a", "INT64")}}, nil
 			},
-			Readers: readers,
+			Readers:     readers,
+			AuthAccount: func(context.Context) string { asked++; return "ana@acme.example" },
 		}, func(Progress) {})
 		if err != nil {
 			t.Fatal(err)
@@ -124,10 +126,14 @@ func TestDeniedLineageOffersARequestForAnAdmin(t *testing.T) {
 	if a.Text != "xf may not search Data Lineage in acme-bi, acme-prod, so some readers may be missing from this report." {
 		t.Errorf("text = %q", a.Text)
 	}
-	for _, want := range []string{"Projects: acme-bi, acme-prod", "roles/datalineage.viewer", "datalineage.googleapis.com"} {
+	for _, want := range []string{"Projects: acme-bi, acme-prod", "roles/datalineage.viewer", "datalineage.googleapis.com", "My account: ana@acme.example"} {
 		if !strings.Contains(a.Request, want) {
 			t.Errorf("the request lacks %q:\n%s", want, a.Request)
 		}
+	}
+	asked = 0
+	if r := run(emptyReaders{}); asked != 0 || r.AuthAccount != "" {
+		t.Errorf("the account was asked for %d times with nothing denied", asked)
 	}
 	if a := pageData(run(emptyReaders{})).Access; a != nil {
 		t.Errorf("access asked for though every search was let through: %+v", a)

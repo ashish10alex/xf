@@ -713,7 +713,7 @@ func CostReportWith(r *cost.Report, o cost.Options) CostView {
 	if p := r.PastRuns; p != nil {
 		v.Past, v.Footnote = pastView(r), PastFootnote
 		if len(p.Runs) == 0 {
-			v.Empty = "Nothing to show: the branch changes no model."
+			v.Empty = r.Empty()
 		} else {
 			v.Summary, v.Verdict = cost.Summary(r, o)
 		}

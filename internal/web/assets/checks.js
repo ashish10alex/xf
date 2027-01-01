@@ -171,7 +171,11 @@ export function toggleTag() {
 
 // I and C: the column impact and the query cost, the Checks page's two
 // tabs (ADR 0010).
+// A token names one check to the server, which sends its progress to every
+// window with the project open: each window's are its own.
 let checkToken = 0;
+const tokenPrefix = Math.random().toString(36).slice(2) + '-';
+const newToken = () => tokenPrefix + ++checkToken;
 export function openImpact() { openCheck('impact'); }
 export function openCost() { openCheck('cost'); }
 
@@ -184,6 +188,22 @@ export function openChecks() {
   openCheck(tabs.includes(lastTab) ? lastTab : tabs[0]);
 }
 
+// keptCheck is which's check when it is of what the page compares now (the
+// head, the base, prod only or not), else null: another's says nothing
+// about this one, not even that it is out of date.
+const prodOnlyOf = (which) => which === 'cost' && !!S.costProdOnly;
+function keptCheck(which) {
+  const o = S[which];
+  return o && o.api === S.flags.api && o.base === S.boot.defaultBranch && !!o.prodOnly === prodOnlyOf(which) ? o : null;
+}
+
+// checkNames are the checks this project has, in words.
+export const checkNames = () => [S.caps.impact && 'column impact', S.caps.cost && 'query cost'].filter(Boolean).join(' and ');
+
+// both is set from Check this branch until its checks have got past the
+// prod prompt or the page closes: whichever tab asks, both start again.
+let both = false;
+
 // checkBranch is Check this branch: every check the project has, side by
 // side, on the Checks page's first tab. One running or still current is
 // left as it is. Pressing it asks for a check, so one that failed or that
@@ -192,7 +212,7 @@ export function openChecks() {
 export async function checkBranch() {
   const tabs = checksTabs();
   if (!tabs.length) { say('the checks are not available'); return; }
-  const again = tabs.filter((w) => S[w] && !S[w].loading && (S[w].err || checkStale(S[w])));
+  const again = tabs.filter((w) => { const o = keptCheck(w); return o && !o.loading && (o.err || checkStale(o)); });
   if (again.some((w) => S[w].err && S[w].err.kind === 'compile')) compile();
   const [first, ...others] = tabs;
   await Promise.all([openCheck(first, again.includes(first), true), ...others.map((w) => startCheck(w, again.includes(w), true))]);
@@ -206,13 +226,14 @@ export async function checkBranch() {
 export function branchLine() {
   const base = (S.boot && S.boot.defaultBranch) || 'main';
   const first = (S.branch && S.branch[0] && S.branch[0].text) || '';
-  const branch = first.replace(/^⎇ /, '').replace(/^\(detached (.*)\)$/, '$1');
+  const detached = /^⎇ \(detached (.*)\)$/.exec(first);
+  const branch = detached ? detached[1] : first.replace(/^⎇ /, '');
   const c = S.state && S.state.branchChanges;
   const known = c && !S.flags.api && c.head === branch ? c : null;
   if (known && known.none) return { count: '', compared: '', none: known.none };
   const n = (k, word) => `${k} ${word}${k === 1 ? '' : 's'} changed`;
   const count = !known ? '' : known.models ? n(known.models, 'model') : known.others ? n(known.others, 'action') : 'no models changed';
-  const compared = !branch ? '' : S.flags.api ? `origin/${branch} compared with ${base}` : branch === base ? (count ? `your edits on ${base}` : `on ${base}`) : `${branch} compared with ${base}`;
+  const compared = !branch ? '' : S.flags.api && detached ? `${branch} is on no branch, so there is no pushed branch to compare` : S.flags.api ? `origin/${branch} compared with ${base}` : branch === base ? (count ? `your edits on ${base}` : `on ${base}`) : `${branch} compared with ${base}`;
   return { count, compared, none: '' };
 }
 
@@ -220,7 +241,8 @@ export function branchLine() {
 export function branchBills() {
   const wh = S.caps.warehouse;
   if (wh === 'databricks') {
-    return S.caps.impact ? ['column impact runs on the SQL warehouse, which bills while it runs', 'Column impact starts the SQL warehouse if it is stopped. Query cost reads Query History, which starts none.'] : ['', ''];
+    const cost = 'Query cost reads Query History, which starts no warehouse; with databricksSystemTables set, it queries system.query.history on the SQL warehouse instead.';
+    return S.caps.impact ? ['column impact runs on the SQL warehouse, which bills while it runs', 'Column impact starts the SQL warehouse if it is stopped. ' + cost] : ['', cost];
   }
   if (wh === 'snowflake') return ['runs on the virtual warehouse, which bills while it runs', 'The checks resume the virtual warehouse if it is suspended.'];
   if (!S.caps.impact) return ['dry runs are free', 'Nothing is run: the queries are dry run, which is free.'];
@@ -249,6 +271,8 @@ export async function openCheck(which, refresh, pressed) {
   S.zoomed = false;
   S.overlay = null;
   if (S.checks !== which) S.checksTermZoomed = false;
+  if (pressed) both = true;
+  else if (!S.checks) both = false; // the page opens for one check
   S.checks = lastTab = which;
   if (S.checksPopout && S.key && typeof history !== 'undefined' && history.replaceState) {
     history.replaceState(null, '', checksPopoutURL(S.key, which));
@@ -260,19 +284,18 @@ export async function openCheck(which, refresh, pressed) {
 // check has its own state and token, so the two run side by side. pressed
 // is set by Check this branch.
 async function startCheck(which, refresh, pressed) {
-  const prodOnly = which === 'cost' ? !!S.costProdOnly : false;
-  const o = S[which] && S[which].api === S.flags.api && S[which].base === S.boot.defaultBranch && !!S[which].prodOnly === prodOnly ? S[which] : { report: null };
+  const prodOnly = prodOnlyOf(which);
+  const o = keptCheck(which) || { report: null };
   const stale = !!o.report && checkStale(o);
   const auto = autoRefreshAllowed(which);
   if (!refresh && o.token && (o.loading || o.err || (o.report && (!stale || !auto)))) {
-    if (pressed) o.pressed = true;
     S[which] = o;
     redraw();
     return;
   }
   refresh = refresh || (stale && auto);
-  const token = String(++checkToken);
-  S[which] = { ...o, loading: true, err: null, steps: [], ahead: [], token, api: S.flags.api, base: S.boot.defaultBranch, prodOnly, pressed: !!pressed, offset: o.offset || 0 };
+  const token = newToken();
+  S[which] = { ...o, loading: true, err: null, steps: [], ahead: [], token, api: S.flags.api, base: S.boot.defaultBranch, prodOnly, offset: o.offset || 0 };
   redraw();
   try {
     const body = { api: S.flags.api, refresh: !!refresh, token };
@@ -284,12 +307,13 @@ async function startCheck(which, refresh, pressed) {
       S[which].token = ''; // nothing to reuse: the next look checks again
       // Only asked on the page: left meanwhile, it asks when you come back.
       if (S.checks === which) {
-        S.prod = { after: which, both: S[which].pressed, saving: false, err: '' };
+        S.prod = { after: which, both, saving: false, err: '' };
         S.overlay = 'prod';
       }
       redraw();
       return;
     }
+    both = false; // the prompt is behind them
     Object.assign(S[which], { loading: false, report: r });
     // The kept report is older than the branch: check it afresh when safe.
     if (r.stale && !refresh && (auto || pressed)) { startCheck(which, true, pressed); return; }
@@ -306,7 +330,8 @@ export function closeChecks() {
   if (termFocused()) document.activeElement.blur();
   S.checks = null;
   S.checksTermZoomed = false;
-  if (S.overlay === 'prod') S.overlay = null;
+  both = false;
+  if (S.overlay === 'prod') S.overlay = S.prod = null;
   if (S.focus === 'source' && hooks.sourceReturn) queueMicrotask(hooks.sourceReturn);
 }
 
@@ -477,7 +502,7 @@ function applyChecksHandoff(data) {
         report: snap.report,
         loading: false,
         err: null,
-        token: String(++checkToken),
+        token: newToken(),
         api: !!snap.api,
         base: snap.base || (S.boot && S.boot.defaultBranch) || '',
         prodOnly: !!snap.prodOnly,
@@ -589,37 +614,44 @@ export function closeChecksPopout() {
   return true;
 }
 
-// The prodCompilerOptions prompt.
+// The prodCompilerOptions prompt. One answer is taken: while it is on its
+// way (saving, or leaving without) another is dropped, and when the prompt
+// has gone meanwhile, with its page, nothing starts.
+export const prodBusy = (p) => !!(p.saving || p.leaving);
 export async function answerProd(dismiss) {
   const p = S.prod;
+  if (!p || prodBusy(p)) return;
   // The check that asked starts again, with the other when Check this
-  // branch started both: its answer to the prompt is dropped, if still out.
+  // branch started both: one still out was asked before the answer, so
+  // what it says is dropped.
   const next = () => {
+    S.overlay = S.prod = null;
     if (p.after === 'defer') { setDefer(true); return; }
+    both = false;
     openCheck(p.after);
     if (!p.both) return;
     for (const w of checksTabs()) {
       if (w === p.after) continue;
-      if (S[w]) S[w].token = '';
+      if (S[w] && S[w].loading) S[w].token = '';
       startCheck(w);
     }
   };
+  p.err = '';
+  p[dismiss ? 'leaving' : 'saving'] = true;
+  redraw();
   if (dismiss) {
     await post('/api/prod', { dismiss: true }).catch(() => {});
-    S.prod = null;
-    next();
+    if (S.prod === p) next();
     return;
   }
-  p.saving = true; p.err = '';
-  redraw();
   try {
     const options = joinOptions(p.fields || {});
     const r = await post('/api/prod', { options, default: !options });
-    S.prod = null;
     S.flash = r.message || '';
-    next();
+    if (S.prod === p) next();
   } catch (e) {
-    if (S.prod) { S.prod.saving = false; S.prod.err = e.message; }
+    p.saving = false;
+    p.err = e.message;
   }
   redraw();
 }

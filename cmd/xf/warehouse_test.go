@@ -18,6 +18,7 @@ import (
 	"github.com/ashish10alex/xf/internal/config"
 	"github.com/ashish10alex/xf/internal/cost"
 	"github.com/ashish10alex/xf/internal/databricks"
+	"github.com/ashish10alex/xf/internal/frontend"
 	"github.com/ashish10alex/xf/internal/project"
 	"github.com/ashish10alex/xf/internal/snowflake"
 	"github.com/ashish10alex/xf/internal/warehouse"
@@ -280,5 +281,26 @@ func TestSnowflakeImpactCostPreflight(t *testing.T) {
 	}
 	if rep.PastRuns == nil || rep.PastRuns.Source != "Snowflake Query History" || !rep.PastRuns.NoReadRows || rep.PastRuns.WarehouseUsed != "COMPUTE_WH" || len(rep.PastRuns.Runs) != 1 || !rep.PastRuns.Runs[0].Ran || rep.PastRuns.Runs[0].ReadBytes != 1048576 {
 		t.Fatalf("cost report = %+v", rep.PastRuns)
+	}
+}
+
+// On the default branch with nothing changed, past runs say so, as column
+// impact does, and no warehouse or history is asked.
+func TestPastRunsCostOnTheDefaultBranch(t *testing.T) {
+	pw := &projectWarehouse{}
+	pw.once.Do(func() {})
+	res := &changes.Result{BaseRef: "origin/main", DefaultBranch: "main", OnDefaultBranch: true, MergeBase: "abcdef1", HeadRef: "main"}
+	g := project.NewGraph(nil)
+	for name, run := range map[string]func(context.Context, *changes.Result, *project.Graph, string, func(cost.Progress)) (*cost.Report, error){
+		"databricks": pw.databricksCost, "snowflake": pw.snowflakeCost,
+	} {
+		r, err := run(context.Background(), res, g, "prod", func(cost.Progress) { t.Errorf("%s: asked for history", name) })
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		if want := res.OnDefaultMessage(); r.NoChanges != want || frontend.CostReportWith(r, cost.Options{}).Empty != want {
+			t.Errorf("%s: no changes = %q", name, r.NoChanges)
+		}
 	}
 }

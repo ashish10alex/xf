@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"time"
 
 	"github.com/ashish10alex/xf/internal/changes"
 	"github.com/ashish10alex/xf/internal/frontend"
@@ -62,9 +63,17 @@ type branchChanges struct {
 // today, and whenever the kept ones may be behind: files changed and not
 // compiled (or not watched), a failed compile, or another branch or
 // merge-base checked out since. No number is better than a wrong one.
+//
+// A checkout's files reach the compile later than its HEAD reaches
+// followComparison, so the last commit's graph can be compared as the new
+// branch's. So after a move of HEAD's commit only a compile begun since
+// counts, until headSettled.
 func (p *projectState) branchChangesLocked() *branchChanges {
 	st := p.st
 	c := st.Changes
+	if !p.headWatched || !p.movedAt.IsZero() && st.Started.Before(p.movedAt) {
+		return nil
+	}
 	if c == nil || st.Graph == nil || st.ImpactSignature == "" || st.Compiling || st.Partial || st.Stale ||
 		st.Err != nil || len(st.Errors) > 0 || st.WatchErr != nil || c.DefaultBranch != p.base || !p.comparesLocked() {
 		return nil
@@ -84,7 +93,52 @@ func (p *projectState) branchChangesLocked() *branchChanges {
 // git last moved it.
 func (p *projectState) comparesLocked() bool {
 	b, c := p.comparing, p.st.Changes
-	return b == nil || c != nil && b.HeadRef == c.HeadRef && b.BaseRef == c.BaseRef && b.MergeBase == c.MergeBase
+	return b != nil && c != nil && b.HeadRef == c.HeadRef && b.BaseRef == c.BaseRef && b.MergeBase == c.MergeBase
+}
+
+// headSettle is how long after a move of HEAD's commit a file it changed may
+// still start a compile: well over the 300ms the engine waits for files to
+// stop changing, as git writes them before it moves HEAD.
+const headSettle = 2 * time.Second
+
+// headSettled says no compile is to come for the move at at, if none has
+// begun: it changed no file the project has, as a commit doesn't.
+func (p *projectState) headSettled(at time.Time) {
+	p.mu.Lock()
+	if !p.movedAt.Equal(at) {
+		p.mu.Unlock()
+		return // moved again since
+	}
+	p.movedAt = time.Time{}
+	v := p.stateViewLocked()
+	p.mu.Unlock()
+	p.hub.send("state", v)
+}
+
+// readComparison reads what the checkout compares with and tells the pages.
+// It says whether the engine's Changed Actions are of that.
+func (p *projectState) readComparison(ctx context.Context) (same bool) {
+	p.compareMu.Lock()
+	defer p.compareMu.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
+	defer cancel()
+	b, err := changes.ResolveBase(ctx, p.deps.Root, p.baseBranch(), changes.HeadWorktree)
+	if err != nil {
+		b = changes.Base{}
+	}
+	head, _ := changes.HeadCommit(ctx, p.deps.Root)
+	p.mu.Lock()
+	if p.comparing != nil && head != p.head {
+		at := time.Now()
+		p.movedAt = at
+		time.AfterFunc(headSettle, func() { p.headSettled(at) })
+	}
+	p.comparing, p.head = &b, head
+	same = p.comparesLocked()
+	v := p.stateViewLocked()
+	p.mu.Unlock()
+	p.hub.send("state", v)
+	return same
 }
 
 // followComparison reads what the checkout compares with, and has the
@@ -92,24 +146,7 @@ func (p *projectState) comparesLocked() bool {
 // changing, which a compile would follow: a new branch, a fetch or push
 // that moves the merge-base, or another base.
 func (p *projectState) followComparison(ctx context.Context) {
-	if p.deps.ChangedActions == nil {
-		return
-	}
-	p.compareMu.Lock()
-	defer p.compareMu.Unlock()
-	gctx, cancel := context.WithTimeout(ctx, gitTimeout)
-	b, err := changes.ResolveBase(gctx, p.deps.Root, p.baseBranch(), changes.HeadWorktree)
-	cancel()
-	if err != nil {
-		b = changes.Base{}
-	}
-	p.mu.Lock()
-	p.comparing = &b
-	same := p.comparesLocked()
-	v := p.stateViewLocked()
-	p.mu.Unlock()
-	p.hub.send("state", v)
-	if !same {
+	if p.deps.ChangedActions != nil && !p.readComparison(ctx) {
 		go p.primeChanges()
 	}
 }

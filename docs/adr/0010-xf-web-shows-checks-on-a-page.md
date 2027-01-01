@@ -29,6 +29,7 @@ Each check has its own state and token, so they run side by side, and the prod c
 A press is the user asking, so it runs a failed or outdated check afresh even where that wakes a warehouse that bills (ADR 0042, ADR 0044).
 The line says what is compared and what is billed.
 It counts the changed models only from what the engine already keeps, and only while that is known to be current: a count worked out at page load would mean compiling the merge-base, and no number is better than a wrong one.
+git moves HEAD before the changed files reach a compile, so after HEAD's commit moves the count waits for a compile begun since, or two seconds when none comes.
 On the default branch with nothing changed, the page says there is nothing to check rather than that there is nothing to fix.
 
 The TUI keeps its `I` and `C` overlays.

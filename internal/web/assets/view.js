@@ -1481,7 +1481,7 @@ function projectHelp() {
   if (c.run) run.push(['r', 'run']);
   if (c.changed) run.push(['R', 'run changed actions']);
   if (c.run) run.push(['T', 'run tags']);
-  if (c.impact || c.cost) run.push(['Check this branch', [c.impact && 'column impact', c.cost && 'query cost'].filter(Boolean).join(' and ') + ', with one press (the button over the panes, or ' + st.commandsKey + ' Check: this branch)']);
+  if (c.impact || c.cost) run.push(['Check this branch', st.checkNames() + ', with one press (the button over the panes, or ' + st.commandsKey + ' Check: this branch)']);
   if (c.impact) run.push(['I', 'column impact of changes']);
   if (c.cost) run.push(['C', 'query cost of changes']);
   if (c.check) run.push(['K', 'check the model on the Databricks SQL warehouse (starts it when stopped)']);
@@ -2481,6 +2481,7 @@ function NotEstimated({ n }) {
 
 function ProdPrompt() {
   const p = S.prod;
+  const busy = st.prodBusy(p);
   useTick(p.saving, 100);
   const key = (e) => {
     e.stopPropagation(); // the prompt has the keys
@@ -2492,13 +2493,13 @@ function ProdPrompt() {
     <div class="prod" tabindex="-1" onKeyDown=${key}>
       <p class="dim">The checks compare the branch with the tables this project's prod runs build. Left empty, they use its default targets: if those are dev tables, a run of the branch there hides what it drops.</p>
       <p>Where this project's prod runs build:</p>
-      <${ProdForm} holder=${p} options="" disabled=${p.saving} focus=${true} suggest=${true}
-        onInput=${() => { p.err = ''; }} onDone=${(enter) => { if (enter && !p.saving) st.answerProd(false); }} />
+      <${ProdForm} holder=${p} options="" disabled=${busy} focus=${true} suggest=${true}
+        onInput=${() => { p.err = ''; }} onDone=${(enter) => { if (enter) st.answerProd(false); }} />
       ${p.saving && html`<p class="warn">${spinner()} ${empty ? 'saving…' : 'compiling with these options…'}</p>`}
       ${p.err && html`<pre class="error">${errLines}</pre><p class="dim">More flags are flags of dataform compile, such as --vars=env=prod.</p>`}
       <div class="buttons">
-        <button class="run-btn" disabled=${p.saving} onClick=${() => st.answerProd(false)}><kbd>enter</kbd> save to .xf/config.json</button>
-        <button class="plain" onClick=${() => st.answerProd(true)}><kbd>esc</kbd> not now</button>
+        <button class="run-btn" disabled=${busy} onClick=${() => st.answerProd(false)}><kbd>enter</kbd> save to .xf/config.json</button>
+        <button class="plain" disabled=${busy} onClick=${() => st.answerProd(true)}><kbd>esc</kbd> not now</button>
       </div>
     </div>
   <//>`;
@@ -2865,15 +2866,16 @@ export function BranchCheck() {
   if (st.plainFolder() || !(S.caps.impact || S.caps.cost)) return null;
   if (S.branch && !S.branch.length) return null; // not a git repository
   const { count, compared, none } = st.branchLine();
-  const [bills, more] = st.branchBills();
+  const [bills, more] = none ? ['', ''] : st.branchBills();
+  const names = st.checkNames();
   // A press leaves the focus where it was, so the editor has it on coming
   // back; on the button, enter and space are its own, not the panes'.
   return html`<section class="branch-check" aria-label="Check this branch">
-    <button type="button" class="run-btn" aria-describedby="bc-what bc-bills" title="Column impact and query cost of what this branch changes"
+    <button type="button" class="run-btn" aria-describedby=${bills ? 'bc-what bc-bills' : 'bc-what'} title=${names[0].toUpperCase() + names.slice(1) + ' of what this branch changes' + (!bills && more ? '. ' + more : '')}
       onMouseDown=${(e) => e.preventDefault()} onKeyDown=${(e) => { if (e.key === 'Enter' || e.key === ' ') e.stopPropagation(); }}
       onClick=${() => { st.checkBranch(); redraw(); }}>Check this branch</button>
-    <span id="bc-what" class="bc-what" title=${none || [count, compared].filter(Boolean).join(' · ')}>${none || html`${count && html`<b>${count}</b>`}${count && compared ? ' · ' : ''}<span class="dim">${compared}</span>`}</span>
-    ${!none && bills && html`<span id="bc-bills" class="bc-bills dim" title=${more}>${bills}</span>`}
+    <span id="bc-what" class=${'bc-what' + (none ? ' bc-none' : '')} title=${none || [count, compared].filter(Boolean).join(' · ')}>${none || html`${count && html`<b>${count}</b>`}${count && compared ? ' · ' : ''}<span class="dim">${compared}</span>`}</span>
+    ${bills && html`<span id="bc-bills" class="bc-bills dim" title=${more}>${bills}</span>`}
   </section>`;
 }
 

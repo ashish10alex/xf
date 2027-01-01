@@ -505,8 +505,12 @@ func verdictStyles(verdict string) []string {
 	return []string{ansiBold}
 }
 
-// Empty is what a report with no action to estimate says.
+// Empty is what a report with no action to estimate, or no past run to
+// show, says.
 func (r *Report) Empty() string {
+	if r.PastRuns != nil {
+		return cmp.Or(r.NoChanges, "Nothing to show: the branch changes no model.")
+	}
 	return cmp.Or(r.NoChanges, "Nothing to estimate: the branch changes no action with a query to dry run.")
 }
 
