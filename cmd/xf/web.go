@@ -293,6 +293,11 @@ func serveNative(ctx context.Context, stop func(), restart *atomic.Bool, srv *we
 			return openPaths(paths, func(pr session.Project, files []string) (string, string, error) {
 				return srv.OpenPage(l, pr, files)
 			})
+		},
+		Recent: func() []macapp.Recent {
+			return recentProjects(rememberedProjects(), func(pr session.Project) (string, string, error) {
+				return srv.OpenPage(l, pr, nil)
+			})
 		}}
 	if !bundled() {
 		// No bundle gives the Dock the icon.

@@ -17,7 +17,7 @@
 // another), and this one asks when it comes back to the front, when the
 // list opens, and every 15 seconds while it is in view.
 
-import { S, redraw, keyName, hooks, selectAction, leaveOverlay, lostShown } from './state.js';
+import { S, redraw, keyName, hooks, selectAction, leaveOverlay, lostShown, goToProject } from './state.js';
 import { importDockedChecks } from './checks.js';
 import { SET } from './settings.js';
 import { SC, scratchSay } from './scratch.js';
@@ -311,6 +311,15 @@ globalThis.xfOpenFiles = (key, files) => {
   if (S.mode !== 'project' || S.key !== key || lostShown() || SC.open || S.checks || S.depGraph || S.inspector || SET.open) return false;
   if (files.length && S.overlay) leaveOverlay();
   (async () => { for (const f of files) await hooks.openFile(f); })();
+  return true;
+};
+
+// xfOpenProject is the Mac app's File menu opening the project key names
+// from this window, which goes to it from the list of projects. False from
+// anywhere else: the app then opens a window.
+globalThis.xfOpenProject = (key) => {
+  if (S.mode !== 'picker' || SET.open || lostShown()) return false;
+  goToProject(key);
   return true;
 };
 

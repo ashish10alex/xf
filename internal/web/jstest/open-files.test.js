@@ -5,6 +5,7 @@ import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { S, hooks } from '../assets/state.js';
 import { SC } from '../assets/scratch.js';
+import { SET } from '../assets/settings.js';
 import '../assets/windows.js';
 
 globalThis.fetch = async () => new Response('{}', { headers: { 'Content-Type': 'application/json' } });
@@ -37,4 +38,23 @@ test('a window elsewhere, or with the source pane covered, refuses', () => {
   S.mode = 'picker';
   assert.equal(globalThis.xfOpenFiles('shop', ['a.sql']), false);
   assert.deepEqual(opened, []);
+});
+
+test('the list of projects goes to a project the File menu opens, and nothing else does', async () => {
+  assert.equal(globalThis.xfOpenProject('notes'), false);
+  S.mode = 'picker';
+  SET.open = true;
+  assert.equal(globalThis.xfOpenProject('notes'), false);
+  SET.open = false;
+  const was = Object.getOwnPropertyDescriptor(globalThis, 'location');
+  const at = { href: '' };
+  Object.defineProperty(globalThis, 'location', { value: at, configurable: true, writable: true });
+  try {
+    assert.equal(globalThis.xfOpenProject('notes'), true);
+    await new Promise((r) => setTimeout(r));
+    assert.match(at.href, /project=notes/);
+  } finally {
+    if (was) Object.defineProperty(globalThis, 'location', was); else delete globalThis.location;
+    S.switching = false;
+  }
 });

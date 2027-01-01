@@ -29,6 +29,10 @@ It is macOS only. Linux and Windows keep `--app` (ADR 0013).
   It doesn't claim `public.data`, which would cover files with no extension but put xf beside every image and archive too.
   A path opens as `xf app <path>` does (ADR 0054), in the window already on its project when the source pane is in view there; a launch by a file shows it in the first window.
   Launch Services keeps an old `Info.plist`'s types, so an upgrade that changes it registers the app again.
+- **File → Open… (⌘O) and Open Recent open as Open With does** (added 2027-01-01), but from the list of projects they go to the project in that window.
+  A window on a project keeps it, unlike VS Code's, so its terminal and running queries stay in view.
+  Open Recent leaves out projects `xf search` only found, and has no *Clear Menu*: clearing would forget each project's session.
+  There is no *Add Folder to Workspace*: a window is one project's.
 - **An unsaved edit asks before a window closes or the app quits.**
   WebKit shows no beforeunload prompt, so the app fires the page's own `beforeunload` listeners (the source pane's and the settings page's) and asks when one cancels it.
 

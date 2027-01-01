@@ -2,12 +2,14 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ashish10alex/xf/internal/backend"
 	"github.com/ashish10alex/xf/internal/config"
@@ -151,5 +153,34 @@ func TestOpenPaths(t *testing.T) {
 	}
 	if err == nil || !strings.Contains(err.Error(), ".zshrc: ") || !strings.Contains(err.Error(), "x.md: no engine") {
 		t.Errorf("error = %v, want .zshrc and x.md named", err)
+	}
+}
+
+// Open Recent lists the projects opened last, each opened as the tool it
+// was, and none that xf search only found.
+func TestRecentProjects(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	var remembered []session.Project
+	for i := range maxRecent + 2 {
+		remembered = append(remembered, session.Project{Root: filepath.Join(home, fmt.Sprint("p", i)), Backend: backend.DBT, LastVisited: time.Now()})
+	}
+	remembered[1].LastVisited = time.Time{}
+
+	got := recentProjects(remembered, func(pr session.Project) (string, string, error) {
+		if filepath.Base(pr.Root) == "p2" {
+			return "", "", errors.New("no engine")
+		}
+		return filepath.Base(pr.Root) + " " + pr.Backend, "http://x/", nil
+	})
+	if len(got) != maxRecent || got[0].Title != filepath.Join("~", "p0") || got[1].Title != filepath.Join("~", "p2") {
+		t.Fatalf("recent = %+v", got)
+	}
+	if p, err := got[0].Open(); err != nil || p.Key != "p0 "+backend.DBT || p.URL != "http://x/" {
+		t.Errorf("open = %+v, %v", p, err)
+	}
+	if _, err := got[1].Open(); err == nil || !strings.Contains(err.Error(), got[1].Title+": no engine") {
+		t.Errorf("error = %v, want the project named", err)
 	}
 }

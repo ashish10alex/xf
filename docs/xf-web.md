@@ -93,6 +93,9 @@ It holds a copy of the `xf` that installed it, and when that `xf` changes (`brew
   `⌘F` (or `ctrl+f` outside inputs and the terminal, and inside editors when `vimMode` is off) opens the floating find bar to search and highlight across the entire window (editors, results, settings, previews), with `⌘G` / `⇧⌘G` for next/previous match and `⌘E` for Use Selection for Find (also under **Edit → Find**).
   A project or Scratch opened "in a new tab" opens in a new window.
   That window, and a popped-out Scratch, Checks or Dependency graph, matches the one it came from: the same size, and full screen if that is. Drag a tab or top bar out and drop it outside the window for a smaller one there.
+- **File → Open…** (`⌘O`) opens a folder or files: a Dataform or dbt project, a plain folder, or a file in the project it is in.
+  **File → Open Recent** lists the 10 projects and folders you opened last.
+  Either shows the window already on that project if there is one; else the list of projects, if you are on it, goes to the project, and from a project a new window opens.
 - In Finder, right-click a text or code file and choose *Open With → xf*, or drop files or a folder on xf's Dock icon.
   A file opens in its Dataform or dbt project, or else in its folder, in the window already on that project if there is one.
   xf doesn't make itself the default app for any file another app opens.

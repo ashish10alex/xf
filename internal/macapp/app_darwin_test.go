@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"slices"
 	"testing"
 
 	"github.com/ebitengine/purego"
@@ -168,5 +169,48 @@ func TestMatchFrame(t *testing.T) {
 		if got := matchFrame(c.opener, vis); got != c.want {
 			t.Errorf("%s: matchFrame = %+v, want %+v", c.name, got, c.want)
 		}
+	}
+}
+
+func TestFileMenuOpens(t *testing.T) {
+	if _, err := purego.Dlopen("/System/Library/Frameworks/AppKit.framework/AppKit", purego.RTLD_GLOBAL|purego.RTLD_LAZY); err != nil {
+		t.Fatalf("load AppKit: %v", err)
+	}
+	defer autoreleasePool()()
+	delegate := send(send(class("NSObject"), "alloc"), "init")
+	defer send(delegate, "release")
+
+	bar, _ := makeMenuBar(delegate)
+	file := send(send(bar, "itemWithTitle:", nsString("File")), "submenu")
+	titles := func(menu objc.ID) (out []string) {
+		for i := range objc.Send[int64](menu, sel("numberOfItems")) {
+			out = append(out, goString(send(send(menu, "itemAtIndex:", i), "title")))
+		}
+		return out
+	}
+	if got, want := titles(file), []string{"New Window", "Open…", "Open Recent", "", "Close Window"}; !slices.Equal(got, want) {
+		t.Fatalf("File menu = %q, want %q", got, want)
+	}
+	open := send(file, "itemAtIndex:", int64(1))
+	if objc.Send[objc.SEL](open, sel("action")) != sel("xfOpen:") || goString(send(open, "keyEquivalent")) != "o" {
+		t.Error("Open… is not ⌘O on xfOpen:")
+	}
+
+	recent := send(send(file, "itemAtIndex:", int64(2)), "submenu")
+	if send(recent, "delegate") != delegate {
+		t.Error("nothing fills Open Recent")
+	}
+	// Filled again, it lists only what is recent now.
+	fillRecent(recent, nil, delegate)
+	if got := titles(recent); !slices.Equal(got, []string{"No Recent Projects"}) {
+		t.Errorf("empty Open Recent = %q", got)
+	}
+	fillRecent(recent, []Recent{{Title: "~/shop"}, {Title: "~/notes"}}, delegate)
+	if got := titles(recent); !slices.Equal(got, []string{"~/shop", "~/notes"}) {
+		t.Errorf("Open Recent = %q", got)
+	}
+	last := send(recent, "itemAtIndex:", int64(1))
+	if objc.Send[int64](last, sel("tag")) != 1 || objc.Send[objc.SEL](last, sel("action")) != sel("xfOpenRecent:") || send(last, "target") != delegate {
+		t.Error("a recent project's item doesn't open it")
 	}
 }

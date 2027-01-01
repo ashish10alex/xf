@@ -135,6 +135,34 @@ func openPaths(paths []string, open func(pr session.Project, files []string) (ke
 	return pages, errors.Join(errs...)
 }
 
+// maxRecent is how many projects the Mac app's File > Open Recent lists.
+const maxRecent = 10
+
+// recentProjects are those of remembered, most recent first, that the Mac
+// app's File > Open Recent lists: the last opened, not those xf search
+// only found. open opens one.
+func recentProjects(remembered []session.Project, open func(pr session.Project) (key, url string, err error)) []macapp.Recent {
+	home, _ := os.UserHomeDir()
+	var out []macapp.Recent
+	for _, pr := range remembered {
+		if len(out) == maxRecent {
+			break
+		}
+		if pr.LastVisited.IsZero() {
+			continue
+		}
+		title := frontend.ShortPath(home, pr.Root)
+		out = append(out, macapp.Recent{Title: title, Open: func() (macapp.Page, error) {
+			key, url, err := open(pr)
+			if err != nil {
+				return macapp.Page{}, fmt.Errorf("%s: %w", title, err)
+			}
+			return macapp.Page{Key: key, URL: url}, nil
+		}})
+	}
+	return out
+}
+
 // openWebFolder makes what xf web needs of a plain folder: files, git and
 // a terminal, with no tool to compile or run anything. o, which opens an
 // action's file in another editor, has none to open.

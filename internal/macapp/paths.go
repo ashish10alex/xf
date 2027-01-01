@@ -36,6 +36,13 @@ func openFilesJS(p Page) string {
 	return "!!(window.xfOpenFiles && window.xfOpenFiles(" + string(key) + ", " + string(files) + "))"
 }
 
+// openProjectJS asks a page to go to p's project (windows.js), and is true
+// when it does: it is on the list of projects.
+func openProjectJS(p Page) string {
+	key, _ := json.Marshal(p.Key)
+	return "!!(window.xfOpenProject && window.xfOpenProject(" + string(key) + "))"
+}
+
 // downloadPath is where a download named name is saved in dir: under that
 // name, numbered when it is taken, as a browser does. It is "" when dir
 // can't be read (macOS asks before an app reads Downloads, and the user

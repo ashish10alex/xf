@@ -84,6 +84,7 @@ const (
 	styleMaskFullScreen     = 1 << 14
 	matchStep               = 22 // about a title bar
 	alertFirstButton        = 1000
+	modalResponseOK         = 1
 )
 
 type app struct {
@@ -105,6 +106,11 @@ type app struct {
 	// file the app was launched to open shows there, not in a second window
 	// beside the list of projects.
 	start objc.ID
+	// panel is File > Open…'s, while it is up.
+	panel objc.ID
+	// recent is what File > Open Recent lists, its items' tags the places
+	// in it.
+	recent []Recent
 
 	mu    sync.Mutex
 	queue []func()
@@ -217,13 +223,7 @@ func registerDelegate() error {
 		{Cmd: sel("application:openURLs:"), Fn: func(self objc.ID, _ objc.SEL, _, urls objc.ID) {
 			// Finder's Open With, a drop on the Dock icon, open -a. For a
 			// launch by one it comes before applicationDidFinishLaunching:.
-			var paths []string
-			for i := range objc.Send[uint64](urls, sel("count")) {
-				if u := send(urls, "objectAtIndex:", i); objc.Send[bool](u, sel("isFileURL")) {
-					paths = append(paths, goString(send(u, "path")))
-				}
-			}
-			the.openPaths(paths)
+			the.openPaths(filePaths(urls))
 		}},
 		{Cmd: sel("applicationShouldHandleReopen:hasVisibleWindows:"), Fn: func(self objc.ID, _ objc.SEL, _ objc.ID, visible bool) bool {
 			if !visible && len(the.windows) == 0 {
@@ -386,6 +386,24 @@ func registerDelegate() error {
 		{Cmd: sel("xfNewWindow:"), Fn: func(self objc.ID, _ objc.SEL, _ objc.ID) {
 			the.newWindow(the.o.URL, nil)
 		}},
+		{Cmd: sel("xfOpen:"), Fn: func(self objc.ID, _ objc.SEL, _ objc.ID) {
+			the.choose()
+		}},
+		{Cmd: sel("xfOpenRecent:"), Fn: func(self objc.ID, _ objc.SEL, mi objc.ID) {
+			the.openRecent(int(objc.Send[int64](mi, sel("tag"))))
+		}},
+		{Cmd: sel("menuNeedsUpdate:"), Fn: func(self objc.ID, _ objc.SEL, menu objc.ID) {
+			// Open Recent, the only menu with a delegate, is about to show.
+			the.recent = nil
+			if the.o.Recent != nil {
+				the.recent = the.o.Recent()
+			}
+			fillRecent(menu, the.recent, self)
+		}},
+		{Cmd: sel("menuHasKeyEquivalent:forEvent:target:action:"), Fn: func(self objc.ID, _ objc.SEL, _, _ objc.ID, _, _ unsafe.Pointer) bool {
+			// Else AppKit fills Open Recent at each ⌘ key it looks up.
+			return false
+		}},
 		{Cmd: sel("xfCheckUpdates:"), Fn: func(self objc.ID, _ objc.SEL, _ objc.ID) {
 			the.checkUpdates()
 		}},
@@ -491,15 +509,88 @@ func (a *app) openPaths(paths []string) {
 	if len(paths) == 0 || a.o.Open == nil {
 		return
 	}
+	a.show(0, func() ([]Page, error) { return a.o.Open(paths) })
+}
+
+// choose is File > Open…: the system's panel for files and folders, which
+// open as Finder's Open With opens them. The panel isn't modal, as xf web
+// stopping under a modal one would end the panel, not the app.
+func (a *app) choose() {
+	if a.o.Open == nil {
+		return
+	}
+	if a.panel != 0 {
+		send(a.panel, "makeKeyAndOrderFront:", objc.ID(0))
+		return
+	}
+	from := a.keyWebView() // before the panel is the key window
+	if len(a.windows) == 0 {
+		// Else xf web would stop by itself while the user looks for a folder.
+		from = a.newWindow(a.o.URL, nil)
+	}
+	a.panel = send(send(class("NSOpenPanel"), "openPanel"), "retain")
+	send(a.panel, "setCanChooseFiles:", true)
+	send(a.panel, "setCanChooseDirectories:", true)
+	send(a.panel, "setAllowsMultipleSelection:", true)
+	send(a.panel, "setMessage:", nsString("Open a project, a folder or files"))
+	block := objc.NewBlock(func(_ objc.Block, response int64) {
+		var paths []string
+		if response == modalResponseOK {
+			paths = filePaths(send(a.panel, "URLs"))
+		}
+		send(a.panel, "autorelease")
+		a.panel = 0
+		if len(paths) > 0 {
+			a.show(from, func() ([]Page, error) { return a.o.Open(paths) })
+		}
+	})
+	send(a.panel, "beginWithCompletionHandler:", block)
+	block.Release()
+}
+
+// openRecent opens the project at i of File > Open Recent.
+func (a *app) openRecent(i int) {
+	if i < 0 || i >= len(a.recent) {
+		return
+	}
+	open := a.recent[i].Open
+	a.show(a.keyWebView(), func() ([]Page, error) {
+		p, err := open()
+		if err != nil {
+			return nil, err
+		}
+		return []Page{p}, nil
+	})
+}
+
+// filePaths are the paths of the files among urls, an NSArray of NSURL.
+func filePaths(urls objc.ID) []string {
+	var paths []string
+	for i := range objc.Send[uint64](urls, sel("count")) {
+		if u := send(urls, "objectAtIndex:", i); objc.Send[bool](u, sel("isFileURL")) {
+			paths = append(paths, goString(send(u, "path")))
+		}
+	}
+	return paths
+}
+
+// show shows the pages open opens, off the main thread, each in the window
+// already on its project, else a new one. from, when not 0, is the web view
+// the user opened them from: on the list of projects, it goes to the first
+// page itself.
+func (a *app) show(from objc.ID, open func() ([]Page, error)) {
 	start := a.start
 	a.start = 0
 	go func() {
-		pages, err := a.o.Open(paths)
+		pages, err := open()
 		onMain(func() {
 			if a.quitting || a.terminating {
 				return
 			}
-			for _, p := range pages {
+			for i, p := range pages {
+				if i > 0 {
+					from = 0
+				}
 				if start != 0 && a.windowOf(start) != 0 {
 					load(start, p.URL)
 					a.bringForward(start)
@@ -516,7 +607,7 @@ func (a *app) openPaths(paths []string) {
 						views = append(views, wv)
 					}
 				}
-				a.showIn(views, p)
+				a.showIn(views, from, p)
 			}
 			if err != nil {
 				a.log("open: " + err.Error())
@@ -526,26 +617,35 @@ func (a *app) openPaths(paths []string) {
 	}()
 }
 
-// showIn shows p in the first of views whose page takes it, else in a new
-// window.
-func (a *app) showIn(views []objc.ID, p Page) {
+// showIn shows p in the first of views whose page takes it, else in from
+// if that is on the list of projects, else in a new window.
+func (a *app) showIn(views []objc.ID, from objc.ID, p Page) {
 	for len(views) > 0 && a.windowOf(views[0]) == 0 {
 		views = views[1:] // closed meanwhile
 	}
 	if len(views) == 0 {
+		if from != 0 && a.windowOf(from) != 0 {
+			a.ask(from, openProjectJS(p), func() { a.showIn(nil, 0, p) })
+			return
+		}
 		a.newWindow(p.URL, nil)
 		activate()
 		return
 	}
-	wv := views[0]
+	a.ask(views[0], openFilesJS(p), func() { a.showIn(views[1:], from, p) })
+}
+
+// ask runs js in wv's page and brings its window forward when that is
+// true, else calls no.
+func (a *app) ask(wv objc.ID, js string, no func()) {
 	block := objc.NewBlock(func(_ objc.Block, result, _ objc.ID) {
 		if result != 0 && responds(result, "boolValue") && objc.Send[bool](result, sel("boolValue")) {
 			a.bringForward(wv)
 			return
 		}
-		a.showIn(views[1:], p)
+		no()
 	})
-	send(wv, "evaluateJavaScript:completionHandler:", nsString(openFilesJS(p)), block)
+	send(wv, "evaluateJavaScript:completionHandler:", nsString(js), block)
 	block.Release()
 }
 
@@ -918,11 +1018,14 @@ func makeMenuBar(delegate objc.ID) (bar, win objc.ID) {
 		sep,
 		{title: "Quit xf", action: "terminate:", key: "q", mods: keyCommand},
 	}, delegate)
-	addSubmenu(bar, "File", []item{
+	file := addSubmenu(bar, "File", []item{
 		{title: "New Window", action: "xfNewWindow:", key: "n", mods: keyCommand, target: true},
+		{title: "Open…", action: "xfOpen:", key: "o", mods: keyCommand, target: true},
 		sep,
 		{title: "Close Window", action: "performClose:", key: "w", mods: keyCommand},
 	}, delegate)
+	recent := insertSubmenu(file, 2, "Open Recent")
+	send(recent, "setDelegate:", delegate) // fills it as it opens
 	// The Edit menu is what gives a web view's boxes ⌘C, ⌘V, ⌘X and ⌘A
 	// when the page leaves those keys alone, and Find gives WKWebView
 	// the in-page search (⌘F, ⌘G, ⇧⌘G, ⌘E) a browser would provide.
@@ -965,15 +1068,46 @@ func newMenu(title string) objc.ID {
 	return m
 }
 
-func addSubmenu(bar objc.ID, title string, items []item, delegate objc.ID) objc.ID {
-	top := send(send(class("NSMenuItem"), "alloc"), "initWithTitle:action:keyEquivalent:", nsString(title), objc.SEL(0), nsString(""))
+// insertSubmenu puts an empty menu in menu at place at.
+func insertSubmenu(menu objc.ID, at int64, title string) objc.ID {
+	top := newItem(title, 0, "")
 	sub := newMenu(title)
+	send(top, "setSubmenu:", sub)
+	send(menu, "insertItem:atIndex:", top, at)
+	return sub
+}
+
+func newItem(title string, action objc.SEL, key string) objc.ID {
+	return send(send(class("NSMenuItem"), "alloc"), "initWithTitle:action:keyEquivalent:", nsString(title), action, nsString(key))
+}
+
+// fillRecent makes recent what menu lists, each item tagged with its place.
+func fillRecent(menu objc.ID, recent []Recent, delegate objc.ID) {
+	send(menu, "removeAllItems")
+	add := func(mi objc.ID) {
+		send(menu, "addItem:", mi)
+		send(mi, "release") // the menu's now
+	}
+	if len(recent) == 0 {
+		add(newItem("No Recent Projects", 0, "")) // no action: dimmed
+		return
+	}
+	for i, r := range recent {
+		mi := newItem(r.Title, sel("xfOpenRecent:"), "")
+		send(mi, "setTarget:", delegate)
+		send(mi, "setTag:", int64(i))
+		add(mi)
+	}
+}
+
+func addSubmenu(bar objc.ID, title string, items []item, delegate objc.ID) objc.ID {
+	sub := insertSubmenu(bar, objc.Send[int64](bar, sel("numberOfItems")), title)
 	for _, it := range items {
 		if it == sep {
 			send(sub, "addItem:", send(class("NSMenuItem"), "separatorItem"))
 			continue
 		}
-		mi := send(send(class("NSMenuItem"), "alloc"), "initWithTitle:action:keyEquivalent:", nsString(it.title), sel(it.action), nsString(it.key))
+		mi := newItem(it.title, sel(it.action), it.key)
 		if it.key != "" {
 			send(mi, "setKeyEquivalentModifierMask:", it.mods)
 		}
@@ -982,7 +1116,5 @@ func addSubmenu(bar objc.ID, title string, items []item, delegate objc.ID) objc.
 		}
 		send(sub, "addItem:", mi)
 	}
-	send(top, "setSubmenu:", sub)
-	send(bar, "addItem:", top)
 	return sub
 }

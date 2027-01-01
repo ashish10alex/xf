@@ -32,10 +32,13 @@ type Options struct {
 	// privacy prompt interrupted.
 	Activate bool
 	// Open opens the files and folders macOS hands the app (Finder's Open
-	// With, a drop on the Dock icon) and is the pages that show them. Its
+	// With, a drop on the Dock icon, File > Open…) and is the pages that show them. Its
 	// error says which it couldn't open; the pages of the rest still show.
 	// It is called off the main thread.
 	Open func(paths []string) ([]Page, error)
+	// Recent is what File > Open Recent lists, asked each time it shows, on
+	// the main thread.
+	Recent func() []Recent
 	// Quit stops xf web, as ctrl+c in its terminal does.
 	Quit func()
 	// Stopped is closed once xf web has stopped, however it was stopped:
@@ -54,6 +57,13 @@ type Page struct {
 	// Files are paths in the project, with / between their folders; none
 	// for a folder opened itself.
 	Files []string
+}
+
+// Recent is a project File > Open Recent lists.
+type Recent struct {
+	Title string
+	// Open opens it and is its page. It is called off the main thread.
+	Open func() (Page, error)
 }
 
 // ErrNotMac is Run off a Mac.

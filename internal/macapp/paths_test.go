@@ -67,3 +67,9 @@ func TestOpenFilesJS(t *testing.T) {
 		t.Errorf("no files: %s", got)
 	}
 }
+
+func TestOpenProjectJS(t *testing.T) {
+	if got, want := openProjectJS(Page{Key: `a"b`}), `!!(window.xfOpenProject && window.xfOpenProject("a\"b"))`; got != want {
+		t.Errorf("openProjectJS = %s, want %s", got, want)
+	}
+}
