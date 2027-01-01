@@ -135,5 +135,5 @@ The folder is always the project's root, also when that is a subfolder of a repo
 The command can carry arguments (`"code --reuse-window"`), and `--editor` sets it for one run.
 Terminal editors (`nvim`, `vim`, `hx`, …) can't be launched from `xf web`; pick a GUI editor or connect an editor running `xf lsp`.
 
-`xf --help` documents every flag and key.
+`xf help config` lists every key with its flag.
 If `dataform` isn't on your `PATH`, point xf at it with `--dataform-bin`, `$DATAFORM_BIN` or `"dataformBin"` in a config file; for `dbt`, with `--dbt-bin`, `$DBT_BIN` or `"dbtBin"`.

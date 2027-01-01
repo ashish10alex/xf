@@ -7,10 +7,13 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/ashish10alex/xf/internal/backend/dataform"
 	"github.com/ashish10alex/xf/internal/cost"
 	"github.com/ashish10alex/xf/internal/forge"
 	"github.com/ashish10alex/xf/internal/gcpauth"
@@ -138,7 +141,7 @@ func TestPreflightPasses(t *testing.T) {
 	}
 	line(t, pre, "Google", "workload identity federation, as xf-check@acme.iam.gserviceaccount.com (from $GOOGLE_APPLICATION_CREDENTIALS)")
 	line(t, pre, "BigQuery", "jobs in acme-dev (column impact dry runs the branch here)")
-	line(t, pre, "merge-base", "1125280 with origin/main")
+	line(t, pre, "Base branch", "origin/main (merge-base 1125280)")
 	if !strings.Contains(pre.Text(), "ok    Google") || !strings.Contains(pre.Markdown(), "| ✅ | Google |") {
 		t.Errorf("text or markdown:\n%s\n%s", pre.Text(), pre.Markdown())
 	}
@@ -188,7 +191,7 @@ func TestPreflightGit(t *testing.T) {
 		}
 		return "", errors.New("exit 1")
 	}
-	l := line(t, Run(context.Background(), p), "merge-base", "no origin/main")
+	l := line(t, Run(context.Background(), p), "Base branch", "no origin/main")
 	if l.Status != Fail || !strings.Contains(l.Fix, "git fetch origin main") {
 		t.Errorf("no base: %+v", l)
 	}
@@ -201,7 +204,7 @@ func TestPreflightGit(t *testing.T) {
 		}
 		return "", errors.New("exit 1")
 	}
-	l = line(t, Run(context.Background(), p), "merge-base", "no common commit")
+	l = line(t, Run(context.Background(), p), "Base branch", "no common commit")
 	if l.Status != Fail || !strings.Contains(l.Fix, "shallow") || !strings.Contains(l.Fix, "GIT_DEPTH") {
 		t.Errorf("shallow: %+v", l)
 	}
@@ -211,18 +214,18 @@ func TestPreflightProdSetting(t *testing.T) {
 	p := goodProbes()
 	p.Prod = Prod{Key: "prodCompilerOptions"}
 	pre := Run(context.Background(), p)
-	if l := line(t, pre, "prodCompilerOptions", "not set"); l.Status != Warn || !strings.Contains(l.Fix, "XF_ARGS") {
+	if l := line(t, pre, "Prod project", "not set"); l.Status != Warn || !strings.Contains(l.Fix, "XF_ARGS") {
 		t.Errorf("unset: %+v", l)
 	}
 	if pre.CostIn != "acme-dev" || pre.Stops() {
 		t.Errorf("unset: cost dry runs in %q, stops %v", pre.CostIn, pre.Stops())
 	}
 	p.Prod = Prod{Key: "prodCompilerOptions", Set: true, Value: "--default-database=acme-prod", Source: ".xf/config.json", Untracked: true}
-	if l := line(t, Run(context.Background(), p), "prodCompilerOptions", "which git doesn't track"); l.Status != Warn {
+	if l := line(t, Run(context.Background(), p), "Prod project", "which git doesn't track"); l.Status != Warn {
 		t.Errorf("untracked: %+v", l)
 	}
 	p.Prod = Prod{Key: "prodCompilerOptions", Set: true, Value: "", Source: ".xf/config.json"}
-	if l := line(t, Run(context.Background(), p), "prodCompilerOptions", "the default targets are prod"); l.Status != Pass {
+	if l := line(t, Run(context.Background(), p), "Prod project", "the default targets are prod"); l.Status != Pass {
 		t.Errorf("empty: %+v", l)
 	}
 	p.Prod = Prod{Key: "prodCompilerOptions", Set: true, Value: "--vars=env=prod", Source: "--prod-compiler-options"}
@@ -342,5 +345,108 @@ func TestPreflightMissingGcloudAndNpmHints(t *testing.T) {
 	g := line(t, pre, "Google", "no Application Default Credentials")
 	if !strings.Contains(g.Fix, "Google Cloud CLI") || !strings.Contains(g.Fix, gcpauth.LoginHint) {
 		t.Errorf("Google fix = %q, want gcloud install + login hint", g.Fix)
+	}
+}
+
+// fakeGit answers the git calls of the base branch: the refs there are, and
+// what fails.
+func fakeGit(refs []string, fails map[string]error) func(args ...string) (string, error) {
+	return func(args ...string) (string, error) {
+		if err := fails[strings.Join(args, " ")]; err != nil {
+			return "", err
+		}
+		if args[0] == "rev-parse" && args[1] == "--verify" && !slices.Contains(refs, strings.TrimSuffix(args[3], "^{commit}")) {
+			return "", errors.New("exit status 1")
+		}
+		return "1125280aaaa", nil
+	}
+}
+
+func TestPreflightBaseBranch(t *testing.T) {
+	notRepo := &exec.ExitError{Stderr: []byte("fatal: not a git repository (or any of the parent directories): .git\n")}
+	dubious := &exec.ExitError{Stderr: []byte("fatal: detected dubious ownership in repository at 'x'\nTo add an exception…\n")}
+	inside := "rev-parse --is-inside-work-tree"
+	for _, c := range []struct {
+		name        string
+		git         func(args ...string) (string, error)
+		asYou, here bool // here: LocalBase
+		status      Status
+		detail, fix string
+	}{
+		{"never fetched, yours", fakeGit(nil, nil), true, false, Fail, "no origin/main: xf never fetches", "git fetch origin main; if your default branch"},
+		{"never fetched, CI", fakeGit(nil, nil), false, false, Fail, "no origin/main", "git fetch origin main before xf runs"},
+		{"no remote", fakeGit(nil, map[string]error{"remote get-url origin": errors.New("no")}), true, false, Fail, "no origin remote", "git remote add origin"},
+		{"no repository", fakeGit(nil, map[string]error{inside: notRepo}), true, false, Fail, "isn't in a Git repository", "Git clone"},
+		{"another user's folder", fakeGit(nil, map[string]error{inside: dubious}), false, false, Fail, "git refused: fatal: detected dubious ownership in repository at 'x'", "git status"},
+		{"no git", fakeGit(nil, map[string]error{inside: exec.ErrNotFound}), true, false, Fail, "git isn't on PATH", "git-scm.com"},
+		{"only a local branch", fakeGit([]string{"main"}, nil), true, false, Fail, "no origin/main", ""},
+		{"only a local branch, which will do", fakeGit([]string{"main"}, nil), true, true, Pass, "main (merge-base 1125280; there is no origin/main here)", ""},
+	} {
+		p := goodProbes()
+		p.Git, p.AsYou, p.LocalBase = c.git, c.asYou, c.here
+		if l := line(t, Run(context.Background(), p), "Base branch", c.detail); l.Status != c.status || !strings.Contains(l.Fix, c.fix) {
+			t.Errorf("%s: %+v", c.name, l)
+		}
+	}
+}
+
+// Outside CI the fixes are for your computer: no XF_ARGS, no CI variables.
+func TestPreflightFixesForYou(t *testing.T) {
+	p := goodProbes()
+	p.AsYou, p.CoreVersion, p.Prod = true, "", Prod{Key: "prodCompilerOptions"}
+	p.Bin, p.BinErr = "", dataform.ErrNotOnPath
+	p.DryRun = func(context.Context, string, string) error { return &warehouse.APIError{Status: 403, Message: "no"} }
+	pre := Run(context.Background(), p)
+	for _, l := range pre.Lines {
+		if strings.Contains(l.Fix, "XF_") || strings.Contains(l.Fix, "the identity") {
+			t.Errorf("%s's fix is for CI: %s", l.Name, l.Fix)
+		}
+	}
+	if l := line(t, pre, "Dataform CLI", "not found on PATH"); !strings.Contains(l.Fix, dataform.InstallCommand) {
+		t.Errorf("CLI: %+v", l)
+	}
+	p.ADC = func(context.Context) gcpauth.ADC {
+		return gcpauth.ADC{Type: "service_account", SourceFrom: "$GOOGLE_APPLICATION_CREDENTIALS", Error: "private key parse failed"}
+	}
+	if l := line(t, Run(context.Background(), p), "Google", "private key"); l.Fix != "check $GOOGLE_APPLICATION_CREDENTIALS" {
+		t.Errorf("a broken key file: %+v", l)
+	}
+}
+
+func TestPreflightNoNetwork(t *testing.T) {
+	p := goodProbes()
+	p.NoNetwork = true
+	p.DryRun = func(context.Context, string, string) error { t.Error("dry ran"); return nil }
+	p.Lineage = func(context.Context, string, string) error { t.Error("searched lineage"); return nil }
+	pre := Run(context.Background(), p)
+	for _, name := range []string{"BigQuery", "Data Lineage"} {
+		if l := line(t, pre, name, "--no-network"); l.Status != Skip {
+			t.Errorf("%+v", l)
+		}
+	}
+}
+
+func TestSetupText(t *testing.T) {
+	p := &Preflight{Lines: []Line{
+		{Name: "Dataform CLI", Status: Pass, Detail: "3.1.2"},
+		{Name: "Google", Status: Fail, Detail: "not signed in", Fix: "sign in"},
+		{Name: "Base branch", Status: Fail, Detail: "no origin/main", Fix: "git fetch origin main"},
+	}}
+	want := `Setup isn't finished: 2 things to fix
+
+  ok    Dataform CLI  3.1.2
+  FAIL  Google        not signed in
+                      → sign in
+  FAIL  Base branch   no origin/main
+                      → git fetch origin main
+
+Or fix these in your browser: xf web
+`
+	if got := p.SetupText(false, 0, "xf web"); got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+	p.Lines = p.Lines[:2]
+	if got := p.SetupText(false, 0, ""); !strings.HasPrefix(got, "Setup isn't finished: 1 thing to fix\n") || strings.Contains(got, "browser") {
+		t.Errorf("one thing, no browser:\n%s", got)
 	}
 }

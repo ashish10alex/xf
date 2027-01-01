@@ -26,10 +26,11 @@ irm https://raw.githubusercontent.com/ashish10alex/xf/main/scripts/install.ps1 |
 
 Each picks the x64 or ARM64 build for your Windows.
 The [releases](https://github.com/ashish10alex/xf/releases) also have the zips, `xf_windows_amd64.zip` (x64) and `xf_windows_arm64.zip` (ARM64), each holding a single portable `xf.exe`.
-Open a new terminal (a `PATH` change applies to new ones) and check it:
+Open a new terminal (a `PATH` change applies to new ones) and go to your Dataform or dbt project, then open it in your browser or check your setup:
 
 ```powershell
-xf --help
+xf web
+xf doctor
 ```
 
 To build from source instead, install Go and [`just`](https://github.com/casey/just) (`winget install Casey.Just`), clone the repo and run `just install`.
@@ -59,7 +60,7 @@ Or download the zip in your browser, which waits for the scan and then saves the
    $dir = "$env:LOCALAPPDATA\Programs\xf"; Unblock-File .\xf_windows_amd64.zip; Expand-Archive .\xf_windows_amd64.zip -DestinationPath $dir -Force; [Environment]::SetEnvironmentVariable('Path', [Environment]::GetEnvironmentVariable('Path', 'User') + ";$dir", 'User')
    ```
 
-4. Open a new terminal and run `xf --help`.
+4. Open a new terminal and run `xf doctor`.
 
 A managed machine can also stop an unsigned `xf.exe` from running (see below); if it does, ask your IT team to allow it.
 

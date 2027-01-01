@@ -1,12 +1,13 @@
 package main
 
 import (
-	"cmp"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,25 +16,42 @@ import (
 	"github.com/ashish10alex/xf/internal/backend/dataform"
 	"github.com/ashish10alex/xf/internal/backend/dbt"
 	"github.com/ashish10alex/xf/internal/config"
+	"github.com/ashish10alex/xf/internal/gitscm"
 	"github.com/ashish10alex/xf/internal/project"
 )
 
-// projectFlags say where the project is: --dir (the working directory by
-// default) must be its root, and --backend picks the tool for a directory
-// that is the root of both a Dataform and a dbt project.
+// projectFlags say where the project is: --dir must be its root; without
+// it, the project is the one the working directory is in. --backend picks
+// the tool for a directory that is the root of both a Dataform and a dbt
+// project.
 type projectFlags struct {
 	dir, backend *string
 }
 
 func addProjectFlags(fs *flag.FlagSet) projectFlags {
 	return projectFlags{
-		dir:     fs.String("dir", "", "the project's root `dir` (default: the working directory)"),
+		dir:     fs.String("dir", "", "the project's root `dir` (default: the project the working directory is in)"),
 		backend: fs.String("backend", "", "the project's `tool`, "+strings.Join(backend.Names, " or ")+", for a directory that is both (default: detected)"),
 	}
 }
 
-// find returns the project's root and the name of its tool.
+// find returns the project's root and the name of its tool. Without --dir
+// it looks above the working directory too (ADR 0055), and says on stderr
+// which project it found there.
 func (p projectFlags) find() (root, name string, err error) {
+	if *p.dir != "" {
+		return p.findHere()
+	}
+	wd, err := os.Getwd()
+	if err != nil {
+		return "", "", err
+	}
+	return findFrom(wd, *p.backend, os.Stderr)
+}
+
+// findHere is find without the folders above: --dir, or the working
+// directory, must be the project's root.
+func (p projectFlags) findHere() (root, name string, err error) {
 	dir := *p.dir
 	if dir == "" {
 		if dir, err = os.Getwd(); err != nil {
@@ -45,6 +63,26 @@ func (p projectFlags) find() (root, name string, err error) {
 	}
 	name, err = backend.Detect(root, *p.backend)
 	return root, name, err
+}
+
+// findFrom is the project dir is in, naming it on out when it isn't dir
+// itself. With none, root is dir.
+func findFrom(dir, tool string, out io.Writer) (root, name string, err error) {
+	root, name, err = backend.FindUp(dir, tool)
+	if err != nil {
+		return dir, "", err
+	}
+	if root != dir {
+		_, _ = fmt.Fprintln(out, "xf: using the project in", root)
+	}
+	return root, name, nil
+}
+
+// defaultBranch is the branch the project at root compares with: the
+// setting, else origin/HEAD's, else main.
+func defaultBranch(ctx context.Context, root string, settings config.Loaded) string {
+	branch, _ := gitscm.DefaultBranch(ctx, root, settings.DefaultBranch)
+	return branch
 }
 
 // given are the project flags as arguments, root and tool resolved, for
@@ -87,7 +125,7 @@ func openBackendFor(name, root string, settings config.Loaded, withoutCLI bool) 
 			return nil, err
 		}
 		b := dbt.New(bin, settings.DbtTarget, dbtArtifactDir, settings.DbtCompileWithHooks == "true")
-		b.DefaultBranch = cmp.Or(settings.DefaultBranch, config.DefaultBranch)
+		b.DefaultBranch = defaultBranch(context.Background(), root, settings)
 		return b, nil
 	}
 	return nil, fmt.Errorf("unknown backend %q", name)

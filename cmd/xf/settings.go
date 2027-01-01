@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -37,7 +38,7 @@ var flagUsage = map[string]string{
 	config.KeyRunMode:                "`mode` r runs in to start with: cli (dataform run) or api (the Dataform API); a toggles it (default: cli)",
 	config.KeyDataformLocation:       "`region` of the Dataform repository for API runs, e.g. europe-west2 (default: defaultLocation)",
 	config.KeyDataformRepo:           "`name` of the Dataform repository for API runs (default: the origin remote's name)",
-	config.KeyDefaultBranch:          "`branch` R (run changed), I (column impact) and C (query cost) compare against, as origin/<branch> or else the local one (default: " + config.DefaultBranch + ")",
+	config.KeyDefaultBranch:          "`branch` R (run changed), I (column impact) and C (query cost) compare against, as origin/<branch> or else the local one (default: the branch origin/HEAD points to, else " + config.DefaultBranch + ")",
 	config.KeyTablePrefix:            "`prefix` for every table a Dataform project's compiles and runs build, joined with an underscore: dataform's --table-prefix (default: namePrefix of workflow_settings.yaml)",
 	config.KeySchemaSuffix:           "`suffix` for every dataset a Dataform project's compiles and runs build in, joined with an underscore, e.g. your name: dataform's --schema-suffix (default: datasetSuffix of workflow_settings.yaml)",
 	config.KeyDatabaseSuffix:         "`suffix` for every GCP project a Dataform project's compiles and runs build in, joined with an underscore: dataform's --database-suffix (default: projectSuffix of workflow_settings.yaml)",
@@ -340,14 +341,43 @@ func printFlags(w io.Writer, fs *flag.FlagSet) {
 	})
 }
 
-// mainHelp is xf's full help: what it does, its commands, config file and
-// checks.
+// mainHelp is what xf and xf --help print: the commands to start with, on
+// one screen. xf help has every command, and its topics the rest.
 func mainHelp(w io.Writer) {
-	p := func(s string) { _, _ = io.WriteString(w, s) }
-	p(`xf: pre-merge checks, browser UI (xf web) and language server for Dataform and dbt projects.
+	_, _ = io.WriteString(w, `xf: pre-merge checks, browser UI and language server for Dataform and dbt projects.
 
-Run commands in a project's root, the directory with workflow_settings.yaml or
-dataform.json (Dataform) or dbt_project.yml (dbt), or pass --dir.
+start here:
+  xf web                 open your project in the browser
+  xf doctor              check your setup, and how to fix what is missing
+
+check your branch before you merge:
+  xf impact              who reads the columns and tables it drops or changes
+  xf cost                what its changed actions would scan, and what that costs
+  xf check               both, in one report for a pull request or CI
+
+run and look around:
+  xf run                 dataform run or dbt build; --defer reads prod's tables
+  xf scratch             a new SQL query in your browser
+  xf config              the settings in use, and where each came from
+
+Run them in a Dataform or dbt project or a folder inside it, or pass --dir.
+
+more:
+  xf help                every command
+  xf <command> --help    a command's flags
+  xf help config         the settings file and its keys
+  xf help api, changed, impact or cost
+                         how API runs, run changed and the two checks work
+`)
+}
+
+// commandsHelp is xf help: every command, and the topics.
+func commandsHelp(w io.Writer) {
+	_, _ = io.WriteString(w, `xf: pre-merge checks, browser UI (xf web) and language server for Dataform and dbt projects.
+
+Run commands in a project, the directory with workflow_settings.yaml or
+dataform.json (Dataform) or dbt_project.yml (dbt) or a folder inside it in the
+same Git repository, or pass --dir with the project's root.
 
 usage:
   xf web [flags]             open xf in your browser: SQL, columns, lineage,
@@ -383,88 +413,146 @@ usage:
                               (brew, go install, or the install script; also xf --update)
   xf skills [install]        install xf's skills for Claude Code, Codex, Antigravity and
                               Cursor, or show which are there (update, uninstall)
-  xf help                    this help; xf <command> --help for a command's flags
+  xf help [topic]            this help, or a topic's; xf <command> --help for a
+                              command's flags
   xf --version               the version of xf: the commit it was built from and when
 
-config:
-  Every setting flag (other than --config) can be set in a JSON file instead,
-  and the vim* keys of xf web's editor are set only there. Later sources win:
+topics:
+  xf help config             the settings files, and every key with its flag
+  xf help api                API runs: running in GCP through the Dataform API
+  xf help changed            run changed: R in xf web
+  xf help impact             how column impact is worked out, and what it needs
+  xf help cost               how query cost is estimated
+`)
+}
 
-    defaults < ~/.config/xf/config.json < .xf/config.json < flags
+// helpTopics are what xf help <topic> prints, by topic.
+var helpTopics = map[string]func(w io.Writer){
+	"config":  configHelp,
+	"api":     textHelp(apiHelp),
+	"changed": textHelp(changedHelp),
+	"impact":  textHelp(impactHelp),
+	"cost":    textHelp(costHelp),
+}
 
-  .xf/config.json sits at the project root, beside ` + dataform.SettingsFile + `, and is
-  meant to be committed so the team shares it; ` + "`xf init`" + ` writes it. The user
-  file (in $XDG_CONFIG_HOME/xf when that is set) holds personal defaults.
-  --config path reads another file instead of .xf/config.json; --config ''
-  reads none. A relative dataformBin is relative to the folder holding .xf/
-  (or the file). Unknown keys are warned about; a malformed file stops xf
-  and names its line. ` + "`xf config`" + ` shows what is in effect.
+func textHelp(s string) func(w io.Writer) {
+	return func(w io.Writer) { _, _ = io.WriteString(w, s) }
+}
 
-    key                  flag                    value
+// configHelp is xf help config: the config files and every key.
+func configHelp(w io.Writer) {
+	p := func(s string) { _, _ = io.WriteString(w, s) }
+	p(`The settings files.
+
+Every setting flag (other than --config) can be set in a JSON file instead,
+and the vim* keys of xf web's editor are set only there. Later sources win:
+
+  defaults < ~/.config/xf/config.json < .xf/config.json < flags
+
+.xf/config.json sits at the project root, beside ` + dataform.SettingsFile + `, and is
+meant to be committed so the team shares it; ` + "`xf init`" + ` writes it. The user
+file (in $XDG_CONFIG_HOME/xf when that is set) holds personal defaults.
+--config path reads another file instead of .xf/config.json; --config ''
+reads none. A relative dataformBin is relative to the folder holding .xf/
+(or the file). Unknown keys are warned about; a malformed file stops xf
+and names its line. ` + "`xf config`" + ` shows what is in effect.
+
+  key                       flag                            value
 `)
 	for _, k := range config.Keys {
 		fl := "--" + config.Flags[k]
 		if config.Flags[k] == "" {
 			fl = "(none)"
 		}
-		_, _ = fmt.Fprintf(w, "    %-20s %-23s %s\n", k, fl, keyValue[k])
+		_, _ = fmt.Fprintf(w, "  %-25s %-31s %s\n", k, fl, keyValue[k])
 	}
 	p(`
-  for example:
+for example:
 
-    {
-      "runMode": "api",
-      "dataformLocation": "europe-west2",
-      "dataformRepo": "my_repo"
-    }
-
-API runs:
-  With runMode api (or a in xf web's Run pane), r runs the selected action in
-  GCP through the Dataform API instead of ` + "`dataform run`" + `. Dataform compiles the
-  branch pushed to origin, not the files on disk; the log warns when they
-  differ, then follows the workflow invocation. Dataform repositories live in
-  a region such as europe-west2, not a multi-region like EU, so set
-  dataformLocation (` + "`xf init`" + ` looks it up). Credentials are Application
-  Default Credentials: gcloud auth application-default login. ` + "`xf config --auth`" + `
-  shows which account that is.
-
-run changed:
-  R in xf web lists the actions whose compiled output differs from the
-  merge-base with defaultBranch (origin/<branch>, else the local branch;
-  nothing is fetched), and runs them all. The first check of the day compiles
-  that commit, cached under the user cache directory. With the API toggle on,
-  it compares the branch pushed to origin instead.
-
-column impact:
-  ` + "`xf impact`" + ` (or I in xf web) checks what the Changed Actions do to their
-  tables' columns: each changed table, view and incremental table is dry run
-  and compared with its table in BigQuery: the action's default target, or with
-  prodCompilerOptions set (e.g. --default-database=acme-prod) the table a
-  compile with those options names. Without them the reports say the default
-  targets, which may be dev tables, were compared. An action new on the branch
-  is listed as new, and a change the base branch already made is marked as its,
-  and counts as low. Dataplex Data Lineage is asked who reads the columns it
-  drops or retypes, and the tables it deletes. It needs the Data Lineage API
-  and roles/datalineage.viewer, and lineage runs about 2 h behind prod runs. In
-  a dbt project, dbtProdTarget (e.g. prod) compiles the branch with that
-  target, dry runs that and compares it with the tables it builds; without it,
-  with the tables xf's target builds.
-
-query cost:
-  ` + "`xf cost`" + ` (or C in xf web) estimates what the Changed Actions would scan in
-  BigQuery: each one with a query is dry run, as it is on the branch and as it
-  was at the merge-base, in Dataform and dbt projects. An incremental table
-  counts its incremental run. With prodCompilerOptions set (dbtProdTarget in
-  dbt), the dry runs are of the project compiled with them, so they read the
-  tables prod runs read. A read of a partitioned table that never names its
-  partition column is marked. ` + "`xf cost --fail-over 100GB`" + ` fails a CI job.
+  {
+    "runMode": "api",
+    "dataformLocation": "europe-west2",
+    "dataformRepo": "my_repo"
+  }
 `)
 }
+
+const apiHelp = `API runs.
+
+With runMode api (or a in xf web's Run pane), r runs the selected action in
+GCP through the Dataform API instead of ` + "`dataform run`" + `. Dataform compiles the
+branch pushed to origin, not the files on disk; the log warns when they
+differ, then follows the workflow invocation. Dataform repositories live in
+a region such as europe-west2, not a multi-region like EU, so set
+dataformLocation (` + "`xf init`" + ` looks it up). Credentials are Application
+Default Credentials: gcloud auth application-default login. ` + "`xf config --auth`" + `
+shows which account that is.
+`
+
+const changedHelp = `Run changed.
+
+R in xf web lists the actions whose compiled output differs from the
+merge-base with defaultBranch (origin/<branch>, else the local branch;
+nothing is fetched), and runs them all. Unset, defaultBranch is the branch
+origin/HEAD points to, else main. The first check of the day compiles
+that commit, cached under the user cache directory. With the API toggle on,
+it compares the branch pushed to origin instead.
+`
+
+const impactHelp = `Column impact. Its flags: xf impact --help.
+
+` + "`xf impact`" + ` (or I in xf web) checks what the Changed Actions do to their
+tables' columns: each changed table, view and incremental table is dry run
+and compared with its table in BigQuery: the action's default target, or with
+prodCompilerOptions set (e.g. --default-database=acme-prod) the table a
+compile with those options names. Without them the reports say the default
+targets, which may be dev tables, were compared. An action new on the branch
+is listed as new, and a change the base branch already made is marked as its,
+and counts as low. Dataplex Data Lineage is asked who reads the columns it
+drops or retypes, and the tables it deletes. It needs the Data Lineage API
+and roles/datalineage.viewer, and lineage runs about 2 h behind prod runs. In
+a dbt project, dbtProdTarget (e.g. prod) compiles the branch with that
+target, dry runs that and compares it with the tables it builds; without it,
+with the tables xf's target builds.
+`
+
+const costHelp = `Query cost. Its flags: xf cost --help.
+
+` + "`xf cost`" + ` (or C in xf web) estimates what the Changed Actions would scan in
+BigQuery: each one with a query is dry run, as it is on the branch and as it
+was at the merge-base, in Dataform and dbt projects. An incremental table
+counts its incremental run. With prodCompilerOptions set (dbtProdTarget in
+dbt), the dry runs are of the project compiled with them, so they read the
+tables prod runs read. A read of a partitioned table that never names its
+partition column is marked. ` + "`xf cost --fail-over 100GB`" + ` fails a CI job.
+`
 
 // helpRequested says whether args asks for xf's help.
 func helpRequested(args []string) bool {
 	return len(args) > 0 && (args[0] == "help" || args[0] == "-h" || args[0] == "-help" || args[0] == "--help")
 }
+
+// printHelp prints the help args ask for: with none or -h the short one, xf
+// help every command, xf help <topic> the topic. command is set instead for
+// xf help <command>, which is that command's --help.
+func printHelp(w io.Writer, args []string) (command string, err error) {
+	switch {
+	case len(args) == 0 || args[0] != "help":
+		mainHelp(w)
+	case len(args) == 1 || strings.HasPrefix(args[1], "-"):
+		commandsHelp(w)
+	case helpTopics[args[1]] != nil:
+		helpTopics[args[1]](w)
+	case slices.Contains(commandNames, args[1]):
+		return args[1], nil
+	default:
+		return "", fmt.Errorf("no help on %q: xf help lists the commands and topics", args[1])
+	}
+	return "", nil
+}
+
+// commandNames are the commands that have a --help of their own.
+var commandNames = []string{"web", "app", "scratch", "cost", "impact", "check", "run", "watch", "search", "init", "config", "doctor", "lsp", "serve", "stop", "update", "skills"}
 
 // indent prefixes every line of s.
 func indent(s, prefix string) string {

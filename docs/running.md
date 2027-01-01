@@ -7,10 +7,11 @@ Every file starts checked: `space` unchecks the file under the cursor and `x` to
 Because it compares compiled output, a change in `includes/` counts too.
 The first `R` of the day compiles that commit in the background (about as long as a normal compile); after that, changed actions are marked with `●` in `/` and in the Actions pane, updating as you save.
 
-It compares with `origin/main`, or your local `main` when there's no remote, and never fetches.
+It compares with your default branch: `defaultBranch` when it is set, else the branch `origin/HEAD` points to, else `main`.
+That is its copy on origin, such as `origin/main`, or your local one when there's no remote, and xf never fetches.
 The status line says what it compares with (`⎇ feat vs main`).
 To compare with another branch, press `b` in `R`, `I` or `C` (in xf web, or click the branch in R's title, the Checks page or the status line): it lists your branches, the base first, each aged by origin's copy, and `ctrl+r` fetches origin.
-The pick applies at once to `R`, `I` and `C`, and is saved as the project's `defaultBranch` in `.xf/config.json` (taken out again when it matches your own config or `main`); another xf open on the project picks it up when it next starts.
+The pick applies at once to `R`, `I` and `C`, and is saved as the project's `defaultBranch` in `.xf/config.json` (taken out again when it matches your own config or the default branch); another xf open on the project picks it up when it next starts.
 With `a` on (API runs), it compares what you pushed, since that is what Dataform runs.
 
 A renamed file whose action takes its name from the file gives the action a new name, so the table it builds is a new one.

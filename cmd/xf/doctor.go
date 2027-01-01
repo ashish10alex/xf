@@ -24,7 +24,6 @@ import (
 	"github.com/ashish10alex/xf/internal/config"
 	"github.com/ashish10alex/xf/internal/gcpauth"
 	"github.com/ashish10alex/xf/internal/project"
-	"github.com/ashish10alex/xf/internal/warehouse"
 )
 
 const doctorTimeout = 30 * time.Second
@@ -83,7 +82,9 @@ func (r *doctorReport) Text() string {
 		}
 	}
 	var fails, warns int
+	offline := false
 	for _, c := range r.Checks {
+		offline = offline || c.Name == "BigQuery" && c.Status == check.Skip && strings.Contains(c.Detail, "--no-network")
 		switch c.Status {
 		case check.Fail:
 			fails++
@@ -99,6 +100,12 @@ func (r *doctorReport) Text() string {
 			fmt.Fprintf(&b, ", %s", plural(warns, "warning"))
 		}
 		b.WriteString(" — fix the FAIL items above, then re-run `xf doctor`.\n")
+	case offline: // not "ready": nobody asked
+		b.WriteString("nothing wrong here; access to Google Cloud wasn't checked (--no-network)")
+		if warns > 0 {
+			fmt.Fprintf(&b, ", %s", plural(warns, "warning"))
+		}
+		b.WriteString(".\n")
 	case warns > 0:
 		fmt.Fprintf(&b, "ready, with %s.\n", plural(warns, "warning"))
 	default:
@@ -114,23 +121,20 @@ type doctorEnv struct {
 	dbtVersion    func(ctx context.Context, bin string) (string, error)
 	adc           func(ctx context.Context, offline bool) gcpauth.ADC
 	gcloud        func(ctx context.Context, offline bool) gcpauth.CLI
-	dryRun        func(ctx context.Context, project, location string) error
 	warehouseKind func(root string, settings config.Loaded) string
 	warehouse     func(ctx context.Context, root string, settings config.Loaded) *check.Line
 	stat          func(string) (os.FileInfo, error)
 	dataform      func(settings config.Loaded) (string, error)
 	dbt           func(settings config.Loaded, root string) (string, error)
-	core          func(root string) (bool, string)
-	defProj       func(root string, settings config.Loaded) (string, string)
-	location      func(root string) string
+	// probes are xf check's for a Dataform project, whose checklist is
+	// doctor's too.
+	probes func(ctx context.Context, root string, settings config.Loaded) check.Probes
 }
 
 func defaultDoctorEnv() doctorEnv {
 	return doctorEnv{
-		lookPath: exec.LookPath,
-		dfVersion: func(ctx context.Context, bin string) (string, error) {
-			return dataform.Backend{Bin: bin}.Version(ctx)
-		},
+		lookPath:  exec.LookPath,
+		dfVersion: dataformVersion,
 		dbtVersion: func(ctx context.Context, bin string) (string, error) {
 			return (&dbt.Backend{Bin: bin}).Version(ctx)
 		},
@@ -139,14 +143,6 @@ func defaultDoctorEnv() doctorEnv {
 		},
 		gcloud: func(ctx context.Context, offline bool) gcpauth.CLI {
 			return gcpauth.Lookup{Offline: offline}.Gcloud(ctx)
-		},
-		dryRun: func(ctx context.Context, project, location string) error {
-			c, err := newWarehouse(ctx)
-			if err != nil {
-				return err
-			}
-			_, err = c.Check(ctx, project, location, "SELECT 1")
-			return err
 		},
 		warehouseKind: func(root string, settings config.Loaded) string {
 			pw := newProjectWarehouse(root, settings.DbtTarget, func() (config.Loaded, error) { return settings, nil })
@@ -168,22 +164,25 @@ func defaultDoctorEnv() doctorEnv {
 		stat:     os.Stat,
 		dataform: resolveBin,
 		dbt:      resolveDbtBin,
-		core:     dataformCore,
-		defProj:  defaultProject,
-		location: func(root string) string { return dataform.ReadWorkflowSetting(root, "defaultLocation") },
+		probes: func(ctx context.Context, root string, settings config.Loaded) check.Probes {
+			return preflightProbes(backend.Dataform, root, defaultBranch(ctx, root, settings), settings, false, nil, nil)
+		},
 	}
 }
 
 func runDoctor(args []string) int {
 	fs := flag.NewFlagSet("xf doctor", flag.ContinueOnError)
 	pf := addProjectFlags(fs)
-	sf := addSettingFlags(fs, config.KeyDataformBin, config.KeyDbtBin, config.KeyDbtTarget, config.KeyRunMode, config.KeyDatabaseSuffix)
+	sf := addSettingFlags(fs, config.KeyDataformBin, config.KeyDbtBin, config.KeyDbtTarget, config.KeyRunMode, config.KeyDatabaseSuffix,
+		config.KeyDefaultBranch, config.KeyProdCompilerOptions)
 	asJSON := fs.Bool("json", false, "print the report as JSON")
 	noNetwork := fs.Bool("no-network", false, "skip network probes (token refresh, BigQuery dry run, warehouse API)")
 	commandUsage(fs, "xf doctor [flags]", `Checks your local development environment for xf and tells you how to fix
 anything missing: Node.js/npm, Dataform CLI or dbt, @dataform/core, local
-Dataform credentials, Google Cloud CLI (gcloud), Application Default
-Credentials, and (inside a project) a free BigQuery dry-run check.
+Dataform credentials, Google Cloud CLI (gcloud) and Application Default
+Credentials. In a Dataform project it also checks what xf check needs: the
+base branch, the prod project, a free BigQuery dry run in each project, and
+Data Lineage.
 
 Works both inside a Dataform or dbt project and outside any project.
 Exits 0 when everything required is ready (warnings allowed), 1 when a
@@ -309,10 +308,17 @@ func runDoctorChecks(ctx context.Context, root, name string, settings config.Loa
 		})
 	}
 
+	// A Dataform project's checklist is xf check's own, so doctor never
+	// calls ready a project that xf check would stop on.
+	if name == backend.Dataform {
+		wg.Wait()
+		checkDataformProject(ctx, root, settings, noNetwork, env, gcloudBin, gcloudErr, adc, cli, add)
+		checkGitCLI(env, add)
+		return r
+	}
+
 	// 2. Tool CLIs
 	switch name {
-	case backend.Dataform:
-		checkDataformTools(ctx, root, settings, env, add)
 	case backend.DBT:
 		checkDbtTools(ctx, root, settings, env, add)
 	default:
@@ -327,88 +333,84 @@ func runDoctorChecks(ctx context.Context, root, name string, settings config.Loa
 			add(doctorCheck{Name: nonBQLine.Name, Status: nonBQLine.Status, Detail: nonBQLine.Detail, Fix: nonBQLine.Fix})
 		}
 	} else {
-		checkGoogleCloud(ctx, root, name, settings, noNetwork, env, gcloudBin, gcloudErr, adc, cli, add)
+		checkGcloudCLI(noNetwork, gcloudBin, gcloudErr, adc, cli, add)
+		checkADC(noNetwork, gcloudErr, adc, cli, add)
 	}
 
 	// 4. Git (informational)
+	checkGitCLI(env, add)
+	return r
+}
+
+func checkGitCLI(env doctorEnv, add func(doctorCheck)) {
 	if gitPath, err := env.lookPath("git"); err != nil {
 		add(doctorCheck{Name: "git", Status: check.Warn, Detail: "not found on PATH (needed for branch diffs, xf cost/impact/check)"})
 	} else {
 		add(doctorCheck{Name: "git", Status: check.Pass, Detail: gitPath})
 	}
-
-	return r
 }
 
-func checkDataformTools(ctx context.Context, root string, settings config.Loaded, env doctorEnv, add func(doctorCheck)) {
-	bin, binErr := env.dataform(settings)
-	if binErr != nil {
-		if errors.Is(binErr, dataform.ErrNotOnPath) {
-			if _, npmErr := env.lookPath("npm"); npmErr != nil {
-				add(doctorCheck{
-					Name:   "Node.js / npm",
-					Status: check.Fail,
-					Detail: "npm not found on PATH (required to install @dataform/cli)",
-					Fix:    dataform.NodeInstallHint(),
-				})
-				add(doctorCheck{
-					Name:   "Dataform CLI",
-					Status: check.Fail,
-					Detail: "not found on PATH",
-					Fix:    "after installing Node.js, run `" + dataform.InstallCommand + "` (or set dataformBin)",
-				})
-			} else {
-				add(doctorCheck{
-					Name:   "Dataform CLI",
-					Status: check.Fail,
-					Detail: "not found on PATH",
-					Fix:    "run `" + dataform.InstallCommand + "`, or set dataformBin",
-				})
-			}
-		} else {
-			add(doctorCheck{
-				Name:   "Dataform CLI",
-				Status: check.Fail,
-				Detail: binErr.Error(),
-				Fix:    "check your dataformBin setting, --dataform-bin, or $" + dataform.BinEnv,
-			})
-		}
-	} else {
-		detail := bin
-		if env.dfVersion != nil {
-			if v, err := env.dfVersion(ctx, bin); err == nil && v != "" {
-				detail = bin + " (" + v + ")"
+// checkDataformProject adds xf check's preflight of the project at root,
+// each line as xf check has it, with doctor's own beside them: npm where the
+// CLI is missing, the CLI's run credentials, and gcloud.
+func checkDataformProject(
+	ctx context.Context,
+	root string,
+	settings config.Loaded,
+	noNetwork bool,
+	env doctorEnv,
+	gcloudBin string,
+	gcloudErr error,
+	adc gcpauth.ADC,
+	cli gcpauth.CLI,
+	add func(doctorCheck),
+) {
+	p := env.probes(ctx, root, settings)
+	p.Version = env.dfVersion
+	p.ADC = func(context.Context) gcpauth.ADC { return adc } // asked already, beside gcloud
+	p.GcloudMissing = gcloudErr != nil || cli.IsNotFound()
+	p.NoNetwork = noNetwork
+
+	if p.NpmMissing {
+		add(doctorCheck{Name: "Node.js / npm", Status: check.Fail, Detail: "npm not found on PATH (required to install @dataform/cli)",
+			Fix: dataform.NodeInstallHint()})
+	}
+	credentials := false
+	for _, l := range check.Run(ctx, p).Lines {
+		switch l.Name {
+		case "Dataform CLI", "@dataform/core":
+		default:
+			if !credentials {
+				credentials = true
+				checkRunCredentials(root, settings, env, add)
 			}
 		}
-		add(doctorCheck{Name: "Dataform CLI", Status: check.Pass, Detail: detail})
-	}
-
-	if needed, ver := env.core(root); needed {
-		if ver == "" {
-			add(doctorCheck{
-				Name:   "@dataform/core",
-				Status: check.Fail,
-				Detail: "package.json lists @dataform/core, but node_modules doesn't have it",
-				Fix:    "run `dataform install` (or `npm ci`)",
-			})
-		} else {
-			add(doctorCheck{Name: "@dataform/core", Status: check.Pass, Detail: ver + " in node_modules"})
+		if l.Name == "Google" {
+			checkGcloudCLI(noNetwork, gcloudBin, gcloudErr, adc, cli, add)
+			if l.Status == check.Pass {
+				l.Detail += adcNotes(adc, noNetwork)
+			}
 		}
+		add(doctorCheck(l))
 	}
+}
 
-	if settings.RunMode != "api" {
-		credsPath := filepath.Join(root, ".df-credentials.json")
-		if _, err := env.stat(credsPath); err == nil {
-			add(doctorCheck{Name: "Run credentials", Status: check.Pass, Detail: ".df-credentials.json found"})
-		} else {
-			add(doctorCheck{
-				Name:   "Run credentials",
-				Status: check.Warn,
-				Detail: "no .df-credentials.json (needed for local `dataform run`, not for compile, dry runs, or API runs)",
-				Fix:    "run `dataform init-creds` in this project",
-			})
-		}
+// checkRunCredentials looks for the credentials dataform run needs, which
+// the checks don't.
+func checkRunCredentials(root string, settings config.Loaded, env doctorEnv, add func(doctorCheck)) {
+	if settings.RunMode == "api" {
+		return
 	}
+	if _, err := env.stat(filepath.Join(root, ".df-credentials.json")); err == nil {
+		add(doctorCheck{Name: "Run credentials", Status: check.Pass, Detail: ".df-credentials.json found"})
+		return
+	}
+	add(doctorCheck{
+		Name:   "Run credentials",
+		Status: check.Warn,
+		Detail: "no .df-credentials.json (needed for local `dataform run`, not for compile, dry runs, or API runs)",
+		Fix:    "run `dataform init-creds` in this project",
+	})
 }
 
 func checkDbtTools(ctx context.Context, root string, settings config.Loaded, env doctorEnv, add func(doctorCheck)) {
@@ -489,23 +491,12 @@ func checkGlobalTools(ctx context.Context, settings config.Loaded, env doctorEnv
 	}
 }
 
-func checkGoogleCloud(
-	ctx context.Context,
-	root, name string,
-	settings config.Loaded,
-	noNetwork bool,
-	env doctorEnv,
-	gcloudBin string,
-	gcloudErr error,
-	adc gcpauth.ADC,
-	cli gcpauth.CLI,
-	add func(doctorCheck),
-) {
+// checkGcloudCLI adds the gcloud CLI, which xf needs only to sign in with.
+func checkGcloudCLI(noNetwork bool, gcloudBin string, gcloudErr error, adc gcpauth.ADC, cli gcpauth.CLI, add func(doctorCheck)) {
 	gcloudMissing := gcloudErr != nil || cli.IsNotFound()
 	adcOK := adc.Error == "" && adc.Type != ""
 	needsGcloud := !adcOK && adc.IsUserCredential()
 
-	// gcloud CLI line
 	switch {
 	case gcloudMissing:
 		status := check.Warn
@@ -557,18 +548,29 @@ func checkGoogleCloud(
 		add(doctorCheck{Name: "gcloud CLI", Status: check.Pass, Detail: detail})
 	}
 
-	// Google ADC line
-	if adcOK {
+}
+
+// adcNotes is what doctor says after a working sign-in.
+func adcNotes(adc gcpauth.ADC, noNetwork bool) string {
+	s := ""
+	if adc.QuotaProject != "" {
+		s += " (quota project " + adc.QuotaProject + ")"
+	}
+	if noNetwork {
+		s += " [token not verified: --no-network]"
+	}
+	return s
+}
+
+// checkADC adds the Google sign-in, outside a Dataform project.
+func checkADC(noNetwork bool, gcloudErr error, adc gcpauth.ADC, cli gcpauth.CLI, add func(doctorCheck)) {
+	gcloudMissing := gcloudErr != nil || cli.IsNotFound()
+	if adc.Error == "" && adc.Type != "" {
 		who := gcpauth.TypeText(adc.Type)
 		if adc.Account != "" {
 			who += ", as " + adc.Account
 		}
-		if adc.QuotaProject != "" {
-			who += " (quota project " + adc.QuotaProject + ")"
-		}
-		if noNetwork {
-			who += " [token not verified: --no-network]"
-		}
+		who += adcNotes(adc, noNetwork)
 		add(doctorCheck{Name: "Google", Status: check.Pass, Detail: who})
 	} else {
 		detail := cmp.Or(adc.Error, "no Application Default Credentials")
@@ -591,38 +593,5 @@ func checkGoogleCloud(
 			Detail: detail,
 			Fix:    fix,
 		})
-	}
-
-	// BigQuery dry-run smoke test (Dataform project with known defaultProject)
-	if name != backend.Dataform || root == "" {
-		return
-	}
-	proj, unknown := env.defProj(root, settings)
-	loc := env.location(root)
-	switch {
-	case noNetwork:
-		add(doctorCheck{Name: "BigQuery", Status: check.Skip, Detail: "skipped (--no-network)"})
-	case !adcOK:
-		add(doctorCheck{Name: "BigQuery", Status: check.Skip, Detail: "skipped without Google credentials"})
-	case proj == "":
-		add(doctorCheck{Name: "BigQuery", Status: check.Skip, Detail: "project unknown until compile (" + unknown + ")"})
-	default:
-		if err := env.dryRun(ctx, proj, loc); err != nil {
-			fix := "grant roles/bigquery.jobUser on " + proj + " to your Google account"
-			if errors.Is(err, warehouse.ErrAuth) {
-				fix = gcpauth.AuthHintFor(!gcloudMissing)
-			}
-			msg := err.Error()
-			if api, ok := errors.AsType[*warehouse.APIError](err); ok {
-				msg = api.Message
-			}
-			add(doctorCheck{Name: "BigQuery", Status: check.Fail, Detail: "dry run in " + proj + ": " + msg, Fix: fix})
-		} else {
-			where := proj
-			if loc != "" {
-				where += " (" + loc + ")"
-			}
-			add(doctorCheck{Name: "BigQuery", Status: check.Pass, Detail: "dry run in " + where + " succeeded"})
-		}
 	}
 }

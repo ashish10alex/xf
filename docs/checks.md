@@ -201,8 +201,8 @@ Every `xf check` first probes, in seconds and before compiling, what the checks 
 |---|---|
 | Dataform CLI (or dbt) | the binary is found |
 | `@dataform/core` | when `package.json` lists it, `node_modules` has it (`npm ci` ran) |
-| merge-base | `origin/<base>` exists and shares a commit with `HEAD`; a shallow clone is named |
-| `prodCompilerOptions` (or `dbtProdTarget`) | it is set, and not only in a file CI won't see: an untracked `.xf/config.json`, or your own config |
+| Base branch | `origin/<base>` exists and shares a commit with `HEAD`; a shallow clone is named |
+| Prod project (or `dbtProdTarget`) | `prodCompilerOptions` is set, and not only in a file CI won't see: an untracked `.xf/config.json`, or your own config |
 | Google | the credential type and the identity, such as `workload identity federation, as xf-check@acme.iam.gserviceaccount.com (from $GOOGLE_APPLICATION_CREDENTIALS)` |
 | BigQuery | a free `SELECT 1` dry run in the project column impact dry runs the branch in (the default project) and in the one query cost dry runs in (the prod project, from `--default-database` in `prodCompilerOptions`) |
 | Data Lineage | one search in the prod project, in `defaultLocation` |
@@ -213,6 +213,9 @@ Then xf check exits 2; `--output` gets the checklist, and a comment an earlier p
 Data Lineage access, an unset prod setting and the token are warnings, and the checks run.
 Outside CI the access lines say they ran as you.
 A dbt project's projects come from its profile, so its access isn't probed.
+
+`xf doctor` makes the same checks in a Dataform project, for setting up your own computer, with its own beside them (the `gcloud` CLI, `dataform run`'s credentials).
+`xf cost` and `xf impact` make them only when the setup has stopped them, and then print the whole checklist on stderr and exit 2.
 
 `xf check --preflight` runs the probes alone and exits 0, or 2 when one would stop the checks; with `--json` it prints them as JSON.
 
@@ -493,7 +496,7 @@ For `--fail-on`, severity order is `low < unknown < warning < critical`: `--fail
 | `--color auto\|always\|never` | colour the text, as `xf cost`'s [`--color`](#query-cost-in-cicd) does |
 | `--verbose`, `-v` | show how the report was generated (diff, schema dry-runs, reader sources and coverage), matching `xf web`'s interactive pipeline strip |
 | `--web` | open xf web on its Checks page, where the check runs as `I` runs it, instead of printing the report |
-| `--default-branch name` | compare with `origin/<name>` rather than `main` (or set `defaultBranch` in `.xf/config.json`) |
+| `--default-branch name` | compare with `origin/<name>` (or set `defaultBranch` in `.xf/config.json`); by default the branch `origin/HEAD` points to, else `main` |
 | `--pushed` | check the branch pushed to origin instead of the checked-out files (Dataform only) |
 | `--dataform-bin path` | the `dataform` binary to compile with |
 | `--dbt-bin path`, `--dbt-target name` | the `dbt` binary, and the target xf compiles with |
@@ -610,7 +613,7 @@ exit "$code"
 ```
 
 `xf impact` and `xf cost` run the same way, each on its own.
-If your default branch isn't `main`, add `--default-branch <name>`, or commit `defaultBranch` in `.xf/config.json` so `xf web` and CI agree.
+A CI checkout usually has no `origin/HEAD`, so if your default branch isn't `main`, add `--default-branch <name>`, or commit `defaultBranch` in `.xf/config.json` so `xf web` and CI agree.
 When a run fails, the engine's log is `xf-<hash>-<tool>-<variant>-v<n>.log` in `$TMPDIR` (or `/tmp`; `%TEMP%` on Windows).
 
 ## Query cost in CI/CD
@@ -665,7 +668,7 @@ If the merge-base can't be compiled, the report has no merge-base or change colu
 | `--output path` | also write the report to `path`: as Markdown, for a PR comment, or as JSON with `--json` |
 | `--json` | print JSON on stdout instead of text |
 | `--color auto\|always\|never` | colour the text. `auto`, the default, colours a terminal and leaves a pipe, a file or a CI log plain; it also honours `NO_COLOR`. `always` is for CI systems that render ANSI colour |
-| `--default-branch name` | compare with `origin/<name>` rather than `main` (or set `defaultBranch` in `.xf/config.json`) |
+| `--default-branch name` | compare with `origin/<name>` (or set `defaultBranch` in `.xf/config.json`); by default the branch `origin/HEAD` points to, else `main` |
 | `--pushed` | estimate the branch pushed to origin instead of the checked-out files (Dataform only) |
 | `--prod-compiler-options options` | dry run the Dataform project compiled with these options (or set `prodCompilerOptions`) |
 | `--dataform-bin path`, `--dbt-bin path`, `--dbt-target name` | the tool to compile with, and dbt's target |

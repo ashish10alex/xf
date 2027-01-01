@@ -244,7 +244,8 @@ const (
 const ThemeAuto = "auto"
 
 // DefaultBranch is the branch R compares against when defaultBranch isn't
-// set.
+// set and origin/HEAD names none: ask gitscm.DefaultBranch, which reads
+// that, rather than use this.
 const DefaultBranch = "main"
 
 // DefaultEditor is the command o opens files with when editor, $VISUAL
@@ -1297,16 +1298,17 @@ func UnsetProjectKey(root, key string) (string, error) {
 
 // SetProjectBranch makes branch the defaultBranch of the project at root:
 // it takes the key out of the project file when the user's file, or else
-// DefaultBranch, already says branch, so a later change there reaches the
-// project; otherwise it sets it.
-func SetProjectBranch(root, branch string) (string, error) {
+// fallback, the branch used when nothing is set (gitscm.DefaultBranch),
+// already says branch, so a later change there reaches the project;
+// otherwise it sets it.
+func SetProjectBranch(root, branch, fallback string) (string, error) {
 	if strings.TrimSpace(branch) == "" {
 		return "", errors.New("no branch named")
 	}
 	if err := Check(KeyDefaultBranch, branch); err != nil {
 		return "", err
 	}
-	inherited := DefaultBranch
+	inherited := fallback
 	if path, err := userFile(); err == nil {
 		if keys, err := ReadKeys(path); err == nil && keys[KeyDefaultBranch] != "" {
 			inherited = keys[KeyDefaultBranch]

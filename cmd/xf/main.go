@@ -53,8 +53,15 @@ func main() {
 		return
 	}
 	if len(args) == 0 || helpRequested(args) {
-		mainHelp(os.Stdout)
-		return
+		command, err := printHelp(os.Stdout, args)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "xf:", err)
+			os.Exit(1)
+		}
+		if command == "" {
+			return
+		}
+		args = []string{command, "--help"}
 	}
 	if versionRequested(args) {
 		fmt.Println(versionText())
@@ -98,9 +105,9 @@ func main() {
 		os.Exit(runDoctor(args[1:]))
 	default:
 		if strings.HasPrefix(args[0], "-") {
-			fmt.Fprintf(os.Stderr, "xf: unknown flag %q (see xf --help)\n", args[0])
+			fmt.Fprintf(os.Stderr, "xf: unknown flag %q (see xf help)\n", args[0])
 		} else {
-			fmt.Fprintf(os.Stderr, "xf: unknown command %q (see xf --help)\n", args[0])
+			fmt.Fprintf(os.Stderr, "xf: unknown command %q (see xf help)\n", args[0])
 		}
 		os.Exit(1)
 	}
@@ -304,11 +311,12 @@ func saveProdOptions(ctx context.Context, bin, root, options string) error {
 func addChangesDeps(deps *frontend.Deps, root string, settings config.Loaded, client *remote.Client) {
 	deps.ChangedActions = client.ChangedActions
 	deps.QueryCost = client.QueryCost
-	deps.DefaultBranch = cmp.Or(settings.DefaultBranch, config.DefaultBranch)
+	deps.DefaultBranch = defaultBranch(context.Background(), root, settings)
 	// Saved only where it would be read back: not with --config.
 	if readsProjectFile(settings, root) {
 		deps.SaveBranch = func(branch string) error {
-			_, err := config.SetProjectBranch(root, branch)
+			// What applies with no setting, read now: a fetch may have moved it.
+			_, err := config.SetProjectBranch(root, branch, defaultBranch(context.Background(), root, config.Loaded{}))
 			return err
 		}
 	}

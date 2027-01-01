@@ -1,7 +1,6 @@
 package main
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -181,7 +180,7 @@ func openWebFolder(root string, settings config.Loaded) (*web.Project, error) {
 			CommandUses:   commandUses(),
 			Git:           func(ctx context.Context) (dataformapi.GitState, error) { return dataformapi.ReadGit(ctx, root) },
 			Branches:      gitbranch.Repo{Dir: root},
-			DefaultBranch: cmp.Or(settings.DefaultBranch, config.DefaultBranch),
+			DefaultBranch: defaultBranch(context.Background(), root, settings),
 		},
 	}
 	applyPageSettings(p, settings)

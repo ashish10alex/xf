@@ -223,29 +223,28 @@ func watchProgress(r *project.RunReport, now time.Time) string {
 	return strings.Join(parts, " · ")
 }
 
-// watchRoot is the Dataform project in dir (the working directory when
-// ""), or "" when there is none: a workflow's URL needs none. A dir given
+// watchRoot is the Dataform project in dir (the one the working directory is
+// in when ""), or "" when there is none: a workflow's URL needs none. A dir given
 // must be a Dataform project.
 func watchRoot(dir string) (string, error) {
-	given := dir != ""
-	if !given {
-		var err error
-		if dir, err = os.Getwd(); err != nil {
+	if dir == "" {
+		wd, err := os.Getwd()
+		if err != nil {
 			return "", err
 		}
+		if root, _, err := findFrom(wd, backend.Dataform, os.Stderr); err == nil {
+			return root, nil
+		}
+		return "", nil
 	}
 	root, err := filepath.Abs(dir)
 	if err != nil {
 		return "", err
 	}
-	name, err := backend.Detect(root, backend.Dataform)
-	switch {
-	case err == nil && name == backend.Dataform:
-		return root, nil
-	case given:
+	if _, err := backend.Detect(root, backend.Dataform); err != nil {
 		return "", fmt.Errorf("%s is not a Dataform project: Dataform workflows are watched from one, or by their URL", dir)
 	}
-	return "", nil
+	return root, nil
 }
 
 // workflowDefaults are the project's defaultProject and defaultLocation, of

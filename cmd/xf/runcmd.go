@@ -1,7 +1,6 @@
 package main
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -70,7 +69,8 @@ xf's flags:
   --dry-run               run nothing and write nothing: dry run the SQL of
                           what the run builds (with --defer, reading prod),
                           and print the plan; --json prints it as JSON
-  --dir dir               the project's root (default: the working directory)
+  --dir dir               the project's root (default: the working directory, or
+                          the project it is in)
   --backend tool          dataform or dbt, for a dir that is both
 
 Exits with the tool's exit code, or 0, or 1 when a dry run failed; 3 when the
@@ -307,7 +307,7 @@ func (rc *runCtx) check(ctx context.Context) (*runPlan, error) {
 }
 
 func (rc *runCtx) defaultBranch() string {
-	return cmp.Or(rc.settings.DefaultBranch, config.DefaultBranch)
+	return defaultBranch(context.Background(), rc.root, rc.settings)
 }
 
 // runSet are the actions a run with args builds, as its tool selects them.

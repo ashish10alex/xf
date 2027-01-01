@@ -262,14 +262,14 @@ func TestSetProjectBranchDropsTheKeyWhenItIsInherited(t *testing.T) {
 		}
 		return k
 	}
-	if _, err := SetProjectBranch(root, "develop"); err != nil {
+	if _, err := SetProjectBranch(root, "develop", DefaultBranch); err != nil {
 		t.Fatal(err)
 	}
 	if got := keys()[KeyDefaultBranch]; got != "develop" {
 		t.Errorf("set develop: the file says %q", got)
 	}
 	// main is the default: the key comes out, so the default applies.
-	if _, err := SetProjectBranch(root, DefaultBranch); err != nil {
+	if _, err := SetProjectBranch(root, DefaultBranch, DefaultBranch); err != nil {
 		t.Fatal(err)
 	}
 	if got, ok := keys()[KeyDefaultBranch]; ok {
@@ -279,16 +279,29 @@ func TestSetProjectBranchDropsTheKeyWhenItIsInherited(t *testing.T) {
 	if _, err := SetUserKey(KeyDefaultBranch, "trunk"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := SetProjectBranch(root, DefaultBranch); err != nil || keys()[KeyDefaultBranch] != DefaultBranch {
+	if _, err := SetProjectBranch(root, DefaultBranch, DefaultBranch); err != nil || keys()[KeyDefaultBranch] != DefaultBranch {
 		t.Errorf("set main over the user's trunk: %v, the file says %q", err, keys()[KeyDefaultBranch])
 	}
-	if _, err := SetProjectBranch(root, "trunk"); err != nil {
+	if _, err := SetProjectBranch(root, "trunk", DefaultBranch); err != nil {
 		t.Fatal(err)
 	}
 	if got, ok := keys()[KeyDefaultBranch]; ok {
 		t.Errorf("set trunk, the user's: the file still says %q", got)
 	}
-	if _, err := SetProjectBranch(root, ""); err == nil {
+	// origin/HEAD says master: master is inherited, main isn't.
+	if _, err := UnsetUserKey(KeyDefaultBranch); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := SetProjectBranch(root, "main", "master"); err != nil || keys()[KeyDefaultBranch] != "main" {
+		t.Errorf("set main over origin's master: %v, the file says %q", err, keys()[KeyDefaultBranch])
+	}
+	if _, err := SetProjectBranch(root, "master", "master"); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := keys()[KeyDefaultBranch]; ok {
+		t.Errorf("set master, origin's: the file still says %q", got)
+	}
+	if _, err := SetProjectBranch(root, "", DefaultBranch); err == nil {
 		t.Error("an empty branch was taken")
 	}
 }

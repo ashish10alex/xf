@@ -1,7 +1,6 @@
 package main
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -118,11 +117,11 @@ when the check could not be made.`)
 			return code
 		}
 	}
-	fmt.Fprintln(os.Stderr, "xf impact:", err)
+	printCheckError("xf impact", err, *color)
 	return impactFailed
 }
 
-func checkImpact(pf projectFlags, sf *settingFlags, pushed, gate bool, threshold impact.Severity, failOnUnchecked bool, output string, asJSON bool, color string, text impact.TextOptions) (int, error) {
+func checkImpact(pf projectFlags, sf *settingFlags, pushed, gate bool, threshold impact.Severity, failOnUnchecked bool, output string, asJSON bool, color string, text impact.TextOptions) (code int, err error) {
 	root, name, err := pf.find()
 	if err != nil {
 		return 0, err
@@ -134,13 +133,18 @@ func checkImpact(pf projectFlags, sf *settingFlags, pushed, gate bool, threshold
 	for _, w := range settings.Warnings {
 		fmt.Fprintln(os.Stderr, "xf impact:", w)
 	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	base := defaultBranch(ctx, root, settings)
+	head := changes.HeadWorktree
+	if pushed {
+		head = changes.HeadPushed
+	}
+	defer func() { err = newSetupCheck(name, root, base, head, settings, *pf.dir).explain(ctx, err) }()
 	b, err := openBackend(name, root, settings)
 	if err != nil {
 		return 0, err
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	base := cmp.Or(settings.DefaultBranch, config.DefaultBranch)
 	progressColour, err := useColor(color, os.Stderr, os.Getenv)
 	if err != nil {
 		return 0, err
@@ -154,7 +158,7 @@ func checkImpact(pf projectFlags, sf *settingFlags, pushed, gate bool, threshold
 	}
 	defer client.Close()
 
-	req := engine.ImpactRequest{DefaultBranch: base, Head: changes.HeadWorktree, Refresh: true,
+	req := engine.ImpactRequest{DefaultBranch: base, Head: head, Refresh: true,
 		DevCompilerOptions: settings.DevCompilerOptions, ProdCompilerOptions: settings.ProdCompilerOptions, LineageProjects: settings.LineageProjects,
 		QueryHistoryProjects: settings.QueryHistoryProjects, QueryHistoryDays: settings.QueryHistoryDays, QueryHistoryMaxGB: settings.QueryHistoryMaxGB,
 		Unset: unsetProdOptions(settings), DisableDryRunPreOps: name == backend.Dataform && settings.DisableDryRunPreOps == "true"}
@@ -162,9 +166,6 @@ func checkImpact(pf projectFlags, sf *settingFlags, pushed, gate bool, threshold
 		req.DevCompilerOptions, req.ProdCompilerOptions = "", ""
 		req.DbtProdTarget, req.Unset = settings.DbtProdTarget, unsetDbtProdTarget(settings, os.Getenv)
 		req.DbtColumnLineage = settings.DbtColumnLineage == "true"
-	}
-	if pushed {
-		req.Head = changes.HeadPushed
 	}
 	client.Prepare(engine.PrepareRequest{DefaultBranch: base, Head: req.Head, Impact: true, DevCompilerOptions: req.DevCompilerOptions, ProdCompilerOptions: req.ProdCompilerOptions})
 	if err := compileHead(ctx, client, req.Head, "xf impact"); err != nil {

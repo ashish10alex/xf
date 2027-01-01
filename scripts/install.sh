@@ -174,4 +174,5 @@ add_to_path() {
 add_to_path
 # Never a question here: an agent runs this script too, with no one to
 # answer it.
+echo "next, in your Dataform or dbt project: \"xf web\" opens it in your browser, \"xf doctor\" checks your setup"
 echo "to install xf's agent skills for Claude Code, Codex, Antigravity or Cursor, run: xf skills install"
