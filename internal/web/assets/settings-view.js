@@ -12,7 +12,7 @@ import { h } from './vendor/preact.mjs';
 import { useState, useEffect, useRef } from './vendor/hooks.mjs';
 import htm from './vendor/htm.mjs';
 import * as cm from './vendor/codemirror.mjs';
-import { S, redraw, copy, openLink, pageFindHasKeys, termKeyLabel } from './state.js';
+import { S, redraw, copy, openLink, openRoot, pageFindHasKeys, termKeyLabel } from './state.js';
 import { createEditor } from './editor.js';
 import * as se from './settings.js';
 import { GitHosting } from './forge-view.js';
@@ -457,13 +457,14 @@ function Row({ k, i }) {
 // ProdRow is prodCompilerOptions as a form (ADR 0037), saved on leaving
 // it. Every box empty writes "", the default targets are prod; where the
 // file doesn't set the key, that is written only from the link.
-function ProdRow({ k, i }) {
+export function ProdRow({ k, i }) {
   const fv = se.fileValue(k);
   const hold = SET.prodForm || (SET.prodForm = {});
   if (hold.tab !== SET.tab || (hold.from !== fv && !hold.editing)) {
     hold.tab = SET.tab; hold.from = fv; hold.fields = null; hold.focused = true;
   }
   const done = () => {
+    if (hold.root !== openRoot()) return; // left because another project opened
     hold.editing = false;
     const v = prodOptionsOf(hold);
     if (v === (fv === null ? '' : fv)) return;
@@ -471,7 +472,7 @@ function ProdRow({ k, i }) {
     se.save(k, v, false, true);
   };
   return html`<div class="pf-wrap">
-    <${ProdForm} holder=${hold} options=${fv || ''} unset=${fv === null} onInput=${() => { hold.editing = true; SET.cursor = i; }} onDone=${done} />
+    <${ProdForm} holder=${hold} options=${fv || ''} unset=${fv === null} suggest=${fv === null && SET.tab === 'project'} onInput=${() => { hold.editing = true; SET.cursor = i; }} onDone=${done} />
     ${fv === null && !prodOptionsOf(hold) && html`<button class="link pf-more" title="Write an empty value: the default targets are prod"
       onClick=${() => { SET.cursor = i; se.setEmpty(k); }}>set: the default targets are prod</button>`}
   </div>`;

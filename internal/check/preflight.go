@@ -439,7 +439,7 @@ func prodLine(p Probes, add func(Line)) {
 	case !pr.Set:
 		fix := "set " + pr.Key + " in a committed .xf/config.json, or pass --prod-compiler-options in XF_ARGS; \"\" says the default targets are prod"
 		if p.AsYou {
-			fix = "set " + pr.Key + " in .xf/config.json, such as \"--default-database=my-prod-project\"; \"\" says the default targets are prod"
+			fix = "run `xf init`, which finds or asks for it, or set " + pr.Key + " in .xf/config.json, such as \"--default-database=my-prod-project\"; \"\" says the default targets are prod"
 		}
 		if p.Dbt {
 			fix = "set dbtProdTarget in a committed .xf/config.json, or pass --dbt-prod-target in XF_ARGS"

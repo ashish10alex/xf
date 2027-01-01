@@ -59,13 +59,26 @@ export function splitOptions(s) {
   return out;
 }
 
+// quoteOption quotes s for tokens, as dataform.quoteOption does: there are
+// no escapes, so in double quotes with each one of its own in single ones.
+function quoteOption(s) {
+  if (s.includes('"') && !s.includes("'")) return "'" + s + "'";
+  return '"' + s.replaceAll('"', `"'"'"`) + '"';
+}
+
+// optionArgs are s's arguments; null when a quote isn't closed.
+export function optionArgs(s) {
+  const ts = tokens(s);
+  return ts && ts.map((t) => t.arg);
+}
+
 // joinOptions writes the form's boxes back as prodCompilerOptions, the
 // boxes as `--flag=value` before more; "" when every box is empty.
 export function joinOptions(f) {
   const parts = [];
   for (const box of Object.keys(boxFlags)) {
     const v = (f[box] || '').trim();
-    if (v) parts.push(boxFlags[box] + '=' + (/[\s'"]/.test(v) ? JSON.stringify(v) : v));
+    if (v) parts.push(boxFlags[box] + '=' + (/[ \t\n'"]/.test(v) ? quoteOption(v) : v));
   }
   const more = (f.more || '').trim();
   if (more) parts.push(more);
@@ -87,6 +100,17 @@ export function sameAsDev(f, names) {
     prefix: w.prefix, schemaSuffix: w.schemaSuffix, databaseSuffix: w.databaseSuffix,
   };
   return ['project', 'dataset', 'prefix', 'schemaSuffix', 'databaseSuffix'].every((k) => (prod[k] || '') === (d[k] || ''));
+}
+
+// suggestions are the release configurations the form offers: all of them
+// while its boxes are empty or hold one of them, none once something else
+// was typed, which a suggestion never replaces. picked is the one the boxes
+// hold.
+export function suggestions(releases, f) {
+  const now = joinOptions(f);
+  const same = (r) => joinOptions(splitOptions(r.options)) === now;
+  const picked = (now && (releases || []).find(same)) || null;
+  return { offers: !now || picked ? releases || [] : [], picked };
 }
 
 // boxHint is an empty box's placeholder: what the prod compile then uses,

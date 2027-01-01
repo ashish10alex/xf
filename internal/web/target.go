@@ -6,6 +6,7 @@ import (
 
 	"github.com/ashish10alex/xf/internal/backend/dataform"
 	"github.com/ashish10alex/xf/internal/backend/dbt"
+	"github.com/ashish10alex/xf/internal/dataformapi"
 )
 
 // Pane 2's target section sets what a project's compiles add to the names
@@ -52,6 +53,36 @@ func (p *projectState) target(w http.ResponseWriter, r *http.Request) {
 			v.Dev = &dataform.WorkflowNames{Project: g.DefaultDatabase, Dataset: g.DefaultSchema, Prefix: g.TablePrefix,
 				SchemaSuffix: g.SchemaSuffix, DatabaseSuffix: g.DatabaseSuffix}
 		}
+	}
+	writeJSON(w, v)
+}
+
+// prodSuggestView is what the prod form suggests: the release
+// configurations of the project's Dataform repository.
+type prodSuggestView struct {
+	Releases []dataformapi.ProdRelease `json:"releases"`
+	// Why says why they couldn't be read: the form then works without
+	// them, and the page asks again with the next one.
+	Why string `json:"why,omitempty"`
+}
+
+// suggestProd answers with what the prod form suggests. The page asks once
+// the form is open, and doesn't wait for it.
+func (p *projectState) suggestProd(w http.ResponseWriter, r *http.Request) {
+	v := prodSuggestView{Releases: []dataformapi.ProdRelease{}}
+	if p.deps.SuggestProd == nil {
+		writeJSON(w, v)
+		return
+	}
+	project := ""
+	if g := p.graph(); g != nil {
+		project = g.DefaultDatabase
+	}
+	releases, err := p.deps.SuggestProd(r.Context(), project)
+	if err != nil {
+		v.Why = err.Error()
+	} else if len(releases) > 0 {
+		v.Releases = releases
 	}
 	writeJSON(w, v)
 }

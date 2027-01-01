@@ -1,21 +1,54 @@
 # Settings and API runs
 
 xf works with no config.
-To run actions in GCP through the Dataform API instead of `dataform run`, commit a `.xf/config.json` at the project root.
-`xf init` writes one, working out the Dataform repository from your `origin` remote and looking up its region:
+To share a Dataform project's settings with your team, commit a `.xf/config.json` at the project root.
+`xf init`, run in the project or a folder inside it, works them out, shows where each came from, and asks before it saves them:
 
-```bash
-xf init
+```text
+$ xf init
+Found these settings for orders:
+
+  Prod project   acme-data-prod   release configuration "production"
+  Base branch    main             origin/HEAD
+  Repository     orders           europe-west2, the origin remote's name, found in acme-dev
+
+Save to .xf/config.json? [Y/n/edit] y
+Saved. Commit the file so your team uses the same settings.
+
+Next, on a branch: xf impact
 ```
 
 ```json
 {
-  "runMode": "api",
   "dataformLocation": "europe-west2",
-  "dataformRepo": "my_repo",
-  "defaultBranch": "main"
+  "dataformRepo": "orders",
+  "defaultBranch": "main",
+  "prodCompilerOptions": "--default-database=acme-data-prod"
 }
 ```
+
+| Key | Where `xf init` finds it | Flag |
+|---|---|---|
+| `prodCompilerOptions` | the Dataform repository's release configuration; you pick when there are several, and it asks for the prod project when there are none it can read | `--release-config name`, or `--prod-compiler-options` (`''` when the default targets are prod) |
+| `defaultBranch` | `origin/HEAD` | `--default-branch` |
+| `dataformRepo` | the `origin` remote's name, when your GCP project has a Dataform repository of that name | `--dataform-repo` |
+| `dataformLocation` | the region that repository is in | `--dataform-location` |
+
+What it can't work out it names, with why, and it saves the rest.
+An override of the release configuration that `dataform compile` has no flag for is named too, and left out.
+It only reads from GCP, and doesn't copy your own `~/.config/xf/config.json` into the file.
+
+An existing file is kept: `xf init` shows what it sets and offers only the keys it lacks. `--force` replaces it.
+
+Without a terminal, in CI, or with `--yes`, it asks nothing and saves what it found, except a prod setting no flag gave: it prints that one and leaves it unset.
+It exits 0 when it saved, when you answered no, or when it kept an existing file as it is because nothing was missing or nothing could be worked out to add.
+It exits 1 on an error, or with nothing to save where there is no file yet or `--force` is to replace it; an existing file then stays.
+It works on Dataform projects only.
+
+## API runs
+
+To run actions in GCP through the Dataform API instead of `dataform run`, press `a` in the Run pane, or add `"runMode": "api"` to start that way.
+They use `dataformRepo` and `dataformLocation`.
 
 API runs compile the branch you pushed to `origin`, not the files on disk.
 While `a` is on, the Run pane and the R, T, I and C overlays turn blue, their titles end `· GCP`, and a line under the toggles names what runs: `runs origin/feat-orders · 2 uncommitted files, 1 unpushed commit won't run · 3 unpulled commits will run`.

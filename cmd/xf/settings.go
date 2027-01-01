@@ -170,7 +170,7 @@ type settingFlags struct {
 	fs     *flag.FlagSet
 	values map[string]*string // by config key
 	config *string
-	// noProject skips the project file (xf init replaces it).
+	// noProject skips the project file (xf init reads that by itself).
 	noProject bool
 	// remote: xf web answers other hosts (--allow-host), so auto-exit is
 	// off unless a flag or the user's file sets it.
@@ -398,8 +398,8 @@ usage:
                               ends, then print what each action's BigQuery job cost
   xf search [flags] [dir…]   find the Dataform and dbt projects in the folders (default:
                               the working directory) and below, for xf web to list
-  xf init [--force]          write .xf/config.json with the project's Dataform
-                              repository and the region it lives in
+  xf init [flags]            set a Dataform project up for its team: find the prod project,
+                              base branch and repository, and save them to .xf/config.json
   xf config [flags]          show the settings xf would use and where each came from;
                               --auth adds the Google accounts, --json prints JSON
   xf doctor [flags]          check your local dev environment (dataform/dbt, gcloud,

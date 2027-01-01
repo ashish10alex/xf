@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { splitOptions, joinOptions, sameAsDev, boxHint } from '../assets/prod-options.js';
+import { readFileSync } from 'node:fs';
+import { splitOptions, joinOptions, optionArgs, sameAsDev, boxHint } from '../assets/prod-options.js';
 
 test('the project and dataset flags go to their boxes, in either form', () => {
   assert.deepEqual(splitOptions('--default-database=acme-prod'), { project: 'acme-prod', dataset: '', more: '' });
@@ -48,4 +49,20 @@ test('an empty box says what it gives', () => {
   assert.equal(boxHint('project', names), 'same as dev: p-dev');
   assert.equal(boxHint('dataset', { ...names, dev: { ...names.dev, dataset: 'mine' } }), 'workflow_settings.yaml: ds');
   assert.equal(boxHint('project', null), 'e.g. acme-prod');
+});
+
+// The same cases as Go's TestOptionsAsThePageHasThem.
+const cases = JSON.parse(readFileSync(new URL('./options-cases.json', import.meta.url), 'utf8'));
+
+test('a value with quotes, spaces or backslashes reads back as one argument, as Go writes it', () => {
+  for (const c of cases.values) {
+    const s = joinOptions({ project: '', dataset: c.value, more: '' });
+    assert.equal(s, '--default-schema=' + c.written);
+    assert.deepEqual(optionArgs(s), ['--default-schema=' + c.value]);
+    assert.deepEqual(splitOptions(s), { project: '', dataset: c.value, more: '' });
+  }
+});
+
+test('options split as Go splits them', () => {
+  for (const c of cases.splits) assert.deepEqual(optionArgs(c.options), c.args, c.options);
 });

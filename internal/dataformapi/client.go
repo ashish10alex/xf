@@ -271,8 +271,13 @@ func (c *Client) RepositoryExists(ctx context.Context, repo Repository) (bool, e
 }
 
 // FindRepository looks for the repository named name in every location of
-// project and returns the locations that have it (normally one).
+// project and returns the locations that have it (normally one). It lists
+// them all at once and, when that fails (a login that may read the
+// repository but not list them, say), asks for it in each location.
 func (c *Client) FindRepository(ctx context.Context, project, name string) ([]string, error) {
+	if found, err := c.repositoryLocations(ctx, project, name); err == nil || errors.Is(err, ErrAuth) || ctx.Err() != nil {
+		return found, err
+	}
 	locations, err := c.Locations(ctx, project)
 	if err != nil {
 		return nil, err

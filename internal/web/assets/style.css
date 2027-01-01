@@ -1205,7 +1205,8 @@ mark.cur { background: var(--amber); color: var(--bg); }
 .pf-row .set-input { flex: 1; min-width: 0; }
 .pf-more { align-self: flex-start; font: 12px/1.45 var(--sans); }
 .pf-note { font: 12px/1.45 var(--sans); color: var(--dim); }
-.pf-note.warn { color: var(--amber); }
+.pf-note.warn, .pf-note .warn { color: var(--amber); }
+.pf-note code { overflow-wrap: anywhere; }
 
 /* ---- the picker ---- */
 /* The picker is a column no taller than the window: the list takes what

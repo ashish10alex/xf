@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strconv"
 
 	"github.com/ashish10alex/xf/internal/backend"
@@ -425,7 +424,7 @@ func (s *Server) saveSettingsFile(w http.ResponseWriter, r *http.Request) {
 			Marks: append(marksOf("error", errs), marksOf("warning", warns)...)})
 		return
 	}
-	if err := writeSettingsFile(path, []byte(req.Text)); err != nil {
+	if err := config.WriteFile(path, []byte(req.Text)); err != nil {
 		writeError(w, err)
 		return
 	}
@@ -436,39 +435,6 @@ func (s *Server) saveSettingsFile(w http.ResponseWriter, r *http.Request) {
 	}
 	a.Saved = path
 	writeJSON(w, a)
-}
-
-// writeSettingsFile writes data to path in one step, making the file and
-// its folder when there are none. A path that is a link, as a worktree's
-// config is (worktree.Link), writes the file it links to and stays a
-// link.
-func writeSettingsFile(path string, data []byte) error {
-	if real, err := filepath.EvalSymlinks(path); err == nil {
-		path = real
-	}
-	if _, err := os.Stat(path); err == nil {
-		return replaceFile(path, data)
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".xf-save-*.tmp")
-	if err != nil {
-		return err
-	}
-	name := tmp.Name()
-	defer func() { _ = os.Remove(name) }() // a no-op once renamed
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Chmod(name, 0o644); err != nil {
-		return err
-	}
-	return os.Rename(name, path)
 }
 
 // changedKeys are the known keys whose JSON differs between two texts of

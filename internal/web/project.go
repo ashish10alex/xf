@@ -759,6 +759,7 @@ func (s *Server) projectRoutes(mux *http.ServeMux) {
 	route("POST /api/open", (*projectState).open)
 	route("GET /api/errors", (*projectState).errorsView)
 	route("GET /api/target", (*projectState).target)
+	route("GET /api/target/suggest", (*projectState).suggestProd)
 	route("GET /api/editor", (*projectState).editorChoices)
 	route("POST /api/editor", (*projectState).setEditor)
 	route("GET /api/info", (*projectState).info)

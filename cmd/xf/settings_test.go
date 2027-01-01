@@ -86,22 +86,6 @@ func TestFlagsWinOverConfig(t *testing.T) {
 	}
 }
 
-func TestChooseLocation(t *testing.T) {
-	var out bytes.Buffer
-	if got, err := chooseLocation([]string{"europe-west2"}, "shop", "proj", strings.NewReader(""), &out); err != nil || got != "europe-west2" {
-		t.Errorf("one found: %q, %v", got, err)
-	}
-	if got, err := chooseLocation(nil, "shop", "proj", strings.NewReader("us-east1\n"), &out); err != nil || got != "us-east1" {
-		t.Errorf("none found, typed: %q, %v", got, err)
-	}
-	if got, err := chooseLocation([]string{"a-1", "b-2"}, "shop", "proj", strings.NewReader(" b-2 "), &out); err != nil || got != "b-2" {
-		t.Errorf("two found, typed without newline: %q, %v", got, err)
-	}
-	if _, err := chooseLocation(nil, "shop", "proj", strings.NewReader(""), &out); err == nil || !strings.Contains(err.Error(), "--dataform-location") {
-		t.Errorf("nothing typed: err = %v", err)
-	}
-}
-
 func TestSettingsValue(t *testing.T) {
 	root := t.TempDir()
 	yaml := "defaultProject: shop-prod\ndefaultLocation: \"EU\" # multi-region\ndefaultDataset: analytics\n"

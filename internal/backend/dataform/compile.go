@@ -131,3 +131,29 @@ func SplitOptions(s string) ([]string, error) {
 	}
 	return args, nil
 }
+
+// JoinOptions writes args as compiler options SplitOptions reads back: an
+// argument with a space or a quote in it is quoted, after its flag's name.
+func JoinOptions(args []string) string {
+	out := make([]string, len(args))
+	for i, a := range args {
+		name, value := "", a
+		if at := strings.IndexByte(a, '='); at >= 0 && !strings.ContainsAny(a[:at], " \t\n'\"") {
+			name, value = a[:at+1], a[at+1:]
+		}
+		if a == "" || strings.ContainsAny(value, " \t\n'\"") {
+			value = quoteOption(value)
+		}
+		out[i] = name + value
+	}
+	return strings.Join(out, " ")
+}
+
+// quoteOption quotes s for SplitOptions, which has no escapes: in double
+// quotes, with each double quote of its own in single ones.
+func quoteOption(s string) string {
+	if strings.Contains(s, `"`) && !strings.Contains(s, "'") {
+		return "'" + s + "'"
+	}
+	return `"` + strings.ReplaceAll(s, `"`, `"'"'"`) + `"`
+}

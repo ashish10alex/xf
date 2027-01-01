@@ -145,6 +145,10 @@ func TestConsoleURL(t *testing.T) {
 func TestFindRepository(t *testing.T) {
 	notFound := func(map[string]any) (int, string) { return 404, `{"error":{"message":"not found"}}` }
 	c := apiServer(t, map[string]func(map[string]any) (int, string){
+		// Not allowed to list them: each location is asked.
+		"GET /v1beta1/projects/proj/locations/-/repositories?pageSize=1000": func(map[string]any) (int, string) {
+			return 403, `{"error":{"message":"denied"}}`
+		},
 		"GET /v1beta1/projects/proj/locations?pageSize=1000": func(map[string]any) (int, string) {
 			return 200, `{"locations":[{"locationId":"us-central1"},{"locationId":"europe-west2"}],"nextPageToken":"p2"}`
 		},

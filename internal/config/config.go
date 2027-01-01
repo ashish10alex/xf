@@ -7,6 +7,7 @@ package config
 import (
 	"bytes"
 	"cmp"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1236,53 +1237,21 @@ func display(path, root, home string) string {
 	return path
 }
 
-// Write writes s's set keys, in the documented order, as the project file
-// of root. It refuses to replace an existing file unless force is set.
-func Write(root string, s Settings, force bool) (string, error) {
-	path := filepath.Join(root, ProjectFile)
-	if !force {
-		if _, err := os.Stat(path); err == nil {
-			return path, os.ErrExist
-		}
-	}
-	data := Marshal(s)
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return path, err
-	}
-	return path, os.WriteFile(path, data, 0o644)
-}
-
-// Marshal renders s's set keys as an indented JSON object, in the
-// documented order.
-func Marshal(s Settings) []byte {
-	var b bytes.Buffer
-	b.WriteString("{\n")
-	var set []string
-	for _, k := range Keys {
-		if s.Get(k) != "" {
-			set = append(set, k)
-		}
-	}
-	for i, k := range set {
-		v, _ := json.Marshal(s.Get(k))
-		fmt.Fprintf(&b, "  %q: %s", k, v)
-		if i < len(set)-1 {
-			b.WriteString(",")
-		}
-		b.WriteString("\n")
-	}
-	b.WriteString("}\n")
-	return b.Bytes()
-}
-
 // SetProjectKey sets key to value in the project file of root, keeping the
 // other keys as they are written, and creates the file when there is none.
 // The file is rewritten with the known keys in the documented order, then
-// any others. Unlike Marshal it writes an empty value: for
-// prodCompilerOptions, "" says the default targets are prod.
+// any others. An empty value is written too: for prodCompilerOptions, ""
+// says the default targets are prod.
 func SetProjectKey(root, key, value string) (string, error) {
 	path := filepath.Join(root, ProjectFile)
 	return path, setKey(path, key, value, false)
+}
+
+// SetProjectKeys is SetProjectKey for several keys, written in one step, so
+// a failure leaves the file as it was. With replace they are the whole file.
+func SetProjectKeys(root string, values map[string]string, replace bool) (string, error) {
+	path := filepath.Join(root, ProjectFile)
+	return path, setKeys(path, values, "", replace)
 }
 
 // UnsetProjectKey removes key from the project file of root, so the
@@ -1503,11 +1472,25 @@ func setKey(path, key, value string, remove bool) error {
 	if !slices.Contains(Keys, key) {
 		return fmt.Errorf("unknown key %q", key)
 	}
+	if remove {
+		return setKeys(path, nil, key, false)
+	}
+	return setKeys(path, map[string]string{key: value}, "", false)
+}
+
+// setKeys sets values by key in the config file at path and takes the key
+// remove ("" for none) out. With replace it starts from no keys.
+func setKeys(path string, values map[string]string, remove string, replace bool) error {
+	for key := range values {
+		if !slices.Contains(Keys, key) {
+			return fmt.Errorf("unknown key %q", key)
+		}
+	}
 	var order []string
 	raw := map[string]json.RawMessage{}
 	data, err := os.ReadFile(path)
 	switch {
-	case errors.Is(err, os.ErrNotExist):
+	case replace, errors.Is(err, os.ErrNotExist):
 	case err != nil:
 		return err
 	default:
@@ -1531,9 +1514,10 @@ func setKey(path, key, value string, remove bool) error {
 			raw[k] = v
 		}
 	}
-	if remove {
-		delete(raw, key)
-	} else {
+	if remove != "" {
+		delete(raw, remove)
+	}
+	for key, value := range values {
 		raw[key] = rawOf(key, value)
 	}
 
@@ -1559,10 +1543,72 @@ func setKey(path, key, value string, remove bool) error {
 		b.WriteString("\n")
 	}
 	b.WriteString("}\n")
+	return WriteFile(path, b.Bytes())
+}
+
+// WriteFile writes data as the config file at path in one step, a
+// temporary file renamed over it, making the file and its folder when there
+// are none and keeping its permissions; the umask limits a new file's. A
+// path that is a link, as a worktree's config is (worktree.Link), writes the
+// file it links to, there or not, and stays a link.
+func WriteFile(path string, data []byte) error {
+	path, err := linked(path)
+	if err != nil {
+		return err
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	return os.WriteFile(path, b.Bytes(), 0o644)
+	// An existing file's permissions are set once it is written: until then
+	// nobody else can read what may be a private file.
+	old, statErr := os.Stat(path)
+	perm := os.FileMode(0o644)
+	if statErr == nil {
+		perm = 0o600
+	}
+	name := filepath.Join(filepath.Dir(path), ".xf-save-"+rand.Text()+".tmp")
+	tmp, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(name) }() // a no-op once renamed
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if statErr == nil {
+		if err := os.Chmod(name, old.Mode().Perm()); err != nil {
+			return err
+		}
+	}
+	return os.Rename(name, path)
+}
+
+// linked is the file path leads to, through links when it is one: the last
+// one's target need not exist.
+func linked(path string) (string, error) {
+	real, err := filepath.EvalSymlinks(path)
+	if err == nil {
+		return real, nil
+	}
+	to, linkErr := os.Readlink(path)
+	if linkErr != nil {
+		return path, nil // no link: a new file
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return "", err // links that go round
+	}
+	if !filepath.IsAbs(to) {
+		dir, err := filepath.EvalSymlinks(filepath.Dir(path))
+		if err != nil {
+			return "", err
+		}
+		to = filepath.Join(dir, to)
+	}
+	return linked(to)
 }
 
 // IsSet reports whether key was set by a file or a flag, even to "".

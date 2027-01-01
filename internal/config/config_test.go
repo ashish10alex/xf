@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -192,26 +193,121 @@ func TestUserDir(t *testing.T) {
 	}
 }
 
-func TestWrite(t *testing.T) {
+func TestSetProjectKeys(t *testing.T) {
 	f := newFixture(t)
 	s := Settings{DataformRepo: "my_repo", DataformLocation: "europe-west2"}
-	path, err := Write(f.root, s, false)
+	values := map[string]string{KeyDataformRepo: "my_repo", KeyDataformLocation: "europe-west2", KeyProdCompilerOptions: ""}
+	path, err := SetProjectKeys(f.root, values, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	data, _ := os.ReadFile(path)
-	want := "{\n  \"dataformLocation\": \"europe-west2\",\n  \"dataformRepo\": \"my_repo\"\n}\n"
-	if string(data) != want {
+	want := "{\n  \"dataformLocation\": \"europe-west2\",\n  \"dataformRepo\": \"my_repo\",\n  \"prodCompilerOptions\": \"\"\n}\n"
+	if data, _ := os.ReadFile(path); string(data) != want {
 		t.Errorf("wrote:\n%s\nwant:\n%s", data, want)
 	}
 	if l, err := f.load(nil); err != nil || l.Settings != s {
 		t.Errorf("read back %+v, %v", l.Settings, err)
 	}
-	if _, err := Write(f.root, Settings{DataformRepo: "x"}, false); !errors.Is(err, os.ErrExist) {
-		t.Errorf("second write: err = %v, want ErrExist", err)
+
+	const old = `{"runMode": "api", "mine": 1}`
+	f.write(t, path, old)
+	if _, err := SetProjectKeys(f.root, map[string]string{KeyDataformRepo: "x", "nope": "x"}, true); err == nil {
+		t.Error("an unknown key was written")
 	}
-	if _, err := Write(f.root, Settings{DataformRepo: "x"}, true); err != nil {
-		t.Errorf("forced write: %v", err)
+	if data, _ := os.ReadFile(path); string(data) != old {
+		t.Errorf("a refused write left:\n%s", data)
+	}
+	if _, err := SetProjectKeys(f.root, map[string]string{KeyDataformRepo: "x"}, false); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(path); string(data) != "{\n  \"runMode\": \"api\",\n  \"dataformRepo\": \"x\",\n  \"mine\": 1\n}\n" {
+		t.Errorf("added to:\n%s", data)
+	}
+	// Replacing works on a file that can't be read as an object, too.
+	f.write(t, path, "{broken")
+	if _, err := SetProjectKeys(f.root, map[string]string{KeyDataformRepo: "x"}, true); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(path); string(data) != "{\n  \"dataformRepo\": \"x\"\n}\n" {
+		t.Errorf("replaced by:\n%s", data)
+	}
+	if files, _ := os.ReadDir(filepath.Dir(path)); len(files) != 1 {
+		t.Errorf("left beside the file: %v", files)
+	}
+}
+
+// Writing a worktree's config, a link to its own copy (worktree.Link),
+// writes the copy and leaves the link.
+func TestWriteFileThroughLink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the config is a copy there, not a link")
+	}
+	dir := t.TempDir()
+	own, at := filepath.Join(dir, "own.json"), filepath.Join(dir, "config.json")
+	if err := os.WriteFile(own, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(own, at); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteFile(at, []byte(`{"tablePrefix":"wt"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if l, err := os.Readlink(at); err != nil || l != own {
+		t.Errorf("the link is %q, %v", l, err)
+	}
+	if b, _ := os.ReadFile(own); string(b) != `{"tablePrefix":"wt"}` {
+		t.Errorf("the copy is %q", b)
+	}
+	if fi, err := os.Stat(own); err != nil {
+		t.Error(err)
+	} else if fi.Mode().Perm() != 0o600 {
+		t.Errorf("its permissions are %v", fi.Mode())
+	}
+}
+
+// A link whose file isn't there yet gets the file, as a plain write gives
+// it, and one that leads round to itself is an error.
+func TestWriteFileThroughDanglingLink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("links need a privilege there")
+	}
+	dir := t.TempDir()
+	for _, l := range [][2]string{{"config.json", "next.json"}, {"next.json", filepath.Join(dir, "sub", "own.json")}, {"round.json", "round.json"}} {
+		if err := os.Symlink(l[1], filepath.Join(dir, l[0])); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := WriteFile(filepath.Join(dir, "config.json"), []byte("{}")); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Lstat(filepath.Join(dir, "sub", "own.json")); err != nil || !fi.Mode().IsRegular() {
+		t.Errorf("the file linked to: %v, %v", fi, err)
+	}
+	if l, err := os.Readlink(filepath.Join(dir, "config.json")); err != nil || l != "next.json" {
+		t.Errorf("the link is %q, %v", l, err)
+	}
+	if err := WriteFile(filepath.Join(dir, "round.json"), []byte("{}")); err == nil {
+		t.Error("wrote through a link to itself")
+	}
+}
+
+// A read-only file may refuse the write (it does on Windows, where the
+// temporary file is then read-only too), but nothing is left beside it.
+func TestWriteFileReadOnlyLeavesNothingBehind(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(path, []byte("old"), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	want := "new"
+	if err := WriteFile(path, []byte("new")); err != nil {
+		want = "old"
+	}
+	if b, _ := os.ReadFile(path); string(b) != want {
+		t.Errorf("the file is %q, want %q", b, want)
+	}
+	if files, _ := os.ReadDir(filepath.Dir(path)); len(files) != 1 {
+		t.Errorf("left beside the file: %v", files)
 	}
 }
 

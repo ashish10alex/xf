@@ -135,6 +135,10 @@ type Deps struct {
 	// file, once the project compiles with them; "" says the default
 	// targets are prod. Nil never asks for them.
 	SaveProdOptions func(ctx context.Context, options string) error
+	// SuggestProd reads the release configurations of a Dataform project's
+	// repository in GCP, which the prod form suggests. defaultProject is
+	// the last compile's, "" before one. Nil suggests nothing.
+	SuggestProd func(ctx context.Context, defaultProject string) ([]dataformapi.ProdRelease, error)
 	// DefaultBranch is the branch R, I and C compare against
 	// (defaultBranch): the base, which b changes.
 	DefaultBranch string

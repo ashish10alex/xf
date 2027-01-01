@@ -1,0 +1,21 @@
+{
+  "values": [
+    {"value": "acme-prod", "written": "acme-prod"},
+    {"value": "two words", "written": "\"two words\""},
+    {"value": "it's", "written": "\"it's\""},
+    {"value": "say \"hi\"", "written": "'say \"hi\"'"},
+    {"value": "it's \"me\"", "written": "\"it's \"'\"'\"me\"'\"'\"\""},
+    {"value": "back\\slash", "written": "back\\slash"},
+    {"value": "back\\ slash", "written": "\"back\\ slash\""},
+    {"value": "ends \\", "written": "\"ends \\\""},
+    {"value": "x\" --vars=a=b \"", "written": "'x\" --vars=a=b \"'"},
+    {"value": "x\\\" --vars=it's \"", "written": "\"x\\\"'\"'\" --vars=it's \"'\"'\"\""}
+  ],
+  "splits": [
+    {"options": "", "args": []},
+    {"options": " --a=1\t--b  2\n", "args": ["--a=1", "--b", "2"]},
+    {"options": "--a='x y'\"z\" \"\"", "args": ["--a=x yz", ""]},
+    {"options": "--a=\"x\\\" y\"", "args": null},
+    {"options": "--a='x", "args": null}
+  ]
+}

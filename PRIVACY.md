@@ -64,7 +64,7 @@ Depending on the features you use, `xf` makes outbound network requests (over HT
 | Destination / Processor | What is transmitted | When it is sent |
 | --- | --- | --- |
 | **Google Cloud BigQuery** (`bigquery.googleapis.com`) | Compiled SQL and scratch queries, table/dataset/project/job identifiers, proxy view DDL, and ADC tokens | Dry runs (cost/schema/column checks), query execution (scratch, previews, inspector, runs), project/dataset/table/job listing, view-definition lookups (`INFORMATION_SCHEMA.VIEWS`) for column impact, opt-in query history (`queryHistoryProjects`), and creating/deleting defer-to-prod proxy views |
-| **Google Cloud Dataform API** (`dataform.googleapis.com`) | Repository/workspace/compilation settings, workflow invocation parameters, and ADC tokens | Only when you start or watch a Dataform API run (`xf run --api`, `xf watch`, or in `xf web`) |
+| **Google Cloud Dataform API** (`dataform.googleapis.com`) | Repository/workspace/compilation settings, workflow invocation parameters, and ADC tokens | When you start or watch a Dataform API run (`xf run --api`, `xf watch`, or in `xf web`); and, read-only, when `xf init` looks up the project's repository and its release configurations, or `xf web` opens its prod form where `prodCompilerOptions` is unset |
 | **Google Cloud Dataplex Data Lineage API** (`datalineage.googleapis.com`) | Fully qualified table/entity names and ADC tokens | Column impact / downstream consumer lineage lookups (`xf impact`, `xf check`, and lineage views), and an access check in `xf doctor` |
 | **Google OAuth2 / Metadata Server** (Google token endpoints, VM metadata server, and `oauth2.googleapis.com/tokeninfo`) | OAuth refresh/token requests, and the current ADC access token for `tokeninfo` | Token refresh via `golang.org/x/oauth2/google`; `tokeninfo` is called only when the credential file does not name the account (when opening the projects page, check preflight, `xf config --auth`, `xf doctor`, `xf web` settings, or after access-denied impact checks) |
 | **Databricks** (your configured `https://<workspace-host>` and presigned cloud-storage result URLs) | SQL statements, table/catalog identifiers, OAuth M2M client credentials (if used), and auth tokens; presigned storage URLs download result chunks without sending the Databricks token | Dry runs/explains, scratch/model execution, Unity Catalog schema/lineage lookups, and query history (`queryHistoryDays`) in Databricks projects |
@@ -156,7 +156,7 @@ You control what `xf` accesses and runs:
 - **Background processes:** Stop all running project engines at any time with `xf stop` (engines also exit automatically ~5 seconds after the last client disconnects).
 - **Network exposure:** `xf web` stays bound to `127.0.0.1` unless you explicitly pass `--allow-host`.
 - **Remembered projects, run history, and caches:** Forget individual projects, clear run history in `xf web`, or delete the state/cache directories at any time.
-- **Opt-in integrations:** Dataform API runs, CI PR comments (`xf check --comment`), agent skills (`xf skills install`), and updates (`xf update`) run only when you invoke or enable them.
+- **Opt-in integrations:** Dataform API runs, `xf init`, CI PR comments (`xf check --comment`), agent skills (`xf skills install`), and updates (`xf update`) run only when you invoke or enable them.
 
 ---
 

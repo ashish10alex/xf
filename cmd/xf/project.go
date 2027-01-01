@@ -37,32 +37,20 @@ func addProjectFlags(fs *flag.FlagSet) projectFlags {
 
 // find returns the project's root and the name of its tool. Without --dir
 // it looks above the working directory too (ADR 0055), and says on stderr
-// which project it found there.
+// which project it found there; --dir must be the project's root.
 func (p projectFlags) find() (root, name string, err error) {
 	if *p.dir != "" {
-		return p.findHere()
+		if root, err = filepath.Abs(*p.dir); err != nil {
+			return "", "", err
+		}
+		name, err = backend.Detect(root, *p.backend)
+		return root, name, err
 	}
 	wd, err := os.Getwd()
 	if err != nil {
 		return "", "", err
 	}
 	return findFrom(wd, *p.backend, os.Stderr)
-}
-
-// findHere is find without the folders above: --dir, or the working
-// directory, must be the project's root.
-func (p projectFlags) findHere() (root, name string, err error) {
-	dir := *p.dir
-	if dir == "" {
-		if dir, err = os.Getwd(); err != nil {
-			return "", "", err
-		}
-	}
-	if root, err = filepath.Abs(dir); err != nil {
-		return "", "", err
-	}
-	name, err = backend.Detect(root, *p.backend)
-	return root, name, err
 }
 
 // findFrom is the project dir is in, naming it on out when it isn't dir
