@@ -100,6 +100,7 @@ A company proxy or firewall (such as Zscaler) is probably scanning or blocking t
         Write-Output "added $dir to your PATH; open a new terminal to run xf"
     }
     Write-Output "installed $exe"
+    Write-Output "next, in your Dataform or dbt project: 'xf web' opens it in your browser, 'xf doctor' checks your setup"
     Write-Output "to install xf's agent skills for Claude Code, Codex, Antigravity or Cursor, run: xf skills install"
 }
 

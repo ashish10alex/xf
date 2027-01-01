@@ -39,13 +39,25 @@ go install github.com/ashish10alex/xf/cmd/xf@latest
 
 Or download an archive for your OS and architecture from the [releases](https://github.com/ashish10alex/xf/releases) and put `xf` on your `PATH`.
 
-Make sure the folder xf is in is on your `PATH`, since neovim starts `xf lsp` from it. Check it:
+Make sure the folder xf is in is on your `PATH`, since neovim starts `xf lsp` from it.
+
+## Next step
+
+Go to your Dataform or dbt project and run either:
 
 ```bash
-xf --help
+xf web     # open the project in your browser
+xf doctor  # check your setup
 ```
 
-To build from source, clone the repo and run `go install ./cmd/xf` (or `just install`, with [`just`](https://github.com/casey/just)).
+`xf doctor` lists what is ready and what is missing, with the command that fixes it.
+In a Dataform project it makes the same checks as `xf check`: the Dataform CLI, `@dataform/core`, the base branch, the prod project, your Google sign-in, BigQuery and Data Lineage.
+`xf web` opens before the Dataform CLI is installed, and shows how to install it.
+`xf` alone prints the main commands, and `xf help` all of them.
+
+## Build from source
+
+Clone the repo and run `go install ./cmd/xf` (or `just install`, with [`just`](https://github.com/casey/just)).
 
 ## Update
 

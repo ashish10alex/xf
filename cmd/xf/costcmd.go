@@ -1,7 +1,6 @@
 package main
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -121,11 +120,11 @@ cost gate trips (--fail-over, --fail-over-delta, --fail-on-unfiltered or
 			return code
 		}
 	}
-	fmt.Fprintln(os.Stderr, "xf cost:", err)
+	printCheckError("xf cost", err, *color)
 	return costFailed
 }
 
-func checkCost(pf projectFlags, sf *settingFlags, pushed, standIns bool, opts cost.Options, output string, asJSON bool, color string) (int, error) {
+func checkCost(pf projectFlags, sf *settingFlags, pushed, standIns bool, opts cost.Options, output string, asJSON bool, color string) (code int, err error) {
 	root, name, err := pf.find()
 	if err != nil {
 		return 0, err
@@ -140,13 +139,18 @@ func checkCost(pf projectFlags, sf *settingFlags, pushed, standIns bool, opts co
 	for _, w := range settings.Warnings {
 		fmt.Fprintln(os.Stderr, "xf cost:", w)
 	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	base := defaultBranch(ctx, root, settings)
+	head := changes.HeadWorktree
+	if pushed {
+		head = changes.HeadPushed
+	}
+	defer func() { err = newSetupCheck(name, root, base, head, settings, *pf.dir).explain(ctx, err) }()
 	b, err := openBackend(name, root, settings)
 	if err != nil {
 		return 0, err
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	base := cmp.Or(settings.DefaultBranch, config.DefaultBranch)
 	progressColour, err := useColor(color, os.Stderr, os.Getenv)
 	if err != nil {
 		return 0, err
@@ -160,14 +164,11 @@ func checkCost(pf projectFlags, sf *settingFlags, pushed, standIns bool, opts co
 	}
 	defer client.Close()
 
-	req := engine.CostRequest{DefaultBranch: base, Head: changes.HeadWorktree, Refresh: true,
+	req := engine.CostRequest{DefaultBranch: base, Head: head, Refresh: true,
 		ProdCompilerOptions: settings.ProdCompilerOptions, Unset: unsetProdOptions(settings), StandIns: standIns,
 		DisableDryRunPreOps: name == backend.Dataform && settings.DisableDryRunPreOps == "true"}
 	if name == backend.DBT {
 		req.DbtProdTarget, req.Unset = settings.DbtProdTarget, unsetDbtProdTarget(settings, os.Getenv)
-	}
-	if pushed {
-		req.Head = changes.HeadPushed
 	}
 	client.Prepare(engine.PrepareRequest{DefaultBranch: base, Head: req.Head, Cost: true, ProdCompilerOptions: req.ProdCompilerOptions})
 	if err := compileHead(ctx, client, req.Head, "xf cost"); err != nil {

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os/exec"
 	"slices"
 	"strings"
 	"time"
@@ -15,6 +16,10 @@ import (
 	"github.com/ashish10alex/xf/internal/gcpauth"
 	"github.com/ashish10alex/xf/internal/warehouse"
 )
+
+// The preflight is the one set of setup checks (ADR 0041): xf check runs it
+// before every check, xf doctor in a Dataform project, and xf cost and xf
+// impact once their setup has stopped them.
 
 // Status is how one preflight line came out.
 type Status string
@@ -74,6 +79,31 @@ func (p *Preflight) Text() string { return p.FormatText(false, 0) }
 // FormatText is Text, its marks coloured with color, wrapped to width
 // columns when that isn't 0.
 func (p *Preflight) FormatText(color bool, width int) string {
+	return p.format("xf check: preflight", color, width)
+}
+
+// SetupText is the checklist for a command its setup stopped: how many
+// things there are to fix, the lines, and web, the command that opens xf web
+// to fix them in, "" for none (in CI).
+func (p *Preflight) SetupText(color bool, width int, web string) string {
+	n := 0
+	for _, l := range p.Lines {
+		if l.Status == Fail {
+			n++
+		}
+	}
+	title := fmt.Sprintf("Setup isn't finished: %d things to fix", n)
+	if n == 1 {
+		title = "Setup isn't finished: 1 thing to fix"
+	}
+	out := p.format(title+"\n", color, width)
+	if web != "" {
+		out += "\nOr fix these in your browser: " + web + "\n"
+	}
+	return out
+}
+
+func (p *Preflight) format(title string, color bool, width int) string {
 	paint := func(s, style string) string {
 		if !color || style == "" {
 			return s
@@ -90,7 +120,7 @@ func (p *Preflight) FormatText(color bool, width int) string {
 		width = max(min(width, ansi.ProseWidth), len(indent)+30)
 	}
 	var b strings.Builder
-	b.WriteString(paint("xf check: preflight", "1") + "\n")
+	b.WriteString(paint(title, "1") + "\n")
 	for _, l := range p.Lines {
 		fmt.Fprintf(&b, "  %s  %-*s  %s\n", paint(textMarks[l.Status], styles[l.Status]), nameW, l.Name, ansi.Wrap(l.Detail, width, len(indent), indent))
 		if l.Fix != "" && (l.Status == Warn || l.Status == Fail) {
@@ -130,7 +160,7 @@ type Prod struct {
 	Untracked, Personal bool
 }
 
-// Probes are what Run asks, filled in by xf check.
+// Probes are what Run asks, filled in by the command that runs it.
 type Probes struct {
 	// Dbt says the project is dbt's: its projects come from the profile,
 	// so access isn't probed.
@@ -138,6 +168,9 @@ type Probes struct {
 	// Bin is the Dataform CLI or dbt; BinErr why it wasn't found.
 	Bin    string
 	BinErr error
+	// Version, when set, is asked the version of Bin. xf check leaves it
+	// out: starting the CLI takes a second.
+	Version func(ctx context.Context, bin string) (string, error)
 	// NpmMissing is true when npm is not on PATH (so `npm i -g @dataform/cli`
 	// needs Node.js first).
 	NpmMissing bool
@@ -152,7 +185,10 @@ type Probes struct {
 	// project.
 	Base string
 	Git  func(args ...string) (string, error)
-	Prod Prod
+	// LocalBase takes the local branch where Base isn't there, as xf cost
+	// and xf impact do.
+	LocalBase bool
+	Prod      Prod
 	// DefaultProject is the project the default compile dry runs in, and
 	// ProdProject the prod compile's; "" with a reason in DefaultUnknown or
 	// ProdUnknown when only the compile says. Location is the default
@@ -184,8 +220,11 @@ type Probes struct {
 	// and BigQuery, starting nothing.
 	Warehouse func(ctx context.Context) Line
 	// NoAccess leaves the access probes out (xf check init, which runs as
-	// you); AsYou says the probes run outside CI, as you.
-	NoAccess, AsYou bool
+	// you); NoNetwork lists them as skipped (xf doctor --no-network).
+	NoAccess, NoNetwork bool
+	// AsYou says the probes run outside CI, as you: the fixes are then for
+	// your computer, else for the CI job.
+	AsYou bool
 	// Comment says --comment is set: PR and PRErr are FindPR's, and
 	// Comments the PR's, to probe the token with.
 	Comment  bool
@@ -198,11 +237,11 @@ type Probes struct {
 // expiresSoon is how close to its expiry a token is warned about.
 const expiresSoon = 14 * 24 * time.Hour
 
-// Run probes what xf check will need, in seconds, before the compile.
+// Run probes what the checks need, in seconds, without a compile.
 func Run(ctx context.Context, p Probes) *Preflight {
 	out := &Preflight{}
 	add := func(l Line) { out.Lines = append(out.Lines, l) }
-	tools(p, add)
+	tools(ctx, p, add)
 	gitLines(p, add)
 	prodLine(p, add)
 
@@ -231,9 +270,13 @@ func Run(ctx context.Context, p Probes) *Preflight {
 		}
 		switch {
 		case a.Error != "" && a.Type == "":
-			add(Line{Name: "Google", Status: Fail, Detail: a.Error, Fix: googleFix(p.AsYou, p.GcloudMissing)})
+			add(Line{Name: "Google", Status: Fail, Detail: "not signed in: " + a.Error, Fix: googleFix(p)})
 		case a.Error != "":
-			add(Line{Name: "Google", Status: Fail, Detail: who + ": " + a.Error, Fix: googleFix(p.AsYou, p.GcloudMissing)})
+			fix := googleFix(p)
+			if p.AsYou && !a.IsUserCredential() { // signing in with gcloud doesn't mend a key file
+				fix = "check " + cmp.Or(a.SourceFrom, a.Source, "your credentials file")
+			}
+			add(Line{Name: "Google", Status: Fail, Detail: who + ": " + a.Error, Fix: fix})
 		default:
 			signedIn = true
 			add(Line{Name: "Google", Status: Pass, Detail: who})
@@ -251,6 +294,9 @@ func Run(ctx context.Context, p Probes) *Preflight {
 	case p.NoAccess:
 	case p.Dbt:
 		add(Line{Name: "BigQuery", Status: Skip, Detail: "dbt: the projects come from the profile, known after the compile"})
+	case p.NoNetwork:
+		add(Line{Name: "BigQuery", Status: Skip, Detail: "skipped (--no-network)"})
+		add(Line{Name: "Data Lineage", Status: Skip, Detail: "skipped (--no-network)"})
 	case !signedIn:
 		add(Line{Name: "BigQuery", Status: Skip, Detail: "not probed without Google credentials"})
 	default:
@@ -262,64 +308,120 @@ func Run(ctx context.Context, p Probes) *Preflight {
 	return out
 }
 
-func googleFix(asYou, gcloudMissing bool) string {
-	if asYou {
-		return gcpauth.AuthHintFor(!gcloudMissing)
+func googleFix(p Probes) string {
+	if p.AsYou {
+		return gcpauth.AuthHintFor(!p.GcloudMissing)
 	}
-	return "export " + gcpauth.EnvFile + " before xf check: a service account key, or a workload identity federation config"
+	return "export " + gcpauth.EnvFile + " before xf runs: a service account key, or a workload identity federation config"
 }
 
-func tools(p Probes, add func(Line)) {
+func tools(ctx context.Context, p Probes, add func(Line)) {
 	name := "Dataform CLI"
 	if p.Dbt {
 		name = "dbt"
 	}
 	switch {
 	case p.BinErr != nil:
-		fix := dataform.InstallCommand + ", or set dataformBin"
+		detail, fix := p.BinErr.Error(), dataform.InstallCommand+", or set dataformBin"
+		if errors.Is(p.BinErr, dataform.ErrNotOnPath) {
+			detail = "not found on PATH"
+		} else if p.AsYou && !p.NpmMissing { // a path that was set, and is wrong
+			fix = "correct dataformBin, --dataform-bin or $" + dataform.BinEnv
+		}
 		if p.NpmMissing {
 			fix = dataform.NodeInstallHint() + ", then " + dataform.InstallCommand + ", or set dataformBin"
 		}
 		if p.Dbt {
 			fix = "install dbt and its adapter, or set dbtBin"
 		}
-		add(Line{Name: name, Status: Fail, Detail: p.BinErr.Error(), Fix: fix})
+		add(Line{Name: name, Status: Fail, Detail: detail, Fix: fix})
 	case p.Bin != "":
-		add(Line{Name: name, Status: Pass, Detail: p.Bin})
+		detail := p.Bin
+		if p.Version != nil {
+			if v, err := p.Version(ctx, p.Bin); err == nil && v != "" {
+				detail += " (" + v + ")"
+			}
+		}
+		add(Line{Name: name, Status: Pass, Detail: detail})
 	}
 	if p.Dbt || !p.CoreNeeded {
 		return
 	}
 	if p.CoreVersion == "" {
-		add(Line{Name: "@dataform/core", Status: Fail, Detail: "package.json lists it, and node_modules doesn't have it, so nothing compiles",
-			Fix: "run npm ci before xf check (XF_NPM_CI / npm-ci does, unless it is false)"})
+		fix := "run npm ci before xf runs (XF_NPM_CI / npm-ci does, unless it is false)"
+		if p.AsYou {
+			fix = "run `dataform install` in the project (or `npm ci`)"
+		}
+		add(Line{Name: "@dataform/core", Status: Fail, Detail: "package.json lists it, and node_modules doesn't have it, so nothing compiles", Fix: fix})
 		return
 	}
 	add(Line{Name: "@dataform/core", Status: Pass, Detail: p.CoreVersion + " in node_modules"})
 }
 
+// baseName is the line of the branch compared with.
+const baseName = "Base branch"
+
 func gitLines(p Probes, add func(Line)) {
 	if p.Git == nil {
 		return
 	}
-	shallow, _ := p.Git("rev-parse", "--is-shallow-repository")
-	deep := "fetch the whole history: fetch-depth: 0 on actions/checkout, GIT_DEPTH: \"0\" on GitLab"
-	if _, err := p.Git("rev-parse", "--verify", "--quiet", p.Base+"^{commit}"); err != nil {
-		branch := strings.TrimPrefix(p.Base, "origin/")
-		add(Line{Name: "merge-base", Status: Fail, Detail: "no " + p.Base + ": xf never fetches",
-			Fix: "git fetch origin " + branch + " before xf check, or set defaultBranch (--default-branch) if the default branch isn't " + branch})
-		return
+	has := func(ref string) bool {
+		_, err := p.Git("rev-parse", "--verify", "--quiet", ref+"^{commit}")
+		return err == nil
 	}
-	mb, err := p.Git("merge-base", "HEAD", p.Base)
-	if err != nil || mb == "" {
-		fix := "fetch more history of the branch and " + p.Base
-		if strings.TrimSpace(shallow) == "true" {
-			fix = "the clone is shallow: " + deep
+	base, branch, note := p.Base, strings.TrimPrefix(p.Base, "origin/"), ""
+	if !has(base) {
+		if !p.LocalBase || !has(branch) {
+			add(noBase(p, branch))
+			return
 		}
-		add(Line{Name: "merge-base", Status: Fail, Detail: "HEAD and " + p.Base + " have no common commit here", Fix: fix})
+		base, note = branch, "; there is no "+p.Base+" here"
+	}
+	mb, err := p.Git("merge-base", "HEAD", base)
+	if mb = strings.TrimSpace(mb); err != nil || mb == "" {
+		fix := "fetch more history of the branch and " + base
+		if shallow, _ := p.Git("rev-parse", "--is-shallow-repository"); strings.TrimSpace(shallow) == "true" {
+			fix = "the clone is shallow: fetch the whole history: fetch-depth: 0 on actions/checkout, GIT_DEPTH: \"0\" on GitLab"
+			if p.AsYou {
+				fix = "the clone is shallow: git fetch --unshallow origin"
+			}
+		}
+		add(Line{Name: baseName, Status: Fail, Detail: "HEAD and " + base + " have no common commit here", Fix: fix})
 		return
 	}
-	add(Line{Name: "merge-base", Status: Pass, Detail: short(strings.TrimSpace(mb)) + " with " + p.Base})
+	add(Line{Name: baseName, Status: Pass, Detail: base + " (merge-base " + short(mb) + note + ")"})
+}
+
+// noBase says why there is no base to compare with: no git, no repository,
+// or a branch that was never fetched.
+func noBase(p Probes, branch string) Line {
+	l := Line{Name: baseName, Status: Fail}
+	if _, err := p.Git("rev-parse", "--is-inside-work-tree"); err != nil {
+		exit, _ := errors.AsType[*exec.ExitError](err)
+		switch {
+		case errors.Is(err, exec.ErrNotFound):
+			l.Detail, l.Fix = "git isn't on PATH", "install Git (https://git-scm.com/downloads)"
+			return l
+		case exit != nil && strings.Contains(string(exit.Stderr), "not a git repository"):
+			l.Detail, l.Fix = "the project isn't in a Git repository", "run xf in a Git clone of the project: it compares your branch with "+p.Base
+			return l
+		case exit != nil && len(exit.Stderr) > 0: // such as a folder another user owns
+			said, _, _ := strings.Cut(strings.TrimSpace(string(exit.Stderr)), "\n")
+			l.Detail, l.Fix = "git refused: "+said, "run `git status` in the project: git says what to do"
+			return l
+		}
+	}
+	l.Detail = "no " + p.Base + ": xf never fetches"
+	if p.AsYou {
+		l.Fix = "git fetch origin " + branch + "; if your default branch isn't " + branch + ", set defaultBranch"
+		if _, err := p.Git("remote", "get-url", "origin"); err != nil {
+			l.Detail = "no " + p.Base + ": the repository has no origin remote"
+			l.Fix = "git remote add origin <url>, then git fetch origin " + branch
+		}
+		return l
+	}
+	l.Fix = "git fetch origin " + branch + " before xf runs, or set defaultBranch (--default-branch) if the default branch isn't " + branch
+	return l
 }
 
 func prodLine(p Probes, add func(Line)) {
@@ -327,23 +429,32 @@ func prodLine(p Probes, add func(Line)) {
 	if pr.Key == "" {
 		return
 	}
+	// A Dataform project's setting is compile flags: the line says what they
+	// are for, and its detail their name.
+	name, value := pr.Key, quoteValue(pr.Value)
+	if !p.Dbt {
+		name, value = "Prod project", pr.Key+" "+quoteValue(pr.Value)
+	}
 	switch {
 	case !pr.Set:
 		fix := "set " + pr.Key + " in a committed .xf/config.json, or pass --prod-compiler-options in XF_ARGS; \"\" says the default targets are prod"
+		if p.AsYou {
+			fix = "set " + pr.Key + " in .xf/config.json, such as \"--default-database=my-prod-project\"; \"\" says the default targets are prod"
+		}
 		if p.Dbt {
 			fix = "set dbtProdTarget in a committed .xf/config.json, or pass --dbt-prod-target in XF_ARGS"
 		}
-		add(Line{Name: pr.Key, Status: Warn, Detail: "not set: the checks compare with the default targets, which may be dev tables", Fix: fix})
+		add(Line{Name: name, Status: Warn, Detail: "not set: the checks compare with the default targets, which may be dev tables", Fix: fix})
 	case pr.Personal:
-		add(Line{Name: pr.Key, Status: Warn, Detail: quoteValue(pr.Value) + " from " + pr.Source + ", your own config, so CI won't see it",
+		add(Line{Name: name, Status: Warn, Detail: value + " from " + pr.Source + ", your own config, so CI won't see it",
 			Fix: "set it in a committed .xf/config.json, or pass it in the job's XF_ARGS"})
 	case pr.Untracked:
-		add(Line{Name: pr.Key, Status: Warn, Detail: quoteValue(pr.Value) + " from " + pr.Source + ", which git doesn't track, so CI won't see it",
+		add(Line{Name: name, Status: Warn, Detail: value + " from " + pr.Source + ", which git doesn't track, so CI won't see it",
 			Fix: "commit " + pr.Source + ", or pass it in the job's XF_ARGS"})
 	case pr.Value == "":
-		add(Line{Name: pr.Key, Status: Pass, Detail: `"" (the default targets are prod), from ` + pr.Source})
+		add(Line{Name: name, Status: Pass, Detail: `"" (the default targets are prod), from ` + pr.Source})
 	default:
-		add(Line{Name: pr.Key, Status: Pass, Detail: quoteValue(pr.Value) + ", from " + pr.Source})
+		add(Line{Name: name, Status: Pass, Detail: value + ", from " + pr.Source})
 	}
 }
 
@@ -385,8 +496,11 @@ func access(ctx context.Context, p Probes, out *Preflight, add func(Line)) {
 		if strings.Contains(errText(err), "(needs roles/") {
 			fix = "grant it to the identity xf runs as"
 		}
+		if p.AsYou {
+			fix = "ask for roles/bigquery.jobUser on " + u.project + " for your account"
+		}
 		if errors.Is(err, warehouse.ErrAuth) {
-			fix = googleFix(p.AsYou, p.GcloudMissing)
+			fix = googleFix(p)
 		}
 		add(Line{Name: "BigQuery", Status: Fail, Detail: "jobs in " + u.project + " (" + u.why + asYou + "): " + oneLine(errText(err)), Fix: fix})
 	}

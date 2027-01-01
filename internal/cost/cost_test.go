@@ -296,7 +296,7 @@ func TestRunFailsWhenBigQueryRefusesEveryDryRun(t *testing.T) {
 	bq := &fakeBQ{failures: map[string]error{a.Query: forbidden, b.Query: errors.Join(warehouse.ErrAuth, errors.New("token expired"))}}
 	res := changed(changes.ReasonSQL, a, b)
 	_, err := Run(context.Background(), res, Head{Graph: graph(a, b)}, Deps{DryRun: bq.dryRun}, nil)
-	if err == nil || !strings.Contains(err.Error(), "BigQuery refused every dry run: Access Denied") {
+	if !errors.Is(err, ErrRefused) || !warehouse.IsForbidden(err) || !strings.Contains(err.Error(), "BigQuery refused every dry run: Access Denied") {
 		t.Fatalf("got %v", err)
 	}
 	// One that got through makes it a report: the refused action is listed.

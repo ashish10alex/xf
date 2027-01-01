@@ -74,3 +74,47 @@ func allMarkers() []string {
 	}
 	return out
 }
+
+// FindUp is the project dir is in: dir itself, or the nearest folder above
+// it that is a project's root, up to the top of its Git work tree (ADR
+// 0055). Outside Git it looks in dir alone, as Detect does, so a stray file
+// in the home folder is never picked. want is as for Detect, and skips the
+// other tool's projects. Callers that mean one folder use Detect.
+func FindUp(dir, want string) (root, name string, err error) {
+	name, err = Detect(dir, want)
+	if !errors.Is(err, ErrNoProject) {
+		return dir, name, err
+	}
+	top := gitTop(dir)
+	if top == "" || top == dir {
+		return "", "", err
+	}
+	for d := dir; d != top; {
+		d = filepath.Dir(d)
+		name, derr := Detect(d, want)
+		if !errors.Is(derr, ErrNoProject) {
+			return d, name, derr
+		}
+	}
+	lookedFor := allMarkers()
+	if want != "" {
+		lookedFor = markers[want]
+	}
+	return "", "", fmt.Errorf("%w: neither %s nor the folders above it, up to %s, have %s; run xf in the project or pass --dir",
+		ErrNoProject, dir, top, strings.Join(lookedFor, ", "))
+}
+
+// gitTop is the top of the Git work tree dir is in, "" for none. A linked
+// work tree's or a submodule's .git is a file.
+func gitTop(dir string) string {
+	for {
+		if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
+			return dir
+		}
+		up := filepath.Dir(dir)
+		if up == dir {
+			return ""
+		}
+		dir = up
+	}
+}

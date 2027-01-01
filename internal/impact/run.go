@@ -16,6 +16,7 @@ import (
 
 	"github.com/ashish10alex/xf/internal/changes"
 	"github.com/ashish10alex/xf/internal/deferral"
+	"github.com/ashish10alex/xf/internal/gcpauth"
 	"github.com/ashish10alex/xf/internal/lineage"
 	"github.com/ashish10alex/xf/internal/project"
 	"github.com/ashish10alex/xf/internal/warehouse"
@@ -494,6 +495,35 @@ type Deps struct {
 	AuthAccount func(ctx context.Context) string
 	// DisablePreOps leaves Dataform pre_operations out of dry-run scripts.
 	DisablePreOps bool
+	// AuthStops makes Run fail with warehouse.ErrAuth when Schema or DryRun
+	// does: Google refuses the credentials, an expired login say, for every
+	// call alike, so there is no report to make of the rest. Without it each
+	// table is left unchecked.
+	AuthStops bool
+}
+
+// stopOnAuth wraps deps' calls to BigQuery so the first refused for the
+// credentials cancels the check, with an error that says how to sign in.
+func (deps *Deps) stopOnAuth(cancel context.CancelCauseFunc) {
+	stop := func(err error) {
+		if errors.Is(err, warehouse.ErrAuth) {
+			cancel(fmt.Errorf("%w (%s)", err, gcpauth.AuthHint()))
+		}
+	}
+	if schema := deps.Schema; schema != nil {
+		deps.Schema = func(ctx context.Context, table string) ([]warehouse.Column, error) {
+			cols, err := schema(ctx, table)
+			stop(err)
+			return cols, err
+		}
+	}
+	if dryRun := deps.DryRun; dryRun != nil {
+		deps.DryRun = func(ctx context.Context, project, location, sql string) (*warehouse.Check, error) {
+			c, err := dryRun(ctx, project, location, sql)
+			stop(err)
+			return c, err
+		}
+	}
 }
 
 // batch is how many dry runs, or schema reads, start at once.
@@ -579,11 +609,15 @@ func errorText(err error) string {
 
 // Run works out the column impact of res, a diff of g against the
 // merge-base. progress is told how far it got. Once ctx is done nothing
-// more starts and ctx's error is returned.
+// more starts and ctx's error is returned. See Deps.AuthStops for refused
+// credentials.
 func Run(ctx context.Context, res *changes.Result, g *project.Graph, deps Deps, progress func(Progress)) (*Report, error) {
 	// Stops what check started ahead and didn't need.
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	if deps.AuthStops {
+		deps.stopOnAuth(cancel)
+	}
 	if deps.Now == nil {
 		deps.Now = time.Now
 	}
@@ -638,7 +672,7 @@ func Run(ctx context.Context, res *changes.Result, g *project.Graph, deps Deps, 
 		progress(Progress{Phase: phase, Done: done, Total: len(changed)})
 		mu.Unlock()
 	})
-	if err := ctx.Err(); err != nil {
+	if err := context.Cause(ctx); err != nil {
 		return nil, err
 	}
 
@@ -671,7 +705,7 @@ func Run(ctx context.Context, res *changes.Result, g *project.Graph, deps Deps, 
 			}
 			deletedCands[i] = cand
 		})
-		if err := ctx.Err(); err != nil {
+		if err := context.Cause(ctx); err != nil {
 			return nil, err
 		}
 		candidates = append(candidates, deletedCands...)
@@ -760,7 +794,7 @@ func Run(ctx context.Context, res *changes.Result, g *project.Graph, deps Deps, 
 		progress(Progress{Phase: "Looking up readers", Done: done, Total: total})
 	})
 	if err != nil {
-		return nil, err
+		return nil, cmp.Or(context.Cause(ctx), err)
 	}
 	for i := range result.New {
 		result.New[i].ReadBy = readBy(g, result.New[i].Table)
@@ -770,7 +804,7 @@ func Run(ctx context.Context, res *changes.Result, g *project.Graph, deps Deps, 
 	inRepo := verifyReaders(ctx, result.AtRisk, g, branchChanged, rctx, wh, deps, func(done, total int) {
 		progress(Progress{Phase: "Dry running readers", Done: done, Total: total})
 	})
-	if err := ctx.Err(); err != nil {
+	if err := context.Cause(ctx); err != nil {
 		return nil, err
 	}
 	result.AtRisk = SortTables(result.AtRisk)

@@ -1,6 +1,6 @@
 # dbt projects
 
-Run `xf` in a dbt project's root and it compiles the project with the dbt in the project's `.venv` or `venv`, else the `dbt` on your `PATH` (or `--dbt-bin`, `$DBT_BIN`, `"dbtBin"`), dbt-core 1.x or dbt v2, and shows the same panes as for Dataform: every model by materialization (table, view, incremental, materialized view, ephemeral), seeds, snapshots, data and unit tests, analyses, sources and exposures, with their compiled SQL, columns, partitions and lineage.
+Run `xf` in a dbt project and it compiles the project with the dbt in the project's `.venv` or `venv`, else the `dbt` on your `PATH` (or `--dbt-bin`, `$DBT_BIN`, `"dbtBin"`), dbt-core 1.x or dbt v2, and shows the same panes as for Dataform: every model by materialization (table, view, incremental, materialized view, ephemeral), seeds, snapshots, data and unit tests, analyses, sources and exposures, with their compiled SQL, columns, partitions and lineage.
 Saving a file recompiles.
 Compile errors show against the file dbt names (`e`).
 

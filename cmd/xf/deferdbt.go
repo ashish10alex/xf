@@ -1,7 +1,6 @@
 package main
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -89,7 +88,7 @@ func (d *dbtDeferrer) prodState(ctx context.Context) (string, *project.Graph, er
 	if target == d.b.Target {
 		return "", nil, fmt.Errorf("%s is %q, the target xf compiles with, so there is nothing to read from prod", config.KeyDbtProdTarget, target)
 	}
-	base, err := changes.ResolveBase(ctx, d.root, cmp.Or(settings.DefaultBranch, config.DefaultBranch), changes.HeadWorktree)
+	base, err := changes.ResolveBase(ctx, d.root, defaultBranch(ctx, d.root, settings), changes.HeadWorktree)
 	if err != nil {
 		return "", nil, fmt.Errorf("finding the merge-base to defer to: %w", err)
 	}

@@ -767,10 +767,8 @@ func (r *Repo) Log(ctx context.Context, skip, n int) ([]Commit, error) {
 // defaultRemoteRef is origin's default branch ref (e.g. refs/remotes/origin/develop)
 // when present, so the graph shows incoming commits on the base branch beside HEAD.
 func (r *Repo) defaultRemoteRef(ctx context.Context) string {
-	if out, err := r.read(ctx, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"); err == nil {
-		if ref := strings.TrimSpace(out); ref != "" {
-			return ref
-		}
+	if ref := originHEAD(ctx, r.Top); ref != "" {
+		return ref
 	}
 	for _, ref := range []string{"refs/remotes/origin/main", "refs/remotes/origin/master", "refs/remotes/origin/develop"} {
 		if _, err := r.read(ctx, "rev-parse", "--verify", "--quiet", ref); err == nil {

@@ -2,7 +2,7 @@ package web
 
 import (
 	"bytes"
-	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +13,7 @@ import (
 
 	"github.com/ashish10alex/xf/internal/backend"
 	"github.com/ashish10alex/xf/internal/config"
+	"github.com/ashish10alex/xf/internal/gitscm"
 )
 
 // The settings page edits xf's two config files, the user's and the open
@@ -575,7 +576,8 @@ func (p *projectState) applySettings(v SettingsView, changed ...string) {
 			}
 		case config.KeyDefaultBranch:
 			// As b does: R, I and C compare with it from now on.
-			p.applyBase(cmp.Or(valueOf(v, config.KeyDefaultBranch), config.DefaultBranch))
+			base, _ := gitscm.DefaultBranch(context.Background(), p.deps.Root, valueOf(v, config.KeyDefaultBranch))
+			p.applyBase(base)
 		}
 	}
 }

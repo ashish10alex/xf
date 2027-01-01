@@ -208,7 +208,7 @@ func checkInit(args []string, pf projectFlags, sf *settingFlags, auth, include, 
 	fmt.Println()
 	fmt.Print(setupNotes(s))
 	fmt.Println()
-	base := cmp.Or(settings.DefaultBranch, config.DefaultBranch)
+	base := defaultBranch(ctx, root, settings)
 	p := preflightProbes(name, root, base, settings, false, nil, nil)
 	p.NoAccess = true
 	fmt.Print(runPreflight(ctx, p).Text())

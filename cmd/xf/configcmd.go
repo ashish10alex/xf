@@ -25,6 +25,7 @@ import (
 	"github.com/ashish10alex/xf/internal/dataformapi"
 	"github.com/ashish10alex/xf/internal/format"
 	"github.com/ashish10alex/xf/internal/gcpauth"
+	"github.com/ashish10alex/xf/internal/gitscm"
 	"github.com/ashish10alex/xf/internal/webtheme"
 )
 
@@ -34,6 +35,7 @@ func runInit(args []string) error {
 	fs := flag.NewFlagSet("xf init", flag.ContinueOnError)
 	force := fs.Bool("force", false, "replace an existing .xf/config.json")
 	pf := addProjectFlags(fs)
+	fs.Lookup("dir").Usage = "the project's root `dir` (default: the working directory)" // not one above it
 	sf := addSettingFlags(fs, config.KeyDataformBin, config.KeyDataformLocation, config.KeyDataformRepo)
 	commandUsage(fs, "xf init [flags]", `Writes .xf/config.json at the project root with the keys the team shares:
 dataformRepo (the origin remote's name) and dataformLocation (the region the
@@ -46,7 +48,7 @@ xf compiles to find). Commit the file. --dataform-repo and
 	if fs.NArg() > 0 {
 		return fmt.Errorf("unexpected arguments: %v (see xf init --help)", fs.Args())
 	}
-	root, name, err := pf.find()
+	root, name, err := pf.findHere() // it writes a file: only in the folder it is run in
 	if err != nil {
 		return err
 	}
@@ -149,8 +151,8 @@ func runConfig(args []string) error {
 	auth := fs.Bool("auth", false, "also show the Google account xf signs in with and the gcloud CLI's (asks Google, runs gcloud)")
 	asJSON := fs.Bool("json", false, "print it as JSON")
 	commandUsage(fs, "xf config [flags]", `Shows the settings xf would use in this directory (with these flags) and
-where each came from, and which config files it read. See xf help for the
-files and keys.
+where each came from, and which config files it read. See xf help config for
+the files and keys.
 
 With --auth it also shows which Google account xf's own calls sign in
 with (Application Default Credentials) and the gcloud CLI's account, which
@@ -262,7 +264,7 @@ func printConfig(w io.Writer, l config.Loaded, root string) {
 	if root != "" {
 		_, _ = fmt.Fprintf(w, "project  %s\n\n", root)
 	} else {
-		_, _ = fmt.Fprintf(w, "project  (none: not a Dataform or dbt project's root)\n\n")
+		_, _ = fmt.Fprintf(w, "project  (none: not in a Dataform or dbt project)\n\n")
 	}
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	_, _ = fmt.Fprintln(tw, "config files, lowest precedence first")
@@ -378,7 +380,7 @@ func defaultSetting(key string, l config.Loaded, root string) (value, from strin
 	case config.KeyWebBrowserProfile:
 		return "(none)", "default: the profile the browser last used"
 	case config.KeyDefaultBranch:
-		return config.DefaultBranch, "default"
+		return gitscm.DefaultBranch(context.Background(), root, "")
 	case config.KeyWebTheme:
 		return config.ThemeAuto, "default: follows the browser"
 	case config.KeyWebThemeLight:

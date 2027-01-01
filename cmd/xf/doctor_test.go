@@ -30,6 +30,25 @@ func findDoctorCheck(t *testing.T, r *doctorReport, name string) doctorCheck {
 	return doctorCheck{}
 }
 
+// fakeProbes are a Dataform project's whose every probe passes, changed by
+// edit.
+func fakeProbes(edit func(p *check.Probes)) func(context.Context, string, config.Loaded) check.Probes {
+	return func(context.Context, string, config.Loaded) check.Probes {
+		p := check.Probes{
+			AsYou: true, Bin: "/usr/local/bin/dataform", CoreNeeded: true, CoreVersion: "3.1.5", Base: "origin/main",
+			Git:            func(...string) (string, error) { return "1125280aaaa", nil },
+			Prod:           check.Prod{Key: config.KeyProdCompilerOptions, Set: true, Value: "--default-database=acme-prod", Source: ".xf/config.json"},
+			DefaultProject: "acme-dev", ProdProject: "acme-prod", Location: "EU",
+			DryRun:  func(context.Context, string, string) error { return nil },
+			Lineage: func(context.Context, string, string) error { return nil },
+		}
+		if edit != nil {
+			edit(&p)
+		}
+		return p
+	}
+}
+
 func TestDoctorMissingDataformAndGcloud(t *testing.T) {
 	env := doctorEnv{
 		lookPath: func(name string) (string, error) {
@@ -45,14 +64,11 @@ func TestDoctorMissingDataformAndGcloud(t *testing.T) {
 		gcloud: func(context.Context, bool) gcpauth.CLI {
 			return gcpauth.CLI{Error: "gcloud not found on PATH", NotFound: true}
 		},
-		dryRun: func(context.Context, string, string) error { t.Error("dryRun called without credentials"); return nil },
-		stat:   func(string) (os.FileInfo, error) { return nil, os.ErrNotExist },
-		dataform: func(config.Loaded) (string, error) {
-			return "", dataform.ErrNotOnPath
-		},
-		core:     func(string) (bool, string) { return true, "" },
-		defProj:  func(string, config.Loaded) (string, string) { return "my-proj", "" },
-		location: func(string) string { return "EU" },
+		stat: func(string) (os.FileInfo, error) { return nil, os.ErrNotExist },
+		probes: fakeProbes(func(p *check.Probes) {
+			p.Bin, p.BinErr, p.NpmMissing, p.CoreVersion = "", dataform.ErrNotOnPath, true, ""
+			p.DryRun = func(context.Context, string, string) error { t.Error("dry ran without credentials"); return nil }
+		}),
 	}
 
 	r := runDoctorChecks(context.Background(), "/work/proj", backend.Dataform, config.Loaded{}, false, env)
@@ -81,7 +97,7 @@ func TestDoctorMissingDataformAndGcloud(t *testing.T) {
 		t.Errorf("gcloud CLI check = %+v", gc)
 	}
 	auth := findDoctorCheck(t, r, "Google")
-	if auth.Status != check.Fail || !strings.Contains(auth.Fix, "after installing gcloud") || !strings.Contains(auth.Fix, gcpauth.LoginCommand) {
+	if auth.Status != check.Fail || !strings.Contains(auth.Fix, "Google Cloud CLI") || !strings.Contains(auth.Fix, gcpauth.LoginCommand) {
 		t.Errorf("Google check = %+v", auth)
 	}
 	bq := findDoctorCheck(t, r, "BigQuery")
@@ -110,14 +126,10 @@ func TestDoctorMisconfiguredDataformBin(t *testing.T) {
 			return gcpauth.ADC{Type: "authorized_user", Account: "dev@example.com"}
 		},
 		gcloud: func(context.Context, bool) gcpauth.CLI { return gcpauth.CLI{Account: "dev@example.com"} },
-		dryRun: func(context.Context, string, string) error { return nil },
 		stat:   func(string) (os.FileInfo, error) { return nil, os.ErrNotExist },
-		dataform: func(config.Loaded) (string, error) {
-			return "", errors.New(`could not find a dataform binary at "/bad/path/dataform" (from .xf/config.json)`)
-		},
-		core:     func(string) (bool, string) { return false, "" },
-		defProj:  func(string, config.Loaded) (string, string) { return "my-proj", "" },
-		location: func(string) string { return "EU" },
+		probes: fakeProbes(func(p *check.Probes) {
+			p.Bin, p.BinErr = "", errors.New(`could not find a dataform binary at "/bad/path/dataform" (from .xf/config.json)`)
+		}),
 	}
 
 	r := runDoctorChecks(context.Background(), "/work/proj", backend.Dataform, config.Loaded{}, false, env)
@@ -147,12 +159,8 @@ func TestDoctorHealthyDataformProject(t *testing.T) {
 		gcloud: func(context.Context, bool) gcpauth.CLI {
 			return gcpauth.CLI{Account: "dev@example.com", Project: "my-proj"}
 		},
-		dryRun:   func(context.Context, string, string) error { return nil },
-		stat:     os.Stat,
-		dataform: func(config.Loaded) (string, error) { return "/usr/local/bin/dataform", nil },
-		core:     func(string) (bool, string) { return true, "3.1.5" },
-		defProj:  func(string, config.Loaded) (string, string) { return "my-proj", "" },
-		location: func(string) string { return "EU" },
+		stat:   os.Stat,
+		probes: fakeProbes(nil),
 	}
 
 	r := runDoctorChecks(context.Background(), dir, backend.Dataform, config.Loaded{}, false, env)
@@ -163,7 +171,7 @@ func TestDoctorHealthyDataformProject(t *testing.T) {
 		t.Errorf("text =\n%s", r.Text())
 	}
 	bq := findDoctorCheck(t, r, "BigQuery")
-	if bq.Status != check.Pass || !strings.Contains(bq.Detail, "my-proj (EU)") {
+	if bq.Status != check.Pass || !strings.Contains(bq.Detail, "jobs in acme-dev") {
 		t.Errorf("BigQuery = %+v", bq)
 	}
 }
@@ -183,12 +191,8 @@ func TestDoctorADCWorksWithoutGcloud(t *testing.T) {
 		gcloud: func(context.Context, bool) gcpauth.CLI {
 			return gcpauth.CLI{Error: "gcloud not found on PATH", NotFound: true}
 		},
-		dryRun:   func(context.Context, string, string) error { return nil },
-		stat:     func(string) (os.FileInfo, error) { return nil, os.ErrNotExist },
-		dataform: func(config.Loaded) (string, error) { return "/usr/bin/dataform", nil },
-		core:     func(string) (bool, string) { return false, "" },
-		defProj:  func(string, config.Loaded) (string, string) { return "my-proj", "" },
-		location: func(string) string { return "US" },
+		stat:   func(string) (os.FileInfo, error) { return nil, os.ErrNotExist },
+		probes: fakeProbes(nil),
 	}
 
 	r := runDoctorChecks(context.Background(), "/work/proj", backend.Dataform, config.Loaded{Settings: config.Settings{RunMode: "api"}}, false, env)
@@ -216,13 +220,9 @@ func TestDoctorBrokenGcloudAndBadServiceAccountKey(t *testing.T) {
 				Error:      "private key parse failed",
 			}
 		},
-		gcloud:   func(context.Context, bool) gcpauth.CLI { return gcpauth.CLI{Error: "gcloud timed out"} },
-		dryRun:   func(context.Context, string, string) error { return nil },
-		stat:     func(string) (os.FileInfo, error) { return nil, os.ErrNotExist },
-		dataform: func(config.Loaded) (string, error) { return "/usr/bin/dataform", nil },
-		core:     func(string) (bool, string) { return false, "" },
-		defProj:  func(string, config.Loaded) (string, string) { return "my-proj", "" },
-		location: func(string) string { return "EU" },
+		gcloud: func(context.Context, bool) gcpauth.CLI { return gcpauth.CLI{Error: "gcloud timed out"} },
+		stat:   func(string) (os.FileInfo, error) { return nil, os.ErrNotExist },
+		probes: fakeProbes(nil),
 	}
 
 	r := runDoctorChecks(context.Background(), "/work/proj", backend.Dataform, config.Loaded{Settings: config.Settings{RunMode: "api"}}, false, env)
@@ -325,12 +325,10 @@ func TestDoctorBigQueryFailuresAndReauth(t *testing.T) {
 			gcloud: func(context.Context, bool) gcpauth.CLI {
 				return gcpauth.CLI{Account: "dev@example.com", Reauth: true, SignInError: "reauth required"}
 			},
-			dryRun:   func(context.Context, string, string) error { return dryErr },
-			stat:     func(string) (os.FileInfo, error) { return nil, os.ErrNotExist },
-			dataform: func(config.Loaded) (string, error) { return "/usr/bin/dataform", nil },
-			core:     func(string) (bool, string) { return false, "" },
-			defProj:  func(string, config.Loaded) (string, string) { return "acme-dev", "" },
-			location: func(string) string { return "EU" },
+			stat: func(string) (os.FileInfo, error) { return nil, os.ErrNotExist },
+			probes: fakeProbes(func(p *check.Probes) {
+				p.DryRun = func(context.Context, string, string) error { return dryErr }
+			}),
 		}
 	}
 
@@ -368,5 +366,77 @@ func TestRunDoctorExitCodes(t *testing.T) {
 	}
 	if code := runDoctor([]string{"--dir", t.TempDir()}); code != doctorUsage {
 		t.Errorf("non-project --dir exit = %d, want %d", code, doctorUsage)
+	}
+}
+
+// Doctor never calls ready a project that xf check's preflight stops on, and
+// says what it says: the prod project and Data Lineage too.
+func TestDoctorAgreesWithCheck(t *testing.T) {
+	refuse := errors.New("exit status 1")
+	for _, c := range []struct {
+		name   string
+		edit   func(p *check.Probes)
+		adc    gcpauth.ADC
+		line   string
+		status check.Status
+	}{
+		{name: "all is well", line: "Base branch", status: check.Pass},
+		{name: "no CLI", edit: func(p *check.Probes) { p.Bin, p.BinErr = "", dataform.ErrNotOnPath }, line: "Dataform CLI", status: check.Fail},
+		{name: "no core", edit: func(p *check.Probes) { p.CoreVersion = "" }, line: "@dataform/core", status: check.Fail},
+		{name: "no base branch", edit: func(p *check.Probes) { p.Git = func(...string) (string, error) { return "", refuse } }, line: "Base branch", status: check.Fail},
+		{name: "not signed in", adc: gcpauth.ADC{Error: "no Application Default Credentials"}, line: "Google", status: check.Fail},
+		{name: "no jobs in prod", edit: func(p *check.Probes) {
+			p.DryRun = func(_ context.Context, project, _ string) error {
+				if project == "acme-prod" {
+					return refuse
+				}
+				return nil
+			}
+		}, line: "BigQuery", status: check.Fail},
+		{name: "no lineage", edit: func(p *check.Probes) {
+			p.Lineage = func(context.Context, string, string) error { return refuse }
+		}, line: "Data Lineage", status: check.Warn},
+		{name: "no prod project", edit: func(p *check.Probes) { p.Prod.Set = false }, line: "Prod project", status: check.Warn},
+	} {
+		adc := c.adc
+		if adc.Error == "" {
+			adc = gcpauth.ADC{Type: "authorized_user", Account: "dev@example.com"}
+		}
+		env := doctorEnv{
+			lookPath: func(name string) (string, error) { return "/usr/bin/" + name, nil },
+			adc:      func(context.Context, bool) gcpauth.ADC { return adc },
+			gcloud:   func(context.Context, bool) gcpauth.CLI { return gcpauth.CLI{Account: "dev@example.com"} },
+			stat:     func(string) (os.FileInfo, error) { return nil, nil },
+			probes:   fakeProbes(c.edit),
+		}
+		r := runDoctorChecks(context.Background(), "proj", backend.Dataform, config.Loaded{}, false, env)
+		p := env.probes(context.Background(), "proj", config.Loaded{})
+		p.ADC = func(context.Context) gcpauth.ADC { return adc }
+		if stops := check.Run(context.Background(), p).Stops(); stops != r.hasFailures() {
+			t.Errorf("%s: xf check stops: %v, xf doctor fails: %v\n%s", c.name, stops, r.hasFailures(), r.Text())
+		}
+		found := false
+		for _, l := range r.Checks {
+			found = found || l.Name == c.line && l.Status == c.status
+		}
+		if !found {
+			t.Errorf("%s: no %s line that is %s:\n%s", c.name, c.line, c.status, r.Text())
+		}
+	}
+}
+
+func TestDoctorNoNetworkIsNotReady(t *testing.T) {
+	env := doctorEnv{
+		lookPath: func(name string) (string, error) { return "/usr/bin/" + name, nil },
+		adc:      func(context.Context, bool) gcpauth.ADC { return gcpauth.ADC{Type: "authorized_user"} },
+		gcloud:   func(context.Context, bool) gcpauth.CLI { return gcpauth.CLI{Account: "dev@example.com"} },
+		stat:     func(string) (os.FileInfo, error) { return nil, nil },
+		probes: fakeProbes(func(p *check.Probes) {
+			p.DryRun = func(context.Context, string, string) error { t.Error("dry ran"); return nil }
+		}),
+	}
+	r := runDoctorChecks(context.Background(), "proj", backend.Dataform, config.Loaded{}, true, env)
+	if text := r.Text(); r.hasFailures() || strings.Contains(text, "ready") || !strings.Contains(text, "wasn't checked (--no-network)") {
+		t.Errorf("text =\n%s", text)
 	}
 }

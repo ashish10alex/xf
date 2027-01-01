@@ -1,11 +1,15 @@
 # Troubleshooting
 
-- **`xf: not a Dataform or dbt project: … has none of workflow_settings.yaml, dataform.json, dbt_project.yml`**: run xf in the project's root (not a subdirectory such as `definitions/` or `models/`), or pass `--dir`.
+- **Something is missing, and you don't know what**: run `xf doctor` in the project.
+  `xf cost` and `xf impact` print the same checklist when the setup stops them.
+- **`xf: not a Dataform or dbt project: …`**: run xf in the project, or in a folder inside it such as `definitions/` or `models/`, or pass `--dir` with the project's root.
+  xf looks in the folders above up to the top of the Git repository; outside Git, run it in the project's root.
 - **`… is both a Dataform and a dbt project`**: pass `--backend dataform` or `--backend dbt`.
 - **A dbt project shows `not compiled`**: you're on dbt v2 and the project has `on-run-start` or `on-run-end` hooks; see [dbt projects](dbt.md#dbt-projects).
 - **A property graph is missing, and `graph.yaml` has a warning**: your Dataform CLI is older than 3.0.65, which skips `graph.yaml` without an error; upgrade it (`npm i -g @dataform/cli@latest`). Property graphs also need `dataformCoreVersion` 3.1.4 or later, and an older core says so with a compile error.
 - **Dry runs say to log in**: run `gcloud auth application-default login` ([Log in to GCP](install.md#log-in-to-gcp)).
 - **`xf impact` in CI says `neither origin/main nor main exists`, or finds no common ancestor**: the job fetched too little history; fetch the default branch (`fetch-depth: 0`).
+- **xf compares with `main`, and your default branch is another**: `git remote set-head origin --auto` has Git ask origin which it is, and xf follows it. Or set `defaultBranch` in `.xf/config.json`, which always wins.
 - **Column impact says "no access to Data Lineage"**: enable the Data Lineage API in the tables' project and ask for `roles/datalineage.viewer`.
   With user credentials, the quota project in your ADC file (`gcloud auth application-default set-quota-project`) needs the API enabled too.
 - **No `xf` client in `:checkhealth vim.lsp`**: check that `xf` is on the `PATH` neovim sees (`:!which xf`; on Windows, `Get-Command xf` in PowerShell), and that the buffer is inside a directory with `workflow_settings.yaml` (or `dbt_project.yml`).

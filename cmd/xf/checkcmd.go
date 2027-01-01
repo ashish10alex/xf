@@ -205,7 +205,7 @@ func checkBranch(pf projectFlags, sf *settingFlags, cf checkFlags) (int, error) 
 	}
 	commenting := pr != nil && pr.Token != ""
 
-	base := cmp.Or(settings.DefaultBranch, config.DefaultBranch)
+	base := defaultBranch(ctx, root, settings)
 	prefix := gitPrefix(root)
 	r := &check.Report{Project: cmp.Or(prefix, ".")}
 	colour, err := useColor("auto", os.Stderr, os.Getenv)

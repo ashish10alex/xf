@@ -16,11 +16,18 @@ irm https://xf.dataformtools.com/install.ps1 | iex       # Windows
 go install github.com/ashish10alex/xf/cmd/xf@latest      # Go
 ```
 
-Then log in with `gcloud auth application-default login`. [Installing xf](docs/install.md) has the requirements and other options.
+Then, in your Dataform or dbt project:
+
+```bash
+xf web     # open the project in your browser
+xf doctor  # check your setup, and how to fix what is missing
+```
+
+[Installing xf](docs/install.md) has the requirements and other options.
 
 ## Use
 
-From a project's root, on the branch to check:
+In a project, on the branch to check:
 
 ```bash
 git fetch origin main  # xf compares with the merge-base, and never fetches

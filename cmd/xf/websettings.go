@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"github.com/ashish10alex/xf/internal/backend"
 	"github.com/ashish10alex/xf/internal/config"
 	"github.com/ashish10alex/xf/internal/frontend"
+	"github.com/ashish10alex/xf/internal/gitscm"
 	"github.com/ashish10alex/xf/internal/project"
 	"github.com/ashish10alex/xf/internal/web"
 	"github.com/ashish10alex/xf/internal/webtheme"
@@ -298,6 +300,9 @@ func settingsView(sf *settingFlags, root, tool string) web.SettingsView {
 		m := settingMetas[k]
 		sk := web.SettingKey{Key: k, Title: config.Titles[k], Section: m.section, Doc: settingDoc(k), Default: config.Defaults[k], Hint: keyValue[k], Kind: m.kind, Choices: m.choices,
 			UserOnly: config.UserOnly(k), Live: m.live, Value: rows[i].value, From: rows[i].from}
+		if k == config.KeyDefaultBranch {
+			sk.Default, _ = gitscm.DefaultBranch(context.Background(), root, "")
+		}
 		if val, ok := userVals[k]; ok {
 			sk.User = &val
 		}

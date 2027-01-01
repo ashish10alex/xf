@@ -99,6 +99,7 @@ cp "$FAKE_RELEASE_DIR/$(basename "$url")" "$out"
 		for _, want := range []string{
 			"downloading xf (",
 			"verifying checksum...",
+			`"xf web" opens it in your browser, "xf doctor" checks your setup`,
 			"installed " + filepath.Join(home, ".local", "bin", "xf"),
 			"added " + filepath.Join(home, ".local", "bin") + " to ~/.zshrc",
 			"restart your shell or run: source ~/.zshrc",

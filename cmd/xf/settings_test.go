@@ -24,7 +24,13 @@ func testSettingFlagSet() (*flag.FlagSet, *settingFlags) {
 
 func TestHelpDocumentsEveryFlagAndKey(t *testing.T) {
 	var b bytes.Buffer
-	mainHelp(&b)
+	commandsHelp(&b)
+	for _, topic := range []string{"config", "api", "changed", "impact", "cost"} {
+		if helpTopics[topic] == nil || !strings.Contains(b.String(), "xf help "+topic) {
+			t.Errorf("xf help doesn't name the topic %s", topic)
+		}
+		helpTopics[topic](&b)
+	}
 	help := b.String()
 	for _, k := range config.Keys {
 		want := []string{k}
@@ -37,7 +43,7 @@ func TestHelpDocumentsEveryFlagAndKey(t *testing.T) {
 			}
 		}
 	}
-	for _, want := range []string{"--config path", "xf web", "xf init", "xf config", ".xf/config.json", "multi-region", "run changed"} {
+	for _, want := range []string{"--config path", "xf web", "xf init", "xf config", ".xf/config.json", "multi-region", "run changed", "Dataplex Data Lineage", "--fail-over 100GB"} {
 		if !strings.Contains(help, want) {
 			t.Errorf("help doesn't mention %q", want)
 		}
