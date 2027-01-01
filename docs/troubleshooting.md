@@ -10,7 +10,7 @@
 - **Dry runs say to log in**: run `gcloud auth application-default login` ([Log in to GCP](install.md#log-in-to-gcp)).
 - **`xf impact` in CI says `neither origin/main nor main exists`, or finds no common ancestor**: the job fetched too little history; fetch the default branch (`fetch-depth: 0`).
 - **xf compares with `main`, and your default branch is another**: `git remote set-head origin --auto` has Git ask origin which it is, and xf follows it. Or set `defaultBranch` in `.xf/config.json`, which always wins; once `origin/HEAD` is set, `xf init` adds it there for your team if the file has none.
-- **Column impact says "no access to Data Lineage"**: enable the Data Lineage API in the tables' project and ask for `roles/datalineage.viewer`.
+- **Column impact says "no access to Data Lineage"**: enable the Data Lineage API in the tables' project and ask for `roles/datalineage.viewer`; xf web's Checks page has a button that copies the request.
   With user credentials, the quota project in your ADC file (`gcloud auth application-default set-quota-project`) needs the API enabled too.
 - **No `xf` client in `:checkhealth vim.lsp`**: check that `xf` is on the `PATH` neovim sees (`:!which xf`; on Windows, `Get-Command xf` in PowerShell), and that the buffer is inside a directory with `workflow_settings.yaml` (or `dbt_project.yml`).
 - **"the xf on PATH is older than this plugin"**: update xf as you installed it ([Update](install.md#update)), then run `:lsp restart`.

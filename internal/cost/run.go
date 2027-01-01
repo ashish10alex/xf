@@ -1236,7 +1236,7 @@ func Run(ctx context.Context, res *changes.Result, head Head, deps Deps, progres
 		a *project.Action
 	}
 	var items []item
-	report := &Report{Comparison: impact.ComparisonOf(res), Compiled: head.Compiled, StandIns: deps.InDev != nil, Actions: []Action{}}
+	report := &Report{Comparison: impact.ComparisonOf(res), NoChanges: res.OnDefaultMessage(), Compiled: head.Compiled, StandIns: deps.InDev != nil, Actions: []Action{}}
 	for _, c := range res.Changed {
 		a := head.Graph.Actions[headID(c.ID)]
 		switch {

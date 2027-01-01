@@ -282,6 +282,9 @@ func (a Action) Delta() (bytes int64, ok bool) {
 // Report is the query cost of a branch's Changed Actions.
 type Report struct {
 	Comparison *impact.Comparison `json:"comparison,omitempty"`
+	// NoChanges is as an impact.Report's: the default branch is checked out
+	// with nothing changed.
+	NoChanges string `json:"noChanges,omitempty"`
 	// Compiled says what the dry runs were compiled with when it isn't the
 	// project's own settings: "prodCompilerOptions".
 	Compiled string `json:"compiled,omitempty"`

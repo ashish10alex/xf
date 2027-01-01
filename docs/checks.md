@@ -3,6 +3,8 @@
 ## Check what your branch does to columns
 
 `I` shows the column impact of the same changed actions, as the Markdown report a pull request gets; `y` copies it.
+In xf web, [**Check this branch**](xf-web.md) runs it and [query cost](#check-what-your-branch-would-cost) together.
+On the default branch with nothing changed there is nothing to check, and both reports say so (`You're on main, so there are no branch changes to check.`) rather than that there is nothing to fix; edits you haven't committed are checked there too.
 Every changed table, view and incremental table is dry run and compared with its table in BigQuery, and Dataplex Data Lineage is asked who reads the columns it drops or retypes, and the tables it deletes.
 Lineage doesn't record what a Dataform [property graph](https://github.com/dataform-co/dataform/blob/main/docs/property_graphs.md) reads, so xf finds those readers in the compile: a graph reads a column its keys, edge columns or property expressions name, or one its node exposes with `PROPERTIES ALL COLUMNS`, a metric reads what the properties it is made of read, and a table any of its node or edge tables come from.
 A dbt project on Databricks is checked there instead, on its SQL warehouse and with Unity Catalog's lineage, and its report names the warehouse ([Databricks](dbt.md#databricks)).
@@ -66,6 +68,7 @@ The report says which project it compared with (`Evaluated against: tables in ac
 Without it, a table you've already built from the branch in your default project compares as unchanged.
 Readers come from prod runs in the last 30 days, about two hours behind.
 Looking them up needs the Data Lineage API enabled and `roles/datalineage.viewer`.
+Without them some readers may be missing, and the Checks page says so, with a button that copies a request to send to an admin: the projects, the role and the API.
 
 ### Columns that change meaning
 

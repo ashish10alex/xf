@@ -273,8 +273,27 @@ func TestChangesOnDefaultBranch(t *testing.T) {
 	if !res.OnDefaultBranch || len(res.Changed) != 0 {
 		t.Fatalf("result = %+v", res)
 	}
-	if msg := res.NoChangesMessage(); !strings.HasPrefix(msg, "You're on main, the branch Run Changed compares against") {
-		t.Errorf("message = %q", msg)
+	const want = "You're on main, so there are no branch changes to check. Switch to a branch, or edit a model and run this again."
+	if msg := res.NoChangesMessage(); msg != want || res.OnDefaultMessage() != want {
+		t.Errorf("message = %q, %q", msg, res.OnDefaultMessage())
+	}
+	// The pushed commit has no edits in it, so editing a model wouldn't help.
+	res.Head = HeadPushed
+	if msg := res.OnDefaultMessage(); msg != "You're on main, so there are no branch changes to check. Switch to a branch and run this again." {
+		t.Errorf("pushed message = %q", msg)
+	}
+	res.Head = HeadWorktree
+	// Edits on main are changes like any other.
+	for name, d := range map[string]Diff{
+		"changed":  {Changed: []Changed{{ID: "p.d.a"}}},
+		"deleted":  {Deleted: []Deleted{{ID: "p.d.a"}}},
+		"declared": {Declared: []DeclChange{{}}},
+	} {
+		edited := *res
+		edited.Diff = d
+		if msg := edited.OnDefaultMessage(); msg != "" {
+			t.Errorf("%s on main: message = %q", name, msg)
+		}
 	}
 	res.OnDefaultBranch, res.HeadRef, res.BaseRef = false, "feat/orders", "origin/main"
 	if msg := res.NoChangesMessage(); msg != "No changed actions in feat/orders vs origin/main" {

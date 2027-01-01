@@ -24,6 +24,13 @@ Leaving the page leaves a check running, and coming back shows it running, faile
 A done report is checked again by itself, afresh, when the branch has moved on since: on coming back to it, and while the page shows it, after a compile (it shows dimmed meanwhile).
 Otherwise only `c` checks again.
 
+Amended 2027-01-01 ([#16](https://github.com/ashish10alex/xf/issues/16)): a line over the project view's panes has a button, **Check this branch**, which starts both checks and opens the page on the first tab, so a new user needs no key; the palette has it too.
+Each check has its own state and token, so they run side by side, and the prod compiler options are asked for once, by the tab showing, before both start again.
+A press is the user asking, so it runs a failed or outdated check afresh even where that wakes a warehouse that bills (ADR 0042, ADR 0044).
+The line says what is compared and what is billed.
+It counts the changed models only from what the engine already keeps, and only while that is known to be current: a count worked out at page load would mean compiling the merge-base, and no number is better than a wrong one.
+On the default branch with nothing changed, the page says there is nothing to check rather than that there is nothing to fix.
+
 The TUI keeps its `I` and `C` overlays.
 
 ## Why

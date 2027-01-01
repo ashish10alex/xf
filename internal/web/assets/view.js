@@ -1481,6 +1481,7 @@ function projectHelp() {
   if (c.run) run.push(['r', 'run']);
   if (c.changed) run.push(['R', 'run changed actions']);
   if (c.run) run.push(['T', 'run tags']);
+  if (c.impact || c.cost) run.push(['Check this branch', [c.impact && 'column impact', c.cost && 'query cost'].filter(Boolean).join(' and ') + ', with one press (the button over the panes, or ' + st.commandsKey + ' Check: this branch)']);
   if (c.impact) run.push(['I', 'column impact of changes']);
   if (c.cost) run.push(['C', 'query cost of changes']);
   if (c.check) run.push(['K', 'check the model on the Databricks SQL warehouse (starts it when stopped)']);
@@ -2281,7 +2282,7 @@ export function ImpactPipeline({ steps, signature }) {
   </div>`;
 }
 
-function ImpactReport({ o }) {
+export function ImpactReport({ o }) {
   const r = o.report;
   const pg = r && r.page;
   if (!pg) return null;
@@ -2294,7 +2295,9 @@ function ImpactReport({ o }) {
         ? html`<${ImpactPipeline} steps=${pg.Pipeline} signature=${r.signature} />`
         : pg.Explain && html`<p class="explain">${raw(pg.Explain)}</p>`}
       ${r.unset && html`<p class="warn">${r.unset}</p>`}
-      ${r.empty ? html`<p class="dim">No table, view or incremental table changed.</p>` : wrapTable(html`<table class="grid ledger">
+      ${pg.Access && html`<p class="imp-access"><span class="warn">⚠ ${pg.Access.Text}</span>
+        <button type="button" class="run-btn" title=${pg.Access.Request} onClick=${() => { st.copy(pg.Access.Request, 'copied a request to send to an admin'); }}>Copy a request for an admin</button></p>`}
+      ${r.empty ? pg.Verdict !== 'none' && html`<p class="dim">No table, view or incremental table changed.</p>` : wrapTable(html`<table class="grid ledger">
         <thead><tr><th>#</th><th></th><th>Model</th><th>What changed</th><th>Who is affected</th></tr></thead>
         <tbody>${pg.Rows.map((row) => html`<tr>
           <td class="dim">${row.Number}</td><td><span class=${'mark m-' + row.Class}>${row.Label}</span></td>
@@ -2855,6 +2858,25 @@ function RightPane({ children }) {
   </section>`;
 }
 
+// BranchCheck is the line over the panes that checks the branch: the
+// button, what changed and what is billed (ADR 0010). It takes its room
+// from the panes, so it is one line, or a few on a narrow window.
+export function BranchCheck() {
+  if (st.plainFolder() || !(S.caps.impact || S.caps.cost)) return null;
+  if (S.branch && !S.branch.length) return null; // not a git repository
+  const { count, compared, none } = st.branchLine();
+  const [bills, more] = st.branchBills();
+  // A press leaves the focus where it was, so the editor has it on coming
+  // back; on the button, enter and space are its own, not the panes'.
+  return html`<section class="branch-check" aria-label="Check this branch">
+    <button type="button" class="run-btn" aria-describedby="bc-what bc-bills" title="Column impact and query cost of what this branch changes"
+      onMouseDown=${(e) => e.preventDefault()} onKeyDown=${(e) => { if (e.key === 'Enter' || e.key === ' ') e.stopPropagation(); }}
+      onClick=${() => { st.checkBranch(); redraw(); }}>Check this branch</button>
+    <span id="bc-what" class="bc-what" title=${none || [count, compared].filter(Boolean).join(' · ')}>${none || html`${count && html`<b>${count}</b>`}${count && compared ? ' · ' : ''}<span class="dim">${compared}</span>`}</span>
+    ${!none && bills && html`<span id="bc-bills" class="bc-bills dim" title=${more}>${bills}</span>`}
+  </section>`;
+}
+
 // Project lays the panes out: when the source pane is open it takes the full
 // height on the left (1) while actions, lineage, run and the compiled SQL
 // sit inside the right-hand pane (2); the log spans the full width across the bottom.
@@ -2900,6 +2922,7 @@ function Project() {
   return html`<div class="app">
     <div class=${'compile-bar' + (compiling ? ' on' : '')}></div>
     ${!S.setupDismissed && html`<${AuthWarning} cls="project-setup-warn" onDismiss=${() => { S.setupDismissed = true; redraw(); }} />`}
+    ${!S.zoomed && html`<${BranchCheck} />`}
     ${body}
     <div class="loc" ref=${() => T.drawn && T.drawn()}></div>
     <${StatusLine} />

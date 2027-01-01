@@ -319,3 +319,26 @@ func TestColumnImpactPrefersTheFreshReport(t *testing.T) {
 		t.Errorf("got %+v, %v after %d checks, want the fresh report of the 2nd", r, err, fi.count())
 	}
 }
+
+// The signature is "" from when a compile replaces the graph until the
+// changes have been worked out again: until then they are the last graph's.
+func TestImpactSignatureIsClearedUntilTheChangesCatchUp(t *testing.T) {
+	g := loadGraph(t, "basic.json")
+	old := &changes.Result{}
+	s := State{Graph: g, Changes: old, ImpactSignature: "old"}
+	if got := s.Finish(g, nil, 0, time.Now()); got.ImpactSignature != "" || got.Changes != old {
+		t.Errorf("after a compile: signature %q, changes %v", got.ImpactSignature, got.Changes)
+	}
+	if got := s.Finish(nil, errors.New("broken"), 0, time.Now()); got.ImpactSignature != "old" {
+		t.Errorf("a failed compile keeps the graph, so its signature too: %q", got.ImpactSignature)
+	}
+
+	e, ctx := impactEngine(t, g, &sameChanges{}, &fakeImpact{})
+	if _, err := e.ColumnImpact(ctx, worktree, nil); err != nil {
+		t.Fatal(err)
+	}
+	ch, cancel := e.Subscribe()
+	defer cancel()
+	e.Recompile(ReasonFileChanged)
+	next(t, ch, func(s State) bool { return s.Compiles == 2 && s.ImpactSignature != "" })
+}

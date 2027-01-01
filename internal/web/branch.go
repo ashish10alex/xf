@@ -71,6 +71,7 @@ func (p *projectState) watchHead(ctx context.Context) {
 	}
 	for range ch {
 		p.sendBranch()
+		p.followComparison(ctx)
 	}
 }
 

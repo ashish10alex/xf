@@ -6,8 +6,10 @@ import (
 	"net/http"
 	"slices"
 
+	"github.com/ashish10alex/xf/internal/changes"
 	"github.com/ashish10alex/xf/internal/frontend"
 	"github.com/ashish10alex/xf/internal/gitbranch"
+	"github.com/ashish10alex/xf/internal/impact"
 )
 
 // The base is the branch R, I and C compare with (defaultBranch).
@@ -41,7 +43,73 @@ func (p *projectState) applyBase(name string) {
 	}
 	p.hub.send("base", baseEvent{DefaultBranch: name})
 	p.forgeCheck()
-	if p.deps.ChangedActions != nil {
+	go p.followComparison(context.Background())
+}
+
+// branchChanges is how many changes the working tree of Head has: Models
+// are the tables, views and incremental tables column impact compares, and
+// Others the rest (assertions, operations). None is what to say on the
+// default branch with nothing changed (changes.Result.OnDefaultMessage).
+type branchChanges struct {
+	Head   string `json:"head"`
+	Models int    `json:"models"`
+	Others int    `json:"others,omitempty"`
+	None   string `json:"none,omitempty"`
+}
+
+// branchChangesLocked counts the Changed Actions the engine already keeps.
+// It asks for nothing, so it is nil until the merge-base has been compiled
+// today, and whenever the kept ones may be behind: files changed and not
+// compiled (or not watched), a failed compile, or another branch or
+// merge-base checked out since. No number is better than a wrong one.
+func (p *projectState) branchChangesLocked() *branchChanges {
+	st := p.st
+	c := st.Changes
+	if c == nil || st.Graph == nil || st.ImpactSignature == "" || st.Compiling || st.Partial || st.Stale ||
+		st.Err != nil || len(st.Errors) > 0 || st.WatchErr != nil || c.DefaultBranch != p.base || !p.comparesLocked() {
+		return nil
+	}
+	v := &branchChanges{Head: c.HeadRef, Models: impact.ChangedModels(c, st.Graph), None: c.OnDefaultMessage()}
+	all := len(c.Changed)
+	for _, d := range c.Deleted {
+		if d.RenamedTo == "" {
+			all++
+		}
+	}
+	v.Others = max(all-v.Models, 0)
+	return v
+}
+
+// comparesLocked says the engine's Changed Actions are of the checkout as
+// git last moved it.
+func (p *projectState) comparesLocked() bool {
+	b, c := p.comparing, p.st.Changes
+	return b == nil || c != nil && b.HeadRef == c.HeadRef && b.BaseRef == c.BaseRef && b.MergeBase == c.MergeBase
+}
+
+// followComparison reads what the checkout compares with, and has the
+// engine work out the Changed Actions again when that moved without a file
+// changing, which a compile would follow: a new branch, a fetch or push
+// that moves the merge-base, or another base.
+func (p *projectState) followComparison(ctx context.Context) {
+	if p.deps.ChangedActions == nil {
+		return
+	}
+	p.compareMu.Lock()
+	defer p.compareMu.Unlock()
+	gctx, cancel := context.WithTimeout(ctx, gitTimeout)
+	b, err := changes.ResolveBase(gctx, p.deps.Root, p.baseBranch(), changes.HeadWorktree)
+	cancel()
+	if err != nil {
+		b = changes.Base{}
+	}
+	p.mu.Lock()
+	p.comparing = &b
+	same := p.comparesLocked()
+	v := p.stateViewLocked()
+	p.mu.Unlock()
+	p.hub.send("state", v)
+	if !same {
 		go p.primeChanges()
 	}
 }

@@ -28,7 +28,7 @@ func authError(detail error) error {
 }
 
 const (
-	defaultBaseURL = "https://datalineage.googleapis.com"
+	defaultBaseURL = "https://" + API
 	scope          = "https://www.googleapis.com/auth/cloud-platform"
 	// pageSize is the most links a search page can hold; the API returns
 	// 10 a page unless asked for more.
@@ -168,6 +168,39 @@ func (c *Client) post(ctx context.Context, u string, body []byte, parent string)
 	return data, nil
 }
 
+// Role and API are what searching a project's lineage needs: the role
+// granted in the project, and the API enabled there.
+const (
+	Role = "roles/datalineage.viewer"
+	API  = "datalineage.googleapis.com"
+)
+
+// AccessError is a 403: Project's lineage may not be searched, as the role
+// is missing or the API isn't enabled.
+type AccessError struct{ Project string }
+
+func (e *AccessError) Error() string {
+	return fmt.Sprintf("no access to Data Lineage in %s: it needs the Data Lineage API enabled and %s", e.Project, Role)
+}
+
+// DeniedProjects are the projects of the AccessErrors err holds, joined
+// ones included.
+func DeniedProjects(err error) []string {
+	switch e := err.(type) {
+	case nil:
+		return nil
+	case *AccessError:
+		return []string{e.Project}
+	case interface{ Unwrap() []error }:
+		var out []string
+		for _, err := range e.Unwrap() {
+			out = append(out, DeniedProjects(err)...)
+		}
+		return out
+	}
+	return DeniedProjects(errors.Unwrap(err))
+}
+
 // apiError says what went wrong as the extension does: what to enable or
 // grant for a 403, how to log in for a 401, else the API's message.
 func apiError(status int, body []byte, parent string) error {
@@ -175,7 +208,7 @@ func apiError(status int, body []byte, parent string) error {
 	case http.StatusUnauthorized:
 		return authError(nil)
 	case http.StatusForbidden:
-		return fmt.Errorf("no access to Data Lineage in %s: it needs the Data Lineage API enabled and roles/datalineage.viewer", projectOf(parent))
+		return &AccessError{Project: projectOf(parent)}
 	}
 	var e struct {
 		Error struct {

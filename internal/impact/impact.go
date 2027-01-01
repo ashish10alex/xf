@@ -330,8 +330,12 @@ type Comparison struct {
 // Report is the column impact of a branch.
 type Report struct {
 	Comparison *Comparison `json:"comparison,omitempty"`
+	// NoChanges is said in place of a verdict when the default branch is
+	// checked out with nothing changed (changes.Result.OnDefaultMessage):
+	// nothing was checked, so nothing passed.
+	NoChanges string `json:"noChanges,omitempty"`
 	// ChangedCount is the changed or deleted tables, views and
-	// incremental tables.
+	// incremental tables (see ChangedModels).
 	ChangedCount int `json:"changedCount"`
 	// AtRisk are the tables with dropped or retyped columns, or deleted,
 	// most-read first.
@@ -426,6 +430,9 @@ type LineageCoverage struct {
 	Source   string   `json:"source"`
 	Projects []string `json:"projects,omitempty"`
 	Status   string   `json:"status"` // "ok", "partial", "failed", "skipped"
+	// Denied are the projects whose Dataplex lineage the user may not
+	// search, sorted: readers only it knows of are missing.
+	Denied []string `json:"denied,omitempty"`
 }
 
 // CompiledLineageCoverage is the coverage of the column lineage worked out

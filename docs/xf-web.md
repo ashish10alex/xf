@@ -364,8 +364,19 @@ It is dry run first: when it would scan more than `scratchConfirmGB`, BigQuery c
 `ctrl+c` cancels a preview that runs, and `⌘enter` again replaces it.
 Operations and declarations aren't previewed.
 
+**Check this branch (xf web only).**
+The button over the panes, or *Check: this branch* in the palette, runs both checks of [what your branch changes](checks.md), column impact and query cost, side by side, and opens the Checks page; switch its tabs to see how far each has got.
+Beside it is what will be checked: `3 models changed · feat/drop-coupon compared with main`.
+The number is the tables, views and incremental tables column impact compares, and shows only while xf knows it: not until the base branch has been compiled that day (any check, or `R`, does that), and not while the project compiles or has errors.
+On the base branch with nothing changed, the line says there is nothing to check; edits there are checked as a branch's are.
+On BigQuery the dry runs are free.
+If the branch drops or retypes a column, or deletes a table, column impact also runs a small query, which BigQuery bills, to find the views that read it ([more](checks.md#external-and-bi-select-only-readers)).
+On Databricks and Snowflake the line says which checks run on the warehouse.
+Pressing it again leaves a check that is running or still current as it is, and runs one that failed or is out of date again, on every warehouse.
+`I` and `C` still run one check each.
+
 **The rail (xf web only).**
-A thin column of icons on the far left opens, from top to bottom, the file tree, Search, Source Control (with how many files have changed), the open projects (with how many, when more than one) and the terminal (the log, where there is no terminal tab), with the settings' gear at its foot.
+A thin column of icons on the far left opens, from top to bottom, the file tree, Search, Source Control (with how many files have changed), the open projects (with how many, when more than one), the Checks page (on the tab you last had open) and the terminal (the log, where there is no terminal tab), with the settings' gear at its foot.
 Each does what its key does, and hovering one names it with that key.
 The one showing is lit; a click on it again hides it.
 The column's title names the view it shows (`0 source control`), with its count.

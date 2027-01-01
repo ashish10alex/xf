@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -541,5 +542,21 @@ func TestSourceMarks404GoneNever403OrFoldedDev(t *testing.T) {
 	}
 	if !tByTable["999999.stale.gone"].Gone || tByTable["ext.secret.denied"].Gone || tByTable["p.fin.live"].Gone || tByTable["dev.marts_ashish.rpt"].Gone || tByTable["p.marts.unbuilt"].Gone {
 		t.Errorf("TableReaders gone flags unexpected: %+v", tByTable)
+	}
+}
+
+func TestDeniedProjects(t *testing.T) {
+	denied := apiError(http.StatusForbidden, nil, "projects/acme-prod/locations/eu")
+	if got := denied.Error(); got != "no access to Data Lineage in acme-prod: it needs the Data Lineage API enabled and roles/datalineage.viewer" {
+		t.Errorf("message = %q", got)
+	}
+	err := fmt.Errorf("readers: %w", errors.Join(errors.New("timeout"), denied, fmt.Errorf("x: %w", &AccessError{Project: "acme-bi"})))
+	if got := DeniedProjects(err); !reflect.DeepEqual(got, []string{"acme-prod", "acme-bi"}) {
+		t.Errorf("denied = %q", got)
+	}
+	for _, err := range []error{nil, errors.New("timeout"), apiError(http.StatusUnauthorized, nil, "projects/p/locations/eu"), apiError(http.StatusInternalServerError, nil, "projects/p/locations/eu")} {
+		if got := DeniedProjects(err); len(got) != 0 {
+			t.Errorf("%v: denied = %q", err, got)
+		}
 	}
 }

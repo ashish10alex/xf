@@ -181,7 +181,8 @@ type State struct {
 	Changes *changes.Result
 	// ImpactSignature is Changes' impact.Signature, when column impact or
 	// query cost is on: a report on the working tree with another
-	// signature is out of date.
+	// signature is out of date. It is "" from when a compile replaces Graph
+	// until Changes, still the last graph's, have been worked out again.
 	ImpactSignature string
 	// Defer is whether defer to prod is on (see Engine.SetDefer).
 	Defer bool
@@ -218,7 +219,7 @@ func (s State) Finish(g *project.Graph, err error, took time.Duration, at time.T
 	default:
 		s.Err, s.Errors, s.Stale = nil, g.Errors, false
 		s.Graph, s.CompiledAt, s.Took = g, at, took
-		s.Saved = false
+		s.Saved, s.ImpactSignature = false, ""
 	}
 	return s
 }

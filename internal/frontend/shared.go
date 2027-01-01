@@ -720,7 +720,7 @@ func CostReportWith(r *cost.Report, o cost.Options) CostView {
 		return v
 	}
 	if len(r.Actions) == 0 {
-		v.Empty = "Nothing to estimate: the branch changes no action with a query to dry run."
+		v.Empty = r.Empty()
 	} else {
 		v.Summary, v.Verdict = costVerdict(r, o)
 	}

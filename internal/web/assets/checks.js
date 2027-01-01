@@ -175,6 +175,59 @@ let checkToken = 0;
 export function openImpact() { openCheck('impact'); }
 export function openCost() { openCheck('cost'); }
 
+// openChecks is the rail's icon: the Checks page on the tab shown last,
+// as its key opens it.
+let lastTab = '';
+export function openChecks() {
+  const tabs = checksTabs();
+  if (!tabs.length) { say('the checks are not available'); return; }
+  openCheck(tabs.includes(lastTab) ? lastTab : tabs[0]);
+}
+
+// checkBranch is Check this branch: every check the project has, side by
+// side, on the Checks page's first tab. One running or still current is
+// left as it is. Pressing it asks for a check, so one that failed or that
+// the branch has moved on from is checked afresh, on a warehouse that
+// bills too.
+export async function checkBranch() {
+  const tabs = checksTabs();
+  if (!tabs.length) { say('the checks are not available'); return; }
+  const again = tabs.filter((w) => S[w] && !S[w].loading && (S[w].err || checkStale(S[w])));
+  if (again.some((w) => S[w].err && S[w].err.kind === 'compile')) compile();
+  const [first, ...others] = tabs;
+  await Promise.all([openCheck(first, again.includes(first), true), ...others.map((w) => startCheck(w, again.includes(w), true))]);
+}
+
+// branchLine is what stands beside Check this branch: how many models
+// changed, where that is known, and what is compared with what. none is
+// said in place of both on the default branch with nothing changed. The
+// server counts the working tree's changes, and its count is used only for
+// the branch the status line shows.
+export function branchLine() {
+  const base = (S.boot && S.boot.defaultBranch) || 'main';
+  const first = (S.branch && S.branch[0] && S.branch[0].text) || '';
+  const branch = first.replace(/^⎇ /, '').replace(/^\(detached (.*)\)$/, '$1');
+  const c = S.state && S.state.branchChanges;
+  const known = c && !S.flags.api && c.head === branch ? c : null;
+  if (known && known.none) return { count: '', compared: '', none: known.none };
+  const n = (k, word) => `${k} ${word}${k === 1 ? '' : 's'} changed`;
+  const count = !known ? '' : known.models ? n(known.models, 'model') : known.others ? n(known.others, 'action') : 'no models changed';
+  const compared = !branch ? '' : S.flags.api ? `origin/${branch} compared with ${base}` : branch === base ? (count ? `your edits on ${base}` : `on ${base}`) : `${branch} compared with ${base}`;
+  return { count, compared, none: '' };
+}
+
+// branchBills says what Check this branch bills, in short and in full.
+export function branchBills() {
+  const wh = S.caps.warehouse;
+  if (wh === 'databricks') {
+    return S.caps.impact ? ['column impact runs on the SQL warehouse, which bills while it runs', 'Column impact starts the SQL warehouse if it is stopped. Query cost reads Query History, which starts none.'] : ['', ''];
+  }
+  if (wh === 'snowflake') return ['runs on the virtual warehouse, which bills while it runs', 'The checks resume the virtual warehouse if it is suspended.'];
+  if (!S.caps.impact) return ['dry runs are free', 'Nothing is run: the queries are dry run, which is free.'];
+  return ['dry runs are free; a drop, retype or delete adds a small billed query for the views that read it',
+    'The queries are dry run, which is free. If the branch drops or retypes a column or deletes a table, xf also queries INFORMATION_SCHEMA.VIEWS to find the views that read it, which BigQuery bills: usually the 10 MB minimum. With queryHistoryProjects set, it queries those projects\' job history too.'];
+}
+
 // autoRefreshAllowed says whether a stale report may be rechecked without
 // the user asking. Column impact on Databricks and both checks on
 // Snowflake wake a warehouse that bills, so stale reports stay put until c
@@ -190,24 +243,36 @@ function autoRefreshAllowed(which) {
 // refresh it returns the kept one, stale or not, so a stale one is
 // checked again with refresh unless auto-refresh would wake a billed
 // warehouse.
-export async function openCheck(which, refresh) {
+export async function openCheck(which, refresh, pressed) {
   if (which === 'impact' && !S.caps.impact) { say('column impact is not available'); return; }
   if (which === 'cost' && !S.caps.cost) { say('query cost is not available'); return; }
   S.zoomed = false;
   S.overlay = null;
   if (S.checks !== which) S.checksTermZoomed = false;
-  S.checks = which;
+  S.checks = lastTab = which;
   if (S.checksPopout && S.key && typeof history !== 'undefined' && history.replaceState) {
     history.replaceState(null, '', checksPopoutURL(S.key, which));
   }
+  await startCheck(which, refresh, pressed);
+}
+
+// startCheck is openCheck's check alone, whatever the page shows: each
+// check has its own state and token, so the two run side by side. pressed
+// is set by Check this branch.
+async function startCheck(which, refresh, pressed) {
   const prodOnly = which === 'cost' ? !!S.costProdOnly : false;
   const o = S[which] && S[which].api === S.flags.api && S[which].base === S.boot.defaultBranch && !!S[which].prodOnly === prodOnly ? S[which] : { report: null };
   const stale = !!o.report && checkStale(o);
   const auto = autoRefreshAllowed(which);
-  if (!refresh && o.token && (o.loading || o.err || (o.report && (!stale || !auto)))) { S[which] = o; redraw(); return; }
+  if (!refresh && o.token && (o.loading || o.err || (o.report && (!stale || !auto)))) {
+    if (pressed) o.pressed = true;
+    S[which] = o;
+    redraw();
+    return;
+  }
   refresh = refresh || (stale && auto);
   const token = String(++checkToken);
-  S[which] = { ...o, loading: true, err: null, steps: [], ahead: [], token, api: S.flags.api, base: S.boot.defaultBranch, prodOnly, offset: o.offset || 0 };
+  S[which] = { ...o, loading: true, err: null, steps: [], ahead: [], token, api: S.flags.api, base: S.boot.defaultBranch, prodOnly, pressed: !!pressed, offset: o.offset || 0 };
   redraw();
   try {
     const body = { api: S.flags.api, refresh: !!refresh, token };
@@ -219,7 +284,7 @@ export async function openCheck(which, refresh) {
       S[which].token = ''; // nothing to reuse: the next look checks again
       // Only asked on the page: left meanwhile, it asks when you come back.
       if (S.checks === which) {
-        S.prod = { after: which, saving: false, err: '' };
+        S.prod = { after: which, both: S[which].pressed, saving: false, err: '' };
         S.overlay = 'prod';
       }
       redraw();
@@ -227,7 +292,7 @@ export async function openCheck(which, refresh) {
     }
     Object.assign(S[which], { loading: false, report: r });
     // The kept report is older than the branch: check it afresh when safe.
-    if (r.stale && !refresh && auto) { openCheck(which, true); return; }
+    if (r.stale && !refresh && (auto || pressed)) { startCheck(which, true, pressed); return; }
   } catch (e) {
     if (!S[which] || S[which].token !== token) return;
     Object.assign(S[which], { loading: false, err: e });
@@ -527,11 +592,22 @@ export function closeChecksPopout() {
 // The prodCompilerOptions prompt.
 export async function answerProd(dismiss) {
   const p = S.prod;
-  const after = p.after;
+  // The check that asked starts again, with the other when Check this
+  // branch started both: its answer to the prompt is dropped, if still out.
+  const next = () => {
+    if (p.after === 'defer') { setDefer(true); return; }
+    openCheck(p.after);
+    if (!p.both) return;
+    for (const w of checksTabs()) {
+      if (w === p.after) continue;
+      if (S[w]) S[w].token = '';
+      startCheck(w);
+    }
+  };
   if (dismiss) {
     await post('/api/prod', { dismiss: true }).catch(() => {});
     S.prod = null;
-    if (after === 'defer') setDefer(true); else openCheck(after);
+    next();
     return;
   }
   p.saving = true; p.err = '';
@@ -541,7 +617,7 @@ export async function answerProd(dismiss) {
     const r = await post('/api/prod', { options, default: !options });
     S.prod = null;
     S.flash = r.message || '';
-    if (after === 'defer') setDefer(true); else openCheck(after);
+    next();
   } catch (e) {
     if (S.prod) { S.prod.saving = false; S.prod.err = e.message; }
   }

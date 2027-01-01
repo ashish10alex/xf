@@ -171,6 +171,11 @@ type projectState struct {
 	// base is the branch R, I and C compare with: deps.DefaultBranch until
 	// b or the settings page changes it (see base.go).
 	base string
+	// comparing is what the checkout compares with now, read again when git
+	// moves (followComparison); nil until it first does, and empty when it
+	// can't be read.
+	comparing *changes.Base
+	compareMu sync.Mutex // one followComparison at a time
 
 	run runState
 	// def is defer to prod (defer.go).
@@ -461,6 +466,9 @@ type stateView struct {
 	Changed    []project.ActionID `json:"changed"`
 	Comparison string             `json:"comparison,omitempty"`
 	ImpactSig  string             `json:"impactSig,omitempty"`
+	// BranchChanges is what the branch changes, which Check this branch
+	// counts; nil while that isn't known to be current.
+	BranchChanges *branchChanges `json:"branchChanges,omitempty"`
 	// Editor is the editor's active file, "" when none said.
 	Editor string `json:"editor,omitempty"`
 	// Defer is whether defer to prod is on, and DeferError why it isn't
@@ -500,6 +508,7 @@ func (p *projectState) stateViewLocked() stateView {
 		}
 		v.Comparison = c.Comparison()
 	}
+	v.BranchChanges = p.branchChangesLocked()
 	errs, auth := p.dryRunErrorsLocked()
 	v.DryRunErrors, v.DryRunAuth, v.DryRunByFile = len(errs), auth, dryRunsByFile(errs)
 	v.Warnings = len(p.warningsLocked())

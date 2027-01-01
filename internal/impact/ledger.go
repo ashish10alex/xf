@@ -927,6 +927,8 @@ func BuildLedger(r *Report) Ledger {
 	partial := len(PartiallyChecked(r))
 	compared := len(rows) - unchecked
 	switch {
+	case r.NoChanges != "" && len(rows) == 0:
+		l.Summary = r.NoChanges
 	case len(todo) > 0:
 		l.Summary = strings.Join(todo, ", ") + " before merging."
 	case unknown > 0:
@@ -1218,6 +1220,7 @@ func markdown(r *Report, attention bool) string {
 	switch {
 	case len(l.Rows) == 0 && l.Hidden > 0:
 		lines = append(lines, "", "Nothing needs attention.", "", "<sub>"+l.HiddenLine()+"</sub>")
+	case len(l.Rows) == 0 && r.NoChanges != "": // the summary says it
 	case len(l.Rows) == 0:
 		lines = append(lines, "", "No table, view or incremental table changed.")
 	default:
