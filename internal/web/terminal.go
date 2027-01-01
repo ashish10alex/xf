@@ -236,11 +236,19 @@ func (t *terminal) busy() string {
 	return c
 }
 
-// isRunning says the shell hasn't ended.
+// isRunning says the shell hasn't ended and its tab is open. A command that
+// ignores the hangup keeps a closed tab's terminal from ending.
 func (t *terminal) isRunning() bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return t.running
+	return t.running && !t.closed
+}
+
+// hasEditor says the shell is one of lineEditors.
+func (t *terminal) hasEditor() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.editor
 }
 
 // say shows line in the terminal, as xf's own words.

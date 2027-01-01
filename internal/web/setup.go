@@ -77,6 +77,9 @@ type setupList struct {
 	at          time.Time
 	busy        chan struct{}
 	seq         int
+	// noGit says git was missing as the project opened, or when last looked
+	// for: what follows the checkout then starts once it is there.
+	noGit bool
 }
 
 // setupRun is the setup step whose command runs. It is the server's, not a
@@ -233,26 +236,61 @@ func (p *projectState) lookLocked() {
 	if !first { // nothing to show as being checked yet
 		p.hub.send("setup", v)
 	}
-	ctx, cancel := context.WithTimeout(p.ctx, setupTimeout)
-	found := l.look(ctx)
-	cancel()
-	closed := p.ctx.Err() != nil
-	l.mu.Lock()
-	if !closed {
-		l.last = found
-	}
-	l.busy, l.at = nil, time.Now()
-	l.done++
+	found, looked := Setup{}, false
+	gitCame := false
+	func() {
+		ctx, cancel := context.WithTimeout(p.ctx, setupTimeout)
+		defer cancel()
+		// Deferred, as net/http recovers a page's request that panics: the
+		// look is over then too, and the caller unlocks mu.
+		defer func() {
+			l.mu.Lock()
+			if looked = looked && p.ctx.Err() == nil; looked {
+				l.last = found
+				gitCame = l.gitCameLocked()
+			}
+			l.busy, l.at = nil, time.Now()
+			l.done++
+			close(busy)
+		}()
+		found = l.look(ctx)
+		looked = true
+	}()
 	v = p.setupViewLocked()
 	l.mu.Unlock()
-	close(busy)
-	if !closed {
+	defer l.mu.Lock()
+	if looked {
 		p.hub.send("setup", v)
 		// What was missing may be there now: compile, and dry run, again.
 		p.recompileOnceFound()
 		p.checkCreds()
+		if gitCame {
+			go p.followGit()
+		}
 	}
-	l.mu.Lock()
+}
+
+// gitCameLocked says git is there as of the last look and wasn't before, once
+// each time. l.mu is held.
+func (l *setupList) gitCameLocked() bool {
+	for _, s := range l.last.Steps {
+		if s.ID == check.StepGit {
+			came := l.noGit && s.State == check.StepDone
+			l.noGit = s.State != check.StepDone
+			return came
+		}
+	}
+	return false
+}
+
+// followGit does what couldn't be done as the project opened without git:
+// it tells the pages the branch and the changes, and watches them from then
+// on, which the count of what the branch changes needs too.
+func (p *projectState) followGit() {
+	p.sendBranch()
+	p.sendSCM()
+	go p.watchSCM(p.ctx)
+	p.watchHead(p.ctx)
 }
 
 // setupSteps is GET /api/setup.
@@ -320,6 +358,12 @@ func (p *projectState) runStep(id, command string, term int) (int, error) {
 	if err := r.begin(id, p); err != nil {
 		return 0, err
 	}
+	typing := false
+	defer func() {
+		if !typing { // an error, or a panic that net/http recovers
+			r.end()
+		}
+	}()
 	t := p.terminalByID(term)
 	if t == nil {
 		t = p.terminal() // the shell the page showed was closed
@@ -335,10 +379,10 @@ func (p *projectState) runStep(id, command string, term int) (int, error) {
 		err = errTermBusy(c)
 	}
 	if err != nil {
-		r.end()
 		return 0, err
 	}
 	r.tell()
+	typing = true
 	go func() {
 		p.typeStep(t, command)
 		r.end()
@@ -369,14 +413,16 @@ func (p *projectState) typeStep(t *terminal, command string) {
 		}
 		return
 	}
-	if err := t.enter(command); err != nil {
+	line, grace := command, stepGraceBlind
+	if t.hasEditor() {
+		// ctrl+u first: keys typed while the profile was read wait at the
+		// prompt, and would run as the start of the command.
+		line, grace = "\x15"+command, stepGrace
+	}
+	if err := t.enter(line); err != nil {
 		return // the shell has ended, as its tab says
 	}
-	grace := stepGrace
-	if !t.editor {
-		grace = stepGraceBlind
-	}
-	waitCommand(p.ctx, t.atPrompt, grace)
+	waitCommand(p.ctx, t.atPrompt, t.isRunning, grace)
 }
 
 // waitPrompt waits for a shell to be at its prompt: false when it ends, or
@@ -392,10 +438,11 @@ func waitPrompt(ctx context.Context, atPrompt, running func() bool, limit time.D
 
 // waitCommand waits until the command just typed has ended: until the shell
 // has left its prompt and is back at it, twice in a row, or hasn't left it
-// within grace, for one too quick to see.
-func waitCommand(ctx context.Context, atPrompt func() bool, grace time.Duration) {
+// within grace, for one too quick to see. A shell that has ended, or whose tab
+// was closed, ends it too.
+func waitCommand(ctx context.Context, atPrompt, running func() bool, grace time.Duration) {
 	start, left, back := time.Now(), false, 0
-	for pause(ctx) {
+	for pause(ctx) && running() {
 		if !atPrompt() {
 			left, back = true, 0
 			continue

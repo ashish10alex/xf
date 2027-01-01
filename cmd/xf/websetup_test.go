@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os/exec"
 	"testing"
 
 	"github.com/ashish10alex/xf/internal/backend"
@@ -16,6 +17,17 @@ func TestSetupListIsDataforms(t *testing.T) {
 		if got := webSetup(name, config.Loaded{}, false) != nil; got != want {
 			t.Errorf("%s has a setup list: %v, want %v", name, got, want)
 		}
+	}
+}
+
+// gcloud found between asking it and looking at the steps, as when two
+// projects look at once, is asked again: the banner would say it isn't there.
+func TestGcloudCame(t *testing.T) {
+	there := func(string) (string, error) { return "gcloud", nil }
+	missing := func(string) (string, error) { return "", exec.ErrNotFound }
+	gone := gcpauth.CLI{NotFound: true}
+	if !gcloudCame(gone, there) || gcloudCame(gone, missing) || gcloudCame(gcpauth.CLI{Error: "no account"}, there) {
+		t.Error("want gcloud asked again only once it is found")
 	}
 }
 

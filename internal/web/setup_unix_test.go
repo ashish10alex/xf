@@ -118,15 +118,17 @@ if [ -e failed ]; then touch installed; echo it-worked; else touch failed; echo 
 }
 
 // A new shell reads its profile first: what that starts isn't taken for the
-// step's command, which is typed at the prompt, and the steps are looked at
-// once it has run.
+// step's command, which is typed at the prompt in place of any keys typed
+// meanwhile, and the steps are looked at once it has run.
 func TestSetupStepWaitsForThePrompt(t *testing.T) {
-	for _, shell := range []string{"bash", "zsh"} {
-		t.Run(shell, func(t *testing.T) {
+	for _, c := range []struct{ name, shell, mode string }{
+		{"bash", "bash", ""}, {"bash vi", "bash", "set -o vi\n"}, {"zsh", "zsh", ""}, {"zsh vi", "zsh", "bindkey -v\n"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
 			dir := t.TempDir()
 			helper := writeScript(t, dir, "helper", "sleep 0.5\n")
 			// A program, then a second or two of the shell's own work.
-			useShell(t, shell, helper+"\nend=$((SECONDS + 2)); while [ $SECONDS -lt $end ]; do :; done\necho profile >> "+dir+"/order\n")
+			useShell(t, c.shell, c.mode+helper+"\nend=$((SECONDS + 2)); while [ $SECONDS -lt $end ]; do :; done\necho profile >> "+dir+"/order\n")
 			script := writeScript(t, dir, "install", "echo run >> "+dir+"/order\n")
 			var early atomic.Int32
 			look := func(context.Context) Setup {
@@ -140,6 +142,9 @@ func TestSetupStepWaitsForThePrompt(t *testing.T) {
 			p := s.only()
 			if code, text := postStep(t, c, ts.URL, check.StepNode); code != http.StatusOK {
 				t.Fatalf("run: %d %s", code, text)
+			}
+			if err := p.terminal().input([]byte("NOPE_")); err != nil {
+				t.Fatal(err)
 			}
 			deadline := time.Now().Add(20 * time.Second)
 			for p.setupNow().Running != "" {
@@ -155,6 +160,54 @@ func TestSetupStepWaitsForThePrompt(t *testing.T) {
 			if n := early.Load(); n != 1 {
 				t.Errorf("looked %d times before the command had run, want the first look alone", n)
 			}
+		})
+	}
+}
+
+// A step ends with its shell: its tab closed or the shell gone while the
+// command runs, the step can run again.
+func TestSetupStepEndsWithItsShell(t *testing.T) {
+	for name, end := range map[string]func(t *testing.T, p *projectState, c *http.Client, url string){
+		"tab closed": func(t *testing.T, _ *projectState, c *http.Client, url string) {
+			res, err := c.Post(url+"/api/term/close", "application/json", strings.NewReader(`{"term":1}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = res.Body.Close()
+		},
+		"shell killed": func(t *testing.T, p *projectState, _ *http.Client, _ string) {
+			term := p.terminalByID(1)
+			term.mu.Lock()
+			defer term.mu.Unlock()
+			if err := term.cmd.Process.Kill(); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			useShell(t, "bash", "")
+			dir := t.TempDir()
+			runs := filepath.Join(dir, "runs")
+			// The first run goes on until its terminal does.
+			script := writeScript(t, dir, "install", `echo run >> "`+runs+`"
+[ "$(wc -l < "`+runs+`")" -gt 1 ] || sleep 60
+`)
+			ran := func(want string) func() bool {
+				return func() bool { b, _ := os.ReadFile(runs); return string(b) == want }
+			}
+			look := func(context.Context) Setup { return steps(check.StepTodo, script) }
+			p, c, url := setupProject(t, look)
+			if code, text := postStep(t, c, url, check.StepNode); code != http.StatusOK {
+				t.Fatalf("run: %d %s", code, text)
+			}
+			waitFor(t, ran("run\n"))
+			end(t, p, c, url)
+			waitFor(t, func() bool { return p.setupNow().Running == "" })
+			if code, text := postStep(t, c, url, check.StepNode); code != http.StatusOK {
+				t.Fatalf("run again: %d %s", code, text)
+			}
+			waitFor(t, ran("run\nrun\n"))
+			waitFor(t, func() bool { return p.setupNow().Running == "" })
 		})
 	}
 }

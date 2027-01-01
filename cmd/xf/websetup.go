@@ -44,14 +44,24 @@ func webSetup(name string, settings config.Loaded, remote bool) func(ctx context
 		out.Steps, out.Unfinished = steps()
 		// What a step installs may have been since xf started.
 		if offPath(out.Steps) && toolpath.Refresh(ctx) {
-			if cli.IsNotFound() {
-				gcloud()
-			}
 			out.Steps, out.Unfinished = steps()
+		}
+		// It may also have been found since by another project's look.
+		if gcloudCame(cli, toolpath.LookPath) {
+			gcloud()
 		}
 		out.Alerts = setupAlerts(gcpauth.Alerts(adc, cli), out.Steps, remote || gcpauth.Headless(runtime.GOOS, os.Getenv))
 		return out
 	}
+}
+
+// gcloudCame says cli was read while gcloud wasn't found, and it is now.
+func gcloudCame(cli gcpauth.CLI, lookPath func(string) (string, error)) bool {
+	if !cli.IsNotFound() {
+		return false
+	}
+	_, err := lookPath("gcloud")
+	return err == nil
 }
 
 // offPath says a step is to do for want of a program on PATH.

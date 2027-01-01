@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -209,6 +210,85 @@ func TestSetupLookStopsWithItsProject(t *testing.T) {
 	})
 }
 
+// A probe that panics, which net/http recovers, ends its look: the next one
+// isn't kept waiting.
+func TestSetupLookPanics(t *testing.T) {
+	broken := true
+	p := bareSetup(t.Context(), func(context.Context) Setup {
+		if broken {
+			panic("broken probe")
+		}
+		return steps(check.StepTodo, "echo node")
+	})
+	defer p.stop()
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Error("the panic was kept")
+			}
+		}()
+		p.lookSetup(false)
+	}()
+	broken = false
+	if v := p.lookSetup(true); v.Checking || !v.Unfinished {
+		t.Errorf("after a panic: %+v", v)
+	}
+}
+
+// lateBranches can't watch the checkout until git is installed.
+type lateBranches struct {
+	fakeBranches
+	installed bool
+	watched   chan struct{}
+}
+
+func (l *lateBranches) Watch(ctx context.Context, _ time.Duration) (<-chan struct{}, error) {
+	if !l.installed {
+		return nil, errors.New("no git")
+	}
+	l.watched <- struct{}{}
+	ch := make(chan struct{})
+	context.AfterFunc(ctx, func() { close(ch) })
+	return ch, nil
+}
+
+// A project opened without git follows its checkout once the list finds it:
+// the branch, source control and the count of changes come with no reload.
+func TestSetupFollowsGitOnceInstalled(t *testing.T) {
+	p, _, asked := followed(t)
+	b := &lateBranches{watched: make(chan struct{}, 4)}
+	p.deps.Branches, p.headWatched, p.comparing = b, false, nil
+	git := check.StepTodo
+	p.setup.run = &setupRun{projects: func() []*projectState { return []*projectState{p} }}
+	p.setup.look = func(context.Context) Setup {
+		return Setup{Unfinished: true, Steps: []check.Step{{ID: check.StepGit, State: git}}}
+	}
+	count := func() *branchChanges { p.mu.Lock(); defer p.mu.Unlock(); return p.branchChangesLocked() }
+	p.watchHead(p.ctx) // as the project opens
+	p.lookSetup(true)
+	if count() != nil || len(asked) > 0 {
+		t.Fatal("followed without git")
+	}
+
+	events, _ := p.hub.subscribe()
+	defer p.hub.unsubscribe(events)
+	b.installed, git = true, check.StepDone
+	p.lookSetup(true)
+	<-b.watched
+	<-asked
+	if count() == nil {
+		t.Error("no count once git is there")
+	}
+	told := map[string]bool{}
+	for !told["branch"] || !told["scm"] {
+		told[(<-events).name] = true
+	}
+	p.lookSetup(true)
+	if p.setup.noGit || len(b.watched) > 0 {
+		t.Error("followed twice")
+	}
+}
+
 // One step runs at a time in all the open projects, and the others' pages
 // say where.
 func TestSetupStepRunsInOneProject(t *testing.T) {
@@ -273,19 +353,21 @@ func TestWaitPrompt(t *testing.T) {
 func TestWaitCommand(t *testing.T) {
 	for name, c := range map[string]struct {
 		prompt func(since time.Duration) bool
+		ends   time.Duration // the shell
 		want   time.Duration
 	}{
-		"never seen": {func(time.Duration) bool { return true }, 2 * time.Second},
-		"a minute":   {func(d time.Duration) bool { return d < 300*time.Millisecond || d >= time.Minute }, time.Minute + stepTick},
-		"with a gap": {func(d time.Duration) bool { return d >= 10*time.Second || d == 5*time.Second }, 10*time.Second + stepTick},
-		"closed":     {func(time.Duration) bool { return false }, time.Hour},
+		"never seen":  {func(time.Duration) bool { return true }, 2 * time.Hour, 2 * time.Second},
+		"a minute":    {func(d time.Duration) bool { return d < 300*time.Millisecond || d >= time.Minute }, 2 * time.Hour, time.Minute + stepTick},
+		"with a gap":  {func(d time.Duration) bool { return d >= 10*time.Second || d == 5*time.Second }, 2 * time.Hour, 10*time.Second + stepTick},
+		"closed":      {func(time.Duration) bool { return false }, 2 * time.Hour, time.Hour},
+		"shell ended": {func(time.Duration) bool { return false }, 5 * time.Second, 5 * time.Second},
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				ctx, cancel := context.WithTimeout(t.Context(), time.Hour)
 				defer cancel()
 				start := time.Now()
-				waitCommand(ctx, since(c.prompt), 2*time.Second)
+				waitCommand(ctx, since(c.prompt), since(func(d time.Duration) bool { return d < c.ends }), 2*time.Second)
 				if got := time.Since(start); got != c.want {
 					t.Errorf("waited %s, want %s", got, c.want)
 				}
