@@ -25,10 +25,11 @@ type Options struct {
 	// the merge-base (see Report.Growth); 0 is no limit.
 	DeltaThreshold int64
 	// FailOnUnfiltered fails the gate when any estimated action reads a
-	// partitioned table without naming its partition column.
+	// partitioned table without naming its partition column, or that
+	// couldn't be checked.
 	FailOnUnfiltered bool
 	// FailOnUnestimated fails the gate when any changed action could not
-	// be estimated.
+	// be estimated, or only without the DML in its pre_operations.
 	FailOnUnestimated bool
 	// Color colours Text with ANSI escapes, for a terminal.
 	Color bool
@@ -50,11 +51,11 @@ const DefaultGrowthOver int64 = 1 << 30
 func (o Options) growthOver() int64 { return cmp.Or(max(o.GrowthOver, 0), DefaultGrowthOver) }
 
 // NeedsAttention says a needs a look: it has no estimate, reads a
-// partitioned table without a partition filter, or its run scans
-// o.GrowthOver or more than at the merge-base (than nothing, when that
-// isn't known).
+// partitioned table without a partition filter (or couldn't be checked for
+// that), or its run scans o.GrowthOver or more than at the merge-base (than
+// nothing, when that isn't known).
 func (a Action) NeedsAttention(o Options) bool {
-	if a.Estimate == nil || len(a.Unfiltered) > 0 {
+	if a.Estimate == nil || len(a.Unfiltered) > 0 || len(a.PartitionsUnread) > 0 {
 		return true
 	}
 	growth, ok := a.Delta()
@@ -219,6 +220,16 @@ func LeftOutNote(a Action) string {
 	return "DML in pre_operations left out: dry running it needs " + w.Permission + " on " + table
 }
 
+// Note says u couldn't be checked, and why.
+func (u PartitionUnread) Note() string {
+	return "partition filter not checked: couldn't read the partitioning of " + impact.ShortTable(u.Table) + " (" + firstLine(u.Error) + ")"
+}
+
+// uncheckedFilters is "2 queries not checked for a partition filter".
+func uncheckedFilters(n int) string {
+	return plural(n, "query", "queries") + " not checked for a partition filter"
+}
+
 // IncrementalText is what a first build's later runs scan and cost each,
 // "4.20 GiB · $0.026"; "" when that isn't known.
 func IncrementalText(a Action, o Options) string {
@@ -249,8 +260,15 @@ func GateLine(r *Report, o Options) string {
 	onlyThreshold := o.Threshold > 0 && o.DeltaThreshold <= 0 && !o.FailOnUnfiltered && !o.FailOnUnestimated
 	if r.PastRuns != nil {
 		if o.FailOnUnfiltered {
-			if n := r.PastRuns.UnfilteredCount(); n > 0 {
-				return "Gate failed: " + plural(n, "query", "queries") + " missing a partition/cluster filter"
+			var failed []string
+			if n := r.UnfilteredCount(); n > 0 {
+				failed = append(failed, plural(n, "query", "queries")+" missing a partition/cluster filter")
+			}
+			if n := r.PartitionsUnreadCount(); n > 0 {
+				failed = append(failed, uncheckedFilters(n))
+			}
+			if len(failed) > 0 {
+				return "Gate failed: " + strings.Join(failed, "; ")
 			}
 			if o.Threshold > 0 || o.DeltaThreshold > 0 || o.FailOnUnestimated {
 				return "Gate passed: no missing partition/cluster filters (byte/estimate gates do not apply to past runs)"
@@ -264,9 +282,18 @@ func GateLine(r *Report, o Options) string {
 	}
 	total, _ := r.Total()
 	est, unest := r.Estimated(), r.Unestimated()
-	unestSuffix := ""
+	var uncounted []string
 	if unest > 0 {
-		unestSuffix = fmt.Sprintf(" (%s not estimated, not counted)", plural(unest, "action", "actions"))
+		uncounted = append(uncounted, plural(unest, "action", "actions")+" not estimated, not counted")
+	}
+	leftOut := ""
+	if n := r.LeftOutDMLCount(); n > 0 {
+		leftOut = plural(n, "action", "actions") + " estimated without the DML in pre_operations"
+		uncounted = append(uncounted, leftOut)
+	}
+	unestSuffix := ""
+	if len(uncounted) > 0 {
+		unestSuffix = " (" + strings.Join(uncounted, "; ") + ")"
 	}
 	if onlyThreshold {
 		if r.Exceeds(o.Threshold) {
@@ -299,16 +326,26 @@ func GateLine(r *Report, o Options) string {
 	if o.FailOnUnfiltered {
 		if n := r.UnfilteredCount(); n > 0 {
 			failed = append(failed, plural(n, "query", "queries")+" missing a partition filter")
-		} else if unest > 0 {
+		}
+		if n := r.PartitionsUnreadCount(); n > 0 {
+			failed = append(failed, uncheckedFilters(n))
+		}
+		switch {
+		case r.UnfilteredTripped(o):
+		case unest > 0:
 			passed = append(passed, fmt.Sprintf("no missing partition filters among %d estimated; %d not checked", est, unest))
-		} else {
+		default:
 			passed = append(passed, "no missing partition filters")
 		}
 	}
 	if o.FailOnUnestimated {
 		if unest > 0 {
 			failed = append(failed, plural(unest, "action", "actions")+" could not be estimated")
-		} else {
+		}
+		if leftOut != "" {
+			failed = append(failed, leftOut)
+		}
+		if !r.UnestimatedTripped(o) {
 			passed = append(passed, "every action estimated")
 		}
 	}
@@ -491,6 +528,9 @@ func Summary(r *Report, o Options) (line, verdict string) {
 	if n := r.UnfilteredCount(); n > 0 {
 		s += " · " + plural(n, "query", "queries") + " missing a partition filter"
 	}
+	if n := r.PartitionsUnreadCount(); n > 0 {
+		s += " · " + uncheckedFilters(n)
+	}
 	if n := r.Unestimated(); n > 0 {
 		s += fmt.Sprintf(" · %d not estimated", n)
 	}
@@ -672,7 +712,7 @@ func layTable(l Table, o Options) ttable {
 		}
 		row := trow{mark: o.paint("✓", ansiGreen), name: cellOf(name)}
 		head := []string{ansiBold}
-		if len(a.Unfiltered) > 0 {
+		if len(a.Unfiltered) > 0 || len(a.PartitionsUnread) > 0 {
 			row.mark, head = o.paint("⚠", ansiYellow), []string{ansiBold, ansiYellow}
 		}
 		row.cells = cells(lr, head, []string{ansiDim})
@@ -682,6 +722,9 @@ func layTable(l Table, o Options) ttable {
 				what = "missing partition filter on the MERGE target: "
 			}
 			row.notes = append(row.notes, o.paint(what+u.Column+" on "+impact.ShortTable(u.Table), ansiYellow))
+		}
+		for _, u := range a.PartitionsUnread {
+			row.notes = append(row.notes, o.paint(u.Note(), ansiYellow))
 		}
 		if lr.FullRefresh != "" {
 			row.notes = append(row.notes, "full refresh "+lr.FullRefresh)
@@ -856,6 +899,9 @@ func Markdown(r *Report, o Options) string {
 				} else {
 					notes = append(notes, fmt.Sprintf("⚠️ no partition filter: `%s` of `%s`", cell(u.Column), cell(impact.ShortTable(u.Table))))
 				}
+			}
+			for _, u := range a.PartitionsUnread {
+				notes = append(notes, "⚠️ "+cell(u.Note()))
 			}
 			if a.FirstBuild {
 				notes = append(notes, "new: its first run is a full build, counted")
@@ -1147,8 +1193,10 @@ type jsonEstimate struct {
 type jsonWarning struct {
 	Kind        string `json:"kind"`
 	Table       string `json:"table"`
-	Column      string `json:"column"`
+	Column      string `json:"column,omitempty"`
 	MergeTarget bool   `json:"mergeTarget,omitempty"`
+	// Error is why the table's partitioning couldn't be read.
+	Error string `json:"error,omitempty"`
 }
 
 type jsonAction struct {
@@ -1292,9 +1340,9 @@ func JSON(r *Report, o Options) ([]byte, error) {
 			DeltaThresholdBytes: o.DeltaThreshold,
 			DeltaExceeded:       r.ExceedsDelta(o.DeltaThreshold),
 			FailOnUnfiltered:    o.FailOnUnfiltered,
-			UnfilteredExceeded:  o.FailOnUnfiltered && r.UnfilteredCount() > 0,
+			UnfilteredExceeded:  r.UnfilteredTripped(o),
 			FailOnUnestimated:   o.FailOnUnestimated,
-			UnestimatedExceeded: o.FailOnUnestimated && r.PastRuns == nil && r.Unestimated() > 0,
+			UnestimatedExceeded: r.UnestimatedTripped(o),
 		}
 	}
 	waits := waitsByAction(r)
@@ -1311,6 +1359,9 @@ func JSON(r *Report, o Options) ([]byte, error) {
 		}
 		for _, u := range a.Unfiltered {
 			ja.Warnings = append(ja.Warnings, jsonWarning{Kind: "missing_partition_filter", Table: u.Table, Column: u.Column, MergeTarget: u.MergeTarget})
+		}
+		for _, u := range a.PartitionsUnread {
+			ja.Warnings = append(ja.Warnings, jsonWarning{Kind: "partition_filter_not_checked", Table: u.Table, Error: u.Error})
 		}
 		out.Actions = append(out.Actions, ja)
 	}

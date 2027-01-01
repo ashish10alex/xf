@@ -104,8 +104,8 @@ func (r *Report) Code(o Options) int {
 // Worth says the report is worth a comment: a check that couldn't be made,
 // a gate that tripped, a column change that something still reads (or
 // whose readers couldn't be looked up), a model that couldn't be compared
-// with its table, a missing partition filter, an action not estimated, a
-// run that grows by QuietUnder or more (its total, when the merge-base
+// with its table, a partition filter missing or not checked, an action not
+// estimated, a run that grows by QuietUnder or more (its total, when the merge-base
 // wasn't estimated), or on Databricks/Snowflake a PastRuns report with a
 // warning/truncation or last-run bytes read at or above QuietUnder.
 func (r *Report) Worth(o Options) bool {
@@ -119,7 +119,7 @@ func (r *Report) Worth(o Options) bool {
 	}
 	if c := r.Cost; c != nil {
 		if p := c.PastRuns; p != nil {
-			if p.Why != "" || p.Truncated || p.UnfilteredCount() > 0 {
+			if p.Why != "" || p.Truncated || p.UnfilteredCount() > 0 || p.PartitionsUnreadCount() > 0 {
 				return true
 			}
 			bytes, ran := p.ReadTotal()
@@ -129,7 +129,7 @@ func (r *Report) Worth(o Options) bool {
 			return true
 		}
 		for _, a := range c.Actions {
-			if len(a.Unfiltered) > 0 {
+			if len(a.Unfiltered) > 0 || len(a.PartitionsUnread) > 0 {
 				return true
 			}
 		}
@@ -299,7 +299,7 @@ func costVerdict(r *Report, o Options) string {
 			}
 			text += " · " + mark + count(n, "query") + " without a partition/cluster filter"
 		}
-		return text
+		return text + unreadVerdict(c, o)
 	}
 	if len(c.Actions) == 0 {
 		return "nothing to dry run"
@@ -328,6 +328,7 @@ func costVerdict(r *Report, o Options) string {
 		}
 		text += " · " + mark + count(unfiltered, "query") + " without a partition filter"
 	}
+	text += unreadVerdict(c, o)
 	if c.Exceeds(o.Cost.Threshold) {
 		text += " · ❌ over the " + warehouse.FormatBytes(o.Cost.Threshold) + " limit"
 	}
@@ -341,7 +342,24 @@ func costVerdict(r *Report, o Options) string {
 	if o.Cost.FailOnUnestimated && c.Unestimated() > 0 {
 		text += " · ❌ " + count(c.Unestimated(), "action") + " not estimated"
 	}
+	if n := c.LeftOutDMLCount(); o.Cost.FailOnUnestimated && n > 0 {
+		text += " · ❌ " + count(n, "action") + " estimated without the DML in pre_operations"
+	}
 	return text
+}
+
+// unreadVerdict is " · ⚠️ 1 query not checked for a partition filter", ""
+// when every query was.
+func unreadVerdict(c *cost.Report, o Options) string {
+	n := c.PartitionsUnreadCount()
+	if n == 0 {
+		return ""
+	}
+	mark := "⚠️ "
+	if o.Cost.FailOnUnfiltered {
+		mark = "❌ "
+	}
+	return " · " + mark + count(n, "query") + " not checked for a partition filter"
 }
 
 // count is "1 change" or "2 changes" ("1 query", "2 queries").

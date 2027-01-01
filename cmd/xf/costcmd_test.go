@@ -9,6 +9,7 @@ import (
 
 	"github.com/ashish10alex/xf/internal/cost"
 	"github.com/ashish10alex/xf/internal/project"
+	"github.com/ashish10alex/xf/internal/warehouse"
 )
 
 func TestCostRefusesBadFlagsBeforeLookingForAProject(t *testing.T) {
@@ -105,13 +106,16 @@ func TestClusterKeyColumnsAndPastUnfiltered(t *testing.T) {
 	}
 	g := project.NewGraph([]*project.Action{raw, bad, good})
 	lookups := 0
-	got := pastUnfiltered(context.Background(), g, []*project.Action{bad, good}, func(_ context.Context, t project.Target) []string {
+	got, unread := pastUnfiltered(context.Background(), g, []*project.Action{bad, good}, func(_ context.Context, t project.Target) ([]string, error) {
 		lookups++
 		if t.Name == "events" {
-			return []string{"event_date"}
+			return []string{"event_date"}, nil
 		}
-		return nil
+		return nil, nil
 	})
+	if len(unread) != 0 {
+		t.Errorf("unread = %+v, want none", unread)
+	}
 	if lookups != 1 {
 		t.Errorf("lookups = %d, want 1 (cached per upstream table)", lookups)
 	}
@@ -120,5 +124,36 @@ func TestClusterKeyColumnsAndPastUnfiltered(t *testing.T) {
 	}
 	if len(got[good.ID]) != 0 {
 		t.Errorf("good unfiltered = %+v, want none", got[good.ID])
+	}
+	// Columns that can't be read aren't none; a table that isn't there has none.
+	for status, want := range map[int]int{403: 1, 404: 0} {
+		_, unread := pastUnfiltered(context.Background(), g, []*project.Action{bad}, func(context.Context, project.Target) ([]string, error) {
+			return nil, &warehouse.APIError{Status: status, Message: "no"}
+		})
+		if len(unread[bad.ID]) != want {
+			t.Errorf("HTTP %d: unread = %+v, want %d", status, unread, want)
+		}
+	}
+}
+
+type tableErr struct {
+	warehouse.Warehouse
+	err error
+}
+
+func (w tableErr) Table(context.Context, string, string, string) (*warehouse.Table, error) {
+	return nil, w.err
+}
+
+// A table that isn't there has no partitioning; one that can't be read isn't
+// known to have none.
+func TestPartitionLookupErrors(t *testing.T) {
+	for status, unread := range map[int]bool{404: false, 400: false, 403: true, 503: true} {
+		lookup := partitionLookup(func(context.Context) (warehouse.Warehouse, error) {
+			return tableErr{err: &warehouse.APIError{Status: status, Message: "no"}}, nil
+		})
+		if p, err := lookup(context.Background(), warehouse.TableRef{}); p != nil || (err != nil) != unread {
+			t.Errorf("HTTP %d: %v, %v; want an error: %v", status, p, err, unread)
+		}
 	}
 }

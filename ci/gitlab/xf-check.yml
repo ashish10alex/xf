@@ -32,8 +32,8 @@ xf-check:
     XF_FAIL_ON_UNCHECKED: ""    # true: fail when a changed model failed to check (excludes scripts/unbuilt tables)
     XF_FAIL_OVER: ""            # such as 100GB: fail when the changed actions scan more
     XF_FAIL_OVER_DELTA: ""      # such as 50GB: fail when the branch adds more scan per run
-    XF_FAIL_ON_UNFILTERED: ""   # true: fail when an estimated query lacks a partition filter
-    XF_FAIL_ON_UNESTIMATED: ""  # true: fail when a changed action couldn't be estimated
+    XF_FAIL_ON_UNFILTERED: ""   # true: fail when an estimated query lacks a partition filter, or couldn't be checked for one
+    XF_FAIL_ON_UNESTIMATED: ""  # true: fail when a changed action couldn't be estimated, or only without its DML
     XF_QUIET_UNDER: "1GiB"      # cost alone needs a run to grow this much for a note
     XF_QUERY_HISTORY_PROJECTS: "" # auto, org, or comma-separated BigQuery billing projects for SELECT/BI readers
     XF_QUERY_HISTORY_DAYS: ""   # lookback days (1..90, default 14; 0 disables external readers)

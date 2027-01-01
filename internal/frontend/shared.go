@@ -598,6 +598,9 @@ func pastView(r *cost.Report) *CostPast {
 		for _, u := range run.Unfiltered {
 			row.Warnings = append(row.Warnings, "no partition/cluster filter: "+u.Column+" of "+impact.ShortTable(u.Table))
 		}
+		for _, u := range run.PartitionsUnread {
+			row.Warnings = append(row.Warnings, u.Note())
+		}
 		if run.Ran {
 			row.When, row.QueryURL, row.Took, row.Read = run.When(), run.QueryURL, run.Took(), warehouse.FormatBytes(run.ReadBytes)
 			var meta []string
@@ -686,6 +689,9 @@ func CostReportWith(r *cost.Report, o cost.Options) CostView {
 			} else {
 				warnings = append(warnings, "no partition filter: "+u.Column+" of "+impact.ShortTable(u.Table))
 			}
+		}
+		for _, u := range a.PartitionsUnread {
+			warnings = append(warnings, u.Note())
 		}
 		if tr.FullRefresh != "" {
 			notes = append(notes, "full refresh "+tr.FullRefresh)

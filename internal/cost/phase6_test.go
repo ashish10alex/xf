@@ -23,7 +23,7 @@ func TestPredicateAwareUnfilteredAndMergeTarget(t *testing.T) {
 	ordersRef := warehouse.TableRef{Project: "acme", Dataset: "marts", Table: "orders"}
 
 	// 1. Naming event_date only in SELECT / GROUP BY / ORDER BY / CASE WHEN is NOT a filter.
-	selectOnly := ps.unfiltered(context.Background(),
+	selectOnly, _ := ps.unfiltered(context.Background(),
 		"SELECT event_date, CASE WHEN event_date > '2026-01-01' THEN 1 END FROM `acme.raw.events` GROUP BY event_date ORDER BY event_date",
 		[]warehouse.TableRef{eventsRef})
 	if len(selectOnly) != 1 || selectOnly[0].Column != "event_date" || selectOnly[0].MergeTarget {
@@ -31,7 +31,7 @@ func TestPredicateAwareUnfilteredAndMergeTarget(t *testing.T) {
 	}
 
 	// 2. Filtering in outer CTE WHERE counts as filtered (BigQuery pushes down).
-	cteFiltered := ps.unfiltered(context.Background(),
+	cteFiltered, _ := ps.unfiltered(context.Background(),
 		"WITH e AS (SELECT event_date, id FROM `acme.raw.events`) SELECT * FROM e WHERE event_date >= CURRENT_DATE()",
 		[]warehouse.TableRef{eventsRef})
 	if len(cteFiltered) != 0 {
@@ -39,7 +39,7 @@ func TestPredicateAwareUnfilteredAndMergeTarget(t *testing.T) {
 	}
 
 	// 3. MERGE filtering source in USING subquery but NOT target in ON flags target with MergeTarget=true.
-	mergeBad := ps.unfiltered(context.Background(), `
+	mergeBad, _ := ps.unfiltered(context.Background(), `
 		MERGE `+"`acme.marts.orders`"+` T
 		USING (SELECT id, order_date FROM `+"`acme.raw.events`"+` WHERE event_date >= CURRENT_DATE()) S
 		ON T.id = S.id
@@ -50,7 +50,7 @@ func TestPredicateAwareUnfilteredAndMergeTarget(t *testing.T) {
 	}
 
 	// 4. MERGE filtering target partition column in ON is clean (even with a nested JOIN ON inside USING).
-	mergeGood := ps.unfiltered(context.Background(), `
+	mergeGood, _ := ps.unfiltered(context.Background(), `
 		MERGE `+"`acme.marts.orders`"+` T
 		USING (SELECT a.id FROM `+"`acme.raw.events`"+` a JOIN other b ON a.id = b.id WHERE a.event_date >= CURRENT_DATE()) S
 		ON T.id = S.id AND T.order_date >= CURRENT_DATE()
@@ -61,7 +61,7 @@ func TestPredicateAwareUnfilteredAndMergeTarget(t *testing.T) {
 	}
 
 	// 5. dbt insert_overwrite MERGE filtering target in WHEN ... AND is clean.
-	mergeInsertOverwrite := ps.unfiltered(context.Background(), `
+	mergeInsertOverwrite, _ := ps.unfiltered(context.Background(), `
 		MERGE `+"`acme.marts.orders`"+` DEST
 		USING (SELECT id, order_date FROM `+"`acme.raw.events`"+` WHERE event_date >= CURRENT_DATE()) SRC
 		ON FALSE
@@ -74,7 +74,7 @@ func TestPredicateAwareUnfilteredAndMergeTarget(t *testing.T) {
 
 	// 6. Second MERGE into same table missing partition filter is caught; also
 	// works even if referencedTables omitted the MERGE target.
-	mergeTwo := ps.unfiltered(context.Background(), `
+	mergeTwo, _ := ps.unfiltered(context.Background(), `
 		MERGE `+"`acme.marts.orders`"+` T USING s ON T.id = s.id AND T.order_date = CURRENT_DATE() WHEN MATCHED THEN DELETE;
 		MERGE `+"`acme.marts.orders`"+` T USING s ON T.id = s.id WHEN MATCHED THEN DELETE`,
 		nil)
@@ -88,7 +88,7 @@ func TestPredicateAwareUnfilteredAndMergeTarget(t *testing.T) {
 		"SELECT id FROM `acme.raw.events` WHERE LEFT(event_date, 4) = '2026'",
 		"SELECT id FROM `acme.raw.events` WHERE EXTRACT(YEAR FROM event_date) = 2026",
 	} {
-		if got := ps.unfiltered(context.Background(), sql, []warehouse.TableRef{eventsRef}); len(got) != 0 {
+		if got, _ := ps.unfiltered(context.Background(), sql, []warehouse.TableRef{eventsRef}); len(got) != 0 {
 			t.Errorf("%q: got %+v, want filtered", sql, got)
 		}
 	}
@@ -96,7 +96,7 @@ func TestPredicateAwareUnfilteredAndMergeTarget(t *testing.T) {
 		"SELECT event_date, COUNT(*) FROM `acme.raw.events` GROUP BY 1 HAVING event_date >= CURRENT_DATE()",
 		"SELECT id FROM `acme.raw.events` QUALIFY ROW_NUMBER() OVER (PARTITION BY event_date ORDER BY id) = 1",
 	} {
-		if got := ps.unfiltered(context.Background(), sql, []warehouse.TableRef{eventsRef}); len(got) != 1 {
+		if got, _ := ps.unfiltered(context.Background(), sql, []warehouse.TableRef{eventsRef}); len(got) != 1 {
 			t.Errorf("%q: got %+v, want unfiltered", sql, got)
 		}
 	}

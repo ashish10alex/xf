@@ -399,21 +399,19 @@ func (w *projectWarehouse) snowflakeCost(ctx context.Context, res *changes.Resul
 		for id, r := range h.Runs {
 			byNode[nodeKey(id)] = r
 		}
-		unfilteredByID := pastUnfiltered(ctx, g, models, func(ctx context.Context, t project.Target) []string {
+		unfilteredByID, unreadByID := pastUnfiltered(ctx, g, models, func(ctx context.Context, t project.Target) ([]string, error) {
 			fields, err := sf.ClusterBy(ctx, t.Database, t.Schema, t.Name)
-			if err != nil {
-				return nil
-			}
-			return clusterKeyColumns(fields)
+			return clusterKeyColumns(fields), err
 		})
 		for i, a := range models {
 			c := changed[i]
 			pr := cost.PastRun{
-				Name:       string(c.ID),
-				FileName:   c.FileName,
-				Type:       c.Type,
-				New:        slices.Contains(c.Reasons, changes.ReasonNew) && c.RenamedFrom == "",
-				Unfiltered: unfilteredByID[c.ID],
+				Name:             string(c.ID),
+				FileName:         c.FileName,
+				Type:             c.Type,
+				New:              slices.Contains(c.Reasons, changes.ReasonNew) && c.RenamedFrom == "",
+				Unfiltered:       unfilteredByID[c.ID],
+				PartitionsUnread: unreadByID[c.ID],
 			}
 			n := a.DbtName
 			key := n.Package + "." + n.Name
@@ -536,21 +534,18 @@ func (w *projectWarehouse) databricksCost(ctx context.Context, res *changes.Resu
 		for id, r := range h.Runs {
 			byNode[nodeKey(id)] = r
 		}
-		unfilteredByID := pastUnfiltered(ctx, g, models, func(ctx context.Context, t project.Target) []string {
-			cols, err := dbx.PartitionAndClusterColumns(ctx, t.Database, t.Schema, t.Name)
-			if err != nil {
-				return nil
-			}
-			return cols
+		unfilteredByID, unreadByID := pastUnfiltered(ctx, g, models, func(ctx context.Context, t project.Target) ([]string, error) {
+			return dbx.PartitionAndClusterColumns(ctx, t.Database, t.Schema, t.Name)
 		})
 		for i, a := range models {
 			c := changed[i]
 			pr := cost.PastRun{
-				Name:       string(c.ID),
-				FileName:   c.FileName,
-				Type:       c.Type,
-				New:        slices.Contains(c.Reasons, changes.ReasonNew) && c.RenamedFrom == "",
-				Unfiltered: unfilteredByID[c.ID],
+				Name:             string(c.ID),
+				FileName:         c.FileName,
+				Type:             c.Type,
+				New:              slices.Contains(c.Reasons, changes.ReasonNew) && c.RenamedFrom == "",
+				Unfiltered:       unfilteredByID[c.ID],
+				PartitionsUnread: unreadByID[c.ID],
 			}
 			n := a.DbtName
 			key := n.Package + "." + n.Name
@@ -692,22 +687,31 @@ func splitTopLevelArgs(s string) []string {
 
 // pastUnfiltered statically checks each changed model's compiled SQL against
 // the partition/clustering columns of its direct upstream dependencies (free
-// metadata-only checks; wakes no SQL or virtual warehouse).
-func pastUnfiltered(ctx context.Context, g *project.Graph, models []*project.Action, keyCols func(context.Context, project.Target) []string) map[project.ActionID][]cost.Unfiltered {
+// metadata-only checks; wakes no SQL or virtual warehouse). unread are the
+// dependencies whose columns couldn't be read; one that isn't built has none.
+func pastUnfiltered(ctx context.Context, g *project.Graph, models []*project.Action, keyCols func(context.Context, project.Target) ([]string, error)) (out map[project.ActionID][]cost.Unfiltered, unread map[project.ActionID][]cost.PartitionUnread) {
 	if g == nil || keyCols == nil || len(models) == 0 {
-		return nil
+		return nil, nil
 	}
-	cache := map[string][]string{}
-	lookup := func(t project.Target) []string {
+	type columns struct {
+		names []string
+		err   error
+	}
+	cache := map[string]columns{}
+	lookup := func(t project.Target) columns {
 		key := string(t.ID())
 		if cols, ok := cache[key]; ok {
 			return cols
 		}
-		cols := keyCols(ctx, t)
-		cache[key] = cols
-		return cols
+		names, err := keyCols(ctx, t)
+		if warehouse.IsNotFound(err) {
+			err = nil
+		}
+		cache[key] = columns{names, err}
+		return cache[key]
 	}
-	out := map[project.ActionID][]cost.Unfiltered{}
+	unread = map[project.ActionID][]cost.PartitionUnread{}
+	out = map[project.ActionID][]cost.Unfiltered{}
 	for _, a := range models {
 		sql := cmp.Or(a.IncrementalQuery, a.Query)
 		if strings.TrimSpace(sql) == "" {
@@ -719,7 +723,12 @@ func pastUnfiltered(ctx context.Context, g *project.Graph, models []*project.Act
 			if dep == nil || dep.Target.Name == "" {
 				continue
 			}
-			for _, col := range lookup(dep.Target) {
+			cols := lookup(dep.Target)
+			if cols.err != nil {
+				unread[a.ID] = append(unread[a.ID], cost.PartitionUnread{Table: string(dep.Target.ID()), Error: cols.err.Error()})
+				continue
+			}
+			for _, col := range cols.names {
 				if !mentionsIdent(stripped, col) {
 					warns = append(warns, cost.Unfiltered{Table: string(dep.Target.ID()), Column: col})
 				}
@@ -729,7 +738,7 @@ func pastUnfiltered(ctx context.Context, g *project.Graph, models []*project.Act
 			out[a.ID] = warns
 		}
 	}
-	return out
+	return out, unread
 }
 
 func mentionsIdent(sql, ident string) bool {

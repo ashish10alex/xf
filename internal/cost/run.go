@@ -28,7 +28,8 @@ type Deps struct {
 	// DryRun plans sql without running it.
 	DryRun func(ctx context.Context, project, location, sql string) (*warehouse.Check, error)
 	// Partition is how a table is partitioned: nil (and no error) when it
-	// isn't, or there is no such table. A nil Partition looks for no
+	// isn't, or there is no such table. An error leaves reads of it
+	// unchecked (Action.PartitionsUnread). A nil Partition looks for no
 	// unfiltered reads.
 	Partition func(ctx context.Context, t warehouse.TableRef) (*warehouse.Partition, error)
 	// Base compiles the merge-base as the head was compiled, so its
@@ -133,9 +134,10 @@ type partitions struct {
 type partitionLookup struct {
 	once sync.Once
 	p    *warehouse.Partition
+	err  error
 }
 
-func (ps *partitions) of(ctx context.Context, t warehouse.TableRef) *warehouse.Partition {
+func (ps *partitions) of(ctx context.Context, t warehouse.TableRef) (*warehouse.Partition, error) {
 	ps.mu.Lock()
 	l := ps.seen[t]
 	if l == nil {
@@ -143,29 +145,36 @@ func (ps *partitions) of(ctx context.Context, t warehouse.TableRef) *warehouse.P
 		ps.seen[t] = l
 	}
 	ps.mu.Unlock()
-	// A table that can't be read is taken as unpartitioned: no warning.
-	l.once.Do(func() { l.p, _ = ps.lookup(ctx, t) })
-	return l.p
+	l.once.Do(func() { l.p, l.err = ps.lookup(ctx, t) })
+	return l.p, l.err
 }
 
 // unfiltered are the partitioned tables sql reads without filtering on their
 // partition column, plus any partitioned MERGE target whose ON / WHEN ... AND
 // clauses omit its partition column. A table read through a view isn't named in
-// sql, and isn't judged: the view may filter it.
-func (ps *partitions) unfiltered(ctx context.Context, sql string, tables []warehouse.TableRef) []Unfiltered {
+// sql, and isn't judged: the view may filter it. unread are the tables it
+// couldn't tell for, as their partitioning couldn't be read.
+func (ps *partitions) unfiltered(ctx context.Context, sql string, tables []warehouse.TableRef) (out []Unfiltered, unread []PartitionUnread) {
 	if ps == nil {
-		return nil
+		return nil, nil
+	}
+	partitionOf := func(t warehouse.TableRef) *warehouse.Partition {
+		p, err := ps.of(ctx, t)
+		name := t.Project + "." + t.Dataset + "." + t.Table
+		if err != nil && !slices.ContainsFunc(unread, func(u PartitionUnread) bool { return strings.EqualFold(u.Table, name) }) {
+			unread = append(unread, PartitionUnread{Table: name, Error: errorText(err)})
+		}
+		return p
 	}
 	code := strings.ToLower(project.StripSQL(sql, project.StripOptions{BlankSingleStrings: true, BlankDoubleStrings: true}))
 	merges := findMergeTargets(code)
-	var out []Unfiltered
 	seen := map[string]bool{}
 	seenRef := map[warehouse.TableRef]bool{}
 	for _, t := range tables {
 		seenRef[t] = true
 		fullName := t.Project + "." + t.Dataset + "." + t.Table
 		if matched := matchMergeTargets(merges, t); len(matched) > 0 {
-			p := ps.of(ctx, t)
+			p := partitionOf(t)
 			if p != nil {
 				col := p.Column
 				if col == "" {
@@ -194,7 +203,7 @@ func (ps *partitions) unfiltered(ctx context.Context, sql string, tables []wareh
 		if !names(code, t.Table) {
 			continue
 		}
-		p := ps.of(ctx, t)
+		p := partitionOf(t)
 		if p == nil {
 			continue
 		}
@@ -230,7 +239,7 @@ func (ps *partitions) unfiltered(ctx context.Context, sql string, tables []wareh
 		if already {
 			continue
 		}
-		p := ps.of(ctx, ref)
+		p := partitionOf(ref)
 		if p == nil {
 			continue
 		}
@@ -247,7 +256,7 @@ func (ps *partitions) unfiltered(ctx context.Context, sql string, tables []wareh
 			out = append(out, Unfiltered{Table: m.target, Column: col, MergeTarget: true})
 		}
 	}
-	return out
+	return out, unread
 }
 
 type mergeTarget struct {
@@ -852,7 +861,7 @@ func deniedReason(a *project.Action, w Write) string {
 // write left out. err is the dry run's own failure. BigQuery checks that
 // the caller may write to the table a DML statement writes to even when it
 // only plans it: refused that for DML in q's pre_operations, it dry runs q
-// without them, and left is the write left out.
+// without them: left is the write left out, and est a lower bound.
 func (r *runner) dryRun(ctx context.Context, g *project.Graph, a *project.Action, q *project.DryRunQuery) (est *Estimate, d *warehouse.Check, ranSQL, reason string, left *Write, err error) {
 	proj, location := g.DryRunTarget(a)
 	if proj == "" {
@@ -868,6 +877,9 @@ func (r *runner) dryRun(ctx context.Context, g *project.Graph, a *project.Action
 		if lean, ok := q.WithoutDML(); ok {
 			if d, leanErr := r.deps.DryRun(ctx, proj, location, lean.SQL); leanErr == nil {
 				est, reason = estimateOf(d)
+				if est != nil {
+					est.Accuracy = warehouse.AccuracyLowerBound
+				}
 				return est, d, lean.SQL, reason, &w, nil
 			}
 		}
@@ -1125,7 +1137,7 @@ func (r *runner) estimate(ctx context.Context, c changes.Changed, a *project.Act
 		}
 	}
 	if out.Estimate != nil {
-		out.Unfiltered = r.ps.unfiltered(ctx, ranSQL, d.Tables)
+		out.Unfiltered, out.PartitionsUnread = r.ps.unfiltered(ctx, ranSQL, d.Tables)
 	}
 	if full != nil && err == nil {
 		out.Full, _, _, _, _, _ = r.dryRun(ctx, head, a, fromDev(full, out.FromDev))

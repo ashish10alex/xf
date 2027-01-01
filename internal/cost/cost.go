@@ -57,6 +57,15 @@ type Unfiltered struct {
 	MergeTarget bool `json:"mergeTarget,omitempty"`
 }
 
+// PartitionUnread is a table an action names whose partitioning couldn't be
+// read, so whether the action misses a partition filter on it isn't known.
+type PartitionUnread struct {
+	// Table is its project.dataset.table.
+	Table string `json:"table"`
+	// Error is why it couldn't be read.
+	Error string `json:"error"`
+}
+
 // Action is the estimate of one Changed Action.
 type Action struct {
 	// Name is the action's ID: its project.dataset.name.
@@ -84,6 +93,9 @@ type Action struct {
 	// Unfiltered are the partitioned tables Estimate's query reads without
 	// naming their partition column.
 	Unfiltered []Unfiltered `json:"unfiltered,omitempty"`
+	// PartitionsUnread are the tables it names that couldn't be checked for
+	// Unfiltered.
+	PartitionsUnread []PartitionUnread `json:"partitionsUnread,omitempty"`
 	// Reason is why the action has no Estimate.
 	Reason string `json:"reason,omitempty"`
 	// Waits are, when Reason is a table the branch adds that BigQuery
@@ -104,7 +116,8 @@ type Action struct {
 	// estimate is of dev's data.
 	FromDev []DevRead `json:"fromDev,omitempty"`
 	// LeftOutDML is, when Estimate was dry run without the DML in its
-	// pre_operations, the write BigQuery refused to plan.
+	// pre_operations, the write BigQuery refused to plan. Estimate is then a
+	// lower bound.
 	LeftOutDML *Write `json:"leftOutDML,omitempty"`
 	// AddedColumn is, when Reason is a column the dry run didn't find,
 	// the changed action this one reads that makes it on this branch: its
@@ -485,6 +498,45 @@ func (r *Report) UnfilteredCount() int {
 	return n
 }
 
+// PartitionsUnreadCount counts the actions (or past-run models) that name a
+// table whose partitioning couldn't be read.
+func (r *Report) PartitionsUnreadCount() int {
+	if r.PastRuns != nil {
+		return r.PastRuns.PartitionsUnreadCount()
+	}
+	n := 0
+	for _, a := range r.Actions {
+		if a.Estimate != nil && len(a.PartitionsUnread) > 0 {
+			n++
+		}
+	}
+	return n
+}
+
+// LeftOutDMLCount counts the actions estimated without the DML in their
+// pre_operations.
+func (r *Report) LeftOutDMLCount() int {
+	n := 0
+	for _, a := range r.Actions {
+		if a.Estimate != nil && a.LeftOutDML != nil {
+			n++
+		}
+	}
+	return n
+}
+
+// UnfilteredTripped reports whether FailOnUnfiltered trips: a partition
+// filter is missing, or whether one is couldn't be checked.
+func (r *Report) UnfilteredTripped(o Options) bool {
+	return o.FailOnUnfiltered && (r.UnfilteredCount() > 0 || r.PartitionsUnreadCount() > 0)
+}
+
+// UnestimatedTripped reports whether FailOnUnestimated trips: an action has
+// no estimate, or one that leaves out its DML. It doesn't apply to past runs.
+func (r *Report) UnestimatedTripped(o Options) bool {
+	return o.FailOnUnestimated && r.PastRuns == nil && (r.Unestimated() > 0 || r.LeftOutDMLCount() > 0)
+}
+
 // Exceeds reports whether the report's total is over threshold bytes; a
 // threshold of 0 is no limit.
 func (r *Report) Exceeds(threshold int64) bool {
@@ -511,13 +563,10 @@ func (r *Report) HasGate(o Options) bool {
 // reports (Databricks, Snowflake), byte/estimate gates do not apply, while
 // FailOnUnfiltered gates on static partition/clustering filter warnings.
 func (r *Report) GateTripped(o Options) bool {
-	if r.PastRuns != nil {
-		return o.FailOnUnfiltered && r.PastRuns.UnfilteredCount() > 0
-	}
 	return r.Exceeds(o.Threshold) ||
 		r.ExceedsDelta(o.DeltaThreshold) ||
-		(o.FailOnUnfiltered && r.UnfilteredCount() > 0) ||
-		(o.FailOnUnestimated && r.Unestimated() > 0)
+		r.UnfilteredTripped(o) ||
+		r.UnestimatedTripped(o)
 }
 
 // sortActions puts the estimated actions first, most bytes first, then the

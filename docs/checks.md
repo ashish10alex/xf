@@ -137,10 +137,12 @@ Under it are the actions, with the most bytes first:
 - **⚠ no partition filter** marks a query that reads a partitioned table by name and never names its partition column (`_PARTITIONTIME` or `_PARTITIONDATE` for a table partitioned by ingestion time), so nothing can be pruned.
   It is under the action's name.
   It is a check of the compiled SQL's text: a column that is selected but not filtered on passes, and a table read through a view isn't judged, since the view may filter it.
+  When a table's partitioning can't be read (BigQuery refuses it, say), the action is marked **partition filter not checked** with the reason, rather than taken as fine.
   A table created with `require_partition_filter` fails its dry run instead, and shows under "Not estimated" with BigQuery's message.
 - **DML in pre_operations.** BigQuery checks that you may write to the table a `DELETE`, `INSERT`, `UPDATE`, `MERGE` or `TRUNCATE` writes to even in a dry run, which plans it and writes nothing.
   With `prodCompilerOptions`, that is often a prod table you may read but not write to, such as the `DELETE FROM ${self()}` an incremental table runs before its query.
   When BigQuery refuses that, xf dry runs the action again without those pre_operations, keeping any others (a `DECLARE` its query needs), and notes that the DML was left out and the permission it needs.
+  The size is then a lower bound (`≥`), as what the DML scans isn't in it.
   To omit Dataform `pre_operations` from dry runs altogether (and plan only the main query), set `"disableDryRunPreOps": true` in settings (or `--disable-dry-run-pre-ops true`; default `false`).
   An operation's statements are what it runs, so one refused that way is listed as not estimated, naming the table and permission.
 - **Not estimated** lists the actions BigQuery gave no figure for, with the reason: a query that doesn't compile against the tables as they are, or a script (an operation, or a table with `pre_operations`), which BigQuery rarely estimates.
@@ -262,7 +264,7 @@ A pull request from a fork gets no credentials, so the action skips it, says so 
 | `fail-on` | fail at this column change severity or worse: `critical`, `warning` or `unknown`. Off by default |
 | `fail-on-unchecked` | `true` to fail when a changed model failed to check (dry run or schema error; ignores operations/scripts and tables not yet built). Off by default |
 | `fail-over`, `fail-over-delta` | cost gates, off by default: fail when total scan (`fail-over`) or net scan growth over the merge-base (`fail-over-delta`) exceeds a size such as `100GB` |
-| `fail-on-unfiltered`, `fail-on-unestimated` | `true` to fail on a missing partition filter or an action that couldn't be estimated. Off by default |
+| `fail-on-unfiltered`, `fail-on-unestimated` | `true` to fail on a missing partition filter (or one that couldn't be checked), or an action that couldn't be estimated (or only without the DML in its pre_operations). Off by default |
 | `quiet-under` | how much a run must grow for cost alone to be worth a comment, `1GiB` by default |
 | `query-history-projects` | BigQuery billing projects to scan `INFORMATION_SCHEMA.JOBS` for `SELECT`-only external/BI readers (`auto`, `org`, or comma-separated project IDs). Off by default |
 | `query-history-days` | lookback days (`1`–`90`, default `14`; `0` disables external readers on Snowflake and Databricks too) |
@@ -407,7 +409,7 @@ Each project has its own comment, found by a hidden marker with its folder, so a
 | a deleted table, an action not estimated, a model that failed to check (with `--fail-on-unchecked`) | the file's first line |
 | a cost over `--fail-over` or `--fail-over-delta` | the check as a whole (and with `--fail-over-delta`, up to 5 top growing models on their file's first line) |
 
-A note is an error only for what a set gate trips; otherwise a column change or a missing partition filter is a warning, and readers that couldn't be looked up or an action not estimated a notice.
+A note is an error only for what a set gate trips; otherwise a column change, or a partition filter missing or not checked, is a warning, and readers that couldn't be looked up or an action not estimated a notice.
 So with no gate set nothing is red.
 In GitHub Actions xf prints the notes as workflow commands on stderr, which need no token.
 
@@ -432,8 +434,8 @@ When one check can't be made, the report has the other and says why, and the exi
 | `--fail-on-unchecked` | exit 1 when a changed model failed to check (dry run or schema error; ignores permanent structural entries such as operations/scripts and tables not yet built) |
 | `--fail-over size` | exit 1 when the changed actions scan more than `size` between them |
 | `--fail-over-delta size` | exit 1 when the branch adds more than `size` of scan per run compared to the merge-base (when the merge-base can't be compiled, total scan is counted as growth) |
-| `--fail-on-unfiltered` | exit 1 when any estimated query reads a partitioned table without naming its partition column |
-| `--fail-on-unestimated` | exit 1 when any changed action could not be estimated |
+| `--fail-on-unfiltered` | exit 1 when any estimated query reads a partitioned table without naming its partition column, or couldn't be checked for that |
+| `--fail-on-unestimated` | exit 1 when any changed action could not be estimated, or only without the DML in its pre_operations |
 | `--quiet-under size` | how much a run must grow for cost alone to be worth a comment; `1GiB` by default |
 | `--output path` | write the report to `path` instead of stdout |
 | `--json` | print (or write) JSON: `impact` and `cost` hold [the impact JSON](#impact-json) and [the cost JSON](#json), `null` with `impactError` or `costError` beside when one couldn't be made; `verdict` is the first line, `worthAComment` says whether it would comment, and `preflight` holds the checklist's `lines` (each a `name`, `status`, `detail` and `fix`) |
@@ -646,15 +648,17 @@ What each column means is under [Check what your branch would cost](#check-what-
 
 Limits are on bytes, not dollars, so the price never decides a build.
 An action that couldn't be estimated is left out of the total and doesn't trip `--fail-over` unless `--fail-on-unestimated` is set; without `--fail-on-unestimated`, `xf cost` says how many there were on stderr.
-A missing partition filter is a warning unless `--fail-on-unfiltered` is set.
+An action estimated without the DML in its pre_operations can pass `--fail-over` and scan more: the gate's line says how many there are, and `--fail-on-unestimated` fails on them.
+To have one estimated whole, give the account that runs xf the permission its note names, usually `bigquery.tables.updateData` on the action's table; the dry run still writes nothing.
+A missing partition filter is a warning unless `--fail-on-unfiltered` is set, and so is one that couldn't be checked.
 If the merge-base can't be compiled, the report has no merge-base or change columns, stderr says why, and `--fail-over-delta` counts the branch's total scan as growth (and an individual action whose own base estimate failed also counts its head bytes as growth).
 
 | Flag | |
 |---|---|
 | `--fail-over size` | exit 1 when the changed actions scan more than `size` between them: `100GB`, `1.5TiB`, `500MB`. Units are binary with or without the `i` |
 | `--fail-over-delta size` | exit 1 when the branch adds more than `size` of scan per run compared to the merge-base (falls back to total scan when the merge-base can't be compiled) |
-| `--fail-on-unfiltered` | exit 1 when any estimated query reads a partitioned table without naming its partition column |
-| `--fail-on-unestimated` | exit 1 when any changed action could not be estimated |
+| `--fail-on-unfiltered` | exit 1 when any estimated query reads a partitioned table without naming its partition column, or couldn't be checked for that |
+| `--fail-on-unestimated` | exit 1 when any changed action could not be estimated, or only without the DML in its pre_operations |
 | `--usd-per-tib price` | price a TiB at `price` dollars instead of 6.25, for another region's on-demand rate (or set `usdPerTiB` in `.xf/config.json`) |
 | `--web` | open xf web on the query cost tab of its Checks page, where the check runs as `C` runs it (can't be combined with `--pushed`, cost gates, `--output`, `--json` or `--attention`) |
 | `--output path` | also write the report to `path`: as Markdown, for a PR comment, or as JSON with `--json` |
@@ -710,10 +714,11 @@ For dbt, install dbt and its packages (`dbt deps`) instead of the `dataform` CLI
 }
 ```
 
-`bytes`, `usd`, `deltaBytes` and `deltaUsd` are `null` when there is no figure, never 0; `accuracy` is BigQuery's (`PRECISE`, `UPPER_BOUND`, `LOWER_BOUND`, `UNKNOWN`); `totalBound` is `lower` or `upper` when the total is a bound; `gate` is present when any cost gate is enabled (`failed` says whether any gate tripped; `thresholdBytes`/`exceeded` cover `--fail-over`; `deltaThresholdBytes`/`deltaExceeded`, `failOnUnfiltered`/`unfilteredExceeded` and `failOnUnestimated`/`unestimatedExceeded` cover the other gates); `baseError` says why no action has a `base`; `unsetSetting` names the setting that would dry run against prod's tables (`prodCompilerOptions`, or `dbtProdTarget`) when nothing sets it.
+`bytes`, `usd`, `deltaBytes` and `deltaUsd` are `null` when there is no figure, never 0; `accuracy` is BigQuery's (`PRECISE`, `UPPER_BOUND`, `LOWER_BOUND`, `UNKNOWN`), or `LOWER_BOUND` when xf left something out; `totalBound` is `lower` or `upper` when the total is a bound; `gate` is present when any cost gate is enabled (`failed` says whether any gate tripped; `thresholdBytes`/`exceeded` cover `--fail-over`; `deltaThresholdBytes`/`deltaExceeded`, `failOnUnfiltered`/`unfilteredExceeded` and `failOnUnestimated`/`unestimatedExceeded` cover the other gates); `baseError` says why no action has a `base`; `unsetSetting` names the setting that would dry run against prod's tables (`prodCompilerOptions`, or `dbtProdTarget`) when nothing sets it.
 
 `baseTotalBytes` is what the same actions scanned at the merge-base, a new action counting nothing, and `deltaTotalBytes` / `deltaTotalUsd` how much more the branch scans and costs; all three are `null` when the merge-base couldn't be compiled or an action other than a new one has no `base`.
 An action dry run without the DML in its pre_operations has `leftOutDML`: the `table` it writes to and the `permission` BigQuery said you haven't got (`bigquery.tables.updateData`).
+A warning of kind `partition_filter_not_checked` names a `table` whose partitioning couldn't be read, with the `error`.
 `dryRunIn` is the project the dry runs ran in, with their location (left out when they ran in more than one), and an action's `dryRunAs` is the table they read for it when that isn't its `name` (prod's, with `prodCompilerOptions`).
 When an incremental table's first build is in the total, `laterBytes`, `laterUsd` and `laterBound` give each run after the first, with its incremental run instead.
 

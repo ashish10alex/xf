@@ -163,6 +163,13 @@ func Notes(r *Report, o Options, src Source, prefix string) []Note {
 		if o.Cost.FailOnUnestimated {
 			unestimatedLevel = Error
 		}
+		unread := func(file string, tables []cost.PartitionUnread) {
+			for _, u := range tables {
+				notes = append(notes, Note{Level: unfilteredLevel, File: full(file), Line: namingLine(src.Text(file), lastPart(u.Table)),
+					Check: "xf/partition-filter-not-checked", Title: "Partition filter not checked",
+					Text: "Couldn't read how " + impact.ShortTable(u.Table) + " is partitioned, so a missing partition filter on it wouldn't show: " + oneLine(u.Error)})
+			}
+		}
 		deltaTripped := r.Cost.ExceedsDelta(o.Cost.DeltaThreshold)
 		noBase := r.Cost.BaseError != "" || r.Cost.BasePending
 		type deltaHit struct {
@@ -184,6 +191,11 @@ func Notes(r *Report, o Options, src Source, prefix string) []Note {
 				}
 				notes = append(notes, Note{Level: unfilteredLevel, File: full(a.FileName), Line: namingLine(src.Text(a.FileName), lastPart(u.Table)),
 					Check: "xf/missing-partition-filter", Title: title, Text: text})
+			}
+			unread(a.FileName, a.PartitionsUnread)
+			if a.LeftOutDML != nil && a.Estimate != nil && o.Cost.FailOnUnestimated {
+				notes = append(notes, Note{Level: Error, File: full(a.FileName), Line: 1, Check: "xf/not-estimated",
+					Title: "Partly estimated", Text: impact.ShortTable(a.Name) + ": " + oneLine(cost.LeftOutNote(a))})
 			}
 			if a.Estimate == nil {
 				notes = append(notes, Note{Level: unestimatedLevel, File: full(a.FileName), Line: 1, Check: "xf/not-estimated",
@@ -209,6 +221,7 @@ func Notes(r *Report, o Options, src Source, prefix string) []Note {
 						Check: "xf/missing-partition-filter", Title: "No partition/cluster filter",
 						Text: fmt.Sprintf("This query reads %s, partitioned/clustered by %s, without filtering on %s.", table, u.Column, u.Column)})
 				}
+				unread(run.FileName, run.PartitionsUnread)
 			}
 		}
 		if deltaTripped && len(deltaHits) > 0 {

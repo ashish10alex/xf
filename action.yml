@@ -31,10 +31,10 @@ inputs:
     description: Fail when the branch adds more than this size of scan per run compared to the merge-base, such as 50GB. Off by default.
     default: ""
   fail-on-unfiltered:
-    description: Fail when any estimated query reads a partitioned table without naming its partition column. Off by default.
+    description: Fail when any estimated query reads a partitioned table without naming its partition column, or couldn't be checked for that. Off by default.
     default: "false"
   fail-on-unestimated:
-    description: Fail when any changed action could not be estimated. Off by default.
+    description: Fail when any changed action could not be estimated, or only without the DML in its pre_operations. Off by default.
     default: "false"
   quiet-under:
     description: A run that grows by less than this size isn't worth a comment on cost alone.

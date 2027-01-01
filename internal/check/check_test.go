@@ -688,3 +688,34 @@ func TestVerdictExternalConsumersOnly(t *testing.T) {
 		}
 	}
 }
+
+// What the cost check couldn't tell is reported, and fails the gates that
+// depend on it.
+func TestCostNotWhollyChecked(t *testing.T) {
+	r := &Report{Impact: clean(), Cost: &cost.Report{Actions: []cost.Action{{
+		Name: "acme.marts.snap", FileName: "definitions/snap.sqlx", Type: "incremental", Estimate: &cost.Estimate{Bytes: 1}, Base: &cost.Estimate{Bytes: 1},
+		PartitionsUnread: []cost.PartitionUnread{{Table: "acme.raw.events", Error: "Access Denied"}},
+		LeftOutDML:       &cost.Write{Table: "acme.marts.snap", Permission: "bigquery.tables.updateData"},
+	}}}}
+	levels := func(o Options) map[string]Level {
+		out := map[string]Level{}
+		for _, n := range Notes(r, o, files{}, "") {
+			out[n.Check] = n.Level
+		}
+		return out
+	}
+	if v := Verdict(r, Options{}); !r.Worth(Options{QuietUnder: DefaultQuietUnder}) || r.CostTripped(Options{}) || !strings.Contains(v, "⚠️ 1 query not checked for a partition filter") {
+		t.Errorf("ungated: %q", v)
+	}
+	if got := levels(Options{}); len(got) != 1 || got["xf/partition-filter-not-checked"] != Warning {
+		t.Errorf("ungated notes %v", got)
+	}
+	gated := Options{Cost: cost.Options{FailOnUnfiltered: true, FailOnUnestimated: true}}
+	v := Verdict(r, gated)
+	if !r.CostTripped(gated) || !strings.Contains(v, "❌ 1 query not checked for a partition filter") || !strings.Contains(v, "❌ 1 action estimated without the DML in pre_operations") {
+		t.Errorf("gated: %q", v)
+	}
+	if got := levels(gated); len(got) != 2 || got["xf/partition-filter-not-checked"] != Error || got["xf/not-estimated"] != Error {
+		t.Errorf("gated notes %v", got)
+	}
+}

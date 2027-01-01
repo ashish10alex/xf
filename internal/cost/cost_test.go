@@ -46,7 +46,8 @@ type fakeBQ struct {
 	dryRuns    map[string]*warehouse.Check
 	failures   map[string]error
 	partitions map[string]*warehouse.Partition
-	asked      []string // SQL dry run, in order
+	unread     map[string]error // tables whose partitioning can't be read
+	asked      []string         // SQL dry run, in order
 	lookups    map[string]int
 }
 
@@ -70,7 +71,7 @@ func (f *fakeBQ) partition(_ context.Context, t warehouse.TableRef) (*warehouse.
 		f.lookups = map[string]int{}
 	}
 	f.lookups[t.Table]++
-	return f.partitions[t.Table], nil
+	return f.partitions[t.Table], f.unread[t.Table]
 }
 
 func precise(bytes int64, tables ...string) *warehouse.Check {
@@ -1034,7 +1035,7 @@ func TestRunLeavesOutPreOperationsDMLItMayNotWrite(t *testing.T) {
 	}
 	text := Text(r, Options{})
 	for _, want := range []string{
-		"✓ declared ¹   2.00 GiB", "✓ snap ²       1.00 GiB",
+		"✓ declared ¹   ≥ 2.00 GiB", "✓ snap ²       ≥ 1.00 GiB",
 		"\n¹ DML in pre_operations left out: dry running it needs bigquery.tables.updateData on marts.log\n² DML in pre_operations left out: dry running it needs bigquery.tables.updateData on its own table\n",
 		"? marts.purge  dry run failed: it writes to marts.snap, and BigQuery checks bigquery.tables.updateData on it even in a dry run",
 	} {
@@ -1050,6 +1051,70 @@ func TestRunLeavesOutPreOperationsDMLItMayNotWrite(t *testing.T) {
         "table": "acme.marts.snap",
         "permission": "bigquery.tables.updateData"
       }`) {
+		t.Errorf("JSON %v:\n%s", err, data)
+	}
+}
+
+// An estimate without an action's DML is a lower bound: a size limit it is
+// within says so, and FailOnUnestimated fails on it.
+func TestLeftOutDMLIsNotAWholeEstimate(t *testing.T) {
+	snap := action("snap", project.KindTable, "select 1")
+	snap.PreOps = []string{"DELETE FROM `acme.marts.snap` WHERE true"}
+	bq := &fakeBQ{
+		dryRuns: map[string]*warehouse.Check{snap.Query: precise(gib)},
+		failures: map[string]error{"DELETE FROM `acme.marts.snap` WHERE true;\nselect 1;": &warehouse.APIError{Status: 403,
+			Message: "Access Denied: Table acme:marts.snap: Permission bigquery.tables.updateData denied on table acme:marts.snap (or it may not exist)."}},
+	}
+	r, err := Run(context.Background(), changed(changes.ReasonNew, snap), Head{Graph: graph(snap)}, Deps{DryRun: bq.dryRun}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := find(t, r, "snap"); a.LeftOutDML == nil || a.Estimate == nil || a.Estimate.Accuracy != warehouse.AccuracyLowerBound {
+		t.Fatalf("snap %+v, want a lower bound without its DML", a)
+	}
+	size := Options{Threshold: 2 * gib}
+	if got := GateLine(r, size); r.GateTripped(size) || got != "Gate passed: 1.00 GiB is within the limit of 2.00 GiB (1 action estimated without the DML in pre_operations)" {
+		t.Errorf("size gate: %q", got)
+	}
+	whole := Options{FailOnUnestimated: true}
+	if got := GateLine(r, whole); !r.GateTripped(whole) || got != "Gate failed: 1 action estimated without the DML in pre_operations" {
+		t.Errorf("unestimated gate: %q", got)
+	}
+}
+
+// A table whose partitioning can't be read isn't taken as unpartitioned: the
+// action says it wasn't checked, and FailOnUnfiltered fails on it.
+func TestUnreadPartitioningIsNotUnpartitioned(t *testing.T) {
+	reads := action("reads", project.KindTable, "select id from `acme.raw.events`")
+	plain := action("plain", project.KindTable, "select id from raw.customers")
+	bq := &fakeBQ{
+		dryRuns: map[string]*warehouse.Check{reads.Query: precise(gib, "events"), plain.Query: precise(gib, "customers")},
+		unread:  map[string]error{"events": &warehouse.APIError{Status: 403, Message: "Access Denied: Table acme:raw.events"}},
+	}
+	r, err := Run(context.Background(), changed(changes.ReasonNew, reads, plain), Head{Graph: graph(reads, plain)},
+		Deps{DryRun: bq.dryRun, Partition: bq.partition}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []PartitionUnread{{Table: "acme.raw.events", Error: "Access Denied: Table acme:raw.events"}}
+	if a := find(t, r, "reads"); !reflect.DeepEqual(a.PartitionsUnread, want) || len(a.Unfiltered) != 0 || !a.NeedsAttention(Options{GrowthOver: tib}) {
+		t.Errorf("reads %+v, want %+v", a, want)
+	}
+	if a := find(t, r, "plain"); len(a.PartitionsUnread) != 0 {
+		t.Errorf("plain %+v", a)
+	}
+	o := Options{FailOnUnfiltered: true}
+	if got := GateLine(r, o); !r.GateTripped(o) || got != "Gate failed: 1 query not checked for a partition filter" {
+		t.Errorf("gate: %q", got)
+	}
+	note := "partition filter not checked: couldn't read the partitioning of raw.events (Access Denied: Table acme:raw.events)"
+	if text := Text(r, Options{}); !strings.Contains(text, note) {
+		t.Errorf("Text:\n%s", text)
+	}
+	if md := Markdown(r, Options{}); !strings.Contains(md, "⚠️ "+note) {
+		t.Errorf("Markdown:\n%s", md)
+	}
+	if data, err := JSON(r, o); err != nil || !strings.Contains(string(data), `"kind": "partition_filter_not_checked"`) || !strings.Contains(string(data), `"unfilteredExceeded": true`) {
 		t.Errorf("JSON %v:\n%s", err, data)
 	}
 }

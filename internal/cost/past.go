@@ -75,6 +75,9 @@ type PastRun struct {
 	// Unfiltered are upstream partitioned or clustered tables whose key column
 	// this model's compiled SQL never names.
 	Unfiltered []Unfiltered `json:"unfiltered,omitempty"`
+	// PartitionsUnread are upstream tables whose partition and clustering
+	// columns couldn't be read.
+	PartitionsUnread []PartitionUnread `json:"partitionsUnread,omitempty"`
 }
 
 // WarehouseLabel formats Warehouse with its size and serverless flag when
@@ -130,6 +133,21 @@ func (p *PastRuns) UnfilteredCount() int {
 	n := 0
 	for _, r := range p.Runs {
 		if len(r.Unfiltered) > 0 {
+			n++
+		}
+	}
+	return n
+}
+
+// PartitionsUnreadCount returns how many models in p read a table whose
+// partition and clustering columns couldn't be read.
+func (p *PastRuns) PartitionsUnreadCount() int {
+	if p == nil {
+		return 0
+	}
+	n := 0
+	for _, r := range p.Runs {
+		if len(r.PartitionsUnread) > 0 {
 			n++
 		}
 	}
@@ -247,7 +265,7 @@ func pastSummary(r *Report, o Options) (line, verdict string) {
 		return "Nothing to show: the branch changes no model.", ""
 	case r.GateTripped(o):
 		verdict = VerdictFix
-	case p.UnfilteredCount() > 0:
+	case p.UnfilteredCount() > 0 || p.PartitionsUnreadCount() > 0:
 		verdict = VerdictReview
 	}
 	return PastTotalLine(r), verdict
@@ -302,6 +320,9 @@ func pastText(r *Report, o Options) string {
 		for _, u := range run.Unfiltered {
 			notes = append(notes, o.paint("missing partition/cluster filter: "+u.Column+" on "+impact.ShortTable(u.Table), ansiYellow))
 		}
+		for _, u := range run.PartitionsUnread {
+			notes = append(notes, o.paint(u.Note(), ansiYellow))
+		}
 		b.WriteString(textNotes(notes, o) + "\n")
 	}
 	if line := GateLine(r, o); line != "" {
@@ -345,12 +366,18 @@ func pastMarkdown(r *Report, o Options) string {
 		for _, u := range run.Unfiltered {
 			parts = append(parts, fmt.Sprintf("⚠️ no partition/cluster filter: `%s` of `%s`", cell(u.Column), cell(impact.ShortTable(u.Table))))
 		}
+		for _, u := range run.PartitionsUnread {
+			parts = append(parts, "⚠️ "+cell(u.Note()))
+		}
 		return strings.Join(parts, " · ")
 	}
 	noRunCell := func(run PastRun) string {
 		parts := []string{run.NoRunText(p)}
 		for _, u := range run.Unfiltered {
 			parts = append(parts, fmt.Sprintf("⚠️ no partition/cluster filter: `%s` of `%s`", cell(u.Column), cell(impact.ShortTable(u.Table))))
+		}
+		for _, u := range run.PartitionsUnread {
+			parts = append(parts, "⚠️ "+cell(u.Note()))
 		}
 		return strings.Join(parts, " · ")
 	}

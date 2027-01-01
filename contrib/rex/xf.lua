@@ -227,7 +227,11 @@ local function models(report, fail_on)
       flag(m, "WARN", "cost not estimated: " .. a.error)
     end
     for _, w in ipairs(a.warnings or {}) do
-      flag(m, "WARN", ("no partition filter on %s.%s"):format(w.table, w.column))
+      if w.kind == "partition_filter_not_checked" then
+        flag(m, "WARN", "partition filter not checked on " .. w.table)
+      else
+        flag(m, "WARN", ("no partition filter on %s.%s"):format(w.table, w.column))
+      end
     end
     -- What xf cost --attention lists: a run growing by 1 GiB or more.
     local growth = a.deltaBytes or a.bytes
