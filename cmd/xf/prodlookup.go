@@ -14,8 +14,8 @@ import (
 	"github.com/ashish10alex/xf/internal/gcpauth"
 )
 
-// repoLookupTimeout is how long looking a project up in the Dataform API
-// may take, so being offline doesn't hold xf init or the prod form up.
+// repoLookupTimeout is how long asking the Dataform API of a project may
+// take, so being offline doesn't hold xf init or the prod form up.
 const repoLookupTimeout = 30 * time.Second
 
 // repoAPI is what a repoLookup asks the Dataform API (dataformapi.Client).
@@ -31,8 +31,11 @@ type repoLookup struct {
 	// project is the GCP project the repository is looked for in.
 	project func(ctx context.Context) (string, error)
 	connect func(ctx context.Context) (repoAPI, error)
-	// api is connect's, once it has been called.
+	// in is project's answer and api connect's, once they have been asked.
+	in  string
 	api repoAPI
+	// timeout is in place of repoLookupTimeout, for tests.
+	timeout time.Duration
 }
 
 // newRepoLookup looks in project, or when that is "" in the one the
@@ -76,44 +79,52 @@ func gcpProject(ctx context.Context, root string, settings config.Loaded) (strin
 // locations are the project looked in and the locations in it that have
 // the repository name.
 func (l *repoLookup) locations(ctx context.Context, name string) (project string, found []string, err error) {
-	ctx, cancel := context.WithTimeout(ctx, repoLookupTimeout)
-	defer cancel()
-	if project, err = l.open(ctx); err != nil {
-		return "", nil, err
-	}
-	if found, err = l.api.FindRepository(ctx, project, name); err != nil {
-		return project, nil, lookupError(err)
-	}
-	return project, found, nil
+	err = l.ask(ctx, func(ctx context.Context) error {
+		found, err = l.api.FindRepository(ctx, l.in, name)
+		return err
+	})
+	return l.in, found, err
 }
 
 // releases are the release configurations of the repository name in
 // location that aren't disabled, and the names of those that are.
-func (l *repoLookup) releases(ctx context.Context, name, location string) ([]dataformapi.ProdRelease, []string, error) {
-	ctx, cancel := context.WithTimeout(ctx, repoLookupTimeout)
-	defer cancel()
-	project, err := l.open(ctx)
-	if err != nil {
-		return nil, nil, err
-	}
-	found, disabled, err := l.api.ProdReleases(ctx, dataformapi.Repository{Project: project, Location: location, Name: name})
-	if err != nil {
-		return nil, nil, lookupError(err)
-	}
-	return found, disabled, nil
+func (l *repoLookup) releases(ctx context.Context, name, location string) (found []dataformapi.ProdRelease, disabled []string, err error) {
+	err = l.ask(ctx, func(ctx context.Context) error {
+		found, disabled, err = l.api.ProdReleases(ctx, dataformapi.Repository{Project: l.in, Location: location, Name: name})
+		return err
+	})
+	return found, disabled, err
 }
 
-func (l *repoLookup) open(ctx context.Context) (project string, err error) {
-	if project, err = l.project(ctx); err != nil {
-		return "", lookupError(err)
-	}
-	if l.api == nil {
-		if l.api, err = l.connect(ctx); err != nil {
-			l.api = nil
-			return "", lookupError(err)
+// ask calls the API with f once the project and the client are known. Only
+// the API is held to repoLookupTimeout: finding the project can take a
+// compile, which isn't the API being slow.
+func (l *repoLookup) ask(ctx context.Context, f func(ctx context.Context) error) error {
+	if l.in == "" {
+		project, err := l.project(ctx)
+		if err != nil {
+			return firstLine(err)
 		}
+		l.in = project
 	}
-	return project, nil
+	ctx, cancel := context.WithTimeout(ctx, cmp.Or(l.timeout, repoLookupTimeout))
+	defer cancel()
+	if l.api == nil {
+		api, err := l.connect(ctx)
+		if err != nil {
+			return lookupError(err)
+		}
+		l.api = api
+	}
+	if err := f(ctx); err != nil {
+		return lookupError(err)
+	}
+	return nil
+}
+
+func firstLine(err error) error {
+	line, _, _ := strings.Cut(err.Error(), "\n")
+	return errors.New(line)
 }
 
 // lookupError is err as one line, with how to sign in when that is what
@@ -125,8 +136,7 @@ func lookupError(err error) error {
 	if errors.Is(err, context.DeadlineExceeded) {
 		return errors.New("the Dataform API didn't answer in time")
 	}
-	line, _, _ := strings.Cut(err.Error(), "\n")
-	return errors.New(line)
+	return firstLine(err)
 }
 
 // prodSuggester finds the release configurations xf web's prod form

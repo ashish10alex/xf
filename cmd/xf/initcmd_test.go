@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ashish10alex/xf/internal/config"
 	"github.com/ashish10alex/xf/internal/dataformapi"
@@ -126,7 +127,7 @@ func TestInitSuggestsTheOneReleaseConfiguration(t *testing.T) {
   Base branch    main             origin/HEAD
   Repository     orders           europe-west2, the origin remote's name, found in acme-dev
 
-Save to .xf/config.json? [Y/n/edit] Saved. Commit the file so your team uses the same settings.
+Save to ` + config.ProjectFile + `? [Y/n/edit] Saved. Commit the file so your team uses the same settings.
 
 Next, on a branch: xf impact
 `
@@ -170,6 +171,7 @@ func TestInitAnswers(t *testing.T) {
 		{"two regions", &fakeRepoAPI{regions: []string{"us-central1", "europe-west2"}, releases: []dataformapi.ProdRelease{production}}, "2\ny\n",
 			[]string{locLine, repoLine, branchLine, prodLine}, "more than one region"},
 		{"edit", oneRegion(production), "edit\nacme-other\ndevelop\n\n-\ny\n", []string{repoLine, `"defaultBranch": "develop"`, `"prodCompilerOptions": "--default-database=acme-other"`}, "Base branch [main]"},
+		{"edit: - leaves each unset", oneRegion(production), "edit\n-\n\n-\n-\ny\n", []string{branchLine}, "Prod project   skipped"},
 		{"edit keeps with enter", oneRegion(production), "e\n\n\n\n\ny\n", []string{locLine, repoLine, branchLine, prodLine}, ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -275,7 +277,7 @@ func TestInitKeepsTheFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantFile(t, root, `"runMode": "api"`, locLine, repoLine, `"defaultBranch": "develop"`, prodLine, `"team": {"x": 1}`)
-	for _, want := range []string{"already sets:", "defaultBranch   develop", "Add to .xf/config.json? [Y/n/edit]"} {
+	for _, want := range []string{"already sets:", "defaultBranch   develop", "Add to " + config.ProjectFile + "? [Y/n/edit]"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("printed\n%s\nwithout %q", out, want)
 		}
@@ -322,6 +324,77 @@ func TestInitKeepsTheFile(t *testing.T) {
 	if !strings.Contains(out.String(), "which also sets: runMode, team") {
 		t.Errorf("--force printed\n%s", out)
 	}
+}
+
+// With nothing to put in its place, --force leaves the file and fails.
+func TestInitForceWithNothingToSave(t *testing.T) {
+	for _, answers := range []string{"", "skip\n"} {
+		root := initProject(t, false)
+		const old = `{"runMode": "api", "prodCompilerOptions": "--schema-suffix=x"}`
+		if _, err := config.SetProjectKey(root, config.KeyRunMode, "api"); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, config.ProjectFile), []byte(old), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		s, out := testInit(root, nil, answers)
+		s.force = true
+		if err := s.run(context.Background()); err == nil || err.Error() != "nothing to save" {
+			t.Errorf("err = %v", err)
+		}
+		if got := projectFile(t, root); got != old {
+			t.Errorf("the file is now %s", got)
+		}
+		if strings.Contains(out.String(), "replaces") || strings.Contains(out.String(), "Saved") {
+			t.Errorf("printed\n%s", out)
+		}
+	}
+	// Without --force the file is kept, which is no error.
+	root := initProject(t, false)
+	if _, err := config.SetProjectKey(root, config.KeyRunMode, "api"); err != nil {
+		t.Fatal(err)
+	}
+	s, out := testInit(root, nil, "")
+	if err := s.run(context.Background()); err != nil || !strings.Contains(out.String(), "Nothing to add") {
+		t.Errorf("%v\n%s", err, out)
+	}
+}
+
+// The project, which can take a compile, is asked for once, and its time
+// isn't the API's.
+func TestRepoLookupAsksForTheProjectOnce(t *testing.T) {
+	asked := 0
+	look := &repoLookup{timeout: 20 * time.Millisecond,
+		project: func(ctx context.Context) (string, error) {
+			asked++
+			if _, ok := ctx.Deadline(); ok {
+				t.Error("finding the project has the API's deadline")
+			}
+			return "acme-dev", nil
+		},
+		connect: func(context.Context) (repoAPI, error) { return oneRegion(production), nil }}
+	ctx := context.Background()
+	if project, found, err := look.locations(ctx, "orders"); err != nil || project != "acme-dev" || len(found) != 1 {
+		t.Errorf("locations = %s %v %v", project, found, err)
+	}
+	if releases, _, err := look.releases(ctx, "orders", "europe-west2"); err != nil || len(releases) != 1 {
+		t.Errorf("releases = %v %v", releases, err)
+	}
+	if asked != 1 {
+		t.Errorf("the project was asked for %d times", asked)
+	}
+	look.api = slowRepoAPI{}
+	if _, _, err := look.locations(ctx, "orders"); err == nil || err.Error() != "the Dataform API didn't answer in time" {
+		t.Errorf("a slow API: %v", err)
+	}
+}
+
+// slowRepoAPI never answers.
+type slowRepoAPI struct{ repoAPI }
+
+func (slowRepoAPI) FindRepository(ctx context.Context, _, _ string) ([]string, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
 }
 
 // The file the team shares takes nothing from the user's own.

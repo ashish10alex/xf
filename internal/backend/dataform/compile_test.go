@@ -1,6 +1,9 @@
 package dataform
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 )
@@ -44,6 +47,41 @@ func TestJoinOptionsReadsBack(t *testing.T) {
 		}
 		if back, err := SplitOptions(got); err != nil || !slices.Equal(back, c.args) {
 			t.Errorf("%s reads back as %q, %v, want %q", got, back, err, c.args)
+		}
+	}
+}
+
+// The cases xf web's prod form is tested with too (prod-options.test.js),
+// so both write and read the same options.
+func TestOptionsAsThePageHasThem(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "web", "jstest", "options-cases.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases struct {
+		Values []struct{ Value, Written string }
+		Splits []struct {
+			Options string
+			Args    []string // nil for options that can't be read
+		}
+	}
+	if err := json.Unmarshal(data, &cases); err != nil || len(cases.Values) == 0 || len(cases.Splits) == 0 {
+		t.Fatalf("%d values, %d splits, %v", len(cases.Values), len(cases.Splits), err)
+	}
+	for _, c := range cases.Values {
+		arg := "--default-schema=" + c.Value
+		got := JoinOptions([]string{arg})
+		if got != "--default-schema="+c.Written {
+			t.Errorf("%s is written %s, want %s", c.Value, got, c.Written)
+		}
+		if back, err := SplitOptions(got); err != nil || !slices.Equal(back, []string{arg}) {
+			t.Errorf("%s reads back as %q, %v", got, back, err)
+		}
+	}
+	for _, c := range cases.Splits {
+		got, err := SplitOptions(c.Options)
+		if (err != nil) != (c.Args == nil) || !slices.Equal(got, c.Args) {
+			t.Errorf("%q splits into %q, %v, want %q", c.Options, got, err, c.Args)
 		}
 	}
 }

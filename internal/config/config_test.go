@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -192,26 +193,76 @@ func TestUserDir(t *testing.T) {
 	}
 }
 
-func TestWrite(t *testing.T) {
+func TestSetProjectKeys(t *testing.T) {
 	f := newFixture(t)
 	s := Settings{DataformRepo: "my_repo", DataformLocation: "europe-west2"}
-	path, err := Write(f.root, s, false)
+	values := map[string]string{KeyDataformRepo: "my_repo", KeyDataformLocation: "europe-west2", KeyProdCompilerOptions: ""}
+	path, err := SetProjectKeys(f.root, values, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	data, _ := os.ReadFile(path)
-	want := "{\n  \"dataformLocation\": \"europe-west2\",\n  \"dataformRepo\": \"my_repo\"\n}\n"
-	if string(data) != want {
+	want := "{\n  \"dataformLocation\": \"europe-west2\",\n  \"dataformRepo\": \"my_repo\",\n  \"prodCompilerOptions\": \"\"\n}\n"
+	if data, _ := os.ReadFile(path); string(data) != want {
 		t.Errorf("wrote:\n%s\nwant:\n%s", data, want)
 	}
 	if l, err := f.load(nil); err != nil || l.Settings != s {
 		t.Errorf("read back %+v, %v", l.Settings, err)
 	}
-	if _, err := Write(f.root, Settings{DataformRepo: "x"}, false); !errors.Is(err, os.ErrExist) {
-		t.Errorf("second write: err = %v, want ErrExist", err)
+
+	const old = `{"runMode": "api", "mine": 1}`
+	f.write(t, path, old)
+	if _, err := SetProjectKeys(f.root, map[string]string{KeyDataformRepo: "x", "nope": "x"}, true); err == nil {
+		t.Error("an unknown key was written")
 	}
-	if _, err := Write(f.root, Settings{DataformRepo: "x"}, true); err != nil {
-		t.Errorf("forced write: %v", err)
+	if data, _ := os.ReadFile(path); string(data) != old {
+		t.Errorf("a refused write left:\n%s", data)
+	}
+	if _, err := SetProjectKeys(f.root, map[string]string{KeyDataformRepo: "x"}, false); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(path); string(data) != "{\n  \"runMode\": \"api\",\n  \"dataformRepo\": \"x\",\n  \"mine\": 1\n}\n" {
+		t.Errorf("added to:\n%s", data)
+	}
+	// Replacing works on a file that can't be read as an object, too.
+	f.write(t, path, "{broken")
+	if _, err := SetProjectKeys(f.root, map[string]string{KeyDataformRepo: "x"}, true); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(path); string(data) != "{\n  \"dataformRepo\": \"x\"\n}\n" {
+		t.Errorf("replaced by:\n%s", data)
+	}
+	if files, _ := os.ReadDir(filepath.Dir(path)); len(files) != 1 {
+		t.Errorf("left beside the file: %v", files)
+	}
+}
+
+// Writing a worktree's config, a link to its own copy (worktree.Link),
+// writes the copy and leaves the link.
+func TestWriteFileThroughLink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the config is a copy there, not a link")
+	}
+	dir := t.TempDir()
+	own, at := filepath.Join(dir, "own.json"), filepath.Join(dir, "config.json")
+	if err := os.WriteFile(own, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(own, at); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteFile(at, []byte(`{"tablePrefix":"wt"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if l, err := os.Readlink(at); err != nil || l != own {
+		t.Errorf("the link is %q, %v", l, err)
+	}
+	if b, _ := os.ReadFile(own); string(b) != `{"tablePrefix":"wt"}` {
+		t.Errorf("the copy is %q", b)
+	}
+	if fi, err := os.Stat(own); err != nil {
+		t.Error(err)
+	} else if fi.Mode().Perm() != 0o600 {
+		t.Errorf("its permissions are %v", fi.Mode())
 	}
 }
 

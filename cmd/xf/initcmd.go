@@ -29,7 +29,7 @@ import (
 var initKeys = []string{config.KeyProdCompilerOptions, config.KeyDefaultBranch, config.KeyDataformRepo, config.KeyDataformLocation}
 
 // runInit sets a Dataform project up for its team: it works out the
-// settings they share, and saves them to .xf/config.json (ADR 0055).
+// settings they share, and saves them to .xf/config.json (ADR 0056).
 func runInit(args []string) error {
 	fs := flag.NewFlagSet("xf init", flag.ContinueOnError)
 	force := fs.Bool("force", false, "replace an existing .xf/config.json rather than add to it")
@@ -59,9 +59,11 @@ prod setting only from --prod-compiler-options ('' when the default targets
 are prod) or --release-config, never one it only found, and says so.
 
 exit codes:
-  0  saved, or nothing was missing, or you answered no; settings left unset
-     are named and don't change the code
-  1  an error, or there is no file yet and nothing to save; nothing is saved`)
+  0  saved, or you answered no, or an existing file was kept as it is:
+     nothing was missing, or nothing could be worked out to add to it.
+     Settings left unset are named and don't change the code
+  1  an error, or nothing to save where there is no file yet or --force is
+     to replace it; nothing is saved, and an existing file stays`)
 	if help, err := parseArgs(fs, args); help || err != nil {
 		return err
 	}
@@ -188,6 +190,9 @@ func (s *initSetup) setUp(ctx context.Context) error {
 	}
 	for {
 		s.show()
+		if !s.anyKnown() {
+			break
+		}
 		if drops != "" {
 			s.printf("\n--force replaces %s, which also sets: %s\n", config.ProjectFile, drops)
 		}
@@ -197,9 +202,6 @@ func (s *initSetup) setUp(ctx context.Context) error {
 		verb := "Save"
 		if len(s.existing) > 0 {
 			verb = "Add"
-		}
-		if !s.anyKnown() {
-			break
 		}
 		s.printf("\n%s to %s? [Y/n/edit] ", verb, config.ProjectFile)
 		answer, err := s.line()
@@ -226,7 +228,7 @@ func (s *initSetup) setUp(ctx context.Context) error {
 		break
 	}
 	if !s.anyKnown() {
-		if hasFile {
+		if hasFile && !s.force {
 			s.printf("\nNothing to add; %s is as it was.\n", config.ProjectFile)
 			return nil
 		}
@@ -553,7 +555,7 @@ var gcpProjectID = regexp.MustCompile(`^([a-z0-9.-]+:)?[a-z][a-z0-9-]{4,28}[a-z0
 // prodAnswer reads an answer to where prod builds.
 func prodAnswer(answer string) (initValue, error) {
 	switch {
-	case strings.EqualFold(answer, "skip"):
+	case strings.EqualFold(answer, "skip") || answer == "-":
 		return initValue{from: "skipped"}, nil
 	case strings.EqualFold(answer, "default"):
 		return initValue{known: true, from: "your answer"}, nil
@@ -770,20 +772,15 @@ func prodParts(options string) (project, flags string) {
 	return project, dataform.JoinOptions(rest)
 }
 
-// save writes the settings found: into the file, or with --force in place
-// of it.
+// save writes the settings found in one step: into the file, or with
+// --force in place of it.
 func (s *initSetup) save() error {
-	if s.force {
-		if _, err := config.Write(s.root, config.Settings{}, true); err != nil {
-			return err
-		}
-	}
+	values := map[string]string{}
 	for _, k := range s.missing() {
 		if v := s.found[k]; v.known {
-			if _, err := config.SetProjectKey(s.root, k, v.value); err != nil {
-				return err
-			}
+			values[k] = v.value
 		}
 	}
-	return nil
+	_, err := config.SetProjectKeys(s.root, values, s.force)
+	return err
 }

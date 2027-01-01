@@ -27,35 +27,48 @@ function useProdNames() {
   return prodNames;
 }
 
-// prodReleases are the release configurations of the project's Dataform
-// repository, which the form suggests; asked for the first time a form that
-// wants them opens, and not waited for. A failed look asks again with the
-// next form.
+// prodReleases are the release configurations of the Dataform repository of
+// the project at releasesRoot, which the form suggests; asked for the first
+// time a form that wants them opens, and not waited for. A failed look asks
+// again with the next form. Each request has a number, so that only the
+// last one's answer counts, and that only in the project it asked for:
+// another project's prod must never be offered here.
 let prodReleases = null;
-let releasesFor = '';
+let releasesRoot = '';
+let releasesAsked = '';
+let releasesSeq = 0;
+
+const rootNow = () => (S.mode === 'project' && S.boot && S.boot.root) || '';
+
+// releasesNow are the open project's release configurations, null until
+// they are known.
+export const releasesNow = () => (prodReleases && releasesRoot === rootNow() ? prodReleases : null);
 
 export async function askReleases() {
-  const root = (S.boot && S.boot.root) || '';
-  if (S.mode !== 'project' || releasesFor === root) return prodReleases;
-  releasesFor = root;
-  prodReleases = null;
-  let v = { releases: null, why: 'not asked' };
+  const root = rootNow();
+  if (!root || releasesAsked === root) return;
+  const seq = ++releasesSeq;
+  releasesAsked = root;
+  if (prodReleases) { prodReleases = null; redraw(); }
+  let v = null;
   try { v = await get('/api/target/suggest'); } catch { /* the form works without them */ }
-  if (releasesFor !== root) return prodReleases;
+  if (seq !== releasesSeq) return; // a later request's answer is the one
+  if (!v || v.why || root !== rootNow()) releasesAsked = '';
+  if (!v || root !== rootNow()) return;
   prodReleases = v.releases;
-  if (v.why) releasesFor = '';
+  releasesRoot = root;
   redraw();
-  return prodReleases;
 }
 
 function useReleases(wanted) {
-  useEffect(() => { if (wanted) askReleases(); }, [wanted]);
-  return wanted ? prodReleases : null;
+  const root = rootNow();
+  useEffect(() => { if (wanted) askReleases(); }, [wanted, root]);
+  return wanted ? releasesNow() : null;
 }
 
 // Suggest offers releases to fill holder's boxes f from. Nothing is filled
-// in until one is picked.
-export function Suggest({ holder, f, releases, disabled, onInput }) {
+// in until one is picked. unset says empty boxes aren't saved (ProdForm).
+export function Suggest({ holder, f, releases, disabled, unset, onInput }) {
   const { offers, picked } = suggestions(releases, f);
   if (!offers.length) return null;
   const use = (r) => {
@@ -69,7 +82,8 @@ export function Suggest({ holder, f, releases, disabled, onInput }) {
     ${offers.map((r) => html`<div class="pf-note">
       ${picked === r ? '✓ from ' : ''}release configuration "${r.name}"${r.gitCommitish ? ' (' + r.gitCommitish + ')' : ''}: ${r.options
         ? html`<code>${r.options}</code>${picked !== r && html` <button class="link" disabled=${disabled} onMouseDown=${(e) => e.preventDefault()} onClick=${() => use(r)}>use</button>`}`
-        : 'builds the default targets, so leave the boxes empty'}
+        : unset ? 'builds the default targets: with the boxes empty, click “set: the default targets are prod”'
+          : 'builds the default targets, so leave the boxes empty'}
       ${r.noFlag && r.noFlag.length > 0 && html`<div class="warn">⚠ it also sets ${r.noFlag.join(', ')}, which dataform compile has no flag for</div>`}
     </div>`)}
   </div>`;
@@ -77,9 +91,12 @@ export function Suggest({ holder, f, releases, disabled, onInput }) {
 
 // prodFields are a form's boxes for options, kept on holder so a redraw
 // doesn't lose what was typed: holder.fields, and holder.more for whether
-// more flags is open.
+// more flags is open. They are of the project open then: another's start
+// again from its own options.
 export function prodFields(holder, options) {
-  if (!holder.fields) {
+  const root = rootNow();
+  if (!holder.fields || holder.root !== root) {
+    holder.root = root;
     holder.fields = splitOptions(options || '');
     holder.more = !!holder.fields.more;
   }
@@ -122,7 +139,7 @@ export function ProdForm({ holder, options, disabled, focus, unset, suggest, onI
         </label>`
       : html`<button class="link pf-more" disabled=${disabled} onMouseDown=${(e) => e.preventDefault()}
           onClick=${() => { holder.more = holder.focusMore = true; redraw(); }}>▸ more flags</button>`}
-    <${Suggest} holder=${holder} f=${f} releases=${releases} disabled=${disabled} onInput=${onInput} />
+    <${Suggest} holder=${holder} f=${f} releases=${releases} disabled=${disabled} unset=${unset} onInput=${onInput} />
     ${(empty || same) && html`<div class=${'pf-note' + (same ? ' warn' : '')}>
       ${empty ? 'all empty: the default targets are prod' : ''}${empty && same ? ' · ' : ''}${same ? '⚠ prod names the same tables as dev' : ''}
     </div>`}

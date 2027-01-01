@@ -41,7 +41,8 @@ It only reads from GCP, and doesn't copy your own `~/.config/xf/config.json` int
 An existing file is kept: `xf init` shows what it sets and offers only the keys it lacks. `--force` replaces it.
 
 Without a terminal, in CI, or with `--yes`, it asks nothing and saves what it found, except a prod setting no flag gave: it prints that one and leaves it unset.
-It exits 0 when it saved, when nothing was missing or when you answered no, and 1 on an error or when there is no file yet and nothing to save.
+It exits 0 when it saved, when you answered no, or when it kept an existing file as it is because nothing was missing or nothing could be worked out to add.
+It exits 1 on an error, or with nothing to save where there is no file yet or `--force` is to replace it; an existing file then stays.
 It works on Dataform projects only.
 
 ## API runs

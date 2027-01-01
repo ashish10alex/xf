@@ -28,7 +28,7 @@ A user had to know Dataform's flag names to say what is usually one thing, the p
 
 The TUI keeps its text prompt.
 
-Amended by [ADR 0055](0055-xf-init-sets-the-team-up.md): the form offers the repository's release configurations.
+Amended by [ADR 0056](0056-xf-init-sets-the-team-up.md): the form offers the repository's release configurations.
 
 ## Why
 

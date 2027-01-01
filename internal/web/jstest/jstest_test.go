@@ -28,7 +28,7 @@ func TestJS(t *testing.T) {
 	var tests []string
 	for _, dir := range []string{"assets", "jstest"} {
 		err := filepath.WalkDir(filepath.Join("..", dir), func(path string, d os.DirEntry, err error) error {
-			if err != nil || d.IsDir() || !strings.HasSuffix(path, "js") {
+			if err != nil || d.IsDir() || !strings.HasSuffix(path, "js") && !strings.HasSuffix(path, ".json") {
 				return err
 			}
 			if _, err := os.ReadFile(path); err != nil {
