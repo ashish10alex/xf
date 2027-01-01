@@ -519,6 +519,10 @@ type ReaderContext struct {
 	// readers of the base's SQL, which a branch can move onto another
 	// table. nil means every reader still does.
 	Reads func(reader, table string) bool
+	// PassesOn says whether r, an action this branch changes, may take
+	// table's column without naming it: with a SELECT *, say. nil means none
+	// does.
+	PassesOn func(r Reader, table, column string) bool
 }
 
 // projectReaders is ctx.ProjectReaders of table and column, or nil.
@@ -542,7 +546,17 @@ func isIdentChar(b byte) bool {
 // `dataset`.`table`. Only a hint: an alias or a SELECT * can make it wrong
 // either way.
 func Mentions(sql, identifier string) bool {
-	sql = project.StripSQL(sql, project.StripOptions{BlankSingleStrings: true})
+	return mentions(project.StripSQL(sql, project.StripOptions{BlankSingleStrings: true}), identifier)
+}
+
+// mentionsDynamic is Mentions, looking in the string literals too of SQL
+// that runs some with EXECUTE IMMEDIATE.
+func mentionsDynamic(sql, identifier string) bool {
+	return Mentions(sql, identifier) ||
+		usesExecuteImmediate(sql) && mentions(project.StripSQL(sql, project.StripOptions{}), identifier)
+}
+
+func mentions(sql, identifier string) bool {
 	parts := strings.Split(identifier, ".")
 	for i, p := range parts {
 		parts[i] = regexp.QuoteMeta(p)
@@ -624,7 +638,7 @@ func AnnotateReader(link lineage.ColumnLink, name string, ctx ReaderContext, als
 	if ctx.Changed[table] {
 		r.ChangedOnBranch = true
 		if sql, ok := ctx.SQLOf(table); ok {
-			if slices.ContainsFunc(append([]string{name}, also...), func(n string) bool { return Mentions(sql, n) }) {
+			if slices.ContainsFunc(append([]string{name}, also...), func(n string) bool { return mentionsDynamic(sql, n) }) {
 				r.StillNamed = true
 			} else {
 				r.ProbablyUpdated = true
@@ -646,6 +660,11 @@ func ImpactReaders(links []lineage.ColumnLink, table, name string, ctx ReaderCon
 			// It names the column, but of another table: the branch
 			// moved it off this one.
 			r.StillNamed, r.ProbablyUpdated = false, true
+		}
+		if r.ProbablyUpdated && ctx.PassesOn != nil && (ctx.Reads == nil || ctx.Reads(r.Table, table)) && ctx.PassesOn(r, table, name) {
+			// Not naming the column says nothing of a reader that wouldn't:
+			// it stays one to look at, unless a dry run settles it.
+			r.ProbablyUpdated = false
 		}
 		if l.Consumer != nil {
 			readers = append(readers, r)
@@ -1041,6 +1060,8 @@ func ReaderNote(r Reader) string {
 		note = "still names it"
 	case r.FilePath == "":
 		return "outside the project"
+	case r.RenamedFrom == "" && r.ChangedOnBranch && r.PassThrough:
+		return "SELECT * pass-through, changed here"
 	case r.RenamedFrom == "" && r.ChangedOnBranch:
 		return "changed here"
 	case r.PassThrough && r.RenamedFrom == "":

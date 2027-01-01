@@ -50,6 +50,48 @@ func otherTables(g *project.Graph, a *project.Action, table project.ActionID) ma
 	return out
 }
 
+// passesOn says whether sql, which a runs, may take column of table without
+// naming it: a SELECT * that hands it on or puts it in a UNION, or, for a
+// field of a STRUCT, a read of the whole STRUCT. via are the SELECT * hops
+// between table and a, when it reads table through them.
+func passesOn(g *project.Graph, a *project.Action, sql string, table project.ActionID, column string, via []string) bool {
+	top, _, nested := strings.Cut(column, ".")
+	others := otherTables(g, a, table)
+	for _, v := range via {
+		delete(others, strings.ToLower(v))
+	}
+	star := readStar(sql, top, others)
+	return star.Forwards || star.IntoUnion || nested && readsWholeStruct(sql, column)
+}
+
+// readsWholeStruct says whether sql names a STRUCT that the nested field
+// column is in, without going on to one of its fields: `address` or
+// `address.*` for address.zip, not `address.city`. An alias given with AS and
+// the list of a SELECT * EXCEPT(...) don't count.
+func readsWholeStruct(sql, column string) bool {
+	s := starScan{sql: project.StripSQL(sql, project.StripOptions{BlankSingleStrings: true, BlankDoubleStrings: true})}
+	s.toks = tokenizeDAGSQL(s.sql)
+	parts := strings.Split(strings.ToLower(column), ".")
+	for i := 0; i < len(s.toks); i++ {
+		if s.is(i, "except", "exclude") && i > 0 && s.toks[i-1].text == "*" && i+1 < len(s.toks) && s.toks[i+1].text == "(" {
+			i = s.closing(i+1, len(s.toks))
+			continue
+		}
+		if s.toks[i].text != parts[0] || i > 0 && s.is(i-1, "as") {
+			continue
+		}
+		n := 1 // how many of parts are named from here
+		for n < len(parts) && i+2 < len(s.toks) && s.toks[i+1].text == "." && s.toks[i+2].text == parts[n] {
+			i, n = i+2, n+1
+		}
+		field := i+2 < len(s.toks) && s.toks[i+1].text == "." && s.toks[i+2].text != "*"
+		if n < len(parts) && !field {
+			return true
+		}
+	}
+	return false
+}
+
 type starScan struct {
 	sql       string
 	toks      []dagToken

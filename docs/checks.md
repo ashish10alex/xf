@@ -22,6 +22,9 @@ The terminal draws the same ledger, with words for the marks.
 
 A reader this branch changes that still names a dropped column may only name it: as an alias of a new column, say.
 So xf dry runs it, with the changed table swapped for the query the branch builds it with, and lets BigQuery resolve the names: when the dry run passes the reader no longer reads the column ("no longer reads it (dry run passes)"), and when BigQuery can't find the column it does ("still reads it (dry run fails)").
+An incremental table in Dataform has its incremental query dry run too, when that names the column.
+One that doesn't name the column is taken as updated, unless it may take it unnamed: through a `SELECT *`, or by reading the whole `STRUCT` a dropped field is in.
+Then it stays to be looked at ("changed here"), unless dry runs before and after the change show that its own output loses no column.
 
 An action that is new on the branch is marked 🆕: with no table in BigQuery yet there is nothing to lose, so it isn't dry run ("new: nothing reads it yet", or "new: read by `x` on this branch" when another action of the branch reads it).
 When a table is already there, because someone ran the branch or an action deleted earlier is back, it is still compared ("new, its table is already there"), and marked as any changed table is.

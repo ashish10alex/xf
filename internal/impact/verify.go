@@ -48,9 +48,10 @@ type verifyTask struct {
 	column      string
 	kind        string // Dropped or TypeChanged
 	table       *project.Action
-	prodTable   string // existing warehouse table compared against (RenamedFrom's prod target when FromOld)
-	tableOnly   bool   // existing unchanged reader on a Dropped column, TableOnly or from compiled lineage
-	stillNamed  bool   // existing changed StillNamed reader on a Dropped column
+	prodTable   string   // existing warehouse table compared against (RenamedFrom's prod target when FromOld)
+	tableOnly   bool     // existing unchanged reader on a Dropped column, TableOnly or from compiled lineage
+	stillNamed  bool     // existing changed StillNamed reader on a Dropped column
+	via         []string // SELECT * hops between table and the reader, as Reader.Via
 }
 
 // readerChecks is what verifyReaders did, for coverage.projectReaders and
@@ -85,7 +86,8 @@ type verifyOutcome struct {
 // verifyReaders dry-runs in-repo readers of dropped and retyped columns with
 // the changed table swapped for its branch query:
 //   - Priority 1: changed in-repo readers that still name a dropped column
-//     (existing StillNamed verification).
+//     (existing StillNamed verification), or may take it without naming it
+//     (see passesOn).
 //   - Priority 2: open in-repo readers of non-widening retyped columns, plus
 //     unchanged in-repo readers of dropped columns that are TableOnly, or that
 //     compiled lineage found reading the changed table itself (it counts
@@ -164,7 +166,15 @@ func verifyReaders(ctx context.Context, tables []Table, g *project.Graph, branch
 					task := &verifyTask{
 						ti: ti, ci: ci, ris: []int{ri},
 						readerTable: r.Table, column: col.Column, kind: Dropped,
-						table: changed, prodTable: prodTable, stillNamed: true,
+						table: changed, prodTable: prodTable, stillNamed: true, via: r.Via,
+					}
+					queued[k] = task
+					p1 = append(p1, task)
+				} else if isDrop && r.ChangedOnBranch {
+					task := &verifyTask{
+						ti: ti, ci: ci, ris: []int{ri},
+						readerTable: r.Table, column: col.Column, kind: Dropped,
+						table: changed, prodTable: prodTable, via: r.Via,
 					}
 					queued[k] = task
 					p1 = append(p1, task)
@@ -339,23 +349,28 @@ func verifyReaders(ctx context.Context, tables []Table, g *project.Graph, branch
 	return found
 }
 
-// readerBaseSQL returns the dry-run SQL of reader before swapping changed.
+// readerBaseSQL returns the dry-run SQL of reader before swapping changed: of
+// its full rebuild, or, when incremental, of its incremental run.
 // A property graph has none to swap in: its tables must be names, not queries.
-func readerBaseSQL(reader string, changed *project.Action, g *project.Graph, opts project.DryRunOptions) (a *project.Action, proj, location, reads string, ok bool) {
+func readerBaseSQL(reader string, changed *project.Action, g *project.Graph, opts project.DryRunOptions, incremental bool) (a *project.Action, proj, location, reads string, ok bool) {
 	a = g.Actions[project.ActionID(reader)]
 	if a == nil || a.Kind == project.KindOperation || a.Kind == project.KindPropertyGraph || changed.Query == "" {
 		return nil, "", "", "", false
 	}
-	queries := a.DryRunQueriesWith(opts) // the full rebuild: an incremental run reads the same columns and more of itself
+	variant, preOps, query := 0, a.PreOps, a.Query
+	if incremental {
+		variant, preOps, query = 1, a.IncrementalPreOps, a.IncrementalQuery
+	}
+	queries := a.DryRunQueriesWith(opts) // the full rebuild first
 	proj, location = g.DryRunTarget(a)
-	if len(queries) == 0 || proj == "" {
+	if len(queries) <= variant || proj == "" {
 		return nil, "", "", "", false
 	}
-	reads = queries[0].SQL
-	if !a.RawOps && !opts.DisablePreOps && callsProcedure(a.PreOps) {
+	reads = queries[variant].SQL
+	if !a.RawOps && !opts.DisablePreOps && callsProcedure(preOps) {
 		// A pass would prove nothing of the query that reads changed: it is
 		// dry run alone
-		reads = a.Query
+		reads = query
 	}
 	if callsProcedure([]string{reads}) || usesExecuteImmediate(reads) {
 		return nil, "", "", "", false
@@ -366,8 +381,8 @@ func readerBaseSQL(reader string, changed *project.Action, g *project.Graph, opt
 // prepareReaderSQL builds the dry-run SQL for reader with changed's references
 // (and other changed branch tables) swapped for their branch queries. Returns
 // false when the reader can't be safely dry-run verified.
-func prepareReaderSQL(reader string, changed *project.Action, g *project.Graph, branchChanged map[project.ActionID]bool, opts project.DryRunOptions) (a *project.Action, proj, location, sql string, ok bool) {
-	a, proj, location, reads, ok := readerBaseSQL(reader, changed, g, opts)
+func prepareReaderSQL(reader string, changed *project.Action, g *project.Graph, branchChanged map[project.ActionID]bool, opts project.DryRunOptions, incremental bool) (a *project.Action, proj, location, sql string, ok bool) {
+	a, proj, location, reads, ok := readerBaseSQL(reader, changed, g, opts, incremental)
 	if !ok {
 		return nil, "", "", "", false
 	}
@@ -388,22 +403,20 @@ func prepareReaderSQL(reader string, changed *project.Action, g *project.Graph, 
 
 // prepareControlSQL builds the control baseline SQL for reader: the same
 // branch SQL with every other changed branch table swapped, but reading changed
-// from its existing prod/target table (not changed.Query). Comparing swapped vs
-// control isolates the exact impact of changed's retype without drift, stale
+// from prodTable, its existing table (not changed.Query). Comparing swapped vs
+// control isolates the exact impact of changed's change without drift, stale
 // dev upstreams, or the reader's own branch edits.
-func prepareControlSQL(reader string, changed *project.Action, g *project.Graph, branchChanged map[project.ActionID]bool, deps Deps) (sql string, ok bool) {
-	a, _, _, reads, ok := readerBaseSQL(reader, changed, g, project.DryRunOptions{DisablePreOps: deps.DisablePreOps})
+func prepareControlSQL(reader string, changed *project.Action, prodTable string, g *project.Graph, branchChanged map[project.ActionID]bool, deps Deps, incremental bool) (sql string, ok bool) {
+	a, _, _, reads, ok := readerBaseSQL(reader, changed, g, project.DryRunOptions{DisablePreOps: deps.DisablePreOps}, incremental)
 	if !ok {
 		return "", false
 	}
 	sql = reads
-	if deps.ProdTarget != nil {
-		if prodChanged := deps.ProdTarget(string(changed.ID)); prodChanged != "" && prodChanged != string(changed.ID) {
-			var swapped bool
-			sql, swapped = replaceTableRefFor(g.Warehouse, sql, changed.Target, prodChanged)
-			if !swapped {
-				return "", false
-			}
+	if prodTable != "" && prodTable != string(changed.ID) {
+		var swapped bool
+		sql, swapped = replaceTableRefFor(g.Warehouse, sql, changed.Target, prodTable)
+		if !swapped {
+			return "", false
 		}
 	}
 	if len(branchChanged) > 1 {
@@ -439,41 +452,150 @@ func checkReader(ctx context.Context, reader, column string, changed *project.Ac
 	}, g, branchChanged, project.BigQuery, deps)
 }
 
+// checkDroppedReader is checkReader for the reader and column of c.
 func checkDroppedReader(ctx context.Context, c verifyTask, g *project.Graph, branchChanged map[project.ActionID]bool, wh string, deps Deps) string {
-	opts := project.DryRunOptions{DisablePreOps: deps.DisablePreOps}
-	a, proj, location, sql, ok := prepareReaderSQL(c.readerTable, c.table, g, branchChanged, opts)
-	if !ok {
-		return ""
+	a := g.Actions[project.ActionID(c.readerTable)]
+	checked, _ := checkDroppedVariant(ctx, c, g, branchChanged, wh, deps, false)
+	if checked != CheckedClear {
+		return checked
 	}
-	_, err := deps.DryRun(ctx, proj, location, sql)
-	if err != nil && isAccessDenied(err) && (wh == "" || wh == project.BigQuery) && !strings.Contains(c.column, ".") {
-		if stubSQL, stubOK := prepareDroppedStubSQL(c.readerTable, c.table, c.column, c.prodTable, g, branchChanged, opts); stubOK {
-			_, err = deps.DryRun(ctx, proj, location, stubSQL)
+	if c.tableOnly {
+		// Guard 1: SELECT * passes dry run while silently dropping the
+		// column from its own output schema.
+		if readStar(actionSQL(a), leafName(c.column), otherTables(g, a, c.table.ID)).Forwards {
+			return ""
 		}
-	}
-	switch {
-	case err == nil:
-		if c.tableOnly {
-			// Guard 1: SELECT * passes dry run while silently dropping the
-			// column from its own output schema.
-			leaf := c.column
-			if dot := strings.LastIndexByte(c.column, '.'); dot >= 0 {
-				leaf = c.column[dot+1:]
-			}
-			if readStar(actionSQL(a), leaf, otherTables(g, a, c.table.ID)).Forwards {
-				return ""
-			}
-			// Guard 2: incremental models may reference the column only in
-			// their incremental query/hooks, which the full rebuild didn't run.
-			if incrementalOnlyMentions(a, c.column) {
-				return ""
-			}
+		// Guard 2: incremental models may reference the column only in
+		// their incremental query/hooks, which the full rebuild didn't run.
+		if incrementalOnlyMentions(a, c.column) {
+			return ""
 		}
 		return CheckedClear
-	case missingColumn(errorText(err), c.column):
-		return CheckedReads
 	}
-	return ""
+	return checkDroppedIncremental(ctx, c, a, g, branchChanged, wh, deps)
+}
+
+// checkDroppedVariant dry runs the full rebuild of c's reader, or its
+// incremental run, with the changed table swapped. passed says the dry run
+// passed: one that did is still not CheckedClear when the reader's own output
+// loses a column, as a SELECT * does.
+func checkDroppedVariant(ctx context.Context, c verifyTask, g *project.Graph, branchChanged map[project.ActionID]bool, wh string, deps Deps, incremental bool) (checked string, passed bool) {
+	opts := project.DryRunOptions{DisablePreOps: deps.DisablePreOps}
+	a, proj, location, sql, ok := prepareReaderSQL(c.readerTable, c.table, g, branchChanged, opts, incremental)
+	if !ok {
+		return "", false
+	}
+	d, err := deps.DryRun(ctx, proj, location, sql)
+	if err != nil && isAccessDenied(err) && (wh == "" || wh == project.BigQuery) && !strings.Contains(c.column, ".") {
+		if stubSQL, stubOK := prepareDroppedStubSQL(c.readerTable, c.table, c.column, c.prodTable, g, branchChanged, opts, incremental); stubOK {
+			d, err = deps.DryRun(ctx, proj, location, stubSQL)
+		}
+	}
+	if err != nil {
+		if missingColumn(errorText(err), c.column) {
+			return CheckedReads, false
+		}
+		return "", false
+	}
+	query := a.Query
+	if incremental {
+		query = a.IncrementalQuery
+	}
+	if c.tableOnly || !passesOn(g, a, query, c.table.ID, c.column, c.via) {
+		return CheckedClear, true
+	}
+	if d == nil || len(d.Schema) == 0 {
+		return "", true // a script has no output to compare
+	}
+	if hasColumn(d.Schema, c.column) {
+		return CheckedClear, true // computed anew, beside the SELECT *
+	}
+	control, ok := prepareControlSQL(c.readerTable, c.table, c.prodTable, g, branchChanged, deps, incremental)
+	if !ok {
+		return "", true
+	}
+	before, err := deps.DryRun(ctx, proj, location, control)
+	if err != nil || before == nil || len(before.Schema) == 0 || !hasColumns(d.Schema, before.Schema) {
+		return "", true
+	}
+	return CheckedClear, true
+}
+
+// checkDroppedIncremental is what the incremental run of a, c's reader, says
+// once its full rebuild is clear: it may read the column where the rebuild
+// doesn't.
+func checkDroppedIncremental(ctx context.Context, c verifyTask, a *project.Action, g *project.Graph, branchChanged map[project.ActionID]bool, wh string, deps Deps) string {
+	if a.Kind != project.KindIncremental {
+		return CheckedClear
+	}
+	table := TablePath(string(c.table.ID))
+	names := func(sql string) bool {
+		return mentionsDynamic(sql, c.column) || mentionsDynamic(sql, leafName(c.column))
+	}
+	readsColumn := func(sql string) bool { return names(sql) && mentionsDynamic(sql, table) }
+	// Dry runs leave post_operations out
+	if slices.ContainsFunc(a.IncrementalPostOps, readsColumn) {
+		return ""
+	}
+	if !a.HasIncrementalVariant() || !incrementalOnlyMentions(a, c.column) && !passesOn(g, a, a.IncrementalQuery, c.table.ID, c.column, c.via) {
+		return CheckedClear
+	}
+	if !mentionsDynamic(strings.Join(append(slices.Clone(a.IncrementalPreOps), a.IncrementalQuery), "\n"), table) {
+		return CheckedClear
+	}
+	if checked, passed := checkDroppedVariant(ctx, c, g, branchChanged, wh, deps, true); passed || checked != "" {
+		if checked == CheckedClear && (a.RawOps || deps.DisablePreOps || callsProcedure(a.IncrementalPreOps)) && slices.ContainsFunc(a.IncrementalPreOps, readsColumn) {
+			return "" // the dry run left them out
+		}
+		return checked
+	}
+	// No telling, often because the reader's own table, which its incremental
+	// run reads, isn't built here: clear when what the incremental run adds to
+	// the rebuild, which passed, has nothing to do with the column.
+	added := addedWords(a.Query, a.IncrementalQuery)
+	if names(added) || mentionsDynamic(added, table) || strings.Contains(added, "*") || slices.ContainsFunc(a.IncrementalPreOps, readsColumn) {
+		return ""
+	}
+	return CheckedClear
+}
+
+// addedWords is sql without the words it starts and ends with as base does.
+func addedWords(base, sql string) string {
+	b, w := strings.Fields(codeOnly(base)), strings.Fields(codeOnly(sql))
+	for len(b) > 0 && len(w) > 0 && b[0] == w[0] {
+		b, w = b[1:], w[1:]
+	}
+	for len(b) > 0 && len(w) > 0 && b[len(b)-1] == w[len(w)-1] {
+		b, w = b[:len(b)-1], w[:len(w)-1]
+	}
+	return strings.Join(w, " ")
+}
+
+// leafName is the last part of a column's path: zip of address.zip.
+func leafName(column string) string {
+	return column[strings.LastIndexByte(column, '.')+1:]
+}
+
+// hasColumn says whether cols have the column at path, a STRUCT's field with
+// dots.
+func hasColumn(cols []warehouse.Column, path string) bool {
+	name, rest, nested := strings.Cut(path, ".")
+	return slices.ContainsFunc(cols, func(c warehouse.Column) bool {
+		return strings.EqualFold(c.Name, name) && (!nested || hasColumn(c.Fields, rest))
+	})
+}
+
+// hasColumns says whether cols have every column of want, and every field of
+// theirs, by name.
+func hasColumns(cols, want []warehouse.Column) bool {
+	for _, w := range want {
+		if !slices.ContainsFunc(cols, func(c warehouse.Column) bool {
+			return strings.EqualFold(c.Name, w.Name) && hasColumns(c.Fields, w.Fields)
+		}) {
+			return false
+		}
+	}
+	return true
 }
 
 // prepareDroppedStubSQL builds a fallback dry-run SQL for reader when swapping
@@ -481,11 +603,11 @@ func checkDroppedReader(ctx context.Context, c verifyTask, g *project.Graph, bra
 // it substitutes changed with `(SELECT * EXCEPT(<column>) FROM `prodTable`)`,
 // isolating the single dropped column being checked without needing access to
 // changed's upstream sources.
-func prepareDroppedStubSQL(reader string, changed *project.Action, column, prodTable string, g *project.Graph, branchChanged map[project.ActionID]bool, opts project.DryRunOptions) (string, bool) {
+func prepareDroppedStubSQL(reader string, changed *project.Action, column, prodTable string, g *project.Graph, branchChanged map[project.ActionID]bool, opts project.DryRunOptions, incremental bool) (string, bool) {
 	if column == "" || prodTable == "" {
 		return "", false
 	}
-	a, _, _, reads, ok := readerBaseSQL(reader, changed, g, opts)
+	a, _, _, reads, ok := readerBaseSQL(reader, changed, g, opts, incremental)
 	if !ok {
 		return "", false
 	}
@@ -514,11 +636,15 @@ func prepareDroppedStubSQL(reader string, changed *project.Action, column, prodT
 }
 
 func checkRetypeReader(ctx context.Context, reader string, changed *project.Action, g *project.Graph, branchChanged map[project.ActionID]bool, wh string, deps Deps) (string, []PropagatedType) {
-	a, proj, location, swappedSQL, ok := prepareReaderSQL(reader, changed, g, branchChanged, project.DryRunOptions{DisablePreOps: deps.DisablePreOps})
+	a, proj, location, swappedSQL, ok := prepareReaderSQL(reader, changed, g, branchChanged, project.DryRunOptions{DisablePreOps: deps.DisablePreOps}, false)
 	if !ok {
 		return "", nil
 	}
-	controlSQL, ok := prepareControlSQL(reader, changed, g, branchChanged, deps)
+	prodTable := ""
+	if deps.ProdTarget != nil {
+		prodTable = deps.ProdTarget(string(changed.ID))
+	}
+	controlSQL, ok := prepareControlSQL(reader, changed, prodTable, g, branchChanged, deps, false)
 	if !ok {
 		return "", nil
 	}

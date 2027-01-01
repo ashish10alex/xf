@@ -272,6 +272,8 @@ func Build(ctx context.Context, candidates []Candidate, src Readers, rctx Reader
 			// As the compile names it, and as a reader that names its prod
 			// table outright does
 			name, prod := TablePath(c.Table), TablePath(c.target())
+			rctx := rctx
+			rctx.PassesOn = nil // a table isn't read without naming it
 			lookups = append(lookups, func() {
 				links, err := src.TableReaders(ctx, c.target())
 				if err != nil {
@@ -676,8 +678,10 @@ func Run(ctx context.Context, res *changes.Result, g *project.Graph, deps Deps, 
 	}
 
 	changedTables := map[string]bool{}
+	newTables := map[string]bool{} // not renamed ones, which had readers' columns before
 	for _, c := range changed {
 		changedTables[string(c.ID)] = true
+		newTables[string(c.ID)] = c.IsNew() && c.RenamedFrom == ""
 	}
 	// Every deleted action, assertions and operations too: readers may be
 	// any of them.
@@ -716,7 +720,11 @@ func Run(ctx context.Context, res *changes.Result, g *project.Graph, deps Deps, 
 				}
 			}
 			sql := actionSQL(a)
-			return slices.ContainsFunc(names, func(n string) bool { return Mentions(sql, n) })
+			return slices.ContainsFunc(names, func(n string) bool { return mentionsDynamic(sql, n) })
+		},
+		PassesOn: func(r Reader, table, column string) bool {
+			a := g.Actions[project.ActionID(r.Table)]
+			return a != nil && !newTables[r.Table] && passesOn(g, a, actionSQL(a), project.ActionID(table), column, r.Via)
 		},
 		ProjectReaders: func(table, column string) []lineage.ColumnLink {
 			links := GraphReaders(g, table, column)
