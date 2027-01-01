@@ -33,7 +33,7 @@ type baseEvent struct {
 }
 
 // applyBase makes name the base and tells every page; the engine's
-// markers follow it once it is asked about it.
+// markers follow it once it is told (primeChanges).
 func (p *projectState) applyBase(name string) {
 	p.mu.Lock()
 	same := p.base == name
@@ -44,7 +44,10 @@ func (p *projectState) applyBase(name string) {
 	}
 	p.hub.send("base", baseEvent{DefaultBranch: name})
 	p.forgeCheck()
-	go p.followComparison()
+	p.primeChanges()
+	if p.deps.ChangedActions != nil {
+		go p.readComparison()
+	}
 }
 
 // branchChanges is how many changes the working tree of Head has: Models
@@ -116,12 +119,12 @@ func (p *projectState) headSettled(at time.Time) {
 }
 
 // readComparison reads what the checkout compares with and tells the pages.
-// It says whether the engine's Changed Actions are of something else. A read
-// the project's closing cut short says nothing and changes nothing. One that
-// failed otherwise, or took longer than gitTimeout, leaves what is compared
-// unknown, so there is no count until git is next read; whether HEAD moved
-// is then told from the last commit known.
-func (p *projectState) readComparison() (moved bool) {
+// It says whether git could tell. A read the project's closing cut short
+// changes nothing. One that failed otherwise, or took longer than
+// gitTimeout, leaves what is compared unknown, so there is no count until
+// git is next read; whether HEAD moved is then told from the last commit
+// known.
+func (p *projectState) readComparison() (ok bool) {
 	p.compareMu.Lock()
 	defer p.compareMu.Unlock()
 	ctx, cancel := context.WithTimeout(p.ctx, gitTimeout)
@@ -139,7 +142,7 @@ func (p *projectState) readComparison() (moved bool) {
 	if err != nil {
 		b, head = changes.Base{}, p.head
 	}
-	if p.comparing != nil && head != p.head {
+	if p.head != "" && head != p.head {
 		at := time.Now()
 		if p.settle != nil {
 			p.settle.Stop()
@@ -147,20 +150,55 @@ func (p *projectState) readComparison() (moved bool) {
 		p.movedAt, p.settle = at, time.AfterFunc(headSettle, func() { p.headSettled(at) })
 	}
 	p.comparing, p.head = &b, head
-	moved = !p.comparesLocked()
 	v := p.stateViewLocked()
 	p.mu.Unlock()
 	p.hub.send("state", v)
-	return moved
+	return err == nil
 }
 
-// followComparison reads what the checkout compares with, and has the
-// engine work out the Changed Actions again when that moved without a file
-// changing, which a compile would follow: a new branch, a fetch or push
-// that moves the merge-base, or another base.
+// followComparison reads what the checkout compares with once git moved, and
+// has the engine work out the Changed Actions again: a new branch, or a
+// fetch or push that moves the merge-base, may change no file, which a
+// compile would follow. It doesn't ask whether the engine's are still right,
+// as others may be on their way there.
 func (p *projectState) followComparison() {
 	if p.deps.ChangedActions != nil && p.readComparison() {
-		go p.primeChanges()
+		p.primeChanges()
+	}
+}
+
+// primeChanges has the engine follow the base now and work out the Changed
+// Actions of the checkout now, from cached bases only, so the markers show
+// when a base compiled earlier today is on disk. One request runs at a time,
+// and asking meanwhile has one more follow it: the last one the engine gets
+// is then always of the base as it is.
+func (p *projectState) primeChanges() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.deps.ChangedActions == nil {
+		return
+	}
+	p.primeAgain = true
+	if !p.priming {
+		p.priming = true
+		go p.primeWhileAsked()
+	}
+}
+
+func (p *projectState) primeWhileAsked() {
+	for {
+		p.mu.Lock()
+		if !p.primeAgain || p.ctx.Err() != nil {
+			p.priming = false
+			p.mu.Unlock()
+			return
+		}
+		p.primeAgain = false
+		base := p.base
+		p.mu.Unlock()
+		ctx, cancel := context.WithTimeout(p.ctx, changedTimeout)
+		_, _ = p.deps.ChangedActions(ctx, changesRequest(base, false, false))
+		cancel()
 	}
 }
 

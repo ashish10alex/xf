@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -11,6 +12,8 @@ import (
 	"github.com/ashish10alex/xf/internal/changes"
 	"github.com/ashish10alex/xf/internal/engine"
 	"github.com/ashish10alex/xf/internal/frontend"
+	"github.com/ashish10alex/xf/internal/impact"
+	"github.com/ashish10alex/xf/internal/project"
 )
 
 // branchState is a compile of testGraph whose Changed Actions have been
@@ -78,7 +81,8 @@ func TestBranchChangesOnTheDefaultBranch(t *testing.T) {
 }
 
 // A checkout that moves without a file changing (a new branch, a fetch) has
-// the engine work the changes out again, and the count goes meanwhile.
+// the engine work the changes out again, and the count goes meanwhile. So
+// does any other change of git's, as a wrong result may be on its way.
 func TestFollowComparison(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "a.sqlx"), []byte("a"), 0o644); err != nil {
@@ -117,10 +121,7 @@ func TestFollowComparison(t *testing.T) {
 	if count() == nil {
 		t.Error("nothing moved, but the count went")
 	}
-	time.Sleep(50 * time.Millisecond)
-	if len(asked) != 0 {
-		t.Error("nothing moved, but the engine was asked")
-	}
+	<-asked
 
 	// A new branch at the same commit: no file changed, so no compile is
 	// waited for.
@@ -214,7 +215,7 @@ func followed(t *testing.T) (p *projectState, dir string, asked chan changes.Req
 		asked <- req
 		return nil, nil
 	}}
-	if p.readComparison() || p.branchChangesLocked() == nil {
+	if !p.readComparison() || p.branchChangesLocked() == nil {
 		t.Fatalf("not counted at first: %+v", p.comparing)
 	}
 	return p, dir, asked
@@ -244,6 +245,7 @@ func TestClosedProjectStopsFollowing(t *testing.T) {
 	if moved.IsZero() || settle == nil {
 		t.Fatal("the move wasn't seen")
 	}
+	<-asked
 	events, _ := p.hub.subscribe()
 	defer p.hub.unsubscribe(events)
 	comparing, head := p.comparing, p.head
@@ -285,9 +287,10 @@ func TestMovingAgainStopsTheLastTimer(t *testing.T) {
 }
 
 // git failing while the project is open (a timeout too) leaves the
-// comparison unknown: no count, and no move of HEAD made up from it.
+// comparison unknown: no count, no move of HEAD made up from it, and nothing
+// asked of the engine, which reads the same git.
 func TestUnreadableComparisonHidesTheCount(t *testing.T) {
-	p, dir, _ := followed(t)
+	p, dir, asked := followed(t)
 	head := p.head
 	p.deps.Root = filepath.Join(dir, "gone")
 	p.followComparison()
@@ -297,10 +300,20 @@ func TestUnreadableComparisonHidesTheCount(t *testing.T) {
 	if !p.movedAt.IsZero() || p.head != head {
 		t.Errorf("a failed read was taken as a move, to %q", p.head)
 	}
+	if p.priming || len(asked) != 0 {
+		t.Error("the engine was asked right after git failed")
+	}
 	p.deps.Root = dir
 	p.followComparison()
 	if p.branchChangesLocked() == nil {
 		t.Error("not back once git could tell")
+	}
+
+	// The first read of all failing: the next isn't a move either.
+	p.comparing, p.head = &changes.Base{}, ""
+	p.readComparison()
+	if p.branchChangesLocked() == nil || !p.movedAt.IsZero() {
+		t.Error("the first good read was taken as a move")
 	}
 }
 
@@ -329,5 +342,172 @@ func TestNoCountOnceHeadIsNotWatched(t *testing.T) {
 	}
 	if drainState(events) < 2 { // the first read's, and the count gone
 		t.Error("the pages weren't told")
+	}
+}
+
+// heldReads is an engine's source of Changed Actions. Each request reads git
+// when it comes and is answered when told to.
+type heldReads struct {
+	dir   string
+	asked chan *heldRead
+	stop  <-chan struct{}
+}
+
+type heldRead struct {
+	req changes.Request
+	res *changes.Result // what it read
+	got chan *changes.Result
+}
+
+func (h *heldReads) Changes(_ context.Context, req changes.Request, _ []byte) (*changes.Result, error) {
+	b, err := changes.ResolveBase(context.Background(), h.dir, req.DefaultBranch, req.Head)
+	if err != nil {
+		return nil, err
+	}
+	r := &heldRead{req: req, got: make(chan *changes.Result, 1), res: &changes.Result{DefaultBranch: b.DefaultBranch,
+		BaseRef: b.BaseRef, MergeBase: b.MergeBase, HeadRef: b.HeadRef, Head: req.Head}}
+	h.asked <- r
+	select {
+	case res := <-r.got:
+		return res, nil
+	case <-h.stop:
+		return nil, context.Canceled
+	}
+}
+
+func (h *heldReads) Retry() {}
+
+// Moving the base or the branch again before the engine has answered, with a
+// check under way too, ends with the engine on the page's base, and its
+// changes and their count of what is checked out, or none.
+func TestOverlappingMovesSettle(t *testing.T) {
+	base := func(name string) func(*projectState) { return func(p *projectState) { p.applyBase(name) } }
+	branch := func(name string) func(*projectState) {
+		return func(p *projectState) {
+			gitRepo(t, p.deps.Root, "checkout", "-q", name)
+			p.followComparison()
+		}
+	}
+	for _, c := range []struct {
+		name         string
+		first, again func(*projectState)
+		// midway has the check begin between the two moves, not before.
+		midway           bool
+		wantBase, wantOn string
+		// looks says whether a check that ends first has the engine look
+		// in the cache once more: its base isn't the engine's any more.
+		looks bool
+	}{
+		{"base A B A", base("develop"), base("main"), false, "main", "feat/orders", true},
+		{"base A B C", base("develop"), base("release"), false, "release", "feat/orders", true},
+		{"branch A B A", branch("feat/two"), branch("feat/orders"), true, "main", "feat/orders", false},
+	} {
+		for _, checkLast := range []bool{false, true} {
+			for _, cached := range []bool{true, false} {
+				t.Run(fmt.Sprintf("%s/check last=%t/cached=%t", c.name, checkLast, cached), func(t *testing.T) {
+					p, dir, _ := followed(t)
+					for _, b := range []string{"develop", "release", "feat/two"} {
+						gitRepo(t, dir, "branch", b)
+					}
+					h := &heldReads{dir: dir, asked: make(chan *heldRead, 8), stop: t.Context().Done()}
+					e := engine.New(engine.Config{Changes: h,
+						Saved:   func() *engine.Saved { return &engine.Saved{Graph: testGraph(), CompiledAt: time.Now()} },
+						Compile: func(context.Context) (*project.Graph, error) { return testGraph(), nil },
+						Impact: func(context.Context, engine.ImpactRequest, *changes.Result, *project.Graph, func(impact.Progress)) (*impact.Report, error) {
+							return nil, errors.New("not asked for")
+						}})
+					_ = e.Start(t.Context())
+					ended := make(chan struct{}, 8)
+					p.deps.ChangedActions = func(ctx context.Context, req changes.Request) (*changes.Result, error) {
+						defer func() { ended <- struct{}{} }()
+						return e.ChangedActions(ctx, req)
+					}
+					ask := func(base string, compile bool) *heldRead {
+						t.Helper()
+						select {
+						case r := <-h.asked:
+							if r.req.DefaultBranch != base || r.req.Compile != compile {
+								t.Fatalf("the engine worked out %+v, want %s, compile=%t", r.req, base, compile)
+							}
+							return r
+						case <-time.After(10 * time.Second):
+							t.Fatalf("the engine wasn't asked about %s", base)
+							return nil
+						}
+					}
+					answer := func(r *heldRead) {
+						if cached {
+							r.got <- r.res
+						} else {
+							r.got <- nil
+						}
+					}
+					var check *heldRead
+					begin := func() {
+						go func() { _, _ = p.deps.ChangedActions(t.Context(), changesRequest("main", false, true)) }()
+						check = ask("main", true)
+					}
+
+					p.primeChanges()
+					r := ask("main", false)
+					r.got <- r.res
+					<-ended
+					if !c.midway {
+						begin()
+					}
+					c.first(p)
+					first := ask(p.base, false)
+					if c.midway {
+						begin()
+					}
+					between := p.base
+					c.again(p)
+					var looked *heldRead
+					endCheck := func(looks bool, base string) {
+						check.got <- check.res // it compiled the base
+						<-ended
+						if looks {
+							looked = ask(base, false)
+							answer(looked)
+						}
+					}
+					if !checkLast {
+						endCheck(c.looks, between)
+					}
+					answer(first)
+					<-ended
+					last := ask(c.wantBase, false)
+					answer(last)
+					<-ended
+					if checkLast {
+						endCheck(true, c.wantBase)
+						if cached {
+							waitFor(t, func() bool { return e.State().Changes == looked.res })
+						}
+					}
+					waitFor(t, func() bool { p.mu.Lock(); defer p.mu.Unlock(); return !p.priming })
+					if len(h.asked) != 0 {
+						t.Error("the engine is still asked")
+					}
+
+					p.readComparison()
+					p.setState(e.State())
+					got, count := p.st.Changes, p.branchChangesLocked()
+					switch {
+					case !cached:
+						if got != nil || count != nil {
+							t.Errorf("showing %+v, counted %+v, want none: the base isn't cached", got, count)
+						}
+					case got == nil || got.DefaultBranch != c.wantBase || got.HeadRef != c.wantOn:
+						t.Errorf("showing %+v, want %s on %s", got, c.wantOn, c.wantBase)
+					case count == nil || count.Head != c.wantOn:
+						t.Errorf("count = %+v, want one on %s", count, c.wantOn)
+					}
+					// What the next compile compares with is the engine's base.
+					e.Recompile(engine.ReasonFileChanged)
+					answer(ask(c.wantBase, false))
+				})
+			}
+		}
 	}
 }

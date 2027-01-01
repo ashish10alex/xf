@@ -183,7 +183,10 @@ type projectState struct {
 	headWatched bool
 	movedAt     time.Time
 	settle      *time.Timer // calls headSettled for movedAt
-	compareMu   sync.Mutex  // one followComparison at a time
+	compareMu   sync.Mutex  // one readComparison at a time
+	// priming is set while primeWhileAsked runs, and primeAgain when it is to
+	// ask the engine once more.
+	priming, primeAgain bool
 
 	run runState
 	// def is defer to prod (defer.go).
@@ -259,9 +262,7 @@ func newProjectState(deps frontend.Deps, h *hub, save func(session.Session)) *pr
 		go p.followEditor(ctx)
 	}
 	go p.watchFiles(ctx)
-	if deps.ChangedActions != nil {
-		go p.primeChanges()
-	}
+	p.primeChanges()
 	go p.loadHistory()
 	go p.watchHead(ctx)
 	go p.watchSCM(ctx)
@@ -333,17 +334,6 @@ func cloneSession(s session.Session) session.Session {
 		s.Inspector = m
 	}
 	return s
-}
-
-// primeChanges tells the engine the default branch once, so the markers
-// show when a base compiled earlier today is on disk.
-func (p *projectState) primeChanges() {
-	if p.ctx.Err() != nil {
-		return
-	}
-	ctx, cancel := context.WithTimeout(p.ctx, changedTimeout)
-	defer cancel()
-	_, _ = p.deps.ChangedActions(ctx, changesRequest(p.baseBranch(), false, false))
 }
 
 // setState takes the engine's state. A new compile drops the failed dry

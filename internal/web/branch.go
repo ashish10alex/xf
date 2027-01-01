@@ -71,7 +71,7 @@ func (p *projectState) watchHead(ctx context.Context) {
 	}
 	if p.deps.ChangedActions != nil {
 		p.setHeadWatched(true)
-		p.readComparison() // what the first move is seen against
+		p.followComparison() // what the first move is seen against
 		defer p.setHeadWatched(false)
 	}
 	for range ch {

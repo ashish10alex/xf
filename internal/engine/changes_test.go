@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/ashish10alex/xf/internal/backend/dataform"
@@ -174,8 +175,9 @@ func TestChangedActionsOff(t *testing.T) {
 type heldChanges struct{ asked chan heldRequest }
 
 type heldRequest struct {
-	branch string
-	answer func(*changes.Result, error)
+	branch  string
+	compile bool
+	answer  func(*changes.Result, error)
 }
 
 func (h *heldChanges) Changes(_ context.Context, req changes.Request, _ []byte) (*changes.Result, error) {
@@ -184,7 +186,7 @@ func (h *heldChanges) Changes(_ context.Context, req changes.Request, _ []byte) 
 		err error
 	}
 	ch := make(chan answer, 1)
-	h.asked <- heldRequest{req.DefaultBranch, func(res *changes.Result, err error) { ch <- answer{res, err} }}
+	h.asked <- heldRequest{req.DefaultBranch, req.Compile, func(res *changes.Result, err error) { ch <- answer{res, err} }}
 	a := <-ch
 	return a.res, a.err
 }
@@ -192,8 +194,8 @@ func (h *heldChanges) Changes(_ context.Context, req changes.Request, _ []byte) 
 func (h *heldChanges) Retry() {}
 
 // Changed Actions can be worked out twice at once for one graph, by a
-// compile and a client, or for two bases. A result read from git earlier
-// never replaces a later one's, but still shows when the later has none.
+// compile and a client, or for two bases. What was read from git earlier
+// never replaces what was read later, which may be that there is none.
 func TestChangedActionsShowTheLatestRead(t *testing.T) {
 	failed := errors.New("git failed")
 	older, newer := &changes.Result{HeadRef: "old"}, &changes.Result{HeadRef: "new"}
@@ -211,8 +213,8 @@ func TestChangedActionsShowTheLatestRead(t *testing.T) {
 		{"the older last", [2]end{{true, newer, nil}, {false, older, nil}}, newer},
 		{"the older last, and failed", [2]end{{true, newer, nil}, {false, nil, failed}}, newer},
 		{"the older last, its base not cached", [2]end{{true, newer, nil}, {false, nil, nil}}, newer},
-		{"the newer failed", [2]end{{true, nil, failed}, {false, older, nil}}, older},
-		{"the newer's base not cached", [2]end{{true, nil, nil}, {false, older, nil}}, older},
+		{"the newer failed", [2]end{{true, nil, failed}, {false, older, nil}}, nil},
+		{"the newer's base not cached", [2]end{{true, nil, nil}, {false, older, nil}}, nil},
 	} {
 		// The older is a compile's refresh, or a client's request.
 		for _, refresh := range []bool{true, false} {
@@ -254,5 +256,103 @@ func TestChangedActionsShowTheLatestRead(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// However the runs in flight end once the base or the checkout has moved,
+// the engine follows the last base asked for without a compile, and shows
+// that one's changes on the branch checked out now, or none. A run that
+// compiles its base and ends too late has the cache looked in once more.
+func TestChangedActionsSettle(t *testing.T) {
+	type ask struct {
+		base, head string
+		compile    bool
+	}
+	const shown, none, failed = 0, 1, 2
+	g := loadGraph(t, "basic.json")
+	for name, asks := range map[string][3]ask{
+		"base A B A":                {{"main", "feat", false}, {"develop", "feat", false}, {"main", "feat", false}},
+		"base A B C":                {{"main", "feat", false}, {"develop", "feat", false}, {"release", "feat", false}},
+		"branch A B A":              {{"main", "one", false}, {"main", "two", false}, {"main", "one", false}},
+		"branch A B C":              {{"main", "one", false}, {"main", "two", false}, {"main", "three", false}},
+		"base A B A, A compiling":   {{"main", "feat", true}, {"develop", "feat", false}, {"main", "feat", false}},
+		"base A B C, A compiling":   {{"main", "feat", true}, {"develop", "feat", false}, {"release", "feat", false}},
+		"base A B A, B compiling":   {{"develop", "feat", false}, {"develop", "feat", true}, {"main", "feat", false}},
+		"branch A B A, B compiling": {{"main", "two", false}, {"main", "two", true}, {"main", "one", false}},
+		"a check begun late":        {{"main", "feat", false}, {"develop", "feat", false}, {"main", "feat", true}},
+	} {
+		now := asks[2]
+		if now.compile { // it doesn't move the base
+			now = asks[1]
+		}
+		run := func(t *testing.T, order [3]int, ends [3]int, cached bool) {
+			h := &heldChanges{asked: make(chan heldRequest, 8)}
+			e := New(Config{Changes: h})
+			e.update(func(s State) State { return s.Finish(g, nil, 0, time.Now()) })
+			result := func(a ask) *changes.Result { return &changes.Result{DefaultBranch: a.base, HeadRef: a.head} }
+			var runs [3]heldRequest
+			for i, a := range asks {
+				go func() {
+					_, _ = e.ChangedActions(t.Context(), changes.Request{DefaultBranch: a.base, Head: changes.HeadWorktree, Compile: a.compile})
+				}()
+				synctest.Wait()
+				runs[i] = <-h.asked
+			}
+			again, compiles := 0, 0
+			for _, i := range order {
+				switch ends[i] {
+				case shown:
+					runs[i].answer(result(asks[i]), nil)
+				case none:
+					runs[i].answer(nil, nil)
+				case failed:
+					runs[i].answer(nil, errors.New("git failed"))
+				}
+				if asks[i].compile && ends[i] != failed {
+					compiles++
+				}
+				synctest.Wait()
+				for len(h.asked) > 0 {
+					r := <-h.asked
+					if again++; r.branch != now.base || r.compile {
+						t.Fatalf("looked again for %q, compile=%t", r.branch, r.compile)
+					}
+					if cached {
+						r.answer(result(now), nil)
+					} else {
+						r.answer(nil, nil)
+					}
+					synctest.Wait()
+				}
+			}
+			if again > compiles {
+				t.Errorf("looked %d more times after %d compiles", again, compiles)
+			}
+			if e.branch != now.base {
+				t.Errorf("the engine's base is %q, want %q", e.branch, now.base)
+			}
+			got := e.State().Changes
+			if got != nil && (got.DefaultBranch != now.base || got.HeadRef != now.head) {
+				t.Errorf("showing %s on %s, want %s on %s", got.HeadRef, got.DefaultBranch, now.head, now.base)
+			}
+			if got == nil && !asks[2].compile && ends[2] == shown && (again == 0 || cached) {
+				t.Error("the last one's result doesn't show")
+			}
+			if got == nil && cached && asks[order[2]].compile && ends[order[2]] == shown {
+				t.Error("a base compiled too late doesn't show")
+			}
+		}
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				for _, order := range [][3]int{{0, 1, 2}, {0, 2, 1}, {1, 0, 2}, {1, 2, 0}, {2, 0, 1}, {2, 1, 0}} {
+					for n := range 27 * 2 {
+						ends := [3]int{n % 3, n / 3 % 3, n / 9 % 3}
+						if run(t, order, ends, n < 27); t.Failed() {
+							t.Fatalf("ending in order %v, with %v (0 shown, 1 none, 2 failed), then cached=%t", order, ends, n < 27)
+						}
+					}
+				}
+			})
+		})
 	}
 }

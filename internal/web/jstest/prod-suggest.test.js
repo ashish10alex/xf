@@ -5,6 +5,7 @@
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { S } from '../assets/state.js';
+import { prodBusy } from '../assets/checks.js';
 import { suggestions } from '../assets/prod-options.js';
 import { Suggest, askReleases, releasesNow, prodFields, prodOptionsOf } from '../assets/prod-form-view.js';
 
@@ -45,6 +46,12 @@ test('use fills the boxes, says where they came from, and another can be used in
   assert.equal(prodOptionsOf(holder), staging.options);
   f.project = 'mine';
   assert.equal(draw(), null);
+});
+
+test("use can't be picked while the prompt's answer is on its way, as its boxes can't", () => {
+  const draw = (disabled) => buttons(Suggest({ holder: {}, f: { ...empty }, releases: [production], disabled }))[0];
+  for (const busy of [{ saving: true }, { leaving: true }]) assert.equal(draw(prodBusy(busy)).props.disabled, true);
+  assert.equal(draw(prodBusy({})).props.disabled, false);
 });
 
 test('one that builds the default targets says to leave the boxes empty', () => {
