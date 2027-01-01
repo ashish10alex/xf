@@ -45,6 +45,8 @@ type projectState struct {
 	hub  *hub
 	save func(session.Session)
 	tool string
+	// ctx is the project's, done once it has closed, which stop does.
+	ctx  context.Context
 	stop func()
 	// name is what the project goes by (projectName), and worktree where
 	// it is when in a worktree, fixed while it is open.
@@ -180,7 +182,8 @@ type projectState struct {
 	head        string
 	headWatched bool
 	movedAt     time.Time
-	compareMu   sync.Mutex // one followComparison at a time
+	settle      *time.Timer // calls headSettled for movedAt
+	compareMu   sync.Mutex  // one followComparison at a time
 
 	run runState
 	// def is defer to prod (defer.go).
@@ -236,7 +239,7 @@ func newProjectState(deps frontend.Deps, h *hub, save func(session.Session)) *pr
 	p.sess.Root = deps.Root
 	p.st.Compiling, p.st.Started = true, deps.Now()
 	ctx, cancel := context.WithCancel(context.Background())
-	p.stop = cancel
+	p.ctx, p.stop = ctx, cancel
 	states, unsubscribe := deps.Engine.Subscribe()
 	go func() {
 		defer unsubscribe()
@@ -271,6 +274,9 @@ func (p *projectState) close() {
 	p.mu.Lock()
 	run := p.run
 	terms := p.terms
+	if p.settle != nil {
+		p.settle.Stop()
+	}
 	p.mu.Unlock()
 	for _, t := range terms {
 		t.close()
@@ -332,7 +338,10 @@ func cloneSession(s session.Session) session.Session {
 // primeChanges tells the engine the default branch once, so the markers
 // show when a base compiled earlier today is on disk.
 func (p *projectState) primeChanges() {
-	ctx, cancel := context.WithTimeout(context.Background(), changedTimeout)
+	if p.ctx.Err() != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(p.ctx, changedTimeout)
 	defer cancel()
 	_, _ = p.deps.ChangedActions(ctx, changesRequest(p.baseBranch(), false, false))
 }

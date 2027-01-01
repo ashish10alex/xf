@@ -112,6 +112,7 @@ func TestDeniedLineageOffersARequestForAnAdmin(t *testing.T) {
 				return &warehouse.Check{Schema: []warehouse.Column{f("a", "INT64")}}, nil
 			},
 			Readers:     readers,
+			AuthStops:   true, // only a refused login stops, not a 403
 			AuthAccount: func(context.Context) string { asked++; return "ana@acme.example" },
 		}, func(Progress) {})
 		if err != nil {

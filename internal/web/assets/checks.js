@@ -174,7 +174,7 @@ export function toggleTag() {
 // A token names one check to the server, which sends its progress to every
 // window with the project open: each window's are its own.
 let checkToken = 0;
-const tokenPrefix = Math.random().toString(36).slice(2) + '-';
+const tokenPrefix = Math.random().toString(36).slice(2, 10).padEnd(8, '0') + '-';
 const newToken = () => tokenPrefix + ++checkToken;
 export function openImpact() { openCheck('impact'); }
 export function openCost() { openCheck('cost'); }
@@ -642,6 +642,7 @@ export async function answerProd(dismiss) {
   if (dismiss) {
     await post('/api/prod', { dismiss: true }).catch(() => {});
     if (S.prod === p) next();
+    redraw();
     return;
   }
   try {

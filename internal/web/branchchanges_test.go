@@ -25,7 +25,7 @@ func at(c *changes.Result) *changes.Base {
 }
 
 func countedProject(c *changes.Result) *projectState {
-	return &projectState{base: "main", st: branchState(c), comparing: at(c), headWatched: true, hub: newHub()}
+	return &projectState{base: "main", st: branchState(c), comparing: at(c), headWatched: true, hub: newHub(), ctx: context.Background()}
 }
 
 func featChanges() *changes.Result {
@@ -113,7 +113,7 @@ func TestFollowComparison(t *testing.T) {
 	p.headWatched = true // as watchHead sets it
 	p.mu.Unlock()
 
-	p.followComparison(context.Background())
+	p.followComparison()
 	if count() == nil {
 		t.Error("nothing moved, but the count went")
 	}
@@ -125,7 +125,7 @@ func TestFollowComparison(t *testing.T) {
 	// A new branch at the same commit: no file changed, so no compile is
 	// waited for.
 	gitRepo(t, dir, "checkout", "-q", "-b", "feat/two")
-	p.followComparison(context.Background())
+	p.followComparison()
 	if got := count(); got != nil {
 		t.Errorf("the last branch's count is shown: %+v", got)
 	}
@@ -146,7 +146,7 @@ func TestFollowComparison(t *testing.T) {
 
 	// A commit that brings other files: the graph is still of the old ones.
 	gitRepo(t, dir, "commit", "-q", "--allow-empty", "-m", "b")
-	p.followComparison(context.Background())
+	p.followComparison()
 	if got := count(); got != nil {
 		t.Errorf("a count of the last commit's graph is shown: %+v", got)
 	}
@@ -188,5 +188,146 @@ func TestBranchChangesWaitForACompileSinceTheMove(t *testing.T) {
 	p.headSettled(moved)
 	if count() == nil {
 		t.Error("not back once no compile came")
+	}
+}
+
+// followed serves a project in a real checkout on feat/orders, its changes
+// counted, with the requests made of its engine.
+func followed(t *testing.T) (p *projectState, dir string, asked chan changes.Request) {
+	t.Helper()
+	dir = t.TempDir()
+	gitRepo(t, dir, "init", "-q", "-b", "main")
+	gitRepo(t, dir, "commit", "-q", "--allow-empty", "-m", "a")
+	gitRepo(t, dir, "checkout", "-q", "-b", "feat/orders")
+	b, err := changes.ResolveBase(t.Context(), dir, "main", changes.HeadWorktree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	asked = make(chan changes.Request, 8)
+	c := featChanges()
+	c.HeadRef, c.BaseRef, c.MergeBase = b.HeadRef, b.BaseRef, b.MergeBase
+	p = countedProject(c)
+	p.comparing = nil
+	p.ctx, p.stop = context.WithCancel(t.Context())
+	t.Cleanup(p.stop)
+	p.deps = frontend.Deps{Root: dir, ChangedActions: func(_ context.Context, req changes.Request) (*changes.Result, error) {
+		asked <- req
+		return nil, nil
+	}}
+	if p.readComparison() || p.branchChangesLocked() == nil {
+		t.Fatalf("not counted at first: %+v", p.comparing)
+	}
+	return p, dir, asked
+}
+
+// drainState reads the events sent so far and says how many were "state".
+func drainState(ch <-chan event) (n int) {
+	for {
+		select {
+		case ev := <-ch:
+			if ev.name == "state" {
+				n++
+			}
+		default:
+			return n
+		}
+	}
+}
+
+// Closing a project ends what follows its checkout: a read that closing cut
+// short isn't taken as a move, and a timer still set does nothing.
+func TestClosedProjectStopsFollowing(t *testing.T) {
+	p, dir, asked := followed(t)
+	gitRepo(t, dir, "commit", "-q", "--allow-empty", "-m", "b")
+	p.followComparison()
+	moved, settle := p.movedAt, p.settle
+	if moved.IsZero() || settle == nil {
+		t.Fatal("the move wasn't seen")
+	}
+	events, _ := p.hub.subscribe()
+	defer p.hub.unsubscribe(events)
+	comparing, head := p.comparing, p.head
+
+	p.close()
+	if settle.Stop() {
+		t.Error("closing left the timer set")
+	}
+	p.headSettled(moved) // had it fired already
+	p.followComparison()
+	p.primeChanges()
+	p.applyBase("develop")
+	p.followComparison() // after applyBase's own: they go one at a time
+	if p.comparing != comparing || p.head != head || !p.movedAt.Equal(moved) || p.settle != settle {
+		t.Errorf("a closed project moved: comparing %+v, head %q, moved at %s", p.comparing, p.head, p.movedAt)
+	}
+	if n := drainState(events); n != 0 {
+		t.Errorf("a closed project sent its state %d times", n)
+	}
+	if len(asked) != 0 {
+		t.Error("a closed project asked its engine")
+	}
+}
+
+// Moving again stops the timer of the move before.
+func TestMovingAgainStopsTheLastTimer(t *testing.T) {
+	p, dir, _ := followed(t)
+	gitRepo(t, dir, "commit", "-q", "--allow-empty", "-m", "b")
+	p.followComparison()
+	first := p.settle
+	gitRepo(t, dir, "commit", "-q", "--allow-empty", "-m", "c")
+	p.followComparison()
+	if first.Stop() {
+		t.Error("the first move's timer was left set")
+	}
+	if !p.settle.Stop() {
+		t.Error("the second move set no timer")
+	}
+}
+
+// git failing while the project is open (a timeout too) leaves the
+// comparison unknown: no count, and no move of HEAD made up from it.
+func TestUnreadableComparisonHidesTheCount(t *testing.T) {
+	p, dir, _ := followed(t)
+	head := p.head
+	p.deps.Root = filepath.Join(dir, "gone")
+	p.followComparison()
+	if got := p.branchChangesLocked(); got != nil {
+		t.Errorf("counted though git can't tell: %+v", got)
+	}
+	if !p.movedAt.IsZero() || p.head != head {
+		t.Errorf("a failed read was taken as a move, to %q", p.head)
+	}
+	p.deps.Root = dir
+	p.followComparison()
+	if p.branchChangesLocked() == nil {
+		t.Error("not back once git could tell")
+	}
+}
+
+// closingBranches watches HEAD until its channel is closed.
+type closingBranches struct {
+	fakeBranches
+	ch chan struct{}
+}
+
+func (c *closingBranches) Watch(context.Context, time.Duration) (<-chan struct{}, error) {
+	return c.ch, nil
+}
+
+func TestNoCountOnceHeadIsNotWatched(t *testing.T) {
+	p, _, _ := followed(t)
+	w := &closingBranches{ch: make(chan struct{})}
+	p.deps.Branches = w
+	events, _ := p.hub.subscribe()
+	defer p.hub.unsubscribe(events)
+	done := make(chan struct{})
+	go func() { defer close(done); p.watchHead(p.ctx) }()
+	close(w.ch)
+	<-done
+	if got := p.branchChangesLocked(); got != nil {
+		t.Errorf("counted with HEAD unwatched: %+v", got)
+	}
+	if drainState(events) < 2 { // the first read's, and the count gone
+		t.Error("the pages weren't told")
 	}
 }

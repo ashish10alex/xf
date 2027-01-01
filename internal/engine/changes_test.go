@@ -3,8 +3,10 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/ashish10alex/xf/internal/backend/dataform"
 	"github.com/ashish10alex/xf/internal/changes"
@@ -165,5 +167,92 @@ func TestChangedActionsOff(t *testing.T) {
 	e := New(Config{})
 	if _, err := e.ChangedActions(context.Background(), changes.Request{DefaultBranch: "main"}); !errors.Is(err, ErrNoChanges) {
 		t.Errorf("err = %v, want ErrNoChanges", err)
+	}
+}
+
+// heldChanges answers each request when told to, in any order.
+type heldChanges struct{ asked chan heldRequest }
+
+type heldRequest struct {
+	branch string
+	answer func(*changes.Result, error)
+}
+
+func (h *heldChanges) Changes(_ context.Context, req changes.Request, _ []byte) (*changes.Result, error) {
+	type answer struct {
+		res *changes.Result
+		err error
+	}
+	ch := make(chan answer, 1)
+	h.asked <- heldRequest{req.DefaultBranch, func(res *changes.Result, err error) { ch <- answer{res, err} }}
+	a := <-ch
+	return a.res, a.err
+}
+
+func (h *heldChanges) Retry() {}
+
+// Changed Actions can be worked out twice at once for one graph, by a
+// compile and a client, or for two bases. A result read from git earlier
+// never replaces a later one's, but still shows when the later has none.
+func TestChangedActionsShowTheLatestRead(t *testing.T) {
+	failed := errors.New("git failed")
+	older, newer := &changes.Result{HeadRef: "old"}, &changes.Result{HeadRef: "new"}
+	type end struct {
+		second bool // the run that started second ends
+		res    *changes.Result
+		err    error
+	}
+	for _, c := range []struct {
+		name string
+		ends [2]end
+		want *changes.Result
+	}{
+		{"in order", [2]end{{false, older, nil}, {true, newer, nil}}, newer},
+		{"the older last", [2]end{{true, newer, nil}, {false, older, nil}}, newer},
+		{"the older last, and failed", [2]end{{true, newer, nil}, {false, nil, failed}}, newer},
+		{"the older last, its base not cached", [2]end{{true, newer, nil}, {false, nil, nil}}, newer},
+		{"the newer failed", [2]end{{true, nil, failed}, {false, older, nil}}, older},
+		{"the newer's base not cached", [2]end{{true, nil, nil}, {false, older, nil}}, older},
+	} {
+		// The older is a compile's refresh, or a client's request.
+		for _, refresh := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/refresh=%t", c.name, refresh), func(t *testing.T) {
+				h := &heldChanges{asked: make(chan heldRequest)}
+				g := loadGraph(t, "basic.json")
+				e := New(Config{Changes: h})
+				e.update(func(s State) State { return s.Finish(g, nil, 0, time.Now()) })
+				e.branch = "main"
+				start := func(branch string, refresh bool) (heldRequest, chan struct{}) {
+					done := make(chan struct{})
+					go func() {
+						defer close(done)
+						if refresh {
+							e.refreshChanges(t.Context(), g)
+							return
+						}
+						_, _ = e.ChangedActions(t.Context(), changes.Request{DefaultBranch: branch, Head: changes.HeadWorktree})
+					}()
+					return <-h.asked, done
+				}
+				var runs [2]heldRequest
+				var done [2]chan struct{}
+				runs[0], done[0] = start("main", refresh)
+				runs[1], done[1] = start("develop", false)
+				if runs[0].branch != "main" || runs[1].branch != "develop" {
+					t.Fatalf("asked about %q, then %q", runs[0].branch, runs[1].branch)
+				}
+				for _, end := range c.ends {
+					i := 0
+					if end.second {
+						i = 1
+					}
+					runs[i].answer(end.res, end.err)
+					<-done[i]
+				}
+				if got := e.State().Changes; got != c.want {
+					t.Errorf("showing %+v, want %+v", got, c.want)
+				}
+			})
+		}
 	}
 }

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/ashish10alex/xf/internal/backend/dataform"
+	"github.com/ashish10alex/xf/internal/gitscm"
 	"github.com/ashish10alex/xf/internal/project"
 	"github.com/ashish10alex/xf/internal/testutil"
 )
@@ -298,6 +299,25 @@ func TestChangesOnDefaultBranch(t *testing.T) {
 	res.OnDefaultBranch, res.HeadRef, res.BaseRef = false, "feat/orders", "origin/main"
 	if msg := res.NoChangesMessage(); msg != "No changed actions in feat/orders vs origin/main" {
 		t.Errorf("message = %q", msg)
+	}
+}
+
+// The default branch the message names is the one worked out for the
+// repository: master, where origin/HEAD points to it.
+func TestChangesOnADefaultBranchOfAnotherName(t *testing.T) {
+	t.Parallel()
+	r := newRepo(t)
+	r.git("branch", "-m", "main", "master")
+	r.git("update-ref", "refs/remotes/origin/master", "HEAD")
+	r.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/master")
+	branch, _ := gitscm.DefaultBranch(t.Context(), r.root, "")
+	fc := &fakeCompiler{}
+	res, err := r.source(fc, "").Changes(t.Context(), Request{DefaultBranch: branch, Head: HeadWorktree, Compile: true}, r.head(fc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if msg := res.OnDefaultMessage(); res.BaseRef != "origin/master" || !strings.HasPrefix(msg, "You're on master, so there are no branch changes to check.") {
+		t.Errorf("base %q, message = %q", res.BaseRef, msg)
 	}
 }
 

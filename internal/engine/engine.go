@@ -250,7 +250,11 @@ type Engine struct {
 	// branch is the default branch Changes are worked out against, set by
 	// the last ChangedActions request; "" until one.
 	branch string
-	subs   map[*subscriber]struct{}
+	// changesRuns counts the times the working tree's Changed Actions were
+	// worked out, and changesShown is the number of the last one shown with
+	// a result (see setChanges).
+	changesRuns, changesShown uint64
+	subs                      map[*subscriber]struct{}
 	// firstDone is closed once the first compile has finished, good or not,
 	// or at Start when there is nothing to compile or a current saved
 	// compile was loaded.
@@ -650,9 +654,14 @@ func (e *Engine) changedActions(ctx context.Context, req changes.Request) (*chan
 	if st.Graph == nil || st.Graph.HasErrors() {
 		return nil, nil, ErrStale
 	}
+	// Numbered after the waits above: what counts is when git is read.
+	e.mu.Lock()
+	e.changesRuns++
+	run := e.changesRuns
+	e.mu.Unlock()
 	res, err := e.cfg.Changes.Changes(ctx, req, st.Graph.JSON)
 	if err == nil {
-		e.setChanges(st.Graph, res)
+		e.setChanges(st.Graph, res, run)
 	}
 	return res, st.Graph, err
 }
@@ -664,6 +673,8 @@ func (e *Engine) changedActions(ctx context.Context, req changes.Request) (*chan
 func (e *Engine) refreshChanges(ctx context.Context, g *project.Graph) {
 	e.mu.Lock()
 	branch := e.branch
+	e.changesRuns++
+	run := e.changesRuns
 	e.mu.Unlock()
 	if branch == "" || e.cfg.Changes == nil {
 		return
@@ -675,19 +686,24 @@ func (e *Engine) refreshChanges(ctx context.Context, g *project.Graph) {
 	if err != nil {
 		res = nil // not a repository any more, a failed base, …: no markers
 	}
-	e.setChanges(g, res)
+	e.setChanges(g, res, run)
 }
 
-// setChanges shows res as g's Changed Actions, unless a newer compile has
-// replaced g.
-func (e *Engine) setChanges(g *project.Graph, res *changes.Result) {
+// setChanges shows res, which run worked out, as g's Changed Actions, unless
+// a newer compile has replaced g or a later run's result shows already: that
+// one read git since, on another branch or base maybe. A later run without a
+// result (it failed, or its base isn't cached) keeps no earlier one out.
+func (e *Engine) setChanges(g *project.Graph, res *changes.Result, run uint64) {
 	sig := ""
 	if res != nil && (e.cfg.Impact != nil || e.cfg.Cost != nil) {
 		sig = impact.Signature(res, g)
 	}
 	e.updateIf(func(s State) (State, bool) {
-		if s.Graph != g || s.Changes == res {
+		if s.Graph != g || run < e.changesShown || s.Changes == res {
 			return s, false
+		}
+		if res != nil {
+			e.changesShown = run
 		}
 		s.Changes, s.ImpactSignature = res, sig
 		return s, true

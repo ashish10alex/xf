@@ -44,7 +44,7 @@ func (p *projectState) applyBase(name string) {
 	}
 	p.hub.send("base", baseEvent{DefaultBranch: name})
 	p.forgeCheck()
-	go p.followComparison(context.Background())
+	go p.followComparison()
 }
 
 // branchChanges is how many changes the working tree of Head has: Models
@@ -105,9 +105,9 @@ const headSettle = 2 * time.Second
 // begun: it changed no file the project has, as a commit doesn't.
 func (p *projectState) headSettled(at time.Time) {
 	p.mu.Lock()
-	if !p.movedAt.Equal(at) {
+	if p.ctx.Err() != nil || !p.movedAt.Equal(at) {
 		p.mu.Unlock()
-		return // moved again since
+		return // closed, or moved again since
 	}
 	p.movedAt = time.Time{}
 	v := p.stateViewLocked()
@@ -116,37 +116,50 @@ func (p *projectState) headSettled(at time.Time) {
 }
 
 // readComparison reads what the checkout compares with and tells the pages.
-// It says whether the engine's Changed Actions are of that.
-func (p *projectState) readComparison(ctx context.Context) (same bool) {
+// It says whether the engine's Changed Actions are of something else. A read
+// the project's closing cut short says nothing and changes nothing. One that
+// failed otherwise, or took longer than gitTimeout, leaves what is compared
+// unknown, so there is no count until git is next read; whether HEAD moved
+// is then told from the last commit known.
+func (p *projectState) readComparison() (moved bool) {
 	p.compareMu.Lock()
 	defer p.compareMu.Unlock()
-	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
+	ctx, cancel := context.WithTimeout(p.ctx, gitTimeout)
 	defer cancel()
 	b, err := changes.ResolveBase(ctx, p.deps.Root, p.baseBranch(), changes.HeadWorktree)
-	if err != nil {
-		b = changes.Base{}
+	var head string
+	if err == nil {
+		head, err = changes.HeadCommit(ctx, p.deps.Root)
 	}
-	head, _ := changes.HeadCommit(ctx, p.deps.Root)
 	p.mu.Lock()
+	if p.ctx.Err() != nil {
+		p.mu.Unlock()
+		return false
+	}
+	if err != nil {
+		b, head = changes.Base{}, p.head
+	}
 	if p.comparing != nil && head != p.head {
 		at := time.Now()
-		p.movedAt = at
-		time.AfterFunc(headSettle, func() { p.headSettled(at) })
+		if p.settle != nil {
+			p.settle.Stop()
+		}
+		p.movedAt, p.settle = at, time.AfterFunc(headSettle, func() { p.headSettled(at) })
 	}
 	p.comparing, p.head = &b, head
-	same = p.comparesLocked()
+	moved = !p.comparesLocked()
 	v := p.stateViewLocked()
 	p.mu.Unlock()
 	p.hub.send("state", v)
-	return same
+	return moved
 }
 
 // followComparison reads what the checkout compares with, and has the
 // engine work out the Changed Actions again when that moved without a file
 // changing, which a compile would follow: a new branch, a fetch or push
 // that moves the merge-base, or another base.
-func (p *projectState) followComparison(ctx context.Context) {
-	if p.deps.ChangedActions != nil && !p.readComparison(ctx) {
+func (p *projectState) followComparison() {
+	if p.deps.ChangedActions != nil && p.readComparison() {
 		go p.primeChanges()
 	}
 }

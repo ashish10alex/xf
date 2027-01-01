@@ -70,14 +70,25 @@ func (p *projectState) watchHead(ctx context.Context) {
 		return // not a repository, or no watch: focus still reads it
 	}
 	if p.deps.ChangedActions != nil {
-		p.mu.Lock()
-		p.headWatched = true
-		p.mu.Unlock()
-		p.readComparison(ctx) // what the first move is seen against
+		p.setHeadWatched(true)
+		p.readComparison() // what the first move is seen against
+		defer p.setHeadWatched(false)
 	}
 	for range ch {
 		p.sendBranch()
-		p.followComparison(ctx)
+		p.followComparison()
+	}
+}
+
+// setHeadWatched says whether a move of HEAD would be seen. Once it wouldn't,
+// the pages drop the count of changes, which may be another branch's.
+func (p *projectState) setHeadWatched(on bool) {
+	p.mu.Lock()
+	p.headWatched = on
+	v := p.stateViewLocked()
+	p.mu.Unlock()
+	if !on && p.ctx.Err() == nil {
+		p.hub.send("state", v)
 	}
 }
 

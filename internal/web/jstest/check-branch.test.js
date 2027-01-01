@@ -5,7 +5,7 @@
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { S, branchBills, branchLine, paletteCommands } from '../assets/state.js';
+import { S, onRedraw, branchBills, branchLine, paletteCommands } from '../assets/state.js';
 import { answerProd, checkBranch, prodBusy, closeChecks, onProgress, openChecks, openCheck, openCost, openImpact } from '../assets/checks.js';
 import { BranchCheck, ImpactReport } from '../assets/view.js';
 import { Rail } from '../assets/tree-view.js';
@@ -15,7 +15,7 @@ globalThis.fetch = (path, init = {}) => new Promise((resolve) => {
   const body = init.body ? JSON.parse(init.body) : {};
   const send = (v, status = 200) => resolve(new Response(JSON.stringify(v), { status, headers: { 'Content-Type': 'application/json' } }));
   const a = { path, body, answer: (v) => send(v), fail: (kind) => send({ error: 'failed', kind }, 500) };
-  if (/^\/api\/(impact|cost|prod|compile)$/.test(path)) asked.push(a);
+  if (/^\/api\/(impact|cost|prod|defer|compile)$/.test(path)) asked.push(a);
   else send({});
 });
 const settle = () => new Promise((r) => setTimeout(r, 5));
@@ -223,6 +223,43 @@ test('the prod prompt takes one answer', async () => {
   }
 });
 
+test("defer to prod's prompt goes as soon as it is dismissed", async () => {
+  let drawn = 0;
+  onRedraw(() => { drawn++; });
+  S.overlay = 'prod';
+  S.prod = { after: 'defer', saving: false, err: '' };
+  S.caps.defer = true;
+  const answering = answerProd(true);
+  await settle();
+  const before = drawn;
+  to('prod')[0].answer({});
+  await answering; // /api/defer hasn't answered
+  await settle();
+  assert.equal(to('defer').length, 1);
+  assert.equal(S.overlay, null);
+  assert.ok(drawn > before, 'drawn without it');
+  onRedraw(() => {});
+});
+
+test('a login refused is an error on each tab, and the next press checks both again', async () => {
+  checkBranch();
+  await settle();
+  for (const w of ['impact', 'cost']) to(w)[0].fail('auth');
+  await settle();
+  for (const w of ['impact', 'cost']) {
+    assert.equal(S[w].loading, false);
+    assert.equal(S[w].err.kind, 'auth');
+  }
+  checkBranch();
+  await settle();
+  for (const w of ['impact', 'cost']) {
+    assert.equal(to(w)[1].body.refresh, true);
+    to(w)[1].answer(report('new'));
+  }
+  await settle();
+  for (const w of ['impact', 'cost']) assert.deepEqual([S[w].err, S[w].report.signature], [null, 'new']);
+});
+
 test('whichever tab asks for the prod options, both checks start again', async () => {
   checkBranch();
   await settle();
@@ -261,7 +298,7 @@ test('whichever tab asks for the prod options, both checks start again', async (
 test("a window's tokens are its own", async () => {
   checkBranch();
   await settle();
-  const [a, b] = [S.impact.token, S.cost.token].map((t) => /^(\w{4,})-\d+$/.exec(t));
+  const [a, b] = [S.impact.token, S.cost.token].map((t) => /^(\w{8})-\d+$/.exec(t));
   assert.ok(a && b);
   assert.equal(a[1], b[1]);
 });
