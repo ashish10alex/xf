@@ -96,6 +96,20 @@ test("pane 2's keys go to the preview", () => {
   assert.deepEqual(keys, ['j']);
 });
 
+// The tabs of pane 2 the preview stands in for don't change unseen, which
+// gave the keys to lineage.
+test('tab leaves the keys in the preview', () => {
+  lang = 'markdown';
+  showPlainFile('README.md');
+  setFocus('sql');
+  const cols = S.cols.shown;
+  for (const k of ['tab', 'tab', 'shift+tab', 'shift+tab', 'shift+tab']) {
+    assert.equal(handleKey(k), true);
+    assert.deepEqual([S.focus, S.lineageOpen, S.cols.shown], ['sql', false, cols], k);
+  }
+  assert.equal(handleKey('j'), true);
+});
+
 test('⌘z and ctrl+z zoom the preview, and esc unzooms it', () => {
   lang = 'markdown';
   showPlainFile('README.md');

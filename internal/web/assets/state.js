@@ -3410,9 +3410,10 @@ export function handleKey(k) {
     // Panes are ctrl+0…3: tab goes round pane 2's
     // errors, sql, columns and lineage tabs (ADR 0009). The log pane's
     // are ⌥⌘←/→ (ADR 0023). Elsewhere tab does nothing, so the browser
-    // doesn't move focus either.
+    // doesn't move focus either, nor beside a Markdown file, whose preview
+    // has those tabs' place.
     case 'tab': case 'shift+tab':
-      if (!plainFolder() && (S.focus === 'sql' || S.focus === 'lineage')) nextSQLTab(k === 'tab' ? 1 : -1);
+      if (!previewShown() && (S.focus === 'sql' || S.focus === 'lineage')) nextSQLTab(k === 'tab' ? 1 : -1);
       return true;
     case 'ctrl+0': hooks.treeFocus(); return true;
     case 'ctrl+1': {
