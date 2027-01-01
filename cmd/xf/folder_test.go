@@ -1,14 +1,17 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/ashish10alex/xf/internal/backend"
 	"github.com/ashish10alex/xf/internal/config"
+	"github.com/ashish10alex/xf/internal/session"
 )
 
 func TestFindPath(t *testing.T) {
@@ -109,5 +112,44 @@ func TestOpenWebFolder(t *testing.T) {
 	}
 	if _, err := openWebFolder(home, config.Loaded{}); err == nil {
 		t.Error("opened the home folder")
+	}
+}
+
+// Files of one project share its page, and one that can't be opened
+// doesn't keep the others from it.
+func TestOpenPaths(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	write := func(rel string) string {
+		at := filepath.Join(home, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(at), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(at, []byte("x: 1\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return at
+	}
+	shop := filepath.Dir(write("shop/dbt_project.yml"))
+	a, b := write("shop/models/a.sql"), write("shop/models/b.sql")
+	note, dotfile, broken := write("notes/todo.md"), write(".zshrc"), write("broken/x.md")
+
+	pages, err := openPaths([]string{a, dotfile, note, b, broken}, func(pr session.Project, files []string) (string, string, error) {
+		name := filepath.Base(pr.Root)
+		if name == "broken" {
+			return "", "", errors.New("no engine")
+		}
+		if name == "shop" && (pr.Root != shop || pr.Backend != backend.DBT) {
+			t.Errorf("shop opened as %+v", pr)
+		}
+		return name, "http://x/?project=" + name, nil
+	})
+	if len(pages) != 2 || pages[0].Key != "shop" || !slices.Equal(pages[0].Files, []string{"models/a.sql", "models/b.sql"}) ||
+		pages[1].Key != "notes" || !slices.Equal(pages[1].Files, []string{"todo.md"}) {
+		t.Errorf("pages = %+v", pages)
+	}
+	if err == nil || !strings.Contains(err.Error(), ".zshrc: ") || !strings.Contains(err.Error(), "x.md: no engine") {
+		t.Errorf("error = %v, want .zshrc and x.md named", err)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -54,5 +55,15 @@ func TestDownloadPath(t *testing.T) {
 		if got := downloadPath(filepath.Join(locked, "sub"), "a.csv"); got != "" {
 			t.Errorf("unreadable folder: %q", got)
 		}
+	}
+}
+
+func TestOpenFilesJS(t *testing.T) {
+	got := openFilesJS(Page{Key: `a"b`, Files: []string{"models/it's.sql"}})
+	if want := `!!(window.xfOpenFiles && window.xfOpenFiles("a\"b", ["models/it's.sql"]))`; got != want {
+		t.Errorf("openFilesJS = %s, want %s", got, want)
+	}
+	if got := openFilesJS(Page{Key: "shop"}); !strings.Contains(got, `("shop", [])`) {
+		t.Errorf("no files: %s", got)
 	}
 }

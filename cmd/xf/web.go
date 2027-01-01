@@ -288,7 +288,12 @@ func serveNative(ctx context.Context, stop func(), restart *atomic.Bool, srv *we
 	// Brought forward from a terminal, which macOS doesn't do, and from the
 	// Dock too: a privacy prompt (access to Documents) while it starts
 	// takes the focus macOS would have given it.
-	o := macapp.Options{URL: url, Host: l.Addr().String(), Quit: stop, Stopped: stopped, Log: log, Activate: true}
+	o := macapp.Options{URL: url, Host: l.Addr().String(), Quit: stop, Stopped: stopped, Log: log, Activate: true,
+		Open: func(paths []string) ([]macapp.Page, error) {
+			return openPaths(paths, func(pr session.Project, files []string) (string, string, error) {
+				return srv.OpenPage(l, pr, files)
+			})
+		}}
 	if !bundled() {
 		// No bundle gives the Dock the icon.
 		o.Icon = macapp.Icon

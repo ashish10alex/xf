@@ -168,8 +168,14 @@ func appRefresh(args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := macapp.SyncInfo(inApp, appVersion()); err != nil {
+	newInfo, err := macapp.SyncInfo(inApp, appVersion())
+	if err != nil {
 		return err
+	}
+	if newInfo {
+		if err := macapp.Register(app); err != nil {
+			fmt.Fprintln(os.Stderr, "xf app refresh:", err)
+		}
 	}
 	if changed {
 		fmt.Println("refreshed", app)

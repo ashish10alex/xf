@@ -101,6 +101,10 @@ type app struct {
 	// which AppKit is then told to go on with.
 	terminating bool
 	zoom        float64
+	// start is the first window's web view until the app has launched. A
+	// file the app was launched to open shows there, not in a second window
+	// beside the list of projects.
+	start objc.ID
 
 	mu    sync.Mutex
 	queue []func()
@@ -144,7 +148,7 @@ func run(o Options) error {
 		}
 	}
 	buildMenu()
-	the.newWindow(o.URL, nil)
+	the.start = the.newWindow(o.URL, nil)
 	go func() {
 		<-o.Stopped
 		onMain(func() {
@@ -204,10 +208,22 @@ func registerDelegate() error {
 			}
 		}},
 		{Cmd: sel("applicationDidFinishLaunching:"), Fn: func(self objc.ID, _ objc.SEL, _ objc.ID) {
+			the.start = 0
 			// Once launched, as AppKit has it, not before [NSApp run].
 			if the.o.Activate {
 				activate()
 			}
+		}},
+		{Cmd: sel("application:openURLs:"), Fn: func(self objc.ID, _ objc.SEL, _, urls objc.ID) {
+			// Finder's Open With, a drop on the Dock icon, open -a. For a
+			// launch by one it comes before applicationDidFinishLaunching:.
+			var paths []string
+			for i := range objc.Send[uint64](urls, sel("count")) {
+				if u := send(urls, "objectAtIndex:", i); objc.Send[bool](u, sel("isFileURL")) {
+					paths = append(paths, goString(send(u, "path")))
+				}
+			}
+			the.openPaths(paths)
 		}},
 		{Cmd: sel("applicationShouldHandleReopen:hasVisibleWindows:"), Fn: func(self objc.ID, _ objc.SEL, _ objc.ID, visible bool) bool {
 			if !visible && len(the.windows) == 0 {
@@ -469,6 +485,78 @@ func (a *app) bringForward(wv objc.ID) {
 	activate()
 }
 
+// openPaths shows the files and folders at paths, each project's in one
+// window.
+func (a *app) openPaths(paths []string) {
+	if len(paths) == 0 || a.o.Open == nil {
+		return
+	}
+	start := a.start
+	a.start = 0
+	go func() {
+		pages, err := a.o.Open(paths)
+		onMain(func() {
+			if a.quitting || a.terminating {
+				return
+			}
+			for _, p := range pages {
+				if start != 0 && a.windowOf(start) != 0 {
+					load(start, p.URL)
+					a.bringForward(start)
+					start = 0
+					continue
+				}
+				views := make([]objc.ID, 0, len(a.windows))
+				key := a.keyWebView()
+				if key != 0 {
+					views = append(views, key)
+				}
+				for _, wv := range a.windows {
+					if wv != key {
+						views = append(views, wv)
+					}
+				}
+				a.showIn(views, p)
+			}
+			if err != nil {
+				a.log("open: " + err.Error())
+				warn("xf couldn't open everything it was given", err.Error())
+			}
+		})
+	}()
+}
+
+// showIn shows p in the first of views whose page takes it, else in a new
+// window.
+func (a *app) showIn(views []objc.ID, p Page) {
+	for len(views) > 0 && a.windowOf(views[0]) == 0 {
+		views = views[1:] // closed meanwhile
+	}
+	if len(views) == 0 {
+		a.newWindow(p.URL, nil)
+		activate()
+		return
+	}
+	wv := views[0]
+	block := objc.NewBlock(func(_ objc.Block, result, _ objc.ID) {
+		if result != 0 && responds(result, "boolValue") && objc.Send[bool](result, sel("boolValue")) {
+			a.bringForward(wv)
+			return
+		}
+		a.showIn(views[1:], p)
+	})
+	send(wv, "evaluateJavaScript:completionHandler:", nsString(openFilesJS(p)), block)
+	block.Release()
+}
+
+func warn(title, text string) {
+	alert := send(send(class("NSAlert"), "alloc"), "init")
+	send(alert, "setMessageText:", nsString(title))
+	send(alert, "setInformativeText:", nsString(text))
+	objc.Send[int64](alert, sel("runModal"))
+	send(alert, "release")
+}
+
 func (a *app) setTitle(wv objc.ID, title string) {
 	if win := a.windowOf(wv); win != 0 && title != "" {
 		send(win, "setTitle:", nsString(title))
@@ -718,14 +806,18 @@ func (a *app) newWindow(u string, from *opened) objc.ID {
 	send(win, "setContentView:", wv)
 	a.windows[win] = wv
 	if u != "" {
-		req := send(class("NSURLRequest"), "requestWithURL:", send(class("NSURL"), "URLWithString:", nsString(u)))
-		send(wv, "loadRequest:", req)
+		load(wv, u)
 	}
 	send(win, "makeKeyAndOrderFront:", objc.ID(0))
 	if fullScreen && !isFullScreen(win) {
 		send(win, "toggleFullScreen:", objc.ID(0))
 	}
 	return wv
+}
+
+func load(wv objc.ID, u string) {
+	req := send(class("NSURLRequest"), "requestWithURL:", send(class("NSURL"), "URLWithString:", nsString(u)))
+	send(wv, "loadRequest:", req)
 }
 
 func isFullScreen(win objc.ID) bool {

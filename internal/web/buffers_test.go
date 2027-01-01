@@ -1,11 +1,13 @@
 package web
 
 import (
+	"net"
 	"slices"
 	"testing"
 
 	"github.com/ashish10alex/xf/internal/frontend"
 	"github.com/ashish10alex/xf/internal/project"
+	"github.com/ashish10alex/xf/internal/session"
 )
 
 func TestBuffersKept(t *testing.T) {
@@ -48,5 +50,29 @@ func TestBufferFiles(t *testing.T) {
 	}
 	if !v.Files[2].Gone || !v.Files[3].Gone {
 		t.Errorf("a missing file and one outside the project = %+v, %+v, want gone", v.Files[2], v.Files[3])
+	}
+}
+
+// Files the Mac app is given for an open project: the next page shows the
+// last of them, and has them all as buffers after those it had.
+func TestOpenPage(t *testing.T) {
+	root := t.TempDir()
+	writeTree(t, root, map[string]string{"includes/u.js": "", "README.md": "hi"})
+	s, ts, c := newTest(t, frontend.Deps{Root: root, Engine: newFakeEngine(testGraph())})
+	postJSON(t, c, ts.URL+"/api/buffers", buffersView{List: []buffer{{N: 2, File: "README.md"}}, Next: 3}, nil)
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	key, url, err := s.OpenPage(l, session.Project{Root: root}, []string{"README.md", "includes/u.js"})
+	if err != nil || key != s.startKey || url != s.URL(l) {
+		t.Fatalf("OpenPage = %q, %q, %v; want %q, %q", key, url, err, s.startKey, s.URL(l))
+	}
+	var b bootView
+	getJSON(t, c, ts.URL+"/api/boot?project="+key, &b)
+	r := b.Project.Resume
+	if want := []buffer{{N: 2, File: "README.md"}, {N: 3, File: "includes/u.js"}}; r.File != "includes/u.js" || !slices.Equal(r.Buffers.List, want) || r.Buffers.Next != 4 {
+		t.Errorf("resume = file %q, buffers %+v; want includes/u.js, %v next 4", r.File, r.Buffers, want)
 	}
 }

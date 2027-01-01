@@ -3,6 +3,7 @@ package web
 import (
 	"cmp"
 	"errors"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -403,6 +404,21 @@ func (s *Server) openRoot(pr session.Project) (*openProject, error) {
 	s.opening.Lock()
 	defer s.opening.Unlock()
 	return s.openLocked(pr)
+}
+
+// OpenPage opens pr, unless it is open, for a page to show files in, which
+// are paths in it: the next page to start on it shows the last, with the
+// rest among its buffers. It answers the project's key and the address of
+// its page on l.
+func (s *Server) OpenPage(l net.Listener, pr session.Project, files []string) (key, url string, err error) {
+	op, err := s.openRoot(pr)
+	if err != nil {
+		return "", "", err
+	}
+	if len(files) > 0 {
+		op.p.showNext(files)
+	}
+	return op.key, s.urlOf(l, op.key), nil
 }
 
 // openLocked opens pr unless it is open; s.opening is held.

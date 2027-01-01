@@ -1,6 +1,7 @@
 package macapp
 
 import (
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"net/url"
@@ -25,6 +26,14 @@ func outside(host, u string) bool {
 		return true
 	}
 	return false
+}
+
+// openFilesJS asks a page to show p's files (windows.js), and is true when
+// it does: it is on p's project, with nothing over the source pane.
+func openFilesJS(p Page) string {
+	key, _ := json.Marshal(p.Key)
+	files, _ := json.Marshal(append([]string{}, p.Files...))
+	return "!!(window.xfOpenFiles && window.xfOpenFiles(" + string(key) + ", " + string(files) + "))"
 }
 
 // downloadPath is where a download named name is saved in dir: under that

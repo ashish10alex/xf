@@ -24,6 +24,11 @@ It is macOS only. Linux and Windows keep `--app` (ADR 0013).
   A download (the CSV export) goes to Downloads.
 - **The menu bar** has what a browser's window would: ⌘N new window, ⌘W close, ⌘Q quit, ⌘R reload, ⌘= / ⌘- / ⌘0 zoom (every window, kept in the app's defaults), full screen, and Edit's cut, copy, paste and select all, without which a web view's boxes have no ⌘C or ⌘V.
   WebKit hands a key to the page first, so the page's own ⌘ keys (⌘P, ⌘S) win.
+- **Finder's Open With and the Dock icon take files and folders** (added 2027-01-01).
+  `Info.plist` lists the types, text and folders by type and by extension those macOS has no text type for (`.sqlx`, `.go`), all of rank `Alternate`, so xf takes no file from its default app.
+  It doesn't claim `public.data`, which would cover files with no extension but put xf beside every image and archive too.
+  A path opens as `xf app <path>` does (ADR 0054), in the window already on its project when the source pane is in view there; a launch by a file shows it in the first window.
+  Launch Services keeps an old `Info.plist`'s types, so an upgrade that changes it registers the app again.
 - **An unsaved edit asks before a window closes or the app quits.**
   WebKit shows no beforeunload prompt, so the app fires the page's own `beforeunload` listeners (the source pane's and the settings page's) and asks when one cancels it.
 

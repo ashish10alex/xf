@@ -2,6 +2,7 @@ package web
 
 import (
 	"net/http"
+	"slices"
 
 	"github.com/ashish10alex/xf/internal/project"
 )
@@ -47,6 +48,23 @@ func (p *projectState) buffers(w http.ResponseWriter, r *http.Request) {
 	p.bufs = req
 	p.mu.Unlock()
 	writeJSON(w, okView{OK: true})
+}
+
+// showNext makes the last of files the one the next page to start on the
+// project shows, and lists them all as buffers.
+func (p *projectState) showNext(files []string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.sess.File = files[len(files)-1]
+	list := slices.Clone(p.bufs.List)
+	next := max(p.bufs.Next, 1)
+	for _, f := range files {
+		if !slices.ContainsFunc(list, func(b buffer) bool { return b.File == f }) {
+			list = append(list, buffer{N: next, File: f})
+			next++
+		}
+	}
+	p.bufs = buffersView{List: list[max(len(list)-maxBuffers, 0):], Next: next}
 }
 
 // bufferFile is a buffer's file as it is now: gone when the pane can no

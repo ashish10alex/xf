@@ -93,6 +93,10 @@ It holds a copy of the `xf` that installed it, and when that `xf` changes (`brew
   `⌘F` (or `ctrl+f` outside inputs and the terminal, and inside editors when `vimMode` is off) opens the floating find bar to search and highlight across the entire window (editors, results, settings, previews), with `⌘G` / `⇧⌘G` for next/previous match and `⌘E` for Use Selection for Find (also under **Edit → Find**).
   A project or Scratch opened "in a new tab" opens in a new window.
   That window, and a popped-out Scratch, Checks or Dependency graph, matches the one it came from: the same size, and full screen if that is. Drag a tab or top bar out and drop it outside the window for a smaller one there.
+- In Finder, right-click a text or code file and choose *Open With → xf*, or drop files or a folder on xf's Dock icon.
+  A file opens in its Dataform or dbt project, or else in its folder, in the window already on that project if there is one.
+  xf doesn't make itself the default app for any file another app opens.
+  A file with no extension (`justfile`, `LICENSE`) may not list xf: choose *Other…* there.
 - **xf → Check for Updates…** in the menu bar (or **Settings → Overview**, or `>` *xf: check for updates*) checks GitHub for a newer release, updates the underlying `xf` binary (release archive, Homebrew, or `go install`) and refreshes `xf.app`, then offers **Restart now** to relaunch onto the new version (confirming first if anything is unsaved or running).
 - Closing a window, or quitting, with an unsaved file or setting asks first, as a browser's tab does.
 - Links to other sites (a merge request, a pipeline, a BigQuery job) open in your browser, and an exported CSV goes to Downloads.

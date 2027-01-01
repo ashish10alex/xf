@@ -418,13 +418,17 @@ func Listen(port int) (net.Listener, error) {
 
 // URL is the address to open in a browser for a server on l: the
 // project it started in, if any, with the token when the server needs it.
-func (s *Server) URL(l net.Listener) string {
+func (s *Server) URL(l net.Listener) string { return s.urlOf(l, s.startKey) }
+
+// urlOf is the address of the page on the project key names, or with ""
+// the list of projects.
+func (s *Server) urlOf(l net.Listener, key string) string {
 	q := url.Values{}
 	if s.remote() {
 		q.Set("token", s.token)
 	}
-	if s.startKey != "" {
-		q.Set("project", s.startKey)
+	if key != "" {
+		q.Set("project", key)
 	}
 	u := "http://" + l.Addr().String() + "/"
 	if len(q) > 0 {

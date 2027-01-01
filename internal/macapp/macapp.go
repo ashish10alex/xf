@@ -31,6 +31,11 @@ type Options struct {
 	// a start from a terminal needs, and a start from the Dock that a
 	// privacy prompt interrupted.
 	Activate bool
+	// Open opens the files and folders macOS hands the app (Finder's Open
+	// With, a drop on the Dock icon) and is the pages that show them. Its
+	// error says which it couldn't open; the pages of the rest still show.
+	// It is called off the main thread.
+	Open func(paths []string) ([]Page, error)
 	// Quit stops xf web, as ctrl+c in its terminal does.
 	Quit func()
 	// Stopped is closed once xf web has stopped, however it was stopped:
@@ -38,6 +43,17 @@ type Options struct {
 	Stopped <-chan struct{}
 	// Log says what went wrong that no page can show.
 	Log func(line string)
+}
+
+// Page is an open project's page and the files in it to show.
+type Page struct {
+	// Key is the project's, which a page on it knows itself by.
+	Key string
+	// URL opens the project on the last of Files.
+	URL string
+	// Files are paths in the project, with / between their folders; none
+	// for a folder opened itself.
+	Files []string
 }
 
 // ErrNotMac is Run off a Mac.

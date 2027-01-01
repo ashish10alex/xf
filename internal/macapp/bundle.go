@@ -207,15 +207,20 @@ func Refresh(exe string) (bool, error) {
 	return true, copyExe(s.Path, contents)
 }
 
-// SyncInfo writes the bundle's Info.plist again when it doesn't say
-// version, as after Refresh brought a new xf.
-func SyncInfo(exe, version string) error {
+// SyncInfo writes the bundle's Info.plist again when it isn't this xf's
+// for version, as after Refresh brought a new xf, and reports whether it
+// did: the app should then be registered again (Register), as Launch
+// Services keeps what the old one said, such as the files it opens.
+func SyncInfo(exe, version string) (bool, error) {
 	p := filepath.Join(filepath.Dir(filepath.Dir(exe)), "Info.plist")
 	want := []byte(InfoPlist(version))
 	if b, err := os.ReadFile(p); err == nil && bytes.Equal(b, want) {
-		return nil
+		return false, nil
 	}
-	return os.WriteFile(p, want, 0o644)
+	if err := os.WriteFile(p, want, 0o644); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // Uninstall removes the xf app at dir/xf.app, when Install wrote it.
@@ -251,6 +256,44 @@ func Register(path string) error {
 	return nil
 }
 
+// codeExtensions are text files macOS has no type of its own for, or takes
+// for something else (.ts is video to it, .mod often music), so that
+// public.text doesn't cover them.
+var codeExtensions = []string{
+	"sqlx", "bqsql", "jinja", "jinja2", "j2", "jsonl", "ndjson", "ipynb",
+	"go", "mod", "sum", "rs", "ts", "mts", "cts", "jsx", "scss", "sass", "less", "vue", "svelte", "graphql",
+	"kt", "gradle", "lua", "vim", "ps1", "bat", "tf", "tfvars", "hcl", "dockerfile",
+	"conf", "env", "lock", "properties",
+}
+
+// documentTypes is what the app can open, for Finder's Open With and the
+// Dock icon. Its rank is Alternate, so it takes no file from the app that
+// opens it now.
+func documentTypes() string {
+	list := func(key string, values ...string) string {
+		s := "\t\t\t<key>" + key + "</key>\n\t\t\t<array>\n"
+		for _, v := range values {
+			s += "\t\t\t\t<string>" + v + "</string>\n"
+		}
+		return s + "\t\t\t</array>\n"
+	}
+	var b strings.Builder
+	b.WriteString("\t<key>CFBundleDocumentTypes</key>\n\t<array>\n")
+	for _, t := range []struct{ name, match string }{
+		{"Text", list("LSItemContentTypes", "public.text")},
+		{"Source code", list("CFBundleTypeExtensions", codeExtensions...)},
+		{"Folder", list("LSItemContentTypes", "public.folder")},
+	} {
+		b.WriteString("\t\t<dict>\n" +
+			"\t\t\t<key>CFBundleTypeName</key>\n\t\t\t<string>" + t.name + "</string>\n" +
+			"\t\t\t<key>CFBundleTypeRole</key>\n\t\t\t<string>Editor</string>\n" +
+			"\t\t\t<key>LSHandlerRank</key>\n\t\t\t<string>Alternate</string>\n" +
+			t.match + "\t\t</dict>\n")
+	}
+	b.WriteString("\t</array>\n")
+	return b.String()
+}
+
 // InfoPlist is the bundle's Info.plist.
 //
 // NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac keeps macOS 26 and
@@ -282,7 +325,7 @@ func InfoPlist(version string) string {
 	<string>` + v + `</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
-	<key>LSMinimumSystemVersion</key>
+` + documentTypes() + `	<key>LSMinimumSystemVersion</key>
 	<string>12.0</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.developer-tools</string>

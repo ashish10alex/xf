@@ -17,7 +17,7 @@
 // another), and this one asks when it comes back to the front, when the
 // list opens, and every 15 seconds while it is in view.
 
-import { S, redraw, keyName, hooks, selectAction } from './state.js';
+import { S, redraw, keyName, hooks, selectAction, leaveOverlay, lostShown } from './state.js';
 import { importDockedChecks } from './checks.js';
 import { SET } from './settings.js';
 import { SC, scratchSay } from './scratch.js';
@@ -302,6 +302,17 @@ function comeForward(from) {
     else pulse();
   }, 150);
 }
+
+// xfOpenFiles is the Mac app asking this window to show files of the
+// project key names, which Finder gave it; the last stays shown. False
+// when the window is elsewhere, or something covers the source pane: the
+// app then asks another window, or opens one.
+globalThis.xfOpenFiles = (key, files) => {
+  if (S.mode !== 'project' || S.key !== key || lostShown() || SC.open || S.checks || S.depGraph || S.inspector || SET.open) return false;
+  if (files.length && S.overlay) leaveOverlay();
+  (async () => { for (const f of files) await hooks.openFile(f); })();
+  return true;
+};
 
 const mark = '● ';
 let flashTimer = 0, pulseOnShow = false;

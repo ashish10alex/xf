@@ -74,8 +74,17 @@ func runBundle() error {
 		defer t.Stop()
 	}
 	if exe, err := os.Executable(); err == nil {
-		if err := macapp.SyncInfo(exe, appVersion()); err != nil {
+		changed, err := macapp.SyncInfo(exe, appVersion())
+		if err != nil {
 			fmt.Fprintln(os.Stderr, "xf app:", err)
+		}
+		if changed {
+			// Beside the start, which needn't wait for it.
+			go func() {
+				if err := macapp.Register(filepath.Dir(filepath.Dir(filepath.Dir(exe)))); err != nil {
+					fmt.Fprintln(os.Stderr, "xf app:", err)
+				}
+			}()
 		}
 	}
 	err := runApp(nil)

@@ -137,11 +137,37 @@ func TestRefresh(t *testing.T) {
 		t.Errorf("executable = %q once its xf is gone", b)
 	}
 
-	if err := SyncInfo(inApp, "v1.2.3"); err != nil {
-		t.Fatal(err)
+	if changed, err := SyncInfo(inApp, "v1.2.3"); !changed || err != nil {
+		t.Fatalf("new version: SyncInfo = %v, %v", changed, err)
+	}
+	if changed, err := SyncInfo(inApp, "v1.2.3"); changed || err != nil {
+		t.Errorf("second SyncInfo = %v, %v", changed, err)
 	}
 	if plist, _ := os.ReadFile(filepath.Join(app, "Contents", "Info.plist")); !bytes.Contains(plist, []byte("<string>1.2.3</string>")) {
 		t.Error("SyncInfo left the old version")
+	}
+}
+
+// The app says which files it opens, and never as their default app.
+func TestInfoPlistDocumentTypes(t *testing.T) {
+	plist := InfoPlist("")
+	for _, want := range []string{"public.text", "public.folder", "sqlx"} {
+		if !strings.Contains(plist, "<string>"+want+"</string>") {
+			t.Errorf("Info.plist doesn't open %s", want)
+		}
+	}
+	if types, ranks := strings.Count(plist, "<key>CFBundleTypeName</key>"), strings.Count(plist, "<string>Alternate</string>"); types == 0 || types != ranks {
+		t.Errorf("%d document types, %d of rank Alternate", types, ranks)
+	}
+	if runtime.GOOS != "darwin" {
+		return
+	}
+	p := filepath.Join(t.TempDir(), "Info.plist")
+	if err := os.WriteFile(p, []byte(plist), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("/usr/bin/plutil", "-lint", p).CombinedOutput(); err != nil {
+		t.Errorf("plutil: %v: %s", err, out)
 	}
 }
 

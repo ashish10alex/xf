@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/ashish10alex/xf/internal/backend"
@@ -15,7 +16,9 @@ import (
 	"github.com/ashish10alex/xf/internal/dataformapi"
 	"github.com/ashish10alex/xf/internal/frontend"
 	"github.com/ashish10alex/xf/internal/gitbranch"
+	"github.com/ashish10alex/xf/internal/macapp"
 	"github.com/ashish10alex/xf/internal/project"
+	"github.com/ashish10alex/xf/internal/session"
 	"github.com/ashish10alex/xf/internal/web"
 	"github.com/atotto/clipboard"
 )
@@ -91,6 +94,45 @@ func findPath(path, tool string) (root, name, file string, err error) {
 	}
 	name, err = backend.DetectOrFolder(dir, backend.Folder)
 	return dir, name, filepath.Base(at), err
+}
+
+// openPaths opens the files and folders macOS hands the Mac app, as xf app
+// <path> does each, and is their pages: one for each project, with all its
+// files. open opens a project to show files in. The error names each path
+// that couldn't be opened, and why.
+func openPaths(paths []string, open func(pr session.Project, files []string) (key, url string, err error)) ([]macapp.Page, error) {
+	type found struct {
+		pr    session.Project
+		files []string
+		first string // the path that named it
+	}
+	var all []*found
+	var errs []error
+	for _, path := range paths {
+		root, tool, file, err := findPath(path, "")
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", filepath.Base(path), err))
+			continue
+		}
+		i := slices.IndexFunc(all, func(f *found) bool { return f.pr.Root == root })
+		if i < 0 {
+			i = len(all)
+			all = append(all, &found{pr: session.Project{Root: root, Backend: tool}, first: path})
+		}
+		if file != "" {
+			all[i].files = append(all[i].files, file)
+		}
+	}
+	var pages []macapp.Page
+	for _, f := range all {
+		key, url, err := open(f.pr, f.files)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", filepath.Base(f.first), err))
+			continue
+		}
+		pages = append(pages, macapp.Page{Key: key, URL: url, Files: f.files})
+	}
+	return pages, errors.Join(errs...)
 }
 
 // openWebFolder makes what xf web needs of a plain folder: files, git and
