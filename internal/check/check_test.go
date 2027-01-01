@@ -11,6 +11,7 @@ import (
 	"github.com/ashish10alex/xf/internal/forge"
 	"github.com/ashish10alex/xf/internal/impact"
 	"github.com/ashish10alex/xf/internal/lineage"
+	"github.com/ashish10alex/xf/internal/warehouse"
 )
 
 const gib = int64(1) << 30
@@ -693,7 +694,7 @@ func TestVerdictExternalConsumersOnly(t *testing.T) {
 // depend on it.
 func TestCostNotWhollyChecked(t *testing.T) {
 	r := &Report{Impact: clean(), Cost: &cost.Report{Actions: []cost.Action{{
-		Name: "acme.marts.snap", FileName: "definitions/snap.sqlx", Type: "incremental", Estimate: &cost.Estimate{Bytes: 1}, Base: &cost.Estimate{Bytes: 1},
+		Name: "acme.marts.snap", FileName: "definitions/snap.sqlx", Type: "incremental", Estimate: &cost.Estimate{Bytes: 1, Accuracy: warehouse.AccuracyLowerBound}, Base: &cost.Estimate{Bytes: 1},
 		PartitionsUnread: []cost.PartitionUnread{{Table: "acme.raw.events", Error: "Access Denied"}},
 		LeftOutDML:       &cost.Write{Table: "acme.marts.snap", Permission: "bigquery.tables.updateData"},
 	}}}}
@@ -712,7 +713,7 @@ func TestCostNotWhollyChecked(t *testing.T) {
 	}
 	gated := Options{Cost: cost.Options{FailOnUnfiltered: true, FailOnUnestimated: true}}
 	v := Verdict(r, gated)
-	if !r.CostTripped(gated) || !strings.Contains(v, "❌ 1 query not checked for a partition filter") || !strings.Contains(v, "❌ 1 action estimated without the DML in pre_operations") {
+	if !r.CostTripped(gated) || !strings.Contains(v, "❌ 1 query not checked for a partition filter") || !strings.Contains(v, "❌ 1 action only partly estimated") {
 		t.Errorf("gated: %q", v)
 	}
 	if got := levels(gated); len(got) != 2 || got["xf/partition-filter-not-checked"] != Error || got["xf/not-estimated"] != Error {

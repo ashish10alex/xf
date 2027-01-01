@@ -29,7 +29,7 @@ type Options struct {
 	// couldn't be checked.
 	FailOnUnfiltered bool
 	// FailOnUnestimated fails the gate when any changed action could not
-	// be estimated, or only without the DML in its pre_operations.
+	// be estimated, or only partly.
 	FailOnUnestimated bool
 	// Color colours Text with ANSI escapes, for a terminal.
 	Color bool
@@ -205,11 +205,24 @@ func FirstBuildNote(a Action, o Options) string {
 	return "first run: full build; later runs not known until dev has the table"
 }
 
-// LeftOutNote is the note on an estimate dry run without the DML in its
+// PartlyEstimatedNote says why a's estimate is only a floor, "" when it
+// isn't one.
+func PartlyEstimatedNote(a Action) string {
+	if !a.PartlyEstimated() {
+		return ""
+	}
+	return cmp.Or(LeftOutNote(a), "BigQuery couldn't size all of its query")
+}
+
+// LeftOutNote is the note on an estimate that leaves out statements of the
+// action's script, or was dry run without the DML in its
 // pre_operations: "DML in pre_operations left out: dry running it needs
 // bigquery.tables.updateData on its own table". It is "" when none was.
 func LeftOutNote(a Action) string {
 	w := a.LeftOutDML
+	if n := a.LeftOutStatements; w == nil && n > 0 {
+		return plural(n, "statement", "statements") + " of its script left out: BigQuery gives no size for " + map[bool]string{true: "it", false: "them"}[n == 1]
+	}
 	if w == nil {
 		return ""
 	}
@@ -286,10 +299,10 @@ func GateLine(r *Report, o Options) string {
 	if unest > 0 {
 		uncounted = append(uncounted, plural(unest, "action", "actions")+" not estimated, not counted")
 	}
-	leftOut := ""
-	if n := r.LeftOutDMLCount(); n > 0 {
-		leftOut = plural(n, "action", "actions") + " estimated without the DML in pre_operations"
-		uncounted = append(uncounted, leftOut)
+	partly := ""
+	if n := r.PartlyEstimatedCount(); n > 0 {
+		partly = plural(n, "action", "actions") + " only partly estimated"
+		uncounted = append(uncounted, partly)
 	}
 	unestSuffix := ""
 	if len(uncounted) > 0 {
@@ -342,8 +355,8 @@ func GateLine(r *Report, o Options) string {
 		if unest > 0 {
 			failed = append(failed, plural(unest, "action", "actions")+" could not be estimated")
 		}
-		if leftOut != "" {
-			failed = append(failed, leftOut)
+		if partly != "" {
+			failed = append(failed, partly)
 		}
 		if !r.UnestimatedTripped(o) {
 			passed = append(passed, "every action estimated")
@@ -1222,14 +1235,17 @@ type jsonAction struct {
 	FromDev []DevRead `json:"fromDev,omitempty"`
 	// LeftOutDML is, when bytes were dry run without the DML in the
 	// action's pre_operations, the write BigQuery refused to plan.
-	LeftOutDML  *Write        `json:"leftOutDML,omitempty"`
-	New         bool          `json:"new"`
-	RenamedFrom string        `json:"renamedFrom,omitempty"`
-	Base        *jsonEstimate `json:"base,omitempty"`
-	DeltaBytes  *int64        `json:"deltaBytes"`
-	DeltaUSD    *float64      `json:"deltaUsd"`
-	Warnings    []jsonWarning `json:"warnings"`
-	Error       string        `json:"error,omitempty"`
+	LeftOutDML *Write `json:"leftOutDML,omitempty"`
+	// LeftOutStatements is how many of its script's statements bytes leave
+	// out, as BigQuery sizes none of them alone.
+	LeftOutStatements int           `json:"leftOutStatements,omitempty"`
+	New               bool          `json:"new"`
+	RenamedFrom       string        `json:"renamedFrom,omitempty"`
+	Base              *jsonEstimate `json:"base,omitempty"`
+	DeltaBytes        *int64        `json:"deltaBytes"`
+	DeltaUSD          *float64      `json:"deltaUsd"`
+	Warnings          []jsonWarning `json:"warnings"`
+	Error             string        `json:"error,omitempty"`
 	// WaitsOn are, on an action not estimated as it reads tables the
 	// branch adds that no run has built yet, every such table: Error
 	// names only the first BigQuery didn't find.
@@ -1348,7 +1364,7 @@ func JSON(r *Report, o Options) ([]byte, error) {
 	waits := waitsByAction(r)
 	for _, a := range r.Actions {
 		ja := jsonAction{WaitsOn: waits[a.Name], WaitsOnColumn: a.AddedColumn, Name: a.Name, DryRunAs: a.DryRunAs, File: a.FileName, Type: a.Type, New: a.New, RenamedFrom: a.RenamedFrom, FullRefresh: est(a.Full), Base: est(a.Base),
-			FirstBuild: a.FirstBuild, Incremental: est(a.Incremental), FromDev: a.FromDev, LeftOutDML: a.LeftOutDML, Warnings: []jsonWarning{}, Error: a.Reason}
+			FirstBuild: a.FirstBuild, Incremental: est(a.Incremental), FromDev: a.FromDev, LeftOutDML: a.LeftOutDML, LeftOutStatements: a.LeftOutStatements, Warnings: []jsonWarning{}, Error: a.Reason}
 		if a.Estimate != nil {
 			usd := o.USD(a.Estimate.Bytes)
 			ja.Bytes, ja.Accuracy, ja.USD = &a.Estimate.Bytes, a.Estimate.Accuracy, &usd

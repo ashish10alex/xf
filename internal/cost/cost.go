@@ -119,6 +119,10 @@ type Action struct {
 	// pre_operations, the write BigQuery refused to plan. Estimate is then a
 	// lower bound.
 	LeftOutDML *Write `json:"leftOutDML,omitempty"`
+	// LeftOutStatements is, when Estimate was added up from a script's
+	// statements, how many of them it leaves out as BigQuery sizes none of
+	// them alone. Estimate is then a lower bound.
+	LeftOutStatements int `json:"leftOutStatements,omitempty"`
 	// AddedColumn is, when Reason is a column the dry run didn't find,
 	// the changed action this one reads that makes it on this branch: its
 	// table in BigQuery has it once a run of the branch builds it.
@@ -513,12 +517,17 @@ func (r *Report) PartitionsUnreadCount() int {
 	return n
 }
 
-// LeftOutDMLCount counts the actions estimated without the DML in their
-// pre_operations.
-func (r *Report) LeftOutDMLCount() int {
+// PartlyEstimated says a's estimate is only a floor: its DML or part of its
+// script is left out, or BigQuery couldn't size all of it.
+func (a Action) PartlyEstimated() bool {
+	return a.Estimate != nil && warehouse.Unsized(a.Estimate.Accuracy)
+}
+
+// PartlyEstimatedCount counts the actions PartlyEstimated.
+func (r *Report) PartlyEstimatedCount() int {
 	n := 0
 	for _, a := range r.Actions {
-		if a.Estimate != nil && a.LeftOutDML != nil {
+		if a.PartlyEstimated() {
 			n++
 		}
 	}
@@ -532,9 +541,9 @@ func (r *Report) UnfilteredTripped(o Options) bool {
 }
 
 // UnestimatedTripped reports whether FailOnUnestimated trips: an action has
-// no estimate, or one that leaves out its DML. It doesn't apply to past runs.
+// no estimate, or is only partly estimated. It doesn't apply to past runs.
 func (r *Report) UnestimatedTripped(o Options) bool {
-	return o.FailOnUnestimated && r.PastRuns == nil && (r.Unestimated() > 0 || r.LeftOutDMLCount() > 0)
+	return o.FailOnUnestimated && r.PastRuns == nil && (r.Unestimated() > 0 || r.PartlyEstimatedCount() > 0)
 }
 
 // Exceeds reports whether the report's total is over threshold bytes; a

@@ -193,9 +193,9 @@ func Notes(r *Report, o Options, src Source, prefix string) []Note {
 					Check: "xf/missing-partition-filter", Title: title, Text: text})
 			}
 			unread(a.FileName, a.PartitionsUnread)
-			if a.LeftOutDML != nil && a.Estimate != nil && o.Cost.FailOnUnestimated {
+			if a.PartlyEstimated() && o.Cost.FailOnUnestimated {
 				notes = append(notes, Note{Level: Error, File: full(a.FileName), Line: 1, Check: "xf/not-estimated",
-					Title: "Partly estimated", Text: impact.ShortTable(a.Name) + ": " + oneLine(cost.LeftOutNote(a))})
+					Title: "Partly estimated", Text: impact.ShortTable(a.Name) + ": " + oneLine(cost.PartlyEstimatedNote(a))})
 			}
 			if a.Estimate == nil {
 				notes = append(notes, Note{Level: unestimatedLevel, File: full(a.FileName), Line: 1, Check: "xf/not-estimated",

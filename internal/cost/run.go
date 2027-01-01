@@ -856,23 +856,30 @@ func deniedReason(a *project.Action, w Write) string {
 	return "dry run failed: it writes to " + table + ", and BigQuery checks " + w.Permission + " on it even in a dry run"
 }
 
+// leftOut is what an estimate doesn't count: a write BigQuery refused to
+// plan, or statements of a script it gave no size for.
+type leftOut struct {
+	write      *Write
+	statements int
+}
+
 // dryRun dry runs q as an action of g, returning its estimate, the dry run,
-// the SQL that actually ran, why it has no estimate, and any pre_operations
-// write left out. err is the dry run's own failure. BigQuery checks that
+// the SQL that actually ran, why it has no estimate, and what the
+// estimate leaves out. err is the dry run's own failure. BigQuery checks that
 // the caller may write to the table a DML statement writes to even when it
 // only plans it: refused that for DML in q's pre_operations, it dry runs q
-// without them: left is the write left out, and est a lower bound.
-func (r *runner) dryRun(ctx context.Context, g *project.Graph, a *project.Action, q *project.DryRunQuery) (est *Estimate, d *warehouse.Check, ranSQL, reason string, left *Write, err error) {
+// without them: left has the write left out, and est is a lower bound.
+func (r *runner) dryRun(ctx context.Context, g *project.Graph, a *project.Action, q *project.DryRunQuery) (est *Estimate, d *warehouse.Check, ranSQL, reason string, left leftOut, err error) {
 	proj, location := g.DryRunTarget(a)
 	if proj == "" {
-		return nil, nil, q.SQL, "no project to dry run in: set defaultProject", nil, nil
+		return nil, nil, q.SQL, "no project to dry run in: set defaultProject", left, nil
 	}
 	d, err = r.deps.DryRun(ctx, proj, location, q.SQL)
 	if err != nil {
 		reason = "dry run failed: " + errorText(err)
 		w, ok := writeDenied(reason)
 		if !ok {
-			return nil, nil, q.SQL, reason, nil, err
+			return nil, nil, q.SQL, reason, left, err
 		}
 		if lean, ok := q.WithoutDML(); ok {
 			if d, leanErr := r.deps.DryRun(ctx, proj, location, lean.SQL); leanErr == nil {
@@ -880,83 +887,98 @@ func (r *runner) dryRun(ctx context.Context, g *project.Graph, a *project.Action
 				if est != nil {
 					est.Accuracy = warehouse.AccuracyLowerBound
 				}
-				return est, d, lean.SQL, reason, &w, nil
+				return est, d, lean.SQL, reason, leftOut{write: &w}, nil
 			}
 		}
-		return nil, nil, q.SQL, deniedReason(a, w), nil, err
+		return nil, nil, q.SQL, deniedReason(a, w), left, err
 	}
 	est, reason = estimateOf(d)
 	if est == nil && d.StatementType == "SCRIPT" {
-		if recEst, recD, recSQL := r.recoverScript(ctx, proj, location, q); recEst != nil {
-			return recEst, recD, recSQL, "", nil, nil
+		if recEst, recD, recSQL, n := r.recoverScript(ctx, proj, location, q); recEst != nil {
+			return recEst, recD, recSQL, "", leftOut{statements: n}, nil
 		}
 	}
-	return est, d, q.SQL, reason, nil, nil
+	return est, d, q.SQL, reason, left, nil
 }
 
-// recoverScript tries to recover a lower-bound byte estimate when BigQuery
-// returns StatementType == "SCRIPT" with no byte count: first by dry-running
-// q.Query alone (when q.SQL combined pre_operations + query), else by
-// dry-running standalone SELECT/DML statements split from q.SQL.
-func (r *runner) recoverScript(ctx context.Context, proj, location string, q *project.DryRunQuery) (*Estimate, *warehouse.Check, string) {
+// recoverScript adds up the estimates of a script BigQuery gives none for,
+// statement by statement: one it can't plan or size (a temporary table, an
+// IF) hides the size of all the others. left is how many statements that may
+// scan have no estimate of their own, which makes the sum a lower bound.
+func (r *runner) recoverScript(ctx context.Context, proj, location string, q *project.DryRunQuery) (est *Estimate, d *warehouse.Check, ranSQL string, left int) {
+	stmts := splitSQLStatements(q.SQL)
 	if strings.TrimSpace(q.Query) != "" {
-		if subD, err := r.deps.DryRun(ctx, proj, location, q.Query); err == nil {
-			if subEst, _ := estimateOf(subD); subEst != nil {
-				subEst.Accuracy = warehouse.AccuracyLowerBound
-				return subEst, subD, q.Query
+		pre, _ := project.Script(q.PreOps)
+		stmts = append(splitSQLStatements(pre), q.Query)
+	}
+	if len(stmts) <= 1 {
+		return nil, nil, "", 0
+	}
+	var all []Estimate
+	var ranParts []string
+	d = &warehouse.Check{}
+	for i, stmt := range stmts {
+		if scansNothing(stmt) {
+			continue
+		}
+		var subEst *Estimate
+		var subD *warehouse.Check
+		if isEstimableStatement(stmt) {
+			var err error
+			if subD, err = r.deps.DryRun(ctx, proj, location, stmt); err == nil {
+				subEst, _ = estimateOf(subD)
 			}
 		}
-	}
-	stmts := splitSQLStatements(q.SQL)
-	if len(stmts) <= 1 {
-		return nil, nil, ""
-	}
-	var totalBytes int64
-	var accuracy string
-	var tables []warehouse.TableRef
-	seenTables := map[warehouse.TableRef]bool{}
-	var ranParts []string
-	recovered := 0
-	partial := false
-	for _, stmt := range stmts {
-		if !isEstimableStatement(stmt) {
-			partial = true
-			continue
-		}
-		subD, err := r.deps.DryRun(ctx, proj, location, stmt)
-		if err != nil {
-			partial = true
-			continue
-		}
-		subEst, _ := estimateOf(subD)
 		if subEst == nil {
-			partial = true
+			left++
 			continue
 		}
-		recovered++
-		totalBytes += subEst.Bytes
+		all = append(all, *subEst)
 		ranParts = append(ranParts, stmt)
-		if subEst.Accuracy == warehouse.AccuracyLowerBound || accuracy == "" {
-			accuracy = subEst.Accuracy
-		} else if subEst.Accuracy == warehouse.AccuracyUpperBound && accuracy != warehouse.AccuracyLowerBound {
-			accuracy = warehouse.AccuracyUpperBound
+		if i == len(stmts)-1 { // the query, after its pre_operations
+			d.Schema = subD.Schema
 		}
 		for _, t := range subD.Tables {
-			if !seenTables[t] {
-				seenTables[t] = true
-				tables = append(tables, t)
+			if !slices.Contains(d.Tables, t) {
+				d.Tables = append(d.Tables, t)
 			}
 		}
 	}
-	if recovered == 0 {
-		return nil, nil, ""
+	if len(all) == 0 {
+		return nil, nil, "", 0
 	}
-	if partial {
-		accuracy = warehouse.AccuracyLowerBound
+	est = &Estimate{Accuracy: warehouse.AccuracyPrecise}
+	for _, e := range all {
+		est.Bytes += e.Bytes
+		if warehouse.Unsized(e.Accuracy) || e.Accuracy == warehouse.AccuracyUpperBound && est.Accuracy == warehouse.AccuracyPrecise {
+			est.Accuracy = e.Accuracy
+		}
 	}
-	est := &Estimate{Bytes: totalBytes, Accuracy: accuracy}
-	check := &warehouse.Check{Bytes: totalBytes, Accuracy: accuracy, Tables: tables}
-	return est, check, strings.Join(ranParts, ";\n")
+	if left > 0 {
+		est.Accuracy = warehouse.AccuracyLowerBound
+	}
+	d.Bytes, d.Accuracy = est.Bytes, est.Accuracy
+	return est, d, strings.Join(ranParts, ";\n"), left
+}
+
+// scansNothing says stmt, one of a script's, reads no table: it declares or
+// sets a variable without a query, begins or ends a transaction, or is DDL
+// that bills nothing.
+func scansNothing(stmt string) bool {
+	toks := scanSQLTokens(strings.ToLower(project.StripSQL(stmt, project.StripOptions{BlankSingleStrings: true, BlankDoubleStrings: true})))
+	if slices.ContainsFunc(toks, func(t sqlToken) bool { return t.text == "select" && !t.quoted }) {
+		return false
+	}
+	if len(toks) == 0 {
+		return true
+	}
+	switch toks[0].text {
+	case "declare", "set", "commit", "rollback", "drop", "alter", "truncate":
+		return true
+	case "begin": // else a BEGIN ... END block
+		return len(toks) == 1 || toks[1].text == "transaction"
+	}
+	return false
 }
 
 // splitSQLStatements splits sql on top-level semicolons directly over sql's
@@ -1110,7 +1132,9 @@ func (r *runner) estimate(ctx context.Context, c changes.Changed, a *project.Act
 	var err error
 	for {
 		sql := fromDev(q, out.FromDev)
-		out.Estimate, d, ranSQL, out.Reason, out.LeftOutDML, err = r.dryRun(ctx, head, a, sql)
+		var left leftOut
+		out.Estimate, d, ranSQL, out.Reason, left, err = r.dryRun(ctx, head, a, sql)
+		out.LeftOutDML, out.LeftOutStatements = left.write, left.statements
 		m, ok := missingIn(out.Reason)
 		if err == nil || !ok {
 			break

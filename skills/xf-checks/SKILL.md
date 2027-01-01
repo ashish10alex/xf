@@ -94,7 +94,7 @@ rex block ls --json | jq -r '.. | objects | select(.flavor? == "dev.xf.checks") 
   - `deltaBytes`: the change against the merge-base; `new: true` when the merge-base has no such action.
   - `warnings` of kind `missing_partition_filter`: the query reads `table` without filtering on its partition `column`, so it scans every partition. The fix is a `WHERE` on that column. Kind `partition_filter_not_checked`: the partitioning of `table` couldn't be read (`error` says why), so don't report that the query has its filter.
   - An incremental table counts its incremental run, with `fullRefresh` beside it. `firstBuild: true` means its table isn't built yet, so the first run is a full build; `laterBytes` at the top level is each run after that.
-  - `dryRunAs`: the table the dry run read for it, prod's under `prodCompilerOptions`. `fromDev`: tables the branch adds that were read from dev, so their sizes are dev's. `leftOutDML`: it was dry run without the DML in its pre_operations, as BigQuery wouldn't plan a write to that `table` without the `permission`; its bytes are the query's alone, a lower bound.
+  - `dryRunAs`: the table the dry run read for it, prod's under `prodCompilerOptions`. `fromDev`: tables the branch adds that were read from dev, so their sizes are dev's. `leftOutDML`: it was dry run without the DML in its pre_operations, as BigQuery wouldn't plan a write to that `table` without the `permission`; its bytes are the query's alone, a lower bound. `leftOutStatements`: how many statements of its script aren't in its bytes, also a lower bound.
 - Sizes are binary units, as BigQuery bills: 1 GiB is 2³⁰ bytes, priced per TiB at `usdPerTib`.
 
 ## Reading `xf impact --json`

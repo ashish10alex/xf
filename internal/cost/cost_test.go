@@ -1073,11 +1073,11 @@ func TestLeftOutDMLIsNotAWholeEstimate(t *testing.T) {
 		t.Fatalf("snap %+v, want a lower bound without its DML", a)
 	}
 	size := Options{Threshold: 2 * gib}
-	if got := GateLine(r, size); r.GateTripped(size) || got != "Gate passed: 1.00 GiB is within the limit of 2.00 GiB (1 action estimated without the DML in pre_operations)" {
+	if got := GateLine(r, size); r.GateTripped(size) || got != "Gate passed: 1.00 GiB is within the limit of 2.00 GiB (1 action only partly estimated)" {
 		t.Errorf("size gate: %q", got)
 	}
 	whole := Options{FailOnUnestimated: true}
-	if got := GateLine(r, whole); !r.GateTripped(whole) || got != "Gate failed: 1 action estimated without the DML in pre_operations" {
+	if got := GateLine(r, whole); !r.GateTripped(whole) || got != "Gate failed: 1 action only partly estimated" {
 		t.Errorf("unestimated gate: %q", got)
 	}
 }

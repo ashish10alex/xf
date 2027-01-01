@@ -342,8 +342,8 @@ func costVerdict(r *Report, o Options) string {
 	if o.Cost.FailOnUnestimated && c.Unestimated() > 0 {
 		text += " · ❌ " + count(c.Unestimated(), "action") + " not estimated"
 	}
-	if n := c.LeftOutDMLCount(); o.Cost.FailOnUnestimated && n > 0 {
-		text += " · ❌ " + count(n, "action") + " estimated without the DML in pre_operations"
+	if n := c.PartlyEstimatedCount(); o.Cost.FailOnUnestimated && n > 0 {
+		text += " · ❌ " + count(n, "action") + " only partly estimated"
 	}
 	return text
 }

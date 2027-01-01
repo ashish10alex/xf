@@ -63,6 +63,13 @@ const (
 	AccuracyUnknown = "UNKNOWN"
 )
 
+// Unsized reports whether bytes of that accuracy aren't the query's size:
+// BigQuery gives 0, or only a floor, for what it can't size, such as a script
+// with a temporary table or an IF. The query may scan any amount when it runs.
+func Unsized(accuracy string) bool {
+	return accuracy == AccuracyLowerBound || accuracy == AccuracyUnknown
+}
+
 // OnDemandUSDPerTiB is the on-demand price per TiB scanned of BigQuery, the
 // warehouse that bills by bytes.
 const OnDemandUSDPerTiB = 6.25
