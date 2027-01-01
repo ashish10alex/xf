@@ -236,6 +236,18 @@ func Build(ctx context.Context, candidates []Candidate, src Readers, rctx Reader
 	var safe, atRisk, added []*Table
 	var lookups []func()
 	var lineageOK, lineagePartial, lineageFailed atomic.Int64
+	// countLineage counts a lookup for the lineage channel's coverage; the
+	// view-definition scan has a status of its own.
+	countLineage := func(links []lineage.ColumnLink, err error) {
+		switch {
+		case err == nil || lineage.OnlyViewScanFailed(err):
+			lineageOK.Add(1)
+		case hasNonConsumerLinks(links):
+			lineagePartial.Add(1)
+		default:
+			lineageFailed.Add(1)
+		}
+	}
 	var preloadTables []string
 	preloadSeen := map[string]bool{}
 	addPreload := func(t string) {
@@ -264,14 +276,8 @@ func Build(ctx context.Context, candidates []Candidate, src Readers, rctx Reader
 				links, err := src.TableReaders(ctx, c.target())
 				if err != nil {
 					entry.ReadersError = err.Error()
-					if hasNonConsumerLinks(links) {
-						lineagePartial.Add(1)
-					} else {
-						lineageFailed.Add(1)
-					}
-				} else {
-					lineageOK.Add(1)
 				}
+				countLineage(links, err)
 				links = append(links, rctx.projectReaders(entry.Table, "")...)
 				if len(links) > 0 || err == nil {
 					entry.Readers = ImpactReaders(links, entry.Table, name, rctx, prod)
@@ -340,14 +346,8 @@ func Build(ctx context.Context, candidates []Candidate, src Readers, rctx Reader
 				links, err := columnReaders(ctx, src, c.target(), col.Column)
 				if err != nil {
 					col.ReadersError = err.Error()
-					if hasNonConsumerLinks(links) {
-						lineagePartial.Add(1)
-					} else {
-						lineageFailed.Add(1)
-					}
-				} else {
-					lineageOK.Add(1)
 				}
+				countLineage(links, err)
 				warehouseIdx := map[string][]int{}
 				for idx, l := range links {
 					t := l.Table

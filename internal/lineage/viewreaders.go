@@ -752,13 +752,45 @@ func (v *viewReadersSource) formatQueryError(bk viewBatchKey, err error) error {
 	return fmt.Errorf("BigQuery view-definition scan in %s (%s): %w", bk.viewProject, bk.region, err)
 }
 
-func (v *viewReadersSource) columnLinks(ctx context.Context, table, column string) []ColumnLink {
-	if v == nil {
+// viewScanError is a view-definition scan that failed, so views that read the
+// table may be missing from its readers.
+type viewScanError struct{ err error }
+
+func (e *viewScanError) Error() string { return e.err.Error() }
+func (e *viewScanError) Unwrap() error { return e.err }
+
+// OnlyViewScanFailed says err, from a Source's readers, comes from the
+// view-definition scan alone: Dataplex lineage itself was read.
+func OnlyViewScanFailed(err error) bool {
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		for _, e := range joined.Unwrap() {
+			if !OnlyViewScanFailed(e) {
+				return false
+			}
+		}
+		return true
+	}
+	_, ok := err.(*viewScanError)
+	return ok
+}
+
+// scanError is why the scan for a table failed, in any of its projects.
+func (r tableViewRefs) scanError() error {
+	if r.err == nil {
 		return nil
+	}
+	return &viewScanError{r.err}
+}
+
+// columnLinks is the views that may read table.column. An error means some
+// views couldn't be read, and comes with those that were.
+func (v *viewReadersSource) columnLinks(ctx context.Context, table, column string) ([]ColumnLink, error) {
+	if v == nil {
+		return nil, nil
 	}
 	data := v.forTable(ctx, table)
 	if len(data.views) == 0 {
-		return nil
+		return nil, data.scanError()
 	}
 	leaf := column
 	if dot := strings.LastIndexByte(column, '.'); dot >= 0 {
@@ -782,16 +814,17 @@ func (v *viewReadersSource) columnLinks(ctx context.Context, table, column strin
 			})
 		}
 	}
-	return out
+	return out, data.scanError()
 }
 
-func (v *viewReadersSource) tableLinks(ctx context.Context, table string) []ColumnLink {
+// tableLinks is the views that read table, with an error as for columnLinks.
+func (v *viewReadersSource) tableLinks(ctx context.Context, table string) ([]ColumnLink, error) {
 	if v == nil {
-		return nil
+		return nil, nil
 	}
 	data := v.forTable(ctx, table)
 	if len(data.views) == 0 {
-		return nil
+		return nil, data.scanError()
 	}
 	out := make([]ColumnLink, 0, len(data.views))
 	for _, vw := range data.views {
@@ -801,7 +834,7 @@ func (v *viewReadersSource) tableLinks(ctx context.Context, table string) []Colu
 			Excerpt:        excerptSQL(vw.masked, tableLeaf(table)),
 		})
 	}
-	return out
+	return out, data.scanError()
 }
 
 // addExcerpts gives each of links that is a view outside the project the part

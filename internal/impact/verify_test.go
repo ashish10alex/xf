@@ -1198,6 +1198,65 @@ func TestE4ViewsCoverageUpdatesLimitsAndNotChecked(t *testing.T) {
 	}
 }
 
+// noLinks is Dataplex knowing of no reader.
+type noLinks struct{}
+
+func (noLinks) SearchLinks(context.Context, lineage.SearchRequest) ([]lineage.Link, error) {
+	return nil, nil
+}
+
+// deniedQueries is a BigQuery where no query may run.
+type deniedQueries struct{ lineage.QueryExecutor }
+
+func (deniedQueries) DefaultProject() string { return "p" }
+func (deniedQueries) StartQuery(context.Context, warehouse.QueryOptions) (warehouse.JobRef, error) {
+	return warehouse.JobRef{}, &warehouse.APIError{Status: 403, Message: "Access Denied: INFORMATION_SCHEMA.VIEWS"}
+}
+
+// A view-definition scan that fails may have missed a reader, so a drop or
+// deletion nobody else reads is unknown, never "Nothing to fix.".
+func TestFailedViewScanIsUnknown(t *testing.T) {
+	g := graph(t, "SELECT order_id FROM src", "SELECT 1")
+	res := &changes.Result{BaseRef: "origin/main", MergeBase: "abc1234", HeadRef: "feat", Head: changes.HeadWorktree,
+		Diff: changes.Diff{
+			Changed: []changes.Changed{{ID: "p.marts.orders", FileName: "definitions/orders.sqlx", Type: "table", Reasons: []changes.Reason{changes.ReasonSQL}}},
+			Deleted: []changes.Deleted{{ID: "p.marts.old", FileName: "definitions/old.sqlx", Type: "table"}},
+		}}
+	tables := lineage.NewTables(func(context.Context, string, string, string) (*warehouse.Table, error) {
+		return &warehouse.Table{Location: "EU"}, nil
+	})
+	report, err := Run(context.Background(), res, g, Deps{
+		Schema: func(context.Context, string) ([]warehouse.Column, error) {
+			return []warehouse.Column{f("order_id", "INT64"), f("discount", "NUMERIC")}, nil
+		},
+		DryRun: func(context.Context, string, string, string) (*warehouse.Check, error) {
+			return &warehouse.Check{Schema: []warehouse.Column{f("order_id", "INT64")}}, nil
+		},
+		Readers: lineage.NewSource(noLinks{}, tables, nil, nil).WithViewDefinitions(deniedQueries{}, lineage.ViewReadersConfig{}, nil),
+	}, func(Progress) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.AtRisk) != 2 {
+		t.Fatalf("at risk = %+v, want the drop and the deletion", report.AtRisk)
+	}
+	for _, table := range report.AtRisk {
+		if got := TableSeverity(table); got != SeverityUnknown {
+			t.Errorf("%s: severity = %v, want unknown", table.Table, got)
+		}
+	}
+	if worst, found := Worst(report); !found || worst != SeverityUnknown {
+		t.Errorf("worst = %v %v, want unknown, which --fail-on unknown trips on", worst, found)
+	}
+	l := BuildLedger(report)
+	if l.Summary != "The readers of 2 models couldn't be looked up." || ledgerVerdict(report, l) != "unknown" {
+		t.Errorf("summary = %q, verdict %q", l.Summary, ledgerVerdict(report, l))
+	}
+	if cov := report.Coverage; cov.Lineage.Status != "ok" || cov.Views.Status != "failed" {
+		t.Errorf("coverage: lineage %q, views %q, want ok and failed", cov.Lineage.Status, cov.Views.Status)
+	}
+}
+
 func TestDatabricksMultiModelBranchSwapAndErrorMatchers(t *testing.T) {
 	stgTarget := project.Target{Database: "main", Schema: "stg", Name: "orders"}
 	fctTarget := project.Target{Database: "main", Schema: "marts", Name: "fct_orders"}

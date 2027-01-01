@@ -256,8 +256,10 @@ func (s *Source) Preload(ctx context.Context, tables []string) {
 	}
 }
 
-// Warnings returns report-level warnings from optional query-history and
-// view-definition lookups without downgrading individual columns to unknown.
+// Warnings returns report-level warnings from query-history and
+// view-definition lookups. Query history is optional, so its failures are only
+// warnings; a failed view-definition scan is also an error of ColumnLinks and
+// TableReaders, as a reader may be missing.
 func (s *Source) Warnings() []string {
 	var out []string
 	if s.jobHistory != nil {
@@ -527,7 +529,9 @@ func (s *Source) ColumnLinks(ctx context.Context, table, column string) ([]Colum
 				seen[strings.ToLower(s.toProd(t))] = true
 			}
 		}
-		for _, vl := range s.viewReaders.columnLinks(ctx, table, column) {
+		viewLinks, viewErr := s.viewReaders.columnLinks(ctx, table, column)
+		searchErr = errors.Join(searchErr, viewErr)
+		for _, vl := range viewLinks {
 			if seen[strings.ToLower(vl.Table)] || seen[strings.ToLower(s.toProd(vl.Table))] || s.isProjectAction(vl.Table) {
 				continue
 			}
@@ -610,7 +614,9 @@ func (s *Source) TableReaders(ctx context.Context, table string) ([]ColumnLink, 
 			seen[strings.ToLower(f.Table)] = true
 			seen[strings.ToLower(s.toProd(f.Table))] = true
 		}
-		for _, vl := range s.viewReaders.tableLinks(ctx, table) {
+		viewLinks, viewErr := s.viewReaders.tableLinks(ctx, table)
+		searchErr = errors.Join(searchErr, viewErr)
+		for _, vl := range viewLinks {
 			if seen[strings.ToLower(vl.Table)] || seen[strings.ToLower(s.toProd(vl.Table))] || s.isProjectAction(vl.Table) {
 				continue
 			}

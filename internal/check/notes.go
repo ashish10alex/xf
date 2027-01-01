@@ -265,14 +265,18 @@ func Notes(r *Report, o Options, src Source, prefix string) []Note {
 
 // readersText is what a change is, and who still reads it.
 func readersText(what string, readers []impact.Reader, readersError string) string {
-	if readersError != "" {
-		return what + "; its readers couldn't be looked up: " + oneLine(readersError)
-	}
 	names := readerNames(readers)
 	if len(names) == 0 {
+		if readersError != "" {
+			return what + "; its readers couldn't be looked up: " + oneLine(readersError)
+		}
 		return what + "."
 	}
-	return what + ", which " + strings.Join(names, ", ") + map[bool]string{true: " reads.", false: " read."}[len(names) == 1]
+	text := what + ", which " + strings.Join(names, ", ") + map[bool]string{true: " reads.", false: " read."}[len(names) == 1]
+	if readersError != "" {
+		text += " Other readers couldn't be looked up: " + oneLine(readersError)
+	}
+	return text
 }
 
 // alsoRead is a sentence naming the readers still to fix, after one that

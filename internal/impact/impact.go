@@ -933,9 +933,10 @@ func hasBreakingReader(readers []Reader) bool {
 // the table's own incremental run (BreaksRun); else low for a lossless
 // widening; else critical for a retype proven to break an open lineage reader;
 // else critical for a drop or deletion with an open table/view/graph lineage
-// reader; else unknown when lineage readers couldn't be looked up; else low
-// when nothing still reads it (no readers, or only ones settled); else warning
-// for a retype or when only external query-history consumers remain.
+// reader; else, when nothing found still reads it (no readers, or only ones
+// settled), unknown if readers couldn't all be looked up and low if they were;
+// else warning for a retype or when only external query-history consumers
+// remain, which a failed lookup doesn't hide.
 func ImpactSeverity(change ColumnChange, readers []Reader, readersError string) Severity {
 	switch {
 	case change.OnBase && !change.keyedHere():
@@ -948,7 +949,7 @@ func ImpactSeverity(change ColumnChange, readers []Reader, readersError string) 
 		return SeverityCritical
 	case change.Kind != TypeChanged && hasOpenLineageReader(readers):
 		return SeverityCritical
-	case readersError != "":
+	case readersError != "" && OpenReaders(readers) == 0:
 		return SeverityUnknown
 	case OpenReaders(readers) == 0:
 		return SeverityLow

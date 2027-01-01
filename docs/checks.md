@@ -86,6 +86,7 @@ To also catch `SELECT`-only consumers—Looker, Tableau, Looker Studio, Power BI
 External query-history readers are marked ⚠️ (`warning` / `REVIEW`), with a link to their most recent matching warehouse job, so they surface prominently for human review without permanently wedging a `--fail-on critical` CI gate after a BI dashboard is updated or because of a one-off ad-hoc query (use `--fail-on warning` to gate on them too).
 When a dropped column or deleted table also has an open table/view lineage reader, it stays 🚨 (`critical` / `FIX`) until those downstream tables are updated.
 Query-history permission or scan-cap issues appear as report-level warnings without downgrading clean columns to ❔ (`unknown`).
+A failed scan of BigQuery's view definitions (`INFORMATION_SCHEMA.VIEWS`), which isn't optional, does: a change with no other reader found is ❔, not "Nothing to fix", and `--fail-on unknown` fails on it.
 Note that BigQuery does not populate `referenced_tables` on cache-hit jobs, and Tableau Query Tagging records opaque `workbook-luid` IDs rather than human-readable dashboard names.
 
 So xf asks.
@@ -569,6 +570,7 @@ A table's `redefined` lists the columns that keep their name but that the branch
   | `roles/bigquery.jobUser` | the prod project (`--default-database` in `prodCompilerOptions`) | query cost's dry runs |
   | `roles/bigquery.dataViewer` | the datasets the models read and build in the prod project | query cost's dry runs, and the changed tables' current schemas |
   | `roles/datalineage.viewer` | each changed table's project (the prod project), with the Data Lineage API enabled | asking Dataplex for readers |
+  | `roles/bigquery.metadataViewer` | each changed table's project, and each of `lineageProjects` | finding views Dataplex doesn't know, in `INFORMATION_SCHEMA.VIEWS` |
 
   With one project, it is one `jobUser` and `dataViewer` on it.
   Dry runs are free, and none of these roles writes.

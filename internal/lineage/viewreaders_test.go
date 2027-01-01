@@ -2,6 +2,7 @@ package lineage
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -163,11 +164,24 @@ func TestViewDefinitionsDiscoveryFallbackDedupeAndCache(t *testing.T) {
 		t.Fatalf("cached ViewsCoverage = %+v", covCached)
 	}
 
-	// Failure becomes a warning + status="failed", never breaks ColumnLinks.
+	// Failure is an error of the readers, a warning and status="failed".
 	srcFail := NewSource(stubSearcher{}, tables, nil, nil).
 		WithViewDefinitions(&fakeExec{startErr: &warehouse.APIError{Status: http.StatusForbidden, Message: "Access Denied: INFORMATION_SCHEMA.VIEWS"}}, ViewReadersConfig{}, nil)
-	if _, err := srcFail.ColumnLinks(context.Background(), "acme-prod.marts.orders", "promo_code"); err != nil {
-		t.Fatalf("view scan failure must not fail ColumnLinks: %v", err)
+	if _, err := srcFail.ColumnLinks(context.Background(), "acme-prod.marts.orders", "promo_code"); !OnlyViewScanFailed(err) {
+		t.Fatalf("ColumnLinks error = %v, want the view scan's", err)
+	}
+	if _, err := srcFail.TableReaders(context.Background(), "acme-prod.marts.orders"); !OnlyViewScanFailed(err) {
+		t.Fatalf("TableReaders error = %v, want the view scan's", err)
+	}
+	// The readers Dataplex found still come, and its own failure isn't the scan's.
+	failScan := &fakeExec{startErr: &warehouse.APIError{Status: http.StatusForbidden, Message: "Access Denied: INFORMATION_SCHEMA.VIEWS"}}
+	srcKnown := NewSource(search, tables, nil, nil).WithViewDefinitions(failScan, ViewReadersConfig{}, nil)
+	if got, err := srcKnown.ColumnLinks(context.Background(), "acme-prod.marts.orders", "promo_code"); len(got) != 1 || !OnlyViewScanFailed(err) {
+		t.Errorf("ColumnLinks = %+v, %v, want Dataplex's reader and the scan's error", got, err)
+	}
+	srcBoth := NewSource(stubSearcher{err: errors.New("lineage down")}, tables, nil, nil).WithViewDefinitions(failScan, ViewReadersConfig{}, nil)
+	if _, err := srcBoth.ColumnLinks(context.Background(), "acme-prod.marts.orders", "promo_code"); err == nil || OnlyViewScanFailed(err) {
+		t.Errorf("ColumnLinks error = %v, want Dataplex's too", err)
 	}
 	if covFail := srcFail.ViewsCoverage(); covFail == nil || covFail.Status != "failed" {
 		t.Fatalf("failed ViewsCoverage = %+v", covFail)

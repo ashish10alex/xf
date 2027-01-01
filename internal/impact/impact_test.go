@@ -605,6 +605,9 @@ func TestSeverityByWhatIsStillRead(t *testing.T) {
 		{ColumnChange{Kind: Dropped}, []Reader{{Table: "p.a.b", ProbablyUpdated: true}}, "", SeverityLow},
 		{deletedChange, []Reader{{Table: "p.a.b", DeletedOnBranch: true}}, "", SeverityLow},
 		{ColumnChange{Kind: Dropped}, nil, "boom", SeverityUnknown},
+		{ColumnChange{Kind: Dropped}, []Reader{{Table: "p.a.b", ProbablyUpdated: true}}, "boom", SeverityUnknown},
+		// A failed lookup doesn't hide a reader that was found.
+		{ColumnChange{Kind: TypeChanged, From: "INT64", To: "STRING"}, []Reader{reader}, "boom", SeverityWarning},
 	} {
 		if got := ImpactSeverity(c.change, c.readers, c.err); got != c.want {
 			t.Errorf("%+v: %v", c, got)

@@ -443,6 +443,12 @@ func TestPhase3GatesAndInlineNotes(t *testing.T) {
 		t.Errorf("--fail-on warning notes for unknown = %+v, want 1 Notice", warnNotes)
 	}
 
+	// Readers found before a lookup failed are still named.
+	if got, want := readersText("This branch drops x from orders", []impact.Reader{{Table: "acme.marts.daily"}}, "scan denied"),
+		"This branch drops x from orders, which marts.daily reads. Other readers couldn't be looked up: scan denied"; got != want {
+		t.Errorf("readersText = %q, want %q", got, want)
+	}
+
 	// 2. --fail-on-unchecked ignores permanent structural entries (scripts/unbuilt tables)
 	// and trips only on real check failures, emitting file-level xf/unchecked notes.
 	permanentUnchecked := &Report{
