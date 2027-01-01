@@ -265,6 +265,18 @@ test('a run asks first when its dry run failed, unless BigQuery rejected a lone 
   await tick(); await tick();
 });
 
+test('a run asks first when BigQuery could not size it', async () => {
+  await openScratchView('scratch_a');
+  const tab = activeTab();
+  dryAnswer = () => ({ ok: true, bytes: 0, warnBytes: 1e9, confirmBytes: 2e9, writes: false, statementType: 'SELECT', accuracy: 'UNKNOWN', unsized: 'no size' });
+  await runScratch();
+  assert.equal(tab.run, null, 'nothing ran');
+  assert.deepEqual(SC.confirm.why, ['no size']);
+  await confirmRun();
+  assert.ok(tab.run, 'a yes runs it');
+  await tick(); await tick();
+});
+
 test('closing a tab with a running query asks confirmation and cancels on confirm', async () => {
   let resolveA;
   jobHandlers.job_scratch_a = () => new Promise((r) => { resolveA = r; });

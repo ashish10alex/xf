@@ -102,14 +102,16 @@ func fakeScratchBQ(t *testing.T) (*bigquery.Client, *[]string) {
 					http.Error(w, `{"error":{"message":"Access Denied"}}`, 403)
 					return
 				}
-				bytes, stmt := "1000", "SELECT"
+				bytes, stmt, accuracy := "1000", "SELECT", "PRECISE"
 				switch {
 				case strings.Contains(req.Configuration.Query.Query, "BIG"):
 					bytes = "60129542144" // 56 GiB
 				case strings.HasPrefix(req.Configuration.Query.Query, "DELETE"):
 					stmt = "DELETE"
+				case strings.Contains(req.Configuration.Query.Query, "UNSIZED"):
+					bytes, accuracy = "0", "LOWER_BOUND"
 				}
-				_, _ = w.Write([]byte(`{"statistics":{"totalBytesProcessed":"` + bytes + `","query":{"statementType":"` + stmt + `","totalBytesProcessedAccuracy":"PRECISE","schema":{"fields":[{"name":"a","type":"INTEGER"}]}}}}`))
+				_, _ = w.Write([]byte(`{"statistics":{"totalBytesProcessed":"` + bytes + `","query":{"statementType":"` + stmt + `","totalBytesProcessedAccuracy":"` + accuracy + `","schema":{"fields":[{"name":"a","type":"INTEGER"}]}}}}`))
 				return
 			}
 			_, _ = w.Write([]byte(`{"jobReference":{"location":"EU"}}`))
@@ -269,11 +271,14 @@ func TestScratchDryRunGuards(t *testing.T) {
 		return v
 	}
 	small := dry("SELECT 1")
-	if !small.OK || small.Bytes != 1000 || small.Writes || small.WarnBytes != 1<<30 || small.ConfirmBytes != 50<<30 {
+	if !small.OK || small.Bytes != 1000 || small.Writes || small.Unsized != "" || small.WarnBytes != 1<<30 || small.ConfirmBytes != 50<<30 {
 		t.Errorf("small = %+v, want 1000 bytes and the configured thresholds", small)
 	}
 	if big := dry("SELECT BIG"); big.Bytes < big.ConfirmBytes || big.Cost != "$0.342" {
 		t.Errorf("big = %+v, want a size over the confirm threshold, costing $0.342", big)
+	}
+	if v := dry("SELECT UNSIZED"); !v.OK || v.Unsized != "BigQuery can't say how much this scans." || v.Cost != "" {
+		t.Errorf("unsized = %+v, want why its size isn't known, and no cost", v)
 	}
 	if del := dry("DELETE FROM t WHERE TRUE"); !del.Writes || del.StatementType != "DELETE" {
 		t.Errorf("delete = %+v, want a write", del)

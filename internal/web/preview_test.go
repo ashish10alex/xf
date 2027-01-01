@@ -44,6 +44,7 @@ func TestPreviewEndpoint(t *testing.T) {
 	g := testGraph()
 	big := project.Target{Database: "p", Schema: "mart", Name: "big"}
 	inc := project.Target{Database: "p", Schema: "mart", Name: "inc"}
+	unsized := project.Target{Database: "p", Schema: "mart", Name: "unsized"}
 	op := project.Target{Database: "p", Schema: "mart", Name: "op"}
 	g = project.NewGraph(append(slices.Collect(func(yield func(*project.Action) bool) {
 		for _, a := range g.Actions {
@@ -53,6 +54,7 @@ func TestPreviewEndpoint(t *testing.T) {
 		}
 	}),
 		&project.Action{ID: big.ID(), Target: big, Kind: project.KindTable, FileName: "definitions/big.sqlx", Query: "SELECT BIG"},
+		&project.Action{ID: unsized.ID(), Target: unsized, Kind: project.KindTable, FileName: "definitions/unsized.sqlx", Query: "SELECT UNSIZED"},
 		&project.Action{ID: inc.ID(), Target: inc, Kind: project.KindIncremental, FileName: "definitions/inc.sqlx", Query: "SELECT 2",
 			IncrementalQuery: "SELECT 3", IncrementalPreOps: []string{"DELETE FROM t WHERE TRUE"}},
 		&project.Action{ID: op.ID(), Target: op, Kind: project.KindOperation, FileName: "definitions/op.sqlx", Queries: []string{"SELECT 1"}},
@@ -77,6 +79,9 @@ func TestPreviewEndpoint(t *testing.T) {
 	// first; force starts it.
 	if v, _ := preview(map[string]any{"id": "p.mart.big"}); v.Job != nil || len(v.Ask) != 1 || !strings.Contains(v.Ask[0], "56.00 GiB") || !v.Danger {
 		t.Errorf("big = %+v", v)
+	}
+	if v, _ := preview(map[string]any{"id": "p.mart.unsized"}); v.Job != nil || !slices.Equal(v.Ask, []string{"BigQuery can't say how much this scans."}) {
+		t.Errorf("unsized = %+v, want it asked about", v)
 	}
 	if v, _ := preview(map[string]any{"id": "p.mart.big", "force": true}); v.Job == nil {
 		t.Errorf("forced big = %+v, want a job", v)

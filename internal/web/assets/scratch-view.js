@@ -246,7 +246,7 @@ function DryChip() {
     return html`<span class="chip dry" title=${tip}>no dry run${d.statementType && d.statementType !== 'SELECT' ? ' · ' + d.statementType : ''}${d.writes ? html` <b class="warn">changes data</b>` : ''}</span>`;
   }
   const tone = sc.dryTone(d);
-  const bits = [`dry run:${d.accuracy === 'UNKNOWN' ? 'unknown size' : sc.fmtBytes(d.bytes)}${d.cost ? ' ≈ ' + d.cost : ''}`];
+  const bits = [`dry run:${d.accuracy === 'UNKNOWN' || (d.unsized && !d.bytes) ? 'unknown size' : (d.unsized ? '≥ ' : '') + sc.fmtBytes(d.bytes)}${d.cost ? ' ≈ ' + d.cost : ''}`];
   if (d.statementType && d.statementType !== 'SELECT') bits.push(d.statementType);
   return html`<span class=${'chip dry ' + tone + (d.pending ? ' pending' : '')} title=${d.pending ? 'updating…' : 'what BigQuery would scan, from a dry run of the ' + (SC.cur && SC.cur.sql !== d.sql ? 'selection' : 'file') + (d.cost ? ', and its on-demand price ($6.25 per TiB)' : '')}>
     ${bits.join(' · ')}${tone === 'red' ? ' ⚠' : ''}${d.writes ? html` <b class="warn">changes data</b>` : ''}</span>`;

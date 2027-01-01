@@ -636,9 +636,12 @@ type scratchDryView struct {
 	Cost string `json:"cost,omitempty"`
 	// Writes says the statement changes data or a schema, which the page
 	// asks about before it runs.
-	Writes bool               `json:"writes"`
-	Tables []string           `json:"tables,omitempty"`
-	Schema []warehouse.Column `json:"schema,omitempty"`
+	Writes bool `json:"writes"`
+	// Unsized is why Bytes isn't what the query would scan, which the page
+	// asks about before it runs; "" when it is.
+	Unsized string             `json:"unsized,omitempty"`
+	Tables  []string           `json:"tables,omitempty"`
+	Schema  []warehouse.Column `json:"schema,omitempty"`
 	// WarnBytes and ConfirmBytes are the sizes the page colours and asks at.
 	WarnBytes    int64 `json:"warnBytes"`
 	ConfirmBytes int64 `json:"confirmBytes"`
@@ -669,6 +672,17 @@ func noDryRun(v scratchDryView, sql string) scratchDryView {
 	}
 	v.Text = "no dry run"
 	return v
+}
+
+// unsizedText says BigQuery couldn't size what d plans, "" when it could.
+func unsizedText(d *warehouse.Check) string {
+	switch {
+	case !warehouse.Unsized(d.Accuracy):
+		return ""
+	case d.Bytes > 0:
+		return "BigQuery can only say this scans at least " + warehouse.FormatBytes(d.Bytes) + ": it may scan much more."
+	}
+	return "BigQuery can't say how much this scans."
 }
 
 // loneQuery says sql is one statement that only reads. A script's dry run can
@@ -770,11 +784,12 @@ func (p *projectState) scratchDryRun(w http.ResponseWriter, r *http.Request) {
 	// A script is any number of statements; the dry run can't tell which,
 	// so it is asked about like a write.
 	v.Writes = !readOnlyStatements[d.StatementType]
+	v.Unsized = unsizedText(d)
 	for _, t := range d.Tables {
 		v.Tables = append(v.Tables, t.Project+"."+t.Dataset+"."+t.Table)
 	}
 	v.Text = warehouse.FormatBytes(d.Bytes)
-	if d.Accuracy == warehouse.AccuracyUnknown {
+	if d.Accuracy == warehouse.AccuracyUnknown || v.Unsized != "" && d.Bytes == 0 {
 		v.Text = "unknown"
 	} else {
 		v.Cost = cost.FormatUSD(d.CostUSD())

@@ -31,7 +31,7 @@ type previewView struct {
 	// Name is the action's, as "dataset.name".
 	Name string `json:"name"`
 	// Ask is why the preview waits for a yes: what the dry run says it
-	// scans, or a pre_operation that may change data.
+	// scans, or that it can't say, or a pre_operation that may change data.
 	Ask    []string `json:"ask,omitempty"`
 	Danger bool     `json:"danger,omitempty"`
 }
@@ -119,8 +119,8 @@ func stripComments(s string) string {
 // preview starts a preview of an action (?id, or the action its file
 // defines now), with the SQL pane 2 shows: incremental or not, reading
 // from prod with defer to prod on. Unless force, it first dry runs it,
-// and asks rather than starting a query that scans a lot or a
-// pre_operation that may change data.
+// and asks rather than starting a query that scans a lot, or that BigQuery
+// can't size, or a pre_operation that may change data.
 func (p *projectState) preview(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		ID          string `json:"id"`
@@ -191,6 +191,9 @@ func (p *projectState) preview(w http.ResponseWriter, r *http.Request) {
 			}
 			if _, confirm := p.thresholds(); d.Bytes >= confirm {
 				v.Ask = append(v.Ask, "The dry run says this scans "+warehouse.FormatBytes(d.Bytes)+" (≈ "+cost.FormatUSD(d.CostUSD())+" on demand).")
+				v.Danger = true
+			} else if why := unsizedText(d); why != "" && !p.dialect().onDemand() { // the others size nothing
+				v.Ask = append(v.Ask, why)
 				v.Danger = true
 			}
 		}

@@ -1827,8 +1827,9 @@ export async function runScratch(force) {
     else if (!d.ok) {
       if (!d.rejected) why.push(`The dry run failed, ${unknown}: ${(d.error || 'no reason given').split('\n')[0]}`);
     } else {
-      danger = d.bytes >= d.confirmBytes || d.writes;
+      danger = d.bytes >= d.confirmBytes || d.writes || !!d.unsized;
       if (d.bytes >= d.confirmBytes) why.push(`The dry run says this scans ${fmtBytes(d.bytes)}${d.cost ? ` (≈ ${d.cost} on demand)` : ''}.`);
+      else if (d.unsized) why.push(d.unsized);
       if (d.writes) why.push(`This is ${d.statementType === 'SCRIPT' ? 'a script, which may change data' : 'a ' + d.statementType + ' statement, which changes data'}${d.tables && d.tables.length ? ': it reads ' + d.tables.slice(0, 3).join(', ') + (d.tables.length > 3 ? '…' : '') : ''}.`);
     }
     if (why.length) {
