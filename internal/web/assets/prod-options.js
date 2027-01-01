@@ -89,6 +89,17 @@ export function sameAsDev(f, names) {
   return ['project', 'dataset', 'prefix', 'schemaSuffix', 'databaseSuffix'].every((k) => (prod[k] || '') === (d[k] || ''));
 }
 
+// suggestions are the release configurations the form offers: all of them
+// while its boxes are empty or hold one of them, none once something else
+// was typed, which a suggestion never replaces. picked is the one the boxes
+// hold.
+export function suggestions(releases, f) {
+  const now = joinOptions(f);
+  const same = (r) => joinOptions(splitOptions(r.options)) === now;
+  const picked = (now && (releases || []).find(same)) || null;
+  return { offers: !now || picked ? releases || [] : [], picked };
+}
+
 // boxHint is an empty box's placeholder: what the prod compile then uses,
 // said as dev's when dev uses it too.
 export function boxHint(box, names) {

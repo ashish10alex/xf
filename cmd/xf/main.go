@@ -213,6 +213,7 @@ func addDataformDeps(deps *frontend.Deps, root, bin string, settings config.Load
 	deps.QueryHistoryDays = settings.QueryHistoryDays
 	deps.QueryHistoryMaxGB = settings.QueryHistoryMaxGB
 	deps.Unset = unsetProdOptions(settings)
+	deps.SuggestProd = prodSuggester(root, settings)
 	// Asked for only where the answer would be read back: not with
 	// --config, which reads another file than the one it is saved to.
 	if readsProjectFile(settings, root) {

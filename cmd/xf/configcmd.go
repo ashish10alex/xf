@@ -1,10 +1,8 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
-	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -28,120 +26,6 @@ import (
 	"github.com/ashish10alex/xf/internal/gitscm"
 	"github.com/ashish10alex/xf/internal/webtheme"
 )
-
-// runInit writes .xf/config.json with the project's Dataform repository
-// (named after origin) and the region it lives in (looked up in GCP).
-func runInit(args []string) error {
-	fs := flag.NewFlagSet("xf init", flag.ContinueOnError)
-	force := fs.Bool("force", false, "replace an existing .xf/config.json")
-	pf := addProjectFlags(fs)
-	fs.Lookup("dir").Usage = "the project's root `dir` (default: the working directory)" // not one above it
-	sf := addSettingFlags(fs, config.KeyDataformBin, config.KeyDataformLocation, config.KeyDataformRepo)
-	commandUsage(fs, "xf init [flags]", `Writes .xf/config.json at the project root with the keys the team shares:
-dataformRepo (the origin remote's name) and dataformLocation (the region the
-Dataform repository lives in, looked up in the project's GCP project, which
-xf compiles to find). Commit the file. --dataform-repo and
---dataform-location set either instead of looking it up.`)
-	if help, err := parseArgs(fs, args); help || err != nil {
-		return err
-	}
-	if fs.NArg() > 0 {
-		return fmt.Errorf("unexpected arguments: %v (see xf init --help)", fs.Args())
-	}
-	root, name, err := pf.findHere() // it writes a file: only in the folder it is run in
-	if err != nil {
-		return err
-	}
-	if err := requireDataform("xf init", root, name); err != nil {
-		return err
-	}
-	path := filepath.Join(root, config.ProjectFile)
-	if existing, err := os.ReadFile(path); err == nil && !*force {
-		fmt.Printf("%s already exists:\n\n%s\n", path, indent(string(existing), "  "))
-		return errors.New(config.ProjectFile + " already exists; --force replaces it")
-	}
-	// Only the user file and flags: the project file is being replaced.
-	sf.noProject = true
-	settings, err := sf.load(root)
-	if err != nil {
-		return err
-	}
-	ctx := context.Background()
-
-	repo := settings.DataformRepo
-	if repo == "" {
-		g, err := dataformapi.ReadGit(ctx, root)
-		if err != nil {
-			return err
-		}
-		if repo = dataformapi.RepoNameFromURL(g.Origin); repo == "" {
-			return errors.New("no origin remote to name the Dataform repository after: pass --dataform-repo")
-		}
-	}
-	location := settings.DataformLocation
-	if location == "" {
-		if location, err = lookUpLocation(ctx, settings, root, repo, os.Stdin, os.Stderr); err != nil {
-			return err
-		}
-	}
-	s := config.Settings{DataformRepo: repo, DataformLocation: location}
-	if _, err := config.Write(root, s, *force); err != nil {
-		return err
-	}
-	fmt.Printf("wrote %s:\n\n%s\n\nCommit it so everyone's xf uses it.\n", path, indent(string(config.Marshal(s)), "  "))
-	return nil
-}
-
-// lookUpLocation finds the region of the Dataform repository repo in the
-// project's GCP project, asking on in when it can't tell.
-func lookUpLocation(ctx context.Context, settings config.Loaded, root, repo string, in io.Reader, out io.Writer) (string, error) {
-	bin, err := resolveBin(settings)
-	if err != nil {
-		return "", err
-	}
-	_, _ = fmt.Fprintln(out, "compiling to find the GCP project…")
-	g, err := dataform.Compile(ctx, bin, root)
-	if err != nil {
-		return "", err
-	}
-	project := g.DefaultDatabase
-	if project == "" {
-		return "", errors.New("no defaultProject in " + dataform.SettingsFile)
-	}
-	client, err := dataformapi.NewClient(ctx)
-	if err != nil {
-		return "", fmt.Errorf("%w (%s)", err, gcpauth.AuthHint())
-	}
-	_, _ = fmt.Fprintf(out, "looking for Dataform repository %q in %s…\n", repo, project)
-	found, err := client.FindRepository(ctx, project, repo)
-	if err != nil {
-		_, _ = fmt.Fprintf(out, "could not look it up: %v\n", err)
-	}
-	return chooseLocation(found, repo, project, in, out)
-}
-
-// chooseLocation picks the region from those the repository was found in,
-// asking on in when there isn't exactly one.
-func chooseLocation(found []string, repo, project string, in io.Reader, out io.Writer) (string, error) {
-	if len(found) == 1 {
-		_, _ = fmt.Fprintf(out, "found it in %s\n", found[0])
-		return found[0], nil
-	}
-	if len(found) == 0 {
-		_, _ = fmt.Fprintf(out, "no repository %q found in %s. Region to use (e.g. europe-west2): ", repo, project)
-	} else {
-		_, _ = fmt.Fprintf(out, "%q is in %s. Which one? ", repo, strings.Join(found, ", "))
-	}
-	line, err := bufio.NewReader(in).ReadString('\n')
-	line = strings.TrimSpace(line)
-	if line == "" {
-		if err != nil && !errors.Is(err, io.EOF) {
-			return "", err
-		}
-		return "", errors.New("no region given: pass --dataform-location")
-	}
-	return line, nil
-}
 
 // runConfig prints the settings in effect and where each came from.
 func runConfig(args []string) error {

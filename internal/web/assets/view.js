@@ -2489,7 +2489,7 @@ function ProdPrompt() {
     <div class="prod" tabindex="-1" onKeyDown=${key}>
       <p class="dim">The checks compare the branch with the tables this project's prod runs build. Left empty, they use its default targets: if those are dev tables, a run of the branch there hides what it drops.</p>
       <p>Where this project's prod runs build:</p>
-      <${ProdForm} holder=${p} options="" disabled=${p.saving} focus=${true}
+      <${ProdForm} holder=${p} options="" disabled=${p.saving} focus=${true} suggest=${true}
         onInput=${() => { p.err = ''; }} onDone=${(enter) => { if (enter && !p.saving) st.answerProd(false); }} />
       ${p.saving && html`<p class="warn">${spinner()} ${empty ? 'saving…' : 'compiling with these options…'}</p>`}
       ${p.err && html`<pre class="error">${errLines}</pre><p class="dim">More flags are flags of dataform compile, such as --vars=env=prod.</p>`}

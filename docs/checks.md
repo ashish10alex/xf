@@ -100,6 +100,8 @@ An empty box says what it gives, the value in `workflow_settings.yaml` (`same as
 If your default targets are prod already, `enter` with every box empty: that saves `"prodCompilerOptions": ""`, which is an answer too.
 `esc` checks against the default targets and asks again the next time xf starts.
 Commit the file and nobody on the team is asked again.
+When the project's Dataform repository has release configurations your login can read, the form lists them under the boxes with the flags each stands for, and *use* fills the boxes from one; they go once you type something else.
+`xf init` finds the same answer from the command line ([Settings](settings.md)).
 The settings page shows the same form; in a dbt project, `dbtProdTarget` there is a pick of your profile's targets.
 
 Until it is set, in a file or with the flag, every report says so: in `xf web`, under the summary of `xf impact`'s text (on stderr with `--json`), and as the last line of the Markdown:

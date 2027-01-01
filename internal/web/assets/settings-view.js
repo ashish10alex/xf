@@ -471,7 +471,7 @@ function ProdRow({ k, i }) {
     se.save(k, v, false, true);
   };
   return html`<div class="pf-wrap">
-    <${ProdForm} holder=${hold} options=${fv || ''} unset=${fv === null} onInput=${() => { hold.editing = true; SET.cursor = i; }} onDone=${done} />
+    <${ProdForm} holder=${hold} options=${fv || ''} unset=${fv === null} suggest=${fv === null && SET.tab === 'project'} onInput=${() => { hold.editing = true; SET.cursor = i; }} onDone=${done} />
     ${fv === null && !prodOptionsOf(hold) && html`<button class="link pf-more" title="Write an empty value: the default targets are prod"
       onClick=${() => { SET.cursor = i; se.setEmpty(k); }}>set: the default targets are prod</button>`}
   </div>`;

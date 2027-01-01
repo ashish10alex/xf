@@ -25,3 +25,25 @@ func TestSplitOptions(t *testing.T) {
 		t.Error("an unclosed quote is an error")
 	}
 }
+
+func TestJoinOptionsReadsBack(t *testing.T) {
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{nil, ""},
+		{[]string{"--default-database=acme-prod", "--vars=a=1,b=2"}, "--default-database=acme-prod --vars=a=1,b=2"},
+		{[]string{"--vars=who=it is"}, `--vars="who=it is"`},
+		{[]string{`--vars=who="me"`}, `--vars='who="me"'`},
+		{[]string{`--vars=who=it's "me"`, "--schema-suffix=x"}, `--vars="who=it's "'"'"me"'"'"" --schema-suffix=x`},
+		{[]string{"--default-database", "", "a b"}, `--default-database "" "a b"`},
+	} {
+		got := JoinOptions(c.args)
+		if got != c.want {
+			t.Errorf("JoinOptions(%q) = %s, want %s", c.args, got, c.want)
+		}
+		if back, err := SplitOptions(got); err != nil || !slices.Equal(back, c.args) {
+			t.Errorf("%s reads back as %q, %v, want %q", got, back, err, c.args)
+		}
+	}
+}
