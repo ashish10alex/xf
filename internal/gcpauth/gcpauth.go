@@ -23,6 +23,7 @@ import (
 	"golang.org/x/oauth2/google"
 
 	"github.com/ashish10alex/xf/internal/backend/cmdrun"
+	"github.com/ashish10alex/xf/internal/toolpath"
 )
 
 // LoginCommand signs xf's credentials in again, and CLILoginCommand the
@@ -49,10 +50,19 @@ const (
 // (headless) with the flag that has gcloud print the sign-in link and ask
 // for the code it gives.
 func LoginCommandFor(headless bool) string {
+	return loginFor(LoginCommand, headless)
+}
+
+// CLILoginCommandFor is CLILoginCommand, as LoginCommandFor is LoginCommand.
+func CLILoginCommandFor(headless bool) string {
+	return loginFor(CLILoginCommand, headless)
+}
+
+func loginFor(login string, headless bool) string {
 	if headless {
-		return LoginCommand + " --no-launch-browser"
+		return login + " --no-launch-browser"
 	}
-	return LoginCommand
+	return login
 }
 
 // Headless says a browser that gcloud opened wouldn't be seen: xf runs over
@@ -66,7 +76,7 @@ func Headless(goos string, getenv func(string) string) bool {
 
 // GcloudInstallCommand returns a command to install the Google Cloud CLI on
 // platforms with a single standard one available, or "" elsewhere (use GcloudInstallURL).
-func GcloudInstallCommand() string { return GcloudInstallCommandFor(runtime.GOOS, exec.LookPath) }
+func GcloudInstallCommand() string { return GcloudInstallCommandFor(runtime.GOOS, toolpath.LookPath) }
 
 // GcloudInstallCommandFor is GcloudInstallCommand on a computer running goos,
 // whose programs lookPath finds.
@@ -80,7 +90,7 @@ func GcloudInstallCommandFor(goos string, lookPath func(string) (string, error))
 }
 
 // GcloudInstallHint describes how to install the Google Cloud CLI.
-func GcloudInstallHint() string { return gcloudInstallHint(runtime.GOOS, exec.LookPath) }
+func GcloudInstallHint() string { return gcloudInstallHint(runtime.GOOS, toolpath.LookPath) }
 
 func gcloudInstallHint(goos string, lookPath func(string) (string, error)) string {
 	if cmd := GcloudInstallCommandFor(goos, lookPath); cmd != "" {
@@ -101,7 +111,7 @@ func InCI(getenv func(string) string) bool {
 
 // GcloudFound reports whether the gcloud binary is available on PATH.
 func GcloudFound() bool {
-	_, err := exec.LookPath("gcloud")
+	_, err := toolpath.LookPath("gcloud")
 	return err == nil
 }
 
@@ -202,6 +212,7 @@ func (l Lookup) ADC(ctx context.Context) ADC {
 		a.Error = "no Application Default Credentials"
 		if os.Getenv(EnvFile) != "" {
 			a.Error = fmt.Sprintf("$%s: %v", EnvFile, err)
+			a.Source, a.SourceFrom = sourceFile()
 		}
 		return a
 	}
@@ -387,6 +398,14 @@ func (a ADC) IsUserCredential() bool {
 	return a.Type == "" || a.Type == "authorized_user"
 }
 
+// OwnFile reports whether a comes from a file that a gcloud login doesn't
+// write or wouldn't replace, so one that fails is mended there: a key or a
+// federation file, or one $GOOGLE_APPLICATION_CREDENTIALS names that can't
+// be read.
+func (a ADC) OwnFile() bool {
+	return !a.IsUserCredential() || a.Type == "" && a.SourceFrom == "$"+EnvFile
+}
+
 // Rows are a's rows in the project info and in xf config --auth: a label,
 // a value and a note each. dbt adds that dbt itself signs in its own way.
 func (a ADC) Rows(dbt bool) [][3]string {
@@ -397,7 +416,7 @@ func (a ADC) Rows(dbt bool) [][3]string {
 // so users aren't told to run `gcloud` before installing it.
 func (a ADC) RowsWithGcloud(dbt, gcloudMissing bool) [][3]string {
 	hintRow := [3]string{"", LoginHint, ""}
-	if !a.IsUserCredential() {
+	if a.OwnFile() {
 		where := cmp.Or(a.SourceFrom, a.Source, "your credentials file")
 		hintRow = [3]string{"", "check " + where, ""}
 	} else if gcloudMissing {
@@ -507,13 +526,13 @@ func Alerts(adc ADC, c CLI) []Alert {
 		switch {
 		case adc.Reauth:
 			msg = "xf's Google sign-in needs reauthentication"
-		case adc.Type == "":
+		case adc.Type == "" && !adc.OwnFile():
 			msg = "xf has no Google sign-in (Application Default Credentials)"
 		default:
 			msg = "xf's Google sign-in failed: " + adc.Error
 		}
 		switch {
-		case !adc.IsUserCredential():
+		case adc.OwnFile():
 			where := cmp.Or(adc.SourceFrom, adc.Source, "your credentials file")
 			out = append(out, Alert{Message: msg, Note: "check " + where + " — " + xfCalls})
 		case c.IsNotFound():

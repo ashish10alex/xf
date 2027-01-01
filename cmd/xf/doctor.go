@@ -495,7 +495,7 @@ func checkGlobalTools(ctx context.Context, settings config.Loaded, env doctorEnv
 func checkGcloudCLI(noNetwork bool, gcloudBin string, gcloudErr error, adc gcpauth.ADC, cli gcpauth.CLI, add func(doctorCheck)) {
 	gcloudMissing := gcloudErr != nil || cli.IsNotFound()
 	adcOK := adc.Error == "" && adc.Type != ""
-	needsGcloud := !adcOK && adc.IsUserCredential()
+	needsGcloud := !adcOK && !adc.OwnFile()
 
 	switch {
 	case gcloudMissing:
@@ -579,7 +579,7 @@ func checkADC(noNetwork bool, gcloudErr error, adc gcpauth.ADC, cli gcpauth.CLI,
 		}
 		var fix string
 		switch {
-		case !adc.IsUserCredential():
+		case adc.OwnFile():
 			where := cmp.Or(adc.SourceFrom, adc.Source, "your credentials file")
 			fix = "check " + where
 		case gcloudMissing:

@@ -2,10 +2,11 @@ package cmdrun
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"github.com/ashish10alex/xf/internal/toolpath"
 )
 
 // ShellJoin renders args as a command line to copy into a terminal: POSIX
@@ -53,7 +54,7 @@ func windowsQuote(a string) string {
 // up on PATH finds bin, else bin's path, relative to root (where the
 // command runs) when it's inside it.
 func CommandName(bin, name, root string) string {
-	if p, err := exec.LookPath(name); err == nil && sameFile(p, bin) {
+	if p, err := toolpath.LookPath(name); err == nil && sameFile(p, bin) {
 		return name
 	}
 	if root != "" {

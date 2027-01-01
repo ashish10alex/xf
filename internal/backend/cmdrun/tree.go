@@ -8,6 +8,8 @@ import (
 	"runtime"
 	"sync"
 	"time"
+
+	"github.com/ashish10alex/xf/internal/toolpath"
 )
 
 // waitDelay bounds how long Wait waits for a cancelled call's output once
@@ -28,9 +30,15 @@ type Cmd struct {
 	leave bool
 }
 
-// Command is exec.CommandContext for a Cmd.
+// Command is exec.CommandContext for a Cmd. It finds, as does what it runs,
+// the programs installed since xf started (toolpath).
 func Command(ctx context.Context, name string, args ...string) *Cmd {
 	c := &Cmd{Cmd: exec.CommandContext(ctx, name, args...), ctx: ctx}
+	if errors.Is(c.Err, exec.ErrNotFound) {
+		if path, err := toolpath.LookPath(name); err == nil {
+			c.Path, c.Err = path, nil
+		}
+	}
 	isolate(c.Cmd)
 	c.Cmd.Cancel = c.kill
 	c.Cmd.WaitDelay = waitDelay
@@ -49,6 +57,7 @@ func (c *Cmd) kill() error {
 
 // Start starts the command in its process tree.
 func (c *Cmd) Start() error {
+	c.Env = toolpath.Environ(c.Environ())
 	if err := c.Cmd.Start(); err != nil {
 		return err
 	}

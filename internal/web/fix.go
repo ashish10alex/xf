@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -12,6 +11,7 @@ import (
 	"github.com/ashish10alex/xf/internal/check"
 	"github.com/ashish10alex/xf/internal/diagnose"
 	"github.com/ashish10alex/xf/internal/gcpauth"
+	"github.com/ashish10alex/xf/internal/toolpath"
 )
 
 // fix is the command the errors tab offers for a failing compile, or the
@@ -62,6 +62,10 @@ func (p *projectState) fixLocked(missing bool) *fix {
 func (p *projectState) authFixLocked() *fix {
 	if p.onDemandLocked() != nil {
 		return nil
+	}
+	if s, ok := p.setup.step(gcpauth.StepSignIn); ok && s.State == check.StepTodo && s.Command == "" {
+		// A credentials file that doesn't work, which a login won't mend.
+		return &fix{Why: "dry runs need Google credentials: " + s.Detail, Note: s.Note, NoRun: true, Step: s.ID}
 	}
 	if gcpauth.GcloudFound() {
 		return &fix{
@@ -115,7 +119,7 @@ func (p *projectState) dataformCommand(args string) string {
 }
 
 func lookPath(name string) string {
-	p, _ := exec.LookPath(name)
+	p, _ := toolpath.LookPath(name)
 	return p
 }
 

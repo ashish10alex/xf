@@ -45,6 +45,9 @@ type Step struct {
 	Note string `json:"note,omitempty"`
 	// After is the name of the step a waiting one waits for.
 	After string `json:"after,omitempty"`
+	// OffPath says the step is to do as its program isn't on PATH, where it
+	// may be by now (toolpath.Refresh).
+	OffPath bool `json:"-"`
 }
 
 // StepProbes are what Steps reads of the computer.
@@ -75,7 +78,9 @@ func Steps(p StepProbes) (steps []Step, unfinished bool) {
 	has := func(name string) bool { _, err := p.LookPath(name); return err == nil }
 
 	git := Step{ID: StepGit, Name: "Git", For: "Shows what your branch changes, and commits it.", State: StepDone}
-	if path, err := p.LookPath("git"); err != nil || p.GitStub != nil && p.GitStub(path) {
+	if path, err := p.LookPath("git"); err != nil {
+		git.State, git.OffPath = StepTodo, true
+	} else if p.GitStub != nil && p.GitStub(path) {
 		git.State = StepTodo
 	}
 	if p.GOOS == "darwin" {
@@ -86,9 +91,7 @@ func Steps(p StepProbes) (steps []Step, unfinished bool) {
 	}
 
 	signedIn := p.ADC.Error == "" && p.ADC.Type != ""
-	// A key file, or a variable naming one, is mended there: a login
-	// wouldn't be used.
-	keyFile := !p.ADC.IsUserCredential() || p.ADC.Type == "" && p.Getenv(gcpauth.EnvFile) != ""
+	keyFile := p.ADC.OwnFile() // a login wouldn't be used
 	gcloud := Step{ID: gcpauth.StepGcloud, Name: "Google Cloud CLI", For: "Signs you in to Google Cloud from this computer.", State: StepDone}
 	gcloud.Command = gcpauth.GcloudInstallCommandFor(p.GOOS, p.LookPath)
 	if gcloud.Command == "" {
@@ -102,7 +105,7 @@ func Steps(p StepProbes) (steps []Step, unfinished bool) {
 	case keyFile:
 		gcloud.Detail = "not needed with a credentials file"
 	default:
-		gcloud.State = StepTodo
+		gcloud.State, gcloud.OffPath = StepTodo, true
 	}
 
 	signIn := Step{ID: gcpauth.StepSignIn, Name: "Google sign-in", For: "Lets xf dry run your queries in BigQuery as you. Dry runs are free.", State: StepDone}
@@ -124,7 +127,7 @@ func Steps(p StepProbes) (steps []Step, unfinished bool) {
 		}
 		switch {
 		case keyFile:
-			signIn.Command, signIn.Note = "", "Check "+cmp.Or(p.ADC.SourceFrom, p.ADC.Source, "$"+gcpauth.EnvFile)+"."
+			signIn.Command, signIn.Note = "", "Check "+cmp.Or(p.ADC.SourceFrom, p.ADC.Source, "your credentials file")+"."
 		case !hasGcloud:
 			signIn.State, signIn.After = StepWaiting, gcloud.Name
 		}
@@ -135,22 +138,26 @@ func Steps(p StepProbes) (steps []Step, unfinished bool) {
 	if node.Command == "" {
 		node.URL = dataform.NodeInstallURL
 	}
-	hasNpm := has("npm")
-	if !hasNpm && p.BinErr != nil {
-		node.State = StepTodo
-	} else if !hasNpm {
+	hasNpm, toInstall := has("npm"), errors.Is(p.BinErr, dataform.ErrNotOnPath)
+	switch {
+	case hasNpm:
+	case toInstall:
+		node.State, node.OffPath = StepTodo, true
+	case p.BinErr != nil: // a path that was set, and is wrong
+		node.Detail = "not needed: your settings name a Dataform CLI"
+	default:
 		node.Detail = "not needed: the Dataform CLI is installed"
 	}
 
 	cli := Step{ID: StepDataform, Name: "Dataform CLI", For: "Compiles this project to SQL.", State: StepDone, Command: dataform.InstallCommand}
 	switch {
 	case p.BinErr == nil:
-	case !errors.Is(p.BinErr, dataform.ErrNotOnPath): // a path that was set, and is wrong
+	case !toInstall:
 		cli.State, cli.Command, cli.Detail = StepTodo, "", p.BinErr.Error()
 	case !hasNpm:
 		cli.State, cli.After = StepWaiting, node.Name
 	default:
-		cli.State = StepTodo
+		cli.State, cli.OffPath = StepTodo, true
 	}
 
 	steps = []Step{git, gcloud, signIn, node, cli}

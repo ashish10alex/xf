@@ -268,14 +268,14 @@ func Run(ctx context.Context, p Probes) *Preflight {
 		if a.SourceFrom != "" {
 			who += " (from " + a.SourceFrom + ")"
 		}
+		fix := googleFix(p)
+		if p.AsYou && a.OwnFile() { // signing in with gcloud doesn't mend a key file
+			fix = "check " + cmp.Or(a.SourceFrom, a.Source, "your credentials file")
+		}
 		switch {
 		case a.Error != "" && a.Type == "":
-			add(Line{Name: "Google", Status: Fail, Detail: "not signed in: " + a.Error, Fix: googleFix(p)})
+			add(Line{Name: "Google", Status: Fail, Detail: "not signed in: " + a.Error, Fix: fix})
 		case a.Error != "":
-			fix := googleFix(p)
-			if p.AsYou && !a.IsUserCredential() { // signing in with gcloud doesn't mend a key file
-				fix = "check " + cmp.Or(a.SourceFrom, a.Source, "your credentials file")
-			}
 			add(Line{Name: "Google", Status: Fail, Detail: who + ": " + a.Error, Fix: fix})
 		default:
 			signedIn = true

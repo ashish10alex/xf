@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"slices"
 	"sync"
 
 	"github.com/ashish10alex/xf/internal/backend"
@@ -25,42 +26,55 @@ func webSetup(name string, settings config.Loaded, remote bool) func(ctx context
 		return nil
 	}
 	return func(ctx context.Context) web.Setup {
-		if toolMissing(settings) {
-			// It may have been installed since xf started.
-			toolpath.Refresh(ctx)
-		}
 		var adc gcpauth.ADC
 		var cli gcpauth.CLI
+		gcloud := func() { cli = gcpauth.Lookup{}.Gcloud(ctx) }
 		var wg sync.WaitGroup
 		wg.Go(func() { adc = gcpauth.Lookup{}.ADC(ctx) })
-		wg.Go(func() { cli = gcpauth.Lookup{}.Gcloud(ctx) })
-		_, binErr := resolveBin(settings)
-		stub := gitStub(ctx)
+		wg.Go(gcloud)
 		wg.Wait()
 
-		out := web.Setup{Alerts: gcpauth.Alerts(adc, cli)}
-		out.Steps, out.Unfinished = check.Steps(check.StepProbes{GOOS: runtime.GOOS, LookPath: exec.LookPath, Getenv: os.Getenv,
-			GitStub: stub, ADC: adc, BinErr: binErr, Remote: remote})
-		for _, s := range out.Steps {
-			for i := range out.Alerts { // the banner shows the command its button runs
-				if out.Alerts[i].Step == s.ID && s.Command != "" {
-					out.Alerts[i].Command = s.Command
-				}
-			}
+		stub := gitStub(ctx)
+		steps := func() ([]check.Step, bool) {
+			_, binErr := resolveBin(settings)
+			return check.Steps(check.StepProbes{GOOS: runtime.GOOS, LookPath: toolpath.LookPath, Getenv: os.Getenv,
+				GitStub: stub, ADC: adc, BinErr: binErr, Remote: remote})
 		}
+		var out web.Setup
+		out.Steps, out.Unfinished = steps()
+		// What a step installs may have been since xf started.
+		if offPath(out.Steps) && toolpath.Refresh(ctx) {
+			if cli.IsNotFound() {
+				gcloud()
+			}
+			out.Steps, out.Unfinished = steps()
+		}
+		out.Alerts = setupAlerts(gcpauth.Alerts(adc, cli), out.Steps, remote || gcpauth.Headless(runtime.GOOS, os.Getenv))
 		return out
 	}
 }
 
-// toolMissing says a program the setup's steps install isn't on PATH.
-func toolMissing(settings config.Loaded) bool {
-	for _, name := range []string{"git", "gcloud", "npm"} {
-		if _, err := exec.LookPath(name); err != nil {
-			return true
+// offPath says a step is to do for want of a program on PATH.
+func offPath(steps []check.Step) bool {
+	return slices.ContainsFunc(steps, func(s check.Step) bool { return s.OffPath })
+}
+
+// setupAlerts are alerts with the commands their banner's button runs: the
+// steps', and gcloud's own sign-in for a computer with no browser to open
+// (headless).
+func setupAlerts(alerts []gcpauth.Alert, steps []check.Step, headless bool) []gcpauth.Alert {
+	for i := range alerts {
+		a := &alerts[i]
+		if a.Step == gcpauth.StepCLILogin {
+			a.Command = gcpauth.CLILoginCommandFor(headless)
+		}
+		for _, s := range steps {
+			if a.Step == s.ID && s.Command != "" {
+				a.Command = s.Command
+			}
 		}
 	}
-	_, err := resolveBin(settings)
-	return err != nil
+	return alerts
 }
 
 // gitStub says whether git at a path is macOS's /usr/bin/git with Apple's
@@ -80,7 +94,7 @@ func gitStub(ctx context.Context) func(path string) bool {
 // would first.
 func findingCLI(compile func(context.Context) (*project.Graph, error)) func(context.Context) (*project.Graph, error) {
 	return func(ctx context.Context) (*project.Graph, error) {
-		if _, err := dataform.ResolveBinary("", os.Getenv, exec.LookPath); err != nil {
+		if _, err := dataform.ResolveBinary("", os.Getenv, toolpath.LookPath); err != nil {
 			toolpath.Refresh(ctx)
 		}
 		return compile(ctx)

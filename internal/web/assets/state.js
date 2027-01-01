@@ -748,9 +748,10 @@ export function checkPickerAuth() {
   get('/api/picker/auth').then((a) => { if (seq === authSeq) { S.pickerAuth = a; redraw(); } }).catch(() => {});
 }
 // takeSetup takes the setup's steps, from an answer or a "setup" event,
-// unless a later one has come. The banner has their sign-in problems.
+// unless it or a later one has come: the same one again would drop the
+// running step a press has just set. The banner has their sign-in problems.
 export function takeSetup(v) {
-  if (S.setup && v.seq < S.setup.seq) return;
+  if (S.setup && v.seq <= S.setup.seq) return;
   S.setup = v;
   S.pickerAuth = v.alerts;
 }

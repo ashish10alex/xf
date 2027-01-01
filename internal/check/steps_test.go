@@ -78,6 +78,10 @@ func TestStepsEachMissing(t *testing.T) {
 		"npm, with the Dataform CLI": {[]string{"git", "gcloud", "dataform"}, nil, "git done, gcloud done, signin done, node done, dataform done", true},
 		"gcloud, signed in": {[]string{"git", "npm", "dataform"}, func(p *StepProbes) { p.ADC = gcpauth.ADC{Type: gcpauth.MetadataServer} },
 			"git done, gcloud done, signin done, node done, dataform done", true},
+		"a good path to the CLI, without npm": {[]string{"git", "gcloud"}, func(p *StepProbes) { p.BinErr = nil },
+			"git done, gcloud done, signin done, node done, dataform done", true},
+		"a wrong path to the CLI, without npm": {[]string{"git", "gcloud"}, func(p *StepProbes) { p.BinErr = fmt.Errorf("no such file") },
+			"git done, gcloud done, signin done, node done, dataform todo", false},
 		"Apple's tools": {[]string{"git", "gcloud", "npm", "dataform"}, func(p *StepProbes) { p.GitStub = func(path string) bool { return path == "git" } },
 			"git todo, gcloud done, signin done, node done, dataform done", false},
 	} {
@@ -158,11 +162,19 @@ func TestStepsSignIn(t *testing.T) {
 
 	// A key file that doesn't work is mended, not signed in over.
 	p = stepProbes("darwin", "git", "npm", "dataform")
-	p.ADC = gcpauth.ADC{Type: "service_account", SourceFrom: "$" + gcpauth.EnvFile, Error: "invalid key"}
-	steps, unfinished = Steps(p)
-	s = stepNamed(t, steps, gcpauth.StepSignIn)
-	if s.State != StepTodo || s.Command != "" || !strings.Contains(s.Note, gcpauth.EnvFile) || unfinished {
-		t.Errorf("a broken key file: %+v, unfinished %v", s, unfinished)
+	for _, typ := range []string{"service_account", ""} { // "" for a file that isn't there
+		p.ADC = gcpauth.ADC{Type: typ, SourceFrom: "$" + gcpauth.EnvFile, Error: "invalid key"}
+		steps, _ = Steps(p)
+		s = stepNamed(t, steps, gcpauth.StepSignIn)
+		if s.State != StepTodo || s.Command != "" || !strings.Contains(s.Note, gcpauth.EnvFile) {
+			t.Errorf("a broken key file of type %q: %+v", typ, s)
+		}
+		// The banner says the same.
+		for _, a := range gcpauth.Alerts(p.ADC, gcpauth.CLI{NotFound: true}) {
+			if a.Command != "" || a.Step != "" || !strings.Contains(a.Note, gcpauth.EnvFile) {
+				t.Errorf("a broken key file of type %q: alert %+v", typ, a)
+			}
+		}
 	}
 }
 
@@ -175,5 +187,42 @@ func TestStepsWrongDataformPath(t *testing.T) {
 	s := stepNamed(t, steps, StepDataform)
 	if s.State != StepTodo || s.Command != "" || s.Detail != "--dataform-bin: no such file" || !unfinished {
 		t.Errorf("%+v, unfinished %v", s, unfinished)
+	}
+}
+
+// Only a step whose program isn't on PATH is worth looking for a new PATH.
+func TestStepsOffPath(t *testing.T) {
+	offPath := func(p StepProbes) string {
+		var out []string
+		steps, _ := Steps(p)
+		for _, s := range steps {
+			if s.OffPath {
+				out = append(out, s.ID)
+			}
+		}
+		return strings.Join(out, " ")
+	}
+	p := stepProbes("darwin")
+	if got := offPath(p); got != "git gcloud node" {
+		t.Errorf("nothing installed: %q", got)
+	}
+	if got := offPath(stepProbes("darwin", "git", "gcloud", "npm")); got != "dataform" {
+		t.Errorf("no Dataform CLI: %q", got)
+	}
+	// A working setup without npm and gcloud, a path that is wrong, Apple's
+	// stand-in for git and a sign-in are nothing PATH mends.
+	p = stepProbes("darwin", "git")
+	p.ADC, p.BinErr = gcpauth.ADC{Type: gcpauth.MetadataServer}, nil
+	if got := offPath(p); got != "" {
+		t.Errorf("a working setup: %q", got)
+	}
+	p.BinErr = fmt.Errorf("--dataform-bin: no such file")
+	if got := offPath(p); got != "" {
+		t.Errorf("a wrong path: %q", got)
+	}
+	p = stepProbes("darwin", "git", "gcloud", "npm", "dataform")
+	p.ADC, p.GitStub = gcpauth.ADC{Error: "no credentials"}, func(string) bool { return true }
+	if got := offPath(p); got != "" {
+		t.Errorf("Apple's git and no sign-in: %q", got)
 	}
 }

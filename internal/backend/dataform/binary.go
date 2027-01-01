@@ -4,9 +4,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"runtime"
 	"strings"
+
+	"github.com/ashish10alex/xf/internal/toolpath"
 )
 
 // BinEnv is the environment variable that points at the dataform binary.
@@ -20,7 +21,7 @@ const NodeInstallURL = "https://nodejs.org"
 
 // NodeInstallCommand returns a standard CLI command to install Node.js/npm on
 // platforms that have one available, or "" elsewhere (use NodeInstallURL).
-func NodeInstallCommand() string { return NodeInstallCommandFor(runtime.GOOS, exec.LookPath) }
+func NodeInstallCommand() string { return NodeInstallCommandFor(runtime.GOOS, toolpath.LookPath) }
 
 // NodeInstallCommandFor is NodeInstallCommand on a computer running goos,
 // whose programs lookPath finds.
@@ -34,7 +35,7 @@ func NodeInstallCommandFor(goos string, lookPath func(string) (string, error)) s
 }
 
 // NodeInstallHint describes how to install Node.js (which provides npm).
-func NodeInstallHint() string { return nodeInstallHint(runtime.GOOS, exec.LookPath) }
+func NodeInstallHint() string { return nodeInstallHint(runtime.GOOS, toolpath.LookPath) }
 
 func nodeInstallHint(goos string, lookPath func(string) (string, error)) string {
 	if cmd := NodeInstallCommandFor(goos, lookPath); cmd != "" {
@@ -45,7 +46,7 @@ func nodeInstallHint(goos string, lookPath func(string) (string, error)) string 
 
 // NpmFound reports whether npm is available on PATH.
 func NpmFound() bool {
-	_, err := exec.LookPath("npm")
+	_, err := toolpath.LookPath("npm")
 	return err == nil
 }
 
@@ -110,5 +111,5 @@ func which(bin string) (string, error) {
 	if bin != "" {
 		return bin, nil
 	}
-	return ResolveBinary("", os.Getenv, exec.LookPath)
+	return ResolveBinary("", os.Getenv, toolpath.LookPath)
 }

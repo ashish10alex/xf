@@ -5,7 +5,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
-	"sync/atomic"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -28,10 +28,19 @@ func steps(node check.StepState, command string) Setup {
 		{ID: check.StepNode, Name: "Node.js", State: node, Command: command}, cli}}
 }
 
-// postStep asks for step, and answers with the status and the text.
-func postStep(t *testing.T, c *http.Client, base, step string) (int, string) {
+// postStep asks for step, in the project with key when more than one is open,
+// and answers with the status and the text.
+func postStep(t *testing.T, c *http.Client, base, step string, key ...string) (int, string) {
 	t.Helper()
-	res, err := c.Post(base+"/api/term/fix", "application/json", strings.NewReader(`{"step":"`+step+`"}`))
+	req, err := http.NewRequest(http.MethodPost, base+"/api/term/fix", strings.NewReader(`{"step":"`+step+`"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	for _, k := range key {
+		req.Header.Set(projectHeader, k)
+	}
+	res, err := c.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,32 +52,64 @@ func postStep(t *testing.T, c *http.Client, base, step string) (int, string) {
 	return res.StatusCode, strings.TrimSpace(string(b))
 }
 
+// refused is the status of a step that doesn't run: where there is no
+// terminal tab none does.
+func refused() int {
+	if !termSupported {
+		return http.StatusNotFound
+	}
+	return http.StatusConflict
+}
+
+func setupProject(t *testing.T, look func(context.Context) Setup) (*projectState, *http.Client, string) {
+	t.Helper()
+	s, ts, c := newTestProject(t, &Project{Deps: frontend.Deps{Engine: newFakeEngine(testGraph()), Root: t.TempDir()}, Setup: look})
+	return s.only(), c, ts.URL
+}
+
 // Only a step that is to do and has a command here runs: the page names it,
 // and nothing else it sends is a command.
 func TestSetupStepRefused(t *testing.T) {
-	look := func(context.Context) Setup { return steps(check.StepTodo, "echo node") }
-	s, ts, c := newTestProject(t, &Project{Deps: frontend.Deps{Engine: newFakeEngine(testGraph()), Root: t.TempDir()}, Setup: look})
+	p, c, base := setupProject(t, func(context.Context) Setup { return steps(check.StepTodo, "echo node") })
 	for step, want := range map[string]string{
 		"rm -rf":             `no step "rm -rf"`,
+		"brew install hello": `no step "brew install hello"`,
 		check.StepGit:        "Git is done already",
 		check.StepDataform:   "Dataform CLI comes after Node.js",
 		gcpauth.StepGcloud:   "Google Cloud CLI has no command to run here",
-		"brew install hello": `no step "brew install hello"`,
+		gcpauth.StepCLILogin: "gcloud is signed in already",
 	} {
-		if code, text := postStep(t, c, ts.URL, step); code != http.StatusConflict || text != want {
-			t.Errorf("step %q: %d %q, want %d %q", step, code, text, http.StatusConflict, want)
+		if command, err := p.stepCommand(step); command != "" || err == nil || err.Error() != want {
+			t.Errorf("step %q: %q, %v, want %q", step, command, err, want)
+		}
+		if code, text := postStep(t, c, base, step); code != refused() || termSupported && text != want {
+			t.Errorf("step %q answered %d %q, want %d", step, code, text, refused())
 		}
 	}
-	if s.only().terminal().command() != "" || s.only().setup.running != "" {
-		t.Error("a refused step ran")
+	if command, err := p.stepCommand(check.StepNode); command != "echo node" || err != nil {
+		t.Errorf("the step to do: %q, %v", command, err)
+	}
+	if id, _ := p.setup.run.now(); id != "" {
+		t.Errorf("a refused step %q runs", id)
+	}
+}
+
+// The gcloud CLI's own sign-in runs as its alert says, for a computer with
+// no browser too.
+func TestSetupCLILogin(t *testing.T) {
+	want := gcpauth.CLILoginCommandFor(true)
+	p, _, _ := setupProject(t, func(context.Context) Setup {
+		return Setup{Alerts: []gcpauth.Alert{{Step: gcpauth.StepCLILogin, Command: want}}}
+	})
+	if got, err := p.stepCommand(gcpauth.StepCLILogin); got != want || err != nil {
+		t.Errorf("%q, %v, want %q", got, err, want)
 	}
 }
 
 // A project with no setup list, such as a dbt one, has no steps and runs
 // none.
 func TestNoSetupList(t *testing.T) {
-	s, ts, c := newTest(t, frontend.Deps{Engine: newFakeEngine(testGraph()), Root: t.TempDir()})
-	p := s.only()
+	p, c, base := setupProject(t, nil)
 	p.mu.Lock()
 	has := p.capsLocked().Setup
 	p.mu.Unlock()
@@ -76,66 +117,175 @@ func TestNoSetupList(t *testing.T) {
 		t.Error("the page is told there is a setup list")
 	}
 	var v setupView
-	getJSON(t, c, ts.URL+"/api/setup", &v)
+	getJSON(t, c, base+"/api/setup", &v)
 	if len(v.Steps) != 0 || v.Unfinished {
 		t.Errorf("setup = %+v, want none", v)
 	}
-	if code, _ := postStep(t, c, ts.URL, check.StepNode); code != http.StatusConflict {
-		t.Errorf("a step answered %d", code)
+	if _, err := p.stepCommand(check.StepNode); err == nil {
+		t.Error("a step has a command")
+	}
+	if code, _ := postStep(t, c, base, check.StepNode); code != refused() {
+		t.Errorf("a step answered %d, want %d", code, refused())
 	}
 }
 
-// Pages that ask at about the same time share one look.
+// bareSetup is a project with nothing but its setup list, for tests in a
+// synctest bubble.
+func bareSetup(ctx context.Context, look func(context.Context) Setup) *projectState {
+	p := &projectState{hub: newHub(), name: "shop"}
+	p.ctx, p.stop = context.WithCancel(ctx)
+	p.setup.look, p.setup.run = look, &setupRun{projects: func() []*projectState { return []*projectState{p} }}
+	return p
+}
+
+// Pages that ask while a look is going, however long it takes, or soon after
+// it, share it. One that must see what a command did gets a look that began
+// after it asked, even at the same instant.
 func TestSetupLooksAreShared(t *testing.T) {
-	var looks atomic.Int32
-	release := make(chan struct{})
-	look := func(context.Context) Setup {
-		looks.Add(1)
-		<-release
-		return steps(check.StepTodo, "echo node")
-	}
-	s, _, _ := newTestProject(t, &Project{Deps: frontend.Deps{Engine: newFakeEngine(testGraph()), Root: t.TempDir()}, Setup: look})
-	p := s.only()
-	asked := time.Now().Add(-setupFresh)
-	got := make(chan setupView)
-	for range 5 {
-		go func() { got <- p.lookSetup(asked) }()
-	}
-	close(release)
-	for range 5 {
-		if v := <-got; !v.Unfinished || v.Checking {
-			t.Errorf("view = %+v", v)
+	synctest.Test(t, func(t *testing.T) {
+		looks := 0 // they don't overlap
+		p := bareSetup(t.Context(), func(context.Context) Setup {
+			looks++
+			time.Sleep(time.Minute)
+			return steps(check.StepTodo, "echo node")
+		})
+		ask := func(again ...bool) {
+			t.Helper()
+			var wg sync.WaitGroup
+			for _, again := range again {
+				wg.Go(func() {
+					if v := p.lookSetup(again); !v.Unfinished {
+						t.Errorf("view = %+v", v)
+					}
+				})
+				synctest.Wait()
+			}
+			wg.Wait()
 		}
+		expect := func(what string, want int) {
+			t.Helper()
+			if looks != want {
+				t.Errorf("%s: %d looks, want %d", what, looks, want)
+			}
+		}
+		ask(false, false, false)
+		expect("three at once", 1)
+		ask(false)
+		expect("just after a long one", 1)
+		ask(true)
+		expect("asked for a new one in the same instant", 2)
+		ask(false, true, true, false)
+		expect("two new ones asked for just after", 4) // the first page's is the second's too
+		time.Sleep(setupFresh + time.Second)
+		ask(false)
+		expect("later", 5)
+		p.stop()
+	})
+}
+
+// A look stops when its project closes, as does what waits for one, and
+// nothing follows it.
+func TestSetupLookStopsWithItsProject(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		looks := 0
+		p := bareSetup(t.Context(), func(ctx context.Context) Setup {
+			looks++
+			<-ctx.Done()
+			return steps(check.StepTodo, "echo node")
+		})
+		checked := false
+		p.credsCheck = func() { checked = true }
+		start := time.Now()
+		var wg sync.WaitGroup
+		wg.Go(func() { p.lookSetup(false) })
+		synctest.Wait()
+		wg.Go(func() { p.lookSetup(true) })
+		synctest.Wait()
+		p.stop()
+		wg.Wait()
+		if looks != 1 || checked || p.setup.last.Unfinished || time.Since(start) != 0 {
+			t.Errorf("%d looks, credentials checked %v, kept %+v, after %s", looks, checked, p.setup.last, time.Since(start))
+		}
+	})
+}
+
+// One step runs at a time in all the open projects, and the others' pages
+// say where.
+func TestSetupStepRunsInOneProject(t *testing.T) {
+	a := bareSetup(t.Context(), nil)
+	b := bareSetup(t.Context(), nil)
+	a.name, b.name = "shop", "billing"
+	b.setup.run = a.setup.run
+	r := a.setup.run
+	if err := r.begin(check.StepNode, a); err != nil {
+		t.Fatal(err)
 	}
-	if n := looks.Load(); n != 1 {
-		t.Errorf("looked %d times, want once", n)
+	if err := r.begin(check.StepNode, a); err != errStepRunning {
+		t.Errorf("again: %v", err)
 	}
-	first, second := p.lookSetup(time.Time{}), p.lookSetup(time.Now())
-	if n := looks.Load(); n != 2 || second.Seq <= first.Seq {
-		t.Errorf("after one asked for a new look: %d looks, seq %d then %d", n, first.Seq, second.Seq)
+	if err := r.begin(gcpauth.StepGcloud, b); err == nil || !strings.Contains(err.Error(), "shop's terminal") {
+		t.Errorf("in another project: %v", err)
 	}
+	if v := a.setupNow(); v.Running != check.StepNode || v.RunningIn != "" {
+		t.Errorf("its own view: %+v", v)
+	}
+	if v := b.setupNow(); v.Running != check.StepNode || v.RunningIn != "shop" {
+		t.Errorf("the other's view: %+v", v)
+	}
+	r.end()
+	if err := r.begin(gcpauth.StepGcloud, b); err != nil {
+		t.Errorf("once it ended: %v", err)
+	}
+}
+
+// since says whether a shell is at its prompt by how long it has run.
+func since(prompt func(since time.Duration) bool) func() bool {
+	start := time.Now()
+	return func() bool { return prompt(time.Since(start)) }
+}
+
+// waitPrompt waits for the profile to be read, however long its pauses, and
+// gives up once the shell has ended, its project closes or limit passes.
+func TestWaitPrompt(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		never, always := func() bool { return false }, func() bool { return true }
+		start := time.Now()
+		if !waitPrompt(t.Context(), since(func(d time.Duration) bool { return d >= 30*time.Second }), always, time.Minute) || time.Since(start) != 30*time.Second {
+			t.Errorf("a slow profile: after %s", time.Since(start))
+		}
+		start = time.Now()
+		if waitPrompt(t.Context(), never, always, time.Minute) || time.Since(start) != time.Minute {
+			t.Errorf("no prompt: after %s", time.Since(start))
+		}
+		if waitPrompt(t.Context(), never, never, time.Minute) {
+			t.Error("the shell ended, and has a prompt")
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		if waitPrompt(ctx, never, always, time.Minute) {
+			t.Error("the project closed, and the shell has a prompt")
+		}
+	})
 }
 
 // waitCommand ends once the command has, whether it was seen or too quick
 // to be, and not in the gap between two commands of one line.
 func TestWaitCommand(t *testing.T) {
 	for name, c := range map[string]struct {
-		running func(since time.Duration) bool
-		want    time.Duration
+		prompt func(since time.Duration) bool
+		want   time.Duration
 	}{
-		"never seen": {func(time.Duration) bool { return false }, 2 * time.Second},
-		"a minute":   {func(d time.Duration) bool { return d >= 300*time.Millisecond && d < time.Minute }, time.Minute + stepTick},
-		"with a gap": {func(d time.Duration) bool { return d < 10*time.Second && d != 5*time.Second }, 10*time.Second + stepTick},
+		"never seen": {func(time.Duration) bool { return true }, 2 * time.Second},
+		"a minute":   {func(d time.Duration) bool { return d < 300*time.Millisecond || d >= time.Minute }, time.Minute + stepTick},
+		"with a gap": {func(d time.Duration) bool { return d >= 10*time.Second || d == 5*time.Second }, 10*time.Second + stepTick},
+		"closed":     {func(time.Duration) bool { return false }, time.Hour},
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(t.Context(), time.Hour)
+				defer cancel()
 				start := time.Now()
-				waitCommand(func() string {
-					if c.running(time.Since(start)) {
-						return "brew"
-					}
-					return ""
-				}, 2*time.Second)
+				waitCommand(ctx, since(c.prompt), 2*time.Second)
 				if got := time.Since(start); got != c.want {
 					t.Errorf("waited %s, want %s", got, c.want)
 				}

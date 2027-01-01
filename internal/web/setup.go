@@ -34,48 +34,136 @@ type Setup struct {
 const (
 	// setupTimeout bounds one look: it asks Google and gcloud.
 	setupTimeout = 30 * time.Second
-	// setupFresh is how old a look may be for a page that asks: two tabs, or
-	// a window switched to and fro, share one.
+	// setupFresh is how long ago a look may have ended for a page that asks:
+	// two tabs, or a window switched to and fro, share one.
 	setupFresh = 2 * time.Second
-	// stepTick is how often a step's command is looked at, and the graces
-	// how long it may take to start, in a shell at its prompt and in one
-	// just started, which reads its profile first.
+	// promptLimit is how long a shell may take to read its profile before a
+	// step's command is typed.
+	promptLimit = time.Minute
+	// stepTick is how often a step's shell is looked at, and the graces how
+	// long its command may take to be seen: at a prompt, and in a shell whose
+	// prompt can't be told from its startup (terminal.atPrompt).
 	stepTick       = 200 * time.Millisecond
 	stepGrace      = 2 * time.Second
-	stepGraceFresh = 10 * time.Second
+	stepGraceBlind = 10 * time.Second
 )
 
 // setupView is GET /api/setup's answer and the "setup" event.
 type setupView struct {
 	Setup
-	// Checking says the steps are being looked at again, and Running is the
-	// step whose command runs in the terminal tab, "" for none.
-	Checking bool   `json:"checking,omitempty"`
-	Running  string `json:"running,omitempty"`
+	// Checking says the steps are being looked at again. Running is the step
+	// whose command runs in a terminal tab, "" for none, and RunningIn the
+	// project whose tab that is, "" for this one.
+	Checking  bool   `json:"checking,omitempty"`
+	Running   string `json:"running,omitempty"`
+	RunningIn string `json:"runningIn,omitempty"`
 	// Seq orders the views, as an answer can arrive after a later event.
 	Seq int `json:"seq"`
 }
 
 // setupList is a project's steps as last looked at.
 type setupList struct {
-	// look is Project.Setup, nil for a project with no list.
+	// look is Project.Setup, nil for a project with no list, and run the
+	// server's step that runs.
 	look func(ctx context.Context) Setup
+	run  *setupRun
 
 	mu   sync.Mutex
 	last Setup
-	// began is when the last look began, zero before the first, and busy is
-	// closed when the one going ends.
-	began   time.Time
-	busy    chan struct{}
-	running string
-	seq     int
+	// begun and done count the looks, so that one that began after a command
+	// ended can be told from one that hadn't seen what it did. at is when the
+	// last ended, and busy is closed when the one going does.
+	begun, done int
+	at          time.Time
+	busy        chan struct{}
+	seq         int
 }
 
-func (l *setupList) viewLocked() setupView {
+// setupRun is the setup step whose command runs. It is the server's, not a
+// project's: two open projects would install the same tool at once.
+type setupRun struct {
+	// projects are those open now.
+	projects func() []*projectState
+
+	mu sync.Mutex
+	id string
+	in *projectState
+}
+
+// openStates are the projects open now.
+func (s *Server) openStates() []*projectState {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]*projectState, 0, len(s.open))
+	for _, op := range s.open {
+		out = append(out, op.p)
+	}
+	return out
+}
+
+// now is the step that runs, "" for none, and the project it runs in.
+func (r *setupRun) now() (id string, in *projectState) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.id, r.in
+}
+
+// begin takes the one place for step id in p, an error when it is taken.
+func (r *setupRun) begin(id string, in *projectState) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	switch r.in {
+	case nil:
+		r.id, r.in = id, in
+		return nil
+	case in:
+		return errStepRunning
+	}
+	return fmt.Errorf("a setup step is still running in %s's terminal", r.in.name)
+}
+
+// end gives the place back.
+func (r *setupRun) end() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.id, r.in = "", nil
+}
+
+// tell sends every open project's list to its pages.
+func (r *setupRun) tell() {
+	for _, p := range r.projects() {
+		if p.setup.look != nil {
+			p.hub.send("setup", p.setupNow())
+		}
+	}
+}
+
+// setupNow is p's list as last looked at.
+func (p *projectState) setupNow() setupView {
+	p.setup.mu.Lock()
+	defer p.setup.mu.Unlock()
+	return p.setupViewLocked()
+}
+
+// setupViewLocked is the list's next view. p.setup.mu is held.
+func (p *projectState) setupViewLocked() setupView {
+	l := &p.setup
 	l.seq++
-	v := setupView{Setup: l.last, Checking: l.busy != nil, Running: l.running, Seq: l.seq}
+	v := setupView{Setup: l.last, Checking: l.busy != nil, Seq: l.seq}
 	v.Steps, v.Alerts = nonNil(v.Steps), nonNil(v.Alerts)
+	id, in := l.run.now()
+	v.Running = id
+	if in != nil && in != p {
+		v.RunningIn = in.name
+	}
 	return v
+}
+
+// unfinished says a step was left when last looked at.
+func (p *projectState) unfinished() bool {
+	p.setup.mu.Lock()
+	defer p.setup.mu.Unlock()
+	return p.setup.last.Unfinished
 }
 
 // step is the step with id as last looked at, false for none.
@@ -96,42 +184,75 @@ func (l *setupList) command(id string) string {
 	return s.Command
 }
 
-// lookSetup looks at the steps, unless a look that began at since or later
-// has, and answers with them. Looks don't overlap.
-func (p *projectState) lookSetup(since time.Time) setupView {
+// looked says the steps have been looked at.
+func (l *setupList) looked() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.done > 0
+}
+
+// lookSetup looks at the steps and answers with them. With again it answers
+// from a look that began after it was asked, as something may just have been
+// installed; without, from the one going or one that has just ended. Looks
+// don't overlap. It stops when the project closes.
+func (p *projectState) lookSetup(again bool) setupView {
 	l := &p.setup
 	l.mu.Lock()
-	for l.busy != nil || l.began.IsZero() || l.began.Before(since) {
+	defer l.mu.Unlock()
+	need := l.begun + 1
+	switch {
+	case again:
+	case l.busy != nil:
+		need = l.begun
+	case l.done > 0 && time.Since(l.at) <= setupFresh:
+		need = l.done
+	}
+	for l.done < need && p.ctx.Err() == nil {
 		if busy := l.busy; busy != nil {
 			l.mu.Unlock()
-			<-busy
+			select {
+			case <-busy:
+			case <-p.ctx.Done():
+			}
 			l.mu.Lock()
 			continue
 		}
-		busy := make(chan struct{})
-		first := l.began.IsZero()
-		l.busy, l.began = busy, time.Now()
-		v := l.viewLocked()
-		l.mu.Unlock()
-		if !first { // nothing to show as being checked yet
-			p.hub.send("setup", v)
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), setupTimeout)
-		found := l.look(ctx)
-		cancel()
-		l.mu.Lock()
-		l.last, l.busy = found, nil
-		v = l.viewLocked()
-		l.mu.Unlock()
-		close(busy)
+		p.lookLocked()
+	}
+	return p.setupViewLocked()
+}
+
+// lookLocked does one look, letting p.setup.mu go meanwhile.
+func (p *projectState) lookLocked() {
+	l := &p.setup
+	busy := make(chan struct{})
+	l.busy = busy
+	l.begun++
+	v, first := p.setupViewLocked(), l.begun == 1
+	l.mu.Unlock()
+	if !first { // nothing to show as being checked yet
+		p.hub.send("setup", v)
+	}
+	ctx, cancel := context.WithTimeout(p.ctx, setupTimeout)
+	found := l.look(ctx)
+	cancel()
+	closed := p.ctx.Err() != nil
+	l.mu.Lock()
+	if !closed {
+		l.last = found
+	}
+	l.busy, l.at = nil, time.Now()
+	l.done++
+	v = p.setupViewLocked()
+	l.mu.Unlock()
+	close(busy)
+	if !closed {
 		p.hub.send("setup", v)
 		// What was missing may be there now: compile, and dry run, again.
 		p.recompileOnceFound()
 		p.checkCreds()
-		return v
 	}
-	defer l.mu.Unlock()
-	return l.viewLocked()
+	l.mu.Lock()
 }
 
 // setupSteps is GET /api/setup.
@@ -140,35 +261,42 @@ func (p *projectState) setupSteps(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, setupView{Setup: Setup{Steps: []check.Step{}, Alerts: []gcpauth.Alert{}}})
 		return
 	}
-	writeJSON(w, p.lookSetup(time.Now().Add(-setupFresh)))
+	writeJSON(w, p.lookSetup(false))
 }
 
 // setupAfterCommand looks again once a command in the terminal tab ends,
 // while a step is left: it may have been the step's, typed or pasted.
 func (p *projectState) setupAfterCommand() {
-	l := &p.setup
-	if l.look == nil {
+	if p.setup.look == nil {
 		return
 	}
-	l.mu.Lock()
-	wanted := l.last.Unfinished && l.running == "" // else watchStep looks
-	l.mu.Unlock()
-	if wanted {
-		p.lookSetup(time.Now())
+	// The end of a step that runs has every project look (runStep).
+	if id, _ := p.setup.run.now(); id == "" && p.unfinished() {
+		p.lookSetup(true)
 	}
 }
 
 // stepCommand is the command of step id, which a page asked to run: an
 // error when there is no such step, or nothing for it to run now.
 func (p *projectState) stepCommand(id string) (string, error) {
-	if p.setup.look == nil {
+	l := &p.setup
+	if l.look == nil {
 		return "", fmt.Errorf("no step %q", id)
 	}
-	if id == gcpauth.StepCLILogin {
-		return gcpauth.CLILoginCommand, nil
+	if !l.looked() {
+		p.lookSetup(false)
 	}
-	p.lookSetup(time.Time{})
-	s, ok := p.setup.step(id)
+	if id == gcpauth.StepCLILogin { // a sign-in alert's alone
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		for _, a := range l.last.Alerts {
+			if a.Step == id {
+				return a.Command, nil
+			}
+		}
+		return "", errors.New("gcloud is signed in already")
+	}
+	s, ok := l.step(id)
 	switch {
 	case !ok:
 		return "", fmt.Errorf("no step %q", id)
@@ -182,20 +310,16 @@ func (p *projectState) stepCommand(id string) (string, error) {
 	return s.Command, nil
 }
 
-// runStep types step id's command in the terminal tab's shell term and
-// looks at the steps again once it ends, whether or not it worked. One step
-// runs at a time, so a second press starts nothing. It answers with the
-// shell it used: a new one when term is older than a tool an earlier step
-// installed.
+// runStep types step id's command in the terminal tab's shell term, once
+// that is at its prompt, and has every open project look at its steps again
+// once the command ends, whether or not it worked. One step runs at a time,
+// so a second press starts nothing. It answers with the shell it uses: a new
+// one when term is older than a tool an earlier step installed.
 func (p *projectState) runStep(id, command string, term int) (int, error) {
-	l := &p.setup
-	l.mu.Lock()
-	if l.running != "" {
-		l.mu.Unlock()
-		return 0, errStepRunning
+	r := p.setup.run
+	if err := r.begin(id, p); err != nil {
+		return 0, err
 	}
-	l.running = id
-	l.mu.Unlock()
 	t := p.terminalByID(term)
 	if t == nil {
 		t = p.terminal() // the shell the page showed was closed
@@ -206,53 +330,90 @@ func (p *projectState) runStep(id, command string, term int) (int, error) {
 		p.mu.Unlock()
 		p.sendTerms()
 	}
-	t.mu.Lock()
-	grace := stepGrace
-	if !t.running {
-		grace = stepGraceFresh
+	err := t.start()
+	if c := t.busy(); err == nil && c != "" {
+		err = errTermBusy(c)
 	}
-	t.mu.Unlock()
-	if err := t.run(command); err != nil {
-		p.setRunningStep("")
+	if err != nil {
+		r.end()
 		return 0, err
 	}
-	p.setRunningStep(id)
+	r.tell()
 	go func() {
-		waitCommand(t.command, grace)
-		p.setRunningStep("")
-		p.lookSetup(time.Now())
+		p.typeStep(t, command)
+		r.end()
+		for _, q := range r.projects() {
+			switch {
+			case q.setup.look == nil:
+			case q == p || q.unfinished():
+				// Its first word is that the steps are being checked: the
+				// one that ran never shows as to do in between.
+				go q.lookSetup(true)
+			default:
+				q.hub.send("setup", q.setupNow())
+			}
+		}
 	}()
 	return t.id, nil
 }
 
 var errStepRunning = errors.New("a setup step is still running in the terminal")
 
-// setRunningStep notes that step id's command runs, "" for none, and tells
-// the pages.
-func (p *projectState) setRunningStep(id string) {
-	l := &p.setup
-	l.mu.Lock()
-	l.running = id
-	v := l.viewLocked()
-	l.mu.Unlock()
-	p.hub.send("setup", v)
+// typeStep types command in t once t is at its prompt, and waits for it to
+// end. What its profile starts first isn't taken for the command, and
+// doesn't get its keys.
+func (p *projectState) typeStep(t *terminal, command string) {
+	if !waitPrompt(p.ctx, t.atPrompt, t.isRunning, promptLimit) {
+		if p.ctx.Err() == nil && t.isRunning() {
+			t.say("xf: the shell hasn't shown its prompt, so this didn't run: " + command)
+		}
+		return
+	}
+	if err := t.enter(command); err != nil {
+		return // the shell has ended, as its tab says
+	}
+	grace := stepGrace
+	if !t.editor {
+		grace = stepGraceBlind
+	}
+	waitCommand(p.ctx, t.atPrompt, grace)
 }
 
-// waitCommand waits until the command just typed has ended: until command
-// names one and then none, twice in a row, or none within grace, for one too
-// quick to see.
-func waitCommand(command func() string, grace time.Duration) {
-	start, seen, idle := time.Now(), false, 0
-	for {
-		time.Sleep(stepTick)
-		if command() != "" {
-			seen, idle = true, 0
+// waitPrompt waits for a shell to be at its prompt: false when it ends, or
+// limit passes, before it is.
+func waitPrompt(ctx context.Context, atPrompt, running func() bool, limit time.Duration) bool {
+	for start := time.Now(); !atPrompt(); {
+		if !running() || time.Since(start) >= limit || !pause(ctx) {
+			return false
+		}
+	}
+	return true
+}
+
+// waitCommand waits until the command just typed has ended: until the shell
+// has left its prompt and is back at it, twice in a row, or hasn't left it
+// within grace, for one too quick to see.
+func waitCommand(ctx context.Context, atPrompt func() bool, grace time.Duration) {
+	start, left, back := time.Now(), false, 0
+	for pause(ctx) {
+		if !atPrompt() {
+			left, back = true, 0
 			continue
 		}
-		idle++
-		if seen && idle >= 2 || !seen && time.Since(start) >= grace {
+		back++
+		if left && back >= 2 || !left && time.Since(start) >= grace {
 			return
 		}
+	}
+}
+
+// pause waits a stepTick: false when ctx is done.
+func pause(ctx context.Context) bool {
+	select {
+	case <-ctx.Done():
+		return false
+	case <-time.After(stepTick):
+		return true
 	}
 }
 

@@ -147,7 +147,7 @@ The language server puts the same warning on the file's first line.
 **Setting a computer up (xf web only).**
 A Dataform project opens before its tools are installed, so you can read and edit its files, search them and use the terminal.
 While something is missing, a list over the panes has the steps in order: Git, the Google Cloud CLI, the Google sign-in, Node.js and the Dataform CLI, each with what it is for, its command, and whether it is done, to do, or waiting for an earlier one.
-**run in terminal** types that step's command into the log pane's terminal tab and runs it; nothing runs until you press it, and one step runs at a time.
+**run in terminal** types that step's command into the log pane's terminal tab and runs it; nothing runs until you press it, and one step runs at a time, whichever project you press it in.
 **copy** copies it, which is all there is where there is no terminal tab, on Windows.
 A step with no one-line install for your computer, such as on a Mac without Homebrew, links to the official installer instead.
 Over SSH, on a Linux without a display, or with `--allow-host`, the sign-in's command is the one that prints a link to open.

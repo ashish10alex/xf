@@ -60,6 +60,9 @@ test('with no terminal tab a step is copied, and with no command here it links t
 test('the progress counts the steps and names the one that runs', () => {
   assert.equal(setupCount(setup()), '1 of 4 done');
   assert.equal(setupCount(setup({ running: 'node' })), '1 of 4 done · node is running in the terminal');
+  const there = setup({ running: 'node', runningIn: 'shop' });
+  assert.equal(setupCount(there), "1 of 4 done · node is running in shop's terminal");
+  assert.equal(stepRow(there.steps[3], there, true).word, "running in shop's terminal");
 });
 
 test('the list shows only once the server found something missing', () => {
@@ -80,6 +83,9 @@ test('an answer that comes after a later event is dropped', () => {
   takeSetup(setup({ seq: 4, unfinished: false, alerts: [] }));
   assert.equal(S.setup.seq, 5);
   assert.deepEqual(S.pickerAuth, [{ message: 'new' }], 'the banner has the same look');
+  S.setup = { ...S.setup, running: 'node' }; // a press
+  takeSetup(setup({ seq: 5 }));
+  assert.equal(S.setup.running, 'node', 'the same view again keeps the step just pressed');
 });
 
 test('a Dataform project asks for its setup, and another backend only for its sign-in', async () => {

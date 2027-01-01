@@ -9,6 +9,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// getTermios is the request that reads a terminal's settings.
+const getTermios = unix.TCGETS
+
 // openPTY opens a new pseudo-terminal: the master xf keeps and the name
 // of the terminal the shell gets.
 func openPTY() (*os.File, string, error) {

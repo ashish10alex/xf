@@ -40,6 +40,7 @@ import (
 	"github.com/ashish10alex/xf/internal/lsp"
 	"github.com/ashish10alex/xf/internal/project"
 	"github.com/ashish10alex/xf/internal/remote"
+	"github.com/ashish10alex/xf/internal/toolpath"
 	"github.com/ashish10alex/xf/internal/warehouse"
 )
 
@@ -387,6 +388,7 @@ func startServe(root string, b backend.Backend) func() error {
 		}
 		cmd := exec.Command(exe, serveArgs(root, b)...)
 		cmd.Dir = root
+		cmd.Env = toolpath.Environ(os.Environ())
 		logf, err := os.OpenFile(remote.LogPath(root, backend.EngineName(b)), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 		if err == nil {
 			cmd.Stdout, cmd.Stderr = logf, logf

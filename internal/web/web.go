@@ -318,6 +318,8 @@ type Server struct {
 	// picked is the theme picked this run when there is no config to
 	// save it to (Config.Theme is nil).
 	picked webtheme.Choice
+	// setupRun is the setup step that runs, in any project (setup.go).
+	setupRun setupRun
 	// pageLog keeps what the pages note for debugging (pagelog.go).
 	pageLog pageLog
 	// credsGen is the credentials' generation last seen (credentials.go).
@@ -342,6 +344,7 @@ func New(cfg Config) (*Server, error) {
 	}
 	s := &Server{cfg: cfg, token: token, id: id, hub: newHub(), open: map[string]*openProject{}, pageLog: pageLog{path: cfg.PageLog}, startScratchPicker: cfg.StartScratchPicker}
 	s.exit = newAutoExit(cfg.AutoExit, s.busy, cfg.Quit, cfg.Log)
+	s.setupRun.projects = s.openStates
 	if cfg.Credentials != nil {
 		s.credsGen = cfg.Credentials()
 	}

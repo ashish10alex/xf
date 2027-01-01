@@ -121,7 +121,7 @@ func TestADCWithoutCredentials(t *testing.T) {
 		t.Errorf("ADC = %+v", got)
 	}
 	rows := got.Rows(false)
-	if len(rows) != 2 || rows[0][1] != "(not signed in)" || rows[1][1] != LoginHint {
+	if len(rows) != 2 || rows[0][1] != "(not signed in)" || rows[1][1] != "check $"+EnvFile {
 		t.Errorf("rows = %q", rows)
 	}
 }
@@ -363,7 +363,35 @@ func TestHeadlessLogin(t *testing.T) {
 	if got := LoginCommandFor(false); got != LoginCommand {
 		t.Errorf("with a browser: %q", got)
 	}
+	if got := CLILoginCommandFor(true); got != CLILoginCommand+" --no-launch-browser" || CLILoginCommandFor(false) != CLILoginCommand {
+		t.Errorf("gcloud's own: %q", got)
+	}
 	if got := LoginCommandFor(true); got != LoginCommand+" --no-launch-browser" {
 		t.Errorf("without: %q", got)
+	}
+}
+
+// $GOOGLE_APPLICATION_CREDENTIALS naming a file that isn't there is mended
+// there: a login would be ignored, so nothing says to run one.
+func TestMissingCredentialsFile(t *testing.T) {
+	t.Setenv(EnvFile, filepath.Join(t.TempDir(), "gone.json"))
+	adc := Lookup{}.ADC(context.Background())
+	if adc.Error == "" || adc.Type != "" || !adc.OwnFile() {
+		t.Fatalf("ADC = %+v", adc)
+	}
+	for _, cli := range []CLI{{}, {NotFound: true}} {
+		alerts := Alerts(adc, cli)
+		if len(alerts) != 1 || alerts[0].Command != "" || alerts[0].Step != "" ||
+			!strings.Contains(alerts[0].Message, EnvFile) || strings.Contains(alerts[0].Note, LoginCommand) {
+			t.Errorf("alerts = %+v", alerts)
+		}
+	}
+	for _, row := range adc.RowsWithGcloud(false, true) {
+		if strings.Contains(strings.Join(row[:], " "), LoginCommand) {
+			t.Errorf("row %q", row)
+		}
+	}
+	if (ADC{Error: "no Application Default Credentials"}).OwnFile() || (ADC{Type: "authorized_user", SourceFrom: "$" + EnvFile}).OwnFile() {
+		t.Error("a user's login counts as a file of their own")
 	}
 }

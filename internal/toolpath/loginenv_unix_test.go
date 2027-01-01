@@ -5,7 +5,6 @@ package toolpath
 import (
 	"context"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
 )
@@ -21,9 +20,9 @@ func TestRefreshFindsWhatWasInstalledSince(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(bin, tool), []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("PATH", os.Getenv("PATH")) // put back after the test
+	forget(t)
 	Refresh(context.Background())
-	if _, err := exec.LookPath(tool); err == nil {
+	if _, err := LookPath(tool); err == nil {
 		t.Fatal("found before any shell knows of it")
 	}
 	if err := os.WriteFile(filepath.Join(home, ".profile"), []byte("PATH=\""+bin+":$PATH\"; export PATH\necho welcome\n"), 0o644); err != nil {
@@ -32,7 +31,7 @@ func TestRefreshFindsWhatWasInstalledSince(t *testing.T) {
 	if !Refresh(context.Background()) {
 		t.Error("Refresh found no new folder")
 	}
-	if got, err := exec.LookPath(tool); err != nil || got != filepath.Join(bin, tool) {
+	if got, err := LookPath(tool); err != nil || got != filepath.Join(bin, tool) {
 		t.Errorf("found %q, %v", got, err)
 	}
 	if Refresh(context.Background()) {

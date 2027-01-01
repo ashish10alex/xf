@@ -18,7 +18,7 @@ const marks = { done: '✓', todo: '○', waiting: '·', checking: '◌', runnin
 // looked at again keeps its button, so the keys stay on it.
 export function stepRow(s, v, terminal) {
   const state = v.running === s.id ? 'running' : s.state !== 'done' && v.checking && !v.running ? 'checking' : s.state;
-  const words = { done: 'done', todo: 'to do', waiting: 'after ' + s.after, checking: 'checking…', running: 'running in the terminal' };
+  const words = { done: 'done', todo: 'to do', waiting: 'after ' + s.after, checking: 'checking…', running: v.runningIn ? 'running in ' + v.runningIn + "'s terminal" : 'running in the terminal' };
   const act = s.state !== 'todo' ? '' : s.command ? (terminal ? 'run' : 'copy') : s.url ? 'link' : '';
   return { state, word: words[state], act, blocked: act === 'run' && !!v.running };
 }
@@ -28,7 +28,7 @@ export function stepRow(s, v, terminal) {
 export function setupCount(v) {
   const done = v.steps.filter((s) => s.state === 'done').length;
   const running = v.steps.find((s) => s.id === v.running);
-  return done + ' of ' + v.steps.length + ' done' + (running ? ' · ' + running.name + ' is running in the terminal' : '');
+  return done + ' of ' + v.steps.length + ' done' + (running ? ' · ' + running.name + ' is running in ' + (v.runningIn ? v.runningIn + "'s" : 'the') + ' terminal' : '');
 }
 
 const copyStep = (s) => copy(s.command, 'copied the command: run it in a terminal, then come back here');
