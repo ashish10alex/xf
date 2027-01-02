@@ -144,11 +144,19 @@ With no compile errors, `e` shows the dry run errors as before.
 It shows compile warnings too, which the status line counts (`⚠ 1 warning`) but which block nothing: a property graph's `graph.yaml` that a clean compile has no graph from, as Dataform CLIs before 3.0.65 compile one without an error.
 The language server puts the same warning on the file's first line.
 
-**Without the Dataform CLI (xf web only).**
-When `dataform` isn't on your `PATH` (and no `--dataform-bin`, `$DATAFORM_BIN` or `dataformBin` names one), xf web still opens a Dataform project, so you can read and edit its files, search them and use source control; the CLI commands stop and say how to install it, as before.
-The compile fails, so pane 2 opens on its errors tab, and above the error it shows the command that installs the CLI, `npm i -g @dataform/cli`.
-`enter` on that row, or its **run in terminal** button, types the command into the log pane's terminal tab, runs it and shows the tab; **copy** copies it (where there is no terminal tab, on Windows, `enter` copies it).
-Once the command ends and the terminal is back at its prompt, xf web finds `dataform` and compiles again by itself; after installing it elsewhere, `cmd+s` (`ctrl+s`) compiles. xf web finds the CLI on the `PATH` it started with, which a global npm install reaches when it uses the same Node: with nvm, switching the default Node to one without the CLI is a common way to lose it.
+**Setting a computer up (xf web only).**
+A Dataform project opens before its tools are installed, so you can read and edit its files, search them and use the terminal.
+While something is missing, a list over the panes has the steps in order: Git, the Google Cloud CLI, the Google sign-in, Node.js and the Dataform CLI, each with what it is for, its command, and whether it is done, to do, or waiting for an earlier one.
+**run in terminal** types that step's command into the log pane's terminal tab and runs it; nothing runs until you press it, and one step runs at a time, whichever project you press it in.
+**copy** copies it, which is all there is where there is no terminal tab, on Windows.
+A step with no one-line install for your computer, such as on a Mac without Homebrew, links to the official installer instead.
+Over SSH, on a Linux without a display, or with `--allow-host`, the sign-in's command is the one that prints a link to open.
+Once the command ends, xf web looks again, as it does when you come back to its window, and finds tools installed since it started.
+A step that failed stays to do, with its output in the terminal.
+The project compiles as soon as the Dataform CLI is there, and the list goes after the last step; `✕` hides it before that, and **Setup: finish setting up** in the command palette shows it again.
+A sign-in that has expired shows in a banner instead, with the same **run in terminal** button.
+In the terminal, `xf doctor` makes these checks and more.
+See [ADR 0057](adr/0057-xf-web-lists-the-setup-steps.md).
 
 **What a compile adds to the names (xf web only).**
 Pane 2 has a **target** section between the actions and the SQL, open until you fold it with its caret (kept per project in your browser).

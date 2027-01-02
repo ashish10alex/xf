@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/ashish10alex/xf/internal/toolpath"
 )
 
 // termSupported says the terminal tab works here: xf has a pseudo-terminal
@@ -47,7 +49,7 @@ func startShell(dir string, env []string, rows, cols uint16) (*os.File, *exec.Cm
 	// (gcloud, bq) is there.
 	cmd := exec.Command(shell, "-l")
 	cmd.Dir = dir
-	cmd.Env = append(append(os.Environ(), "TERM=xterm-256color", "COLORTERM=truecolor"), env...)
+	cmd.Env = append(append(toolpath.Environ(os.Environ()), "TERM=xterm-256color", "COLORTERM=truecolor"), env...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = tty, tty, tty
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0}
 	if err := cmd.Start(); err != nil {
@@ -79,6 +81,16 @@ func stopShell(cmd *exec.Cmd) {
 	pid := cmd.Process.Pid
 	_ = syscall.Kill(-pid, syscall.SIGHUP)
 	time.AfterFunc(time.Second, func() { _ = syscall.Kill(-pid, syscall.SIGKILL) })
+}
+
+// editsLine says the program in front on m's terminal reads keys itself and
+// shows them itself, as zsh, bash and fish do at their prompts. They set the
+// terminal back while they read their profile or a command runs.
+func editsLine(m *os.File) bool {
+	var tio *unix.Termios
+	var ierr error
+	err := ptyControl(m, func(fd int) { tio, ierr = unix.IoctlGetTermios(fd, getTermios) })
+	return err == nil && ierr == nil && tio.Lflag&(unix.ICANON|unix.ECHO) == 0
 }
 
 // foreground is the process group in front on m's terminal: the shell's

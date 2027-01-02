@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/ashish10alex/xf/internal/project"
+	"github.com/ashish10alex/xf/internal/toolpath"
 )
 
 // Start starts bin with args in root and streams its combined stdout and
@@ -36,6 +37,7 @@ func Start(ctx context.Context, bin, name, root string, args []string, color boo
 		cmd.Env = ForceColor(os.Environ())
 		clean = keepColor
 	}
+	cmd.Env = toolpath.Environ(cmd.Environ())
 
 	// An OS pipe (rather than an io.Writer) is handed to the child directly,
 	// so Wait doesn't wait on a copy goroutine that a lingering worker could

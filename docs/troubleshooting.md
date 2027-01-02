@@ -2,6 +2,7 @@
 
 - **Something is missing, and you don't know what**: run `xf doctor` in the project.
   `xf cost` and `xf impact` print the same checklist when the setup stops them.
+  In a Dataform project `xf web` lists the steps left, with a button that runs each one.
 - **`xf: not a Dataform or dbt project: …`**: run xf in the project, or in a folder inside it such as `definitions/` or `models/`, or pass `--dir` with the project's root.
   xf looks in the folders above up to the top of the Git repository; outside Git, run it in the project's root.
 - **`… is both a Dataform and a dbt project`**: pass `--backend dataform` or `--backend dbt`.

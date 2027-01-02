@@ -52,7 +52,7 @@ xf doctor  # check your setup
 
 `xf doctor` lists what is ready and what is missing, with the command that fixes it.
 In a Dataform project it makes the same checks as `xf check`: the Dataform CLI, `@dataform/core`, the base branch, the prod project, your Google sign-in, BigQuery and Data Lineage.
-`xf web` opens before the Dataform CLI is installed, and shows how to install it.
+`xf web` opens a Dataform project before anything else is installed, and [lists what is missing](xf-web.md), from Git to the Dataform CLI, with a button that runs each command.
 `xf` alone prints the main commands, and `xf help` all of them.
 
 ## Build from source

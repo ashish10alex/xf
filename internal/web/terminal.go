@@ -20,6 +20,8 @@ import (
 	"strconv"
 	"sync"
 	"time"
+
+	"github.com/ashish10alex/xf/internal/toolpath"
 )
 
 // termRingSize is how much of the shell's latest output a page that
@@ -30,7 +32,7 @@ const termRingSize = 128 << 10
 const termExited = "\r\n\x1b[2m[process exited · press enter to restart]\x1b[0m\r\n"
 
 // terminal is one of a project's shells. mu guards every field but the
-// first five.
+// first six.
 type terminal struct {
 	id  int
 	dir string
@@ -44,17 +46,27 @@ type terminal struct {
 	// named is told, with no lock held, each time name changes; nil
 	// tells no one.
 	named func()
+	// ended is told, with no lock held, once a command that ran in the shell
+	// has ended; nil tells no one.
+	ended func()
 
 	mu sync.Mutex
+	// ran is set while a command runs, as last seen.
+	ran bool
 	// name is what the shell's tab is called: the command running, else
 	// the shell's own name; "" before it starts and once it ends.
 	name    string
 	pty     *os.File
 	cmd     *exec.Cmd
 	running bool
-	started bool // once a shell has started, a new one waits for enter
-	closed  bool
-	ring    []byte
+	// path is the PATH the shell was given (see stale). editor says the
+	// shell is one whose prompt can be told from its startup (lineEditors),
+	// and prompted that it has been at its prompt.
+	path             string
+	editor, prompted bool
+	started          bool // once a shell has started, a new one waits for enter
+	closed           bool
+	ring             []byte
 	// output is when the shell last showed something.
 	output time.Time
 	subs   map[chan []byte]struct{}
@@ -80,13 +92,23 @@ func (t *terminal) startLocked() error {
 	if t.env != nil {
 		env = t.env()
 	}
+	path := toolpath.Path()
 	m, cmd, err := startShell(t.dir, env, t.rows, t.cols)
 	if err != nil {
 		return err
 	}
 	t.pty, t.cmd, t.running, t.started = m, cmd, true, true
+	t.path, t.editor, t.prompted = path, lineEditors[filepath.Base(os.Getenv("SHELL"))], false
 	go t.pump(m, cmd)
 	return nil
+}
+
+// stale says the shell started before toolpath.Refresh found the folders it
+// has now, so it can't run what was installed there.
+func (t *terminal) stale() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.running && t.path != toolpath.Path()
 }
 
 // pump sends the shell's output on until it ends.
@@ -101,6 +123,7 @@ func (t *terminal) pump(m *os.File, cmd *exec.Cmd) {
 			t.mu.Unlock()
 			c := t.command()
 			t.noteName(c)
+			t.atPrompt() // notes the first one
 			if t.idle != nil && c == "" {
 				t.idle()
 			}
@@ -135,7 +158,12 @@ func (t *terminal) noteName(c string) {
 	}
 	changed := n != t.name
 	t.name = n
+	ended := t.ran && c == ""
+	t.ran = c != ""
 	t.mu.Unlock()
+	if ended && t.ended != nil {
+		t.ended()
+	}
 	if changed && t.named != nil {
 		t.named()
 	}
@@ -176,6 +204,58 @@ func (t *terminal) command() string {
 		return ""
 	}
 	return cmp.Or(procName(pgrp), "a command")
+}
+
+// lineEditors are the shells that edit the line you type themselves, so
+// that the terminal's settings tell their prompt from their startup.
+var lineEditors = map[string]bool{"zsh": true, "bash": true, "fish": true}
+
+// atPrompt says the shell waits at its prompt, with no command running and,
+// for the shells in lineEditors, its profile read. Another shell seems to be
+// at it while it starts too.
+func (t *terminal) atPrompt() bool {
+	if t.command() != "" {
+		return false
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	at := t.running && (!t.editor || editsLine(t.pty))
+	t.prompted = t.prompted || at
+	return at
+}
+
+// busy is the command that runs in the shell, which a line typed now would
+// go to: "" too for what its profile starts before the first prompt.
+func (t *terminal) busy() string {
+	c := t.command()
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if !t.prompted {
+		return ""
+	}
+	return c
+}
+
+// isRunning says the shell hasn't ended and its tab is open. A command that
+// ignores the hangup keeps a closed tab's terminal from ending.
+func (t *terminal) isRunning() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.running && !t.closed
+}
+
+// hasEditor says the shell is one of lineEditors.
+func (t *terminal) hasEditor() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.editor
+}
+
+// say shows line in the terminal, as xf's own words.
+func (t *terminal) say(line string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.sendLocked([]byte("\r\n\x1b[2m[" + line + "]\x1b[0m\r\n"))
 }
 
 // sendLocked keeps b in the ring and passes it to each page. A page too
@@ -258,21 +338,37 @@ func (t *terminal) renameSoon() {
 // runs. It refuses while a command runs there, which would get the line.
 func (t *terminal) run(line string) error {
 	if c := t.command(); c != "" {
-		return fmt.Errorf("the terminal is running %s: quit it first", c)
+		return errTermBusy(c)
 	}
+	if err := t.start(); err != nil {
+		return err
+	}
+	return t.enter(line)
+}
+
+func errTermBusy(command string) error {
+	return fmt.Errorf("the terminal is running %s: quit it first", command)
+}
+
+// start starts a shell when none runs.
+func (t *terminal) start() error {
 	t.mu.Lock()
-	if !t.running {
-		if t.started {
-			t.ring = nil
-			t.sendLocked([]byte("\x1bc")) // a fresh screen for the new shell
-		}
-		if err := t.startLocked(); err != nil {
-			t.mu.Unlock()
-			return err
-		}
+	defer t.mu.Unlock()
+	if !t.running && t.started {
+		t.ring = nil
+		t.sendLocked([]byte("\x1bc")) // a fresh screen for the new shell
 	}
+	return t.startLocked()
+}
+
+// enter types line into the shell, then enter.
+func (t *terminal) enter(line string) error {
+	t.mu.Lock()
 	m := t.pty
 	t.mu.Unlock()
+	if m == nil {
+		return errors.New("the shell has ended")
+	}
 	_, err := m.Write([]byte(line + "\r"))
 	t.renameSoon()
 	return err
@@ -344,6 +440,7 @@ func (p *projectState) addTerminalLocked() *terminal {
 	})
 	t.id = p.termNext
 	t.named = func() { p.sendTerms() }
+	t.ended = func() { go p.setupAfterCommand() }
 	p.terms = append(p.terms, t)
 	return t
 }

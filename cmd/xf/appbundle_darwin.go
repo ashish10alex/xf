@@ -2,15 +2,14 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"syscall"
 	"time"
 
 	"github.com/ashish10alex/xf/internal/macapp"
+	"github.com/ashish10alex/xf/internal/toolpath"
 )
 
 // refreshedEnv marks a start that has already taken a new xf into the
@@ -124,7 +123,7 @@ func loadLoginEnv() (err error, refresh func()) {
 		}
 		if time.Since(c.Saved) > loginEnvRefreshAge {
 			refresh = func() {
-				if fresh, err := captureLoginEnv(shell, baseEnv); err == nil {
+				if fresh, err := toolpath.LoginEnv(context.Background(), shell, baseEnv); err == nil {
 					_ = writeLoginEnvCache(cachePath, loginEnvCache{
 						Shell: shell, Home: home, User: user,
 						Files: stampEnvFiles(shellRCFiles(shell, home, zdot)),
@@ -135,7 +134,7 @@ func loadLoginEnv() (err error, refresh func()) {
 		}
 		return nil, refresh
 	}
-	env, err := captureLoginEnv(shell, baseEnv)
+	env, err := toolpath.LoginEnv(context.Background(), shell, baseEnv)
 	if err != nil {
 		return err, nil
 	}
@@ -147,37 +146,4 @@ func loadLoginEnv() (err error, refresh func()) {
 		Files: stamps, Saved: time.Now().UTC(), Env: env,
 	})
 	return nil, nil
-}
-
-// captureLoginEnv runs shell as an interactive login shell starting from
-// baseEnv and returns the environment it builds.
-func captureLoginEnv(shell string, baseEnv []string) (map[string]string, error) {
-	const mark = "__xf_env__"
-	script := "printf '%s' " + mark + "; /usr/bin/env -0"
-	// -i as well as -l: zsh users set PATH in .zshrc as often as in
-	// .zprofile. csh takes -l only on its own, so there it is -i alone.
-	// The mark skips whatever the shell's startup prints.
-	args := []string{"-l", "-i", "-c", script}
-	if b := filepath.Base(shell); b == "csh" || b == "tcsh" {
-		args = []string{"-i", "-c", script}
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, shell, args...)
-	cmd.Env = baseEnv
-	// A shell's startup may leave a helper running that holds the output
-	// open (gitstatusd, an agent): on a timeout its whole group goes, and
-	// the wait gives up a second later regardless.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
-	cmd.WaitDelay = time.Second
-	out, err := cmd.Output()
-	if err != nil && len(out) == 0 {
-		return nil, err
-	}
-	env, ok := parseEnv(out, mark)
-	if !ok {
-		return nil, errors.Join(errors.New("no environment in the shell's output"), err)
-	}
-	return env, nil
 }

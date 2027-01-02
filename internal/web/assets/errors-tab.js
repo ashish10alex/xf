@@ -1,7 +1,7 @@
 // Pane 2's errors tab: the compile's errors grouped by kind, which
 // enter jumps to.
 
-import { S, activeTerm, copy, errorsText, get, hasErrors, hooks, post, redraw, say, setFocus, showTerm, toggleColumns } from './state.js';
+import { S, activeTerm, copy, errorsText, get, hasErrors, hooks, post, redraw, say, setFocus, setupShown, showTerm, toggleColumns } from './state.js';
 
 // The kinds of compile error, as diagnose.Kind names them, in the order
 // the tab groups them: a syntax error usually causes the rest.
@@ -100,7 +100,7 @@ export function errorGroups() {
 // header, and its errors when it is open.
 export function errorRows() {
   const rows = [];
-  if (S.errors && S.errors.fix) rows.push({ fix: S.errors.fix });
+  if (S.errors && fixHere(S.errors.fix)) rows.push({ fix: S.errors.fix });
   for (const g of errorGroups()) {
     rows.push({ group: g });
     if (S.errOpen[g.kind]) for (const x of g.list) rows.push({ err: x });
@@ -119,6 +119,42 @@ export function actOnErrorRow(i) {
   const x = row.err;
   if (!x.file) { say('this error names no file'); return; }
   hooks.goToLine(x.file, x.action, Math.max((x.line || 1) - 1, 0));
+}
+
+// fixHere is whether a fix shows where it stands: one that is a step of the
+// setup list shows there alone while the list does.
+export const fixHere = (fix) => !!fix && !(fix.step && setupShown());
+
+// runStep runs a setup step's command in the terminal tab, which it shows
+// with the keys. The server has the command: step only names it, and it
+// runs one at a time.
+export async function runStep(step) {
+  const was = S.setup;
+  if (was && was.running) return;
+  if (was) S.setup = { ...was, running: step }; // a second press is ignored
+  redraw();
+  try {
+    showStepTerm(await post('/api/term/fix', { step, term: activeTerm() }));
+  } catch (e) {
+    if (was && S.setup && S.setup.seq === was.seq) S.setup = was;
+    say(e.message);
+  }
+}
+
+// showStepTerm shows the shell a step or a fix runs in, which is a new one
+// when the one shown is older than a tool the command needs.
+function showStepTerm(res) {
+  if (res && res.term) {
+    if (!S.terms.includes(res.term)) S.terms = [...S.terms, res.term]; // its event may come later
+    S.termId = res.term;
+  }
+  showTerm();
+  redraw();
+  // On a phone the panes stack, with the terminal under the setup list.
+  setTimeout(() => {
+    const t = document.querySelector('.xterm');
+    if (t && document.documentElement.scrollHeight > innerHeight) t.scrollIntoView({ block: 'nearest' });
+  }, 100);
 }
 
 // runFix runs a fix's command in the terminal tab, which it shows with
@@ -140,9 +176,7 @@ export async function runFix(kind = false) {
     copy(cmd, 'copied the command: run it in a terminal' + (isRun || isAuth ? '' : ', then compile'));
     return;
   }
-  try { await post('/api/term/fix', { run: isRun, auth: isAuth, term: activeTerm() }); } catch (e) { say(e.message); return; }
-  showTerm();
-  redraw();
+  try { showStepTerm(await post('/api/term/fix', { run: isRun, auth: isAuth, term: activeTerm() })); } catch (e) { say(e.message); }
 }
 
 export function errorsTabKey(k) {

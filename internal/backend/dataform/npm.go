@@ -2,9 +2,10 @@ package dataform
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/ashish10alex/xf/internal/toolpath"
 )
 
 // NpmBundle finds the script an npm Windows shim for the Dataform CLI runs:
@@ -38,7 +39,7 @@ func command(bin string) (prog string, prefix []string, err error) {
 	}
 	node := filepath.Join(filepath.Dir(bin), "node.exe")
 	if _, err := os.Stat(node); err != nil {
-		if node, err = exec.LookPath("node"); err != nil {
+		if node, err = toolpath.LookPath("node"); err != nil {
 			return bin, nil, nil
 		}
 	}

@@ -24,4 +24,6 @@ func stopShell(*exec.Cmd) {}
 
 func foreground(*os.File) (int, bool) { return 0, false }
 
+func editsLine(*os.File) bool { return false }
+
 func procName(int) string { return "" }

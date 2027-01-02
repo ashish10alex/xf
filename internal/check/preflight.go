@@ -268,14 +268,14 @@ func Run(ctx context.Context, p Probes) *Preflight {
 		if a.SourceFrom != "" {
 			who += " (from " + a.SourceFrom + ")"
 		}
+		fix := googleFix(p)
+		if p.AsYou && a.OwnFile() { // signing in with gcloud doesn't mend a key file
+			fix = "check " + cmp.Or(a.SourceFrom, a.Source, "your credentials file")
+		}
 		switch {
 		case a.Error != "" && a.Type == "":
-			add(Line{Name: "Google", Status: Fail, Detail: "not signed in: " + a.Error, Fix: googleFix(p)})
+			add(Line{Name: "Google", Status: Fail, Detail: "not signed in: " + a.Error, Fix: fix})
 		case a.Error != "":
-			fix := googleFix(p)
-			if p.AsYou && !a.IsUserCredential() { // signing in with gcloud doesn't mend a key file
-				fix = "check " + cmp.Or(a.SourceFrom, a.Source, "your credentials file")
-			}
 			add(Line{Name: "Google", Status: Fail, Detail: who + ": " + a.Error, Fix: fix})
 		default:
 			signedIn = true
@@ -400,7 +400,7 @@ func noBase(p Probes, branch string) Line {
 		exit, _ := errors.AsType[*exec.ExitError](err)
 		switch {
 		case errors.Is(err, exec.ErrNotFound):
-			l.Detail, l.Fix = "git isn't on PATH", "install Git (https://git-scm.com/downloads)"
+			l.Detail, l.Fix = "git isn't on PATH", "install Git ("+GitInstallURL+")"
 			return l
 		case exit != nil && strings.Contains(string(exit.Stderr), "not a git repository"):
 			l.Detail, l.Fix = "the project isn't in a Git repository", "run xf in a Git clone of the project: it compares your branch with "+p.Base

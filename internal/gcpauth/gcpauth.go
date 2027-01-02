@@ -23,6 +23,7 @@ import (
 	"golang.org/x/oauth2/google"
 
 	"github.com/ashish10alex/xf/internal/backend/cmdrun"
+	"github.com/ashish10alex/xf/internal/toolpath"
 )
 
 // LoginCommand signs xf's credentials in again, and CLILoginCommand the
@@ -36,11 +37,50 @@ const (
 	gcloudNotFound   = "gcloud not found on PATH"
 )
 
+// The steps of setting a computer up that sign in to Google, by the names xf
+// web asks for them with (check.Steps). StepCLILogin signs the gcloud CLI
+// in, which xf doesn't need, so it is an Alert's alone.
+const (
+	StepGcloud   = "gcloud"
+	StepSignIn   = "signin"
+	StepCLILogin = "gcloud-login"
+)
+
+// LoginCommandFor is LoginCommand, for a computer with no browser to open
+// (headless) with the flag that has gcloud print the sign-in link and ask
+// for the code it gives.
+func LoginCommandFor(headless bool) string {
+	return loginFor(LoginCommand, headless)
+}
+
+// CLILoginCommandFor is CLILoginCommand, as LoginCommandFor is LoginCommand.
+func CLILoginCommandFor(headless bool) string {
+	return loginFor(CLILoginCommand, headless)
+}
+
+func loginFor(login string, headless bool) string {
+	if headless {
+		return login + " --no-launch-browser"
+	}
+	return login
+}
+
+// Headless says a browser that gcloud opened wouldn't be seen: xf runs over
+// SSH, or on a Linux with no display.
+func Headless(goos string, getenv func(string) string) bool {
+	if getenv("SSH_CONNECTION") != "" || getenv("SSH_TTY") != "" {
+		return true
+	}
+	return goos == "linux" && getenv("DISPLAY") == "" && getenv("WAYLAND_DISPLAY") == ""
+}
+
 // GcloudInstallCommand returns a command to install the Google Cloud CLI on
 // platforms with a single standard one available, or "" elsewhere (use GcloudInstallURL).
-func GcloudInstallCommand() string { return gcloudInstallCommand(runtime.GOOS, exec.LookPath) }
+func GcloudInstallCommand() string { return GcloudInstallCommandFor(runtime.GOOS, toolpath.LookPath) }
 
-func gcloudInstallCommand(goos string, lookPath func(string) (string, error)) string {
+// GcloudInstallCommandFor is GcloudInstallCommand on a computer running goos,
+// whose programs lookPath finds.
+func GcloudInstallCommandFor(goos string, lookPath func(string) (string, error)) string {
 	if goos == "darwin" && lookPath != nil {
 		if _, err := lookPath("brew"); err == nil {
 			return "brew install --cask gcloud-cli"
@@ -50,10 +90,10 @@ func gcloudInstallCommand(goos string, lookPath func(string) (string, error)) st
 }
 
 // GcloudInstallHint describes how to install the Google Cloud CLI.
-func GcloudInstallHint() string { return gcloudInstallHint(runtime.GOOS, exec.LookPath) }
+func GcloudInstallHint() string { return gcloudInstallHint(runtime.GOOS, toolpath.LookPath) }
 
 func gcloudInstallHint(goos string, lookPath func(string) (string, error)) string {
-	if cmd := gcloudInstallCommand(goos, lookPath); cmd != "" {
+	if cmd := GcloudInstallCommandFor(goos, lookPath); cmd != "" {
 		return "install the Google Cloud CLI (`" + cmd + "`, or " + GcloudInstallURL + ")"
 	}
 	return "install the Google Cloud CLI (" + GcloudInstallURL + ")"
@@ -71,7 +111,7 @@ func InCI(getenv func(string) string) bool {
 
 // GcloudFound reports whether the gcloud binary is available on PATH.
 func GcloudFound() bool {
-	_, err := exec.LookPath("gcloud")
+	_, err := toolpath.LookPath("gcloud")
 	return err == nil
 }
 
@@ -172,6 +212,7 @@ func (l Lookup) ADC(ctx context.Context) ADC {
 		a.Error = "no Application Default Credentials"
 		if os.Getenv(EnvFile) != "" {
 			a.Error = fmt.Sprintf("$%s: %v", EnvFile, err)
+			a.Source, a.SourceFrom = sourceFile()
 		}
 		return a
 	}
@@ -357,6 +398,14 @@ func (a ADC) IsUserCredential() bool {
 	return a.Type == "" || a.Type == "authorized_user"
 }
 
+// OwnFile reports whether a comes from a file that a gcloud login doesn't
+// write or wouldn't replace, so one that fails is mended there: a key or a
+// federation file, or one $GOOGLE_APPLICATION_CREDENTIALS names that can't
+// be read.
+func (a ADC) OwnFile() bool {
+	return !a.IsUserCredential() || a.Type == "" && a.SourceFrom == "$"+EnvFile
+}
+
 // Rows are a's rows in the project info and in xf config --auth: a label,
 // a value and a note each. dbt adds that dbt itself signs in its own way.
 func (a ADC) Rows(dbt bool) [][3]string {
@@ -367,7 +416,7 @@ func (a ADC) Rows(dbt bool) [][3]string {
 // so users aren't told to run `gcloud` before installing it.
 func (a ADC) RowsWithGcloud(dbt, gcloudMissing bool) [][3]string {
 	hintRow := [3]string{"", LoginHint, ""}
-	if !a.IsUserCredential() {
+	if a.OwnFile() {
 		where := cmp.Or(a.SourceFrom, a.Source, "your credentials file")
 		hintRow = [3]string{"", "check " + where, ""}
 	} else if gcloudMissing {
@@ -461,6 +510,8 @@ type Alert struct {
 	Message string `json:"message"`
 	Command string `json:"command,omitempty"`
 	Note    string `json:"note,omitempty"`
+	// Step names what Command does, one of the Step constants.
+	Step string `json:"step,omitempty"`
 }
 
 // Alerts are adc's and c's problems worth a banner: xf's own credentials
@@ -475,13 +526,13 @@ func Alerts(adc ADC, c CLI) []Alert {
 		switch {
 		case adc.Reauth:
 			msg = "xf's Google sign-in needs reauthentication"
-		case adc.Type == "":
+		case adc.Type == "" && !adc.OwnFile():
 			msg = "xf has no Google sign-in (Application Default Credentials)"
 		default:
 			msg = "xf's Google sign-in failed: " + adc.Error
 		}
 		switch {
-		case !adc.IsUserCredential():
+		case adc.OwnFile():
 			where := cmp.Or(adc.SourceFrom, adc.Source, "your credentials file")
 			out = append(out, Alert{Message: msg, Note: "check " + where + " — " + xfCalls})
 		case c.IsNotFound():
@@ -491,13 +542,13 @@ func Alerts(adc ADC, c CLI) []Alert {
 			if cmd == "" {
 				note = GcloudInstallHint() + ", then " + LoginHint + " — " + xfCalls
 			}
-			out = append(out, Alert{Message: msg, Command: cmd, Note: note})
+			out = append(out, Alert{Message: msg, Command: cmd, Note: note, Step: StepGcloud})
 		default:
-			out = append(out, Alert{Message: msg, Command: LoginCommand, Note: xfCalls})
+			out = append(out, Alert{Message: msg, Command: LoginCommand, Note: xfCalls, Step: StepSignIn})
 		}
 	}
 	if c.Reauth {
-		out = append(out, Alert{Message: "gcloud needs reauthentication", Command: CLILoginCommand, Note: c.otherTools(adc)})
+		out = append(out, Alert{Message: "gcloud needs reauthentication", Command: CLILoginCommand, Note: c.otherTools(adc), Step: StepCLILogin})
 	}
 	return out
 }

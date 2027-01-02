@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime/debug"
@@ -23,6 +22,7 @@ import (
 	"github.com/ashish10alex/xf/internal/frontend"
 	"github.com/ashish10alex/xf/internal/gcpauth"
 	"github.com/ashish10alex/xf/internal/remote"
+	"github.com/ashish10alex/xf/internal/toolpath"
 )
 
 // infoSettings are the settings each tool's projects have, less the
@@ -110,7 +110,7 @@ func landingInfo() frontend.LandingInfo {
 	}
 	tool := func(name, note string, version func(bin string) func(ctx context.Context) (string, error)) {
 		t := frontend.LandingTool{Name: name, Note: note}
-		if bin, err := exec.LookPath(name); err == nil {
+		if bin, err := toolpath.LookPath(name); err == nil {
 			t.Bin, t.Version = bin, version(bin)
 		}
 		info.Tools = append(info.Tools, t)

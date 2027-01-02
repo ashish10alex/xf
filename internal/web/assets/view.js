@@ -184,7 +184,7 @@ function ActionsPane({ fill }) {
           ? html`<span class="dvalue warn" title=${'before this compile: ' + d.value}><${Busy} label="waiting for compile…" /></span>`
           : html`<span class=${'dvalue ' + (d.tone || '')}>${d.value}</span>`}</div>`)}
       </div>`)}
-      ${v && v.authFix ? html`<div class="pad"><${FixBox} fix=${v.authFix} run=${() => st.runFix('auth')} /></div>`
+      ${v && v.authFix ? st.fixHere(v.authFix) && html`<div class="pad"><${FixBox} fix=${v.authFix} run=${() => st.runFix('auth')} /></div>`
         : v && v.auth && html`<div class="warn pad">${v.auth}</div>`}
     </div>`;
   }
@@ -643,7 +643,7 @@ function ErrorsBody() {
   const box = useRef(null);
   useLayoutEffect(() => {
     const el = box.current && box.current.querySelector('.err-row.cur');
-    if (el) el.scrollIntoView({ block: 'nearest' });
+    if (el) scrollNearest(el);
   });
   if (!e) return html`<div class="dim pad">…</div>`;
   const count = e.errors.length + (e.compileErr ? 1 : 0);
@@ -679,6 +679,9 @@ function ErrorsBody() {
       onMouseDown=${(ev) => { ev.stopPropagation(); ev.preventDefault(); st.copy(cmd, 'copied the command'); }}>copy</button> in a terminal for the full output</div>
   </div>`;
 }
+
+// ownKeys keeps a button's own keys, and tab, from the panes' key handler.
+export const ownKeys = (e) => { if (e.key === 'Enter' || e.key === ' ' || e.key === 'Tab') e.stopPropagation(); };
 
 // FixBox is a command that may fix a failed compile or run, which run
 // types into the terminal tab: drawn to be seen, in the errors tab and
@@ -721,6 +724,17 @@ function ImageHost({ v }) {
     imageLoading.catch((e) => { imageLoading = null; st.say(e.message); });
   }
   return imageView ? html`<${imageView} v=${v} />` : html`<div class="src-msg dim">loading…</div>`;
+}
+
+// SetupHost draws the setup list; its module loads only for a computer
+// whose setup is unfinished, outside the first load.
+let setupView = null, setupLoading = null;
+function SetupHost() {
+  if (!setupView && !setupLoading) {
+    setupLoading = import('./setup-view.js').then((m) => { setupView = m.SetupList; redraw(); });
+    setupLoading.catch((e) => { setupLoading = null; st.say(e.message); });
+  }
+  return setupView && html`<${setupView} />`;
 }
 
 const SRC = src.SRC;
@@ -1601,7 +1615,7 @@ function ErrorsOverlay() {
     }
     if (e.dryRun.length || e.auth || e.authFix) {
       out.push(html`<div class="sec-title">dry run errors</div>`);
-      if (e.authFix) out.push(html`<${FixBox} fix=${e.authFix} run=${() => st.runFix('auth')} />`);
+      if (st.fixHere(e.authFix)) out.push(html`<${FixBox} fix=${e.authFix} run=${() => st.runFix('auth')} />`);
       else if (e.auth) out.push(html`<div class="warn">${e.auth}</div>`);
       e.dryRun.forEach((x) => out.push(html`<div class="error"><button class="link error" onClick=${() => { S.overlay = null; st.selectAction(x.id); }}>${x.name}${x.label ? ' (' + x.label + ')' : ''}</button><span class="dim">${x.file ? ' · ' + x.file : ''}</span></div><pre>${x.msg}</pre>`));
     }
@@ -2923,7 +2937,7 @@ function Project() {
   const compiling = S.state && S.state.compiling;
   return html`<div class="app">
     <div class=${'compile-bar' + (compiling ? ' on' : '')}></div>
-    ${!S.setupDismissed && html`<${AuthWarning} cls="project-setup-warn" onDismiss=${() => { S.setupDismissed = true; redraw(); }} />`}
+    ${st.setupShown() ? !S.zoomed && html`<${SetupHost} />` : !S.setupDismissed && html`<${AuthWarning} cls="project-setup-warn" onDismiss=${() => { S.setupDismissed = true; redraw(); }} />`}
     ${!S.zoomed && html`<${BranchCheck} />`}
     ${body}
     <div class="loc" ref=${() => T.drawn && T.drawn()}></div>
@@ -3138,6 +3152,7 @@ function openWord(p) {
 
 // AuthWarning is the banner for a Google sign-in that needs attention
 // (shown on the picker and, dismissibly, at the top of a BigQuery project).
+// In a Dataform project with a terminal tab it runs the command too.
 function AuthWarning({ cls = '', onDismiss = null } = {}) {
   const [copiedCmd, setCopiedCmd] = useState('');
   const alerts = S.pickerAuth;
@@ -3149,6 +3164,8 @@ function AuthWarning({ cls = '', onDismiss = null } = {}) {
     setCopiedCmd(cmd);
     setTimeout(() => setCopiedCmd(''), 1800);
   };
+  const canRun = (a) => S.mode === 'project' && S.caps.setup && S.caps.terminal && a.step && a.command;
+  const running = S.setup && S.setup.running;
   return html`<div class=${'auth-warn' + (cls ? ' ' + cls : '')} role="alert">
     ${alerts.map((a) => {
       const isCopied = copiedCmd === a.command;
@@ -3157,6 +3174,8 @@ function AuthWarning({ cls = '', onDismiss = null } = {}) {
         ${a.command && html`<span class="auth-run">run <span class=${'auth-cmd' + (isCopied ? ' copied' : '')} role="button" tabindex="0" title="Click to copy, or select text"
           onClick=${() => doCopy(a.command)}
           onKeyDown=${(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); doCopy(a.command); } }}><code>${isCopied ? '✓ copied' : a.command}</code></span></span>`}
+        ${canRun(a) && html`<button type="button" class="fix-run" aria-label=${'Run in the terminal: ' + a.command} aria-disabled=${running ? 'true' : 'false'}
+          onKeyDown=${ownKeys} onClick=${() => st.runStep(a.step)}>${running === a.step ? 'running…' : '▸ run in terminal'}</button>`}
         ${a.note && html`<span class="dim auth-note">${a.note}</span>`}
       </div>`;
     })}

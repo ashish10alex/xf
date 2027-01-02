@@ -13,6 +13,7 @@ import (
 
 	"github.com/ashish10alex/xf/internal/project"
 	"github.com/ashish10alex/xf/internal/session"
+	"github.com/ashish10alex/xf/internal/toolpath"
 	"github.com/ashish10alex/xf/internal/worktree"
 )
 
@@ -458,11 +459,14 @@ func (s *Server) adoptWithKey(opened *Project, forcedKey string) *openProject {
 			s.projectsChanged()
 		}
 	}
+	_, noGit := toolpath.LookPath("git")
 	p := newProjectState(opened.Deps, h, opened.SaveSession)
 	p.mu.Lock()
 	p.name, p.worktree = projectName(p.deps.Root), worktreeView(p.deps.Root)
 	p.editor = opened.Editor
 	p.install = opened.InstallCLI
+	p.setup.look, p.setup.run = opened.Setup, &s.setupRun
+	p.setup.noGit = noGit != nil
 	p.forgeCfg = s.cfg.Forge
 	p.setScratch(opened)
 	if p.standalone {

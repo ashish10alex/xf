@@ -40,6 +40,7 @@ import (
 	"github.com/ashish10alex/xf/internal/lsp"
 	"github.com/ashish10alex/xf/internal/project"
 	"github.com/ashish10alex/xf/internal/remote"
+	"github.com/ashish10alex/xf/internal/toolpath"
 	"github.com/ashish10alex/xf/internal/warehouse"
 )
 
@@ -387,6 +388,7 @@ func startServe(root string, b backend.Backend) func() error {
 		}
 		cmd := exec.Command(exe, serveArgs(root, b)...)
 		cmd.Dir = root
+		cmd.Env = toolpath.Environ(os.Environ())
 		logf, err := os.OpenFile(remote.LogPath(root, backend.EngineName(b)), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 		if err == nil {
 			cmd.Stdout, cmd.Stderr = logf, logf
@@ -507,6 +509,9 @@ func runServe(args []string) error {
 		dd := newDataformDeferrer(b.Bin, root, bq, func() (config.Loaded, error) { return sf.load(root) }, logger)
 		addDataformEngine(&cfg, b, root, bq, logger, engineDryRun, dd.lookups)
 		addDefer(&cfg, dd, root, settings)
+		if *onPath {
+			cfg.Compile = findingCLI(cfg.Compile)
+		}
 	case *dbt.Backend:
 		take := func(now time.Time) (compilecache.Fingerprint, error) { return compilecache.TakeDbt(root, b.Bin, now) }
 		cfg.Compile, cfg.Saved = savedCompiles(root, b, backend.EngineName(b), take, logger)

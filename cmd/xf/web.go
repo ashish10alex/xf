@@ -404,7 +404,7 @@ func openWebProject(sf *settingFlags, root, name string) (*web.Project, error) {
 	deps.Open = func(file string, line int) (frontend.Opening, error) {
 		return editorOpener(client.ShowDocument, ed.get(), root)(file, line)
 	}
-	p := &web.Project{Deps: deps, Close: client.Close, Editor: ed.hook(), Warehouse: lazyClient()}
+	p := &web.Project{Deps: deps, Close: client.Close, Editor: ed.hook(), Warehouse: lazyClient(), Setup: webSetup(name, settings, sf.remote)}
 	if d, ok := b.(*dbt.Backend); ok {
 		// A dbt project may build in Databricks (ADR 0042) or Snowflake
 		// (ADR 0044): xf web checks it on its warehouse when asked.

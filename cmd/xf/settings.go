@@ -14,6 +14,7 @@ import (
 	"github.com/ashish10alex/xf/internal/backend/dataform"
 	"github.com/ashish10alex/xf/internal/backend/dbt"
 	"github.com/ashish10alex/xf/internal/config"
+	"github.com/ashish10alex/xf/internal/toolpath"
 	"github.com/ashish10alex/xf/internal/webtheme"
 )
 
@@ -291,7 +292,7 @@ func (sf *settingFlags) apply(l *config.Loaded) {
 
 // resolveBin finds the dataform binary the settings name, or the default.
 func resolveBin(l config.Loaded) (string, error) {
-	return dataform.ResolveBinaryFrom(l.DataformBin, l.Sources[config.KeyDataformBin], os.Getenv, exec.LookPath)
+	return dataform.ResolveBinaryFrom(l.DataformBin, l.Sources[config.KeyDataformBin], os.Getenv, toolpath.LookPath)
 }
 
 // resolveDbtBin finds the dbt binary the settings name, or the default for

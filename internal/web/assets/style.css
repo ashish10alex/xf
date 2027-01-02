@@ -1308,10 +1308,32 @@ mark.cur { background: var(--amber); color: var(--bg); }
 .auth-dismiss:hover { color: var(--fg); }
 .auth-run { white-space: nowrap; }
 .project-setup-warn { margin: 4px 0 6px; padding: 5px 10px; }
+.fix-run[aria-disabled="true"] { opacity: 0.5; cursor: default; filter: none; }
+.fix-run:focus-visible, .fix-copy:focus-visible, .setup a:focus-visible, .auth-dismiss:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+/* the setup list (setup-view.js) */
+.setup { flex: none; margin: 4px 0 6px; padding: 5px 10px 6px; border: 1px solid var(--rule); border-radius: 6px; background: var(--panel); max-height: 50vh; overflow: auto; }
+.setup-head { display: flex; align-items: baseline; gap: 10px; }
+.setup-head .auth-dismiss { margin-left: auto; }
+.setup-steps { list-style: none; margin: 0; padding: 0; }
+.setup-step { display: grid; grid-template-columns: 2ch minmax(0, 1fr) minmax(0, 1.2fr); column-gap: 8px; padding: 4px 0; border-top: 1px solid var(--rule); }
+.setup-steps .setup-step:first-child { border-top: 0; }
+.setup-do { display: flex; flex-wrap: wrap; align-items: center; align-content: flex-start; gap: 2px 8px; min-width: 0; }
+.setup-cmd { padding: 0 6px; background: var(--bg); border: 1px solid var(--rule); border-radius: 4px; overflow-wrap: anywhere; }
+.setup-btns { display: inline-flex; gap: 8px; }
+.setup-btns a { text-decoration: none; }
+.setup-note { flex-basis: 100%; font-size: 12px; }
+.setup-word { font-size: 12px; color: var(--dim); }
+.setup-step.done .setup-what { grid-column: 2 / -1; }
+.setup-step.done .setup-mark, .setup-step.done .setup-word { color: var(--green); }
+.setup-step.todo .setup-mark, .setup-step.todo .setup-word, .setup-step.running .setup-mark, .setup-step.running .setup-word { color: var(--amber); }
+.setup-step.waiting .setup-cmd { color: var(--dim); }
 .sc-auth-warn { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 @media (max-width: 600px) {
   .auth-warn { flex-direction: column; gap: 6px; }
   .auth-actions { margin-left: 0; }
+  .setup-step { grid-template-columns: 2ch minmax(0, 1fr); row-gap: 4px; }
+  .setup-do { grid-column: 2; }
+  .setup { max-height: none; }
 }
 
 /* phones: the panes stack */

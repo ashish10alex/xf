@@ -14,7 +14,7 @@
 - **No publisher servers:** The publisher does not operate any backend service that receives your source code, SQL queries, query results, table schemas, credentials, project paths, or command history.
 - **No third-party data sharing or sale:** The publisher does not sell, rent, or share your information with third parties.
 - **Embedded web UI assets:** All `xf web` UI assets (HTML, CSS, JavaScript, and icons) are bundled inside the `xf` binary; the UI itself loads no external scripts, fonts, or tracking pixels. Note that if you preview a Markdown file in `xf web` that contains remote image URLs, your browser will request those image URLs from their respective hosts.
-- **External tools:** `xf` invokes locally installed tools such as `dataform`, `dbt`, `git`, `gcloud`, `databricks`, `sqlfluff`, `pyrefly`, `brew`, `go`, and any commands you run in `xf web`'s integrated terminal. Those tools have their own network behavior and telemetry policies outside `xf`'s control.
+- **External tools:** `xf` invokes locally installed tools such as `dataform`, `dbt`, `git`, `gcloud`, `databricks`, `sqlfluff`, `pyrefly`, `brew`, `go`, and any commands you run in `xf web`'s integrated terminal. When a tool a Dataform project needs is missing, `xf web` starts your login shell to read its `PATH`, and keeps nothing else from it. Those tools have their own network behavior and telemetry policies outside `xf`'s control.
 
 ---
 
