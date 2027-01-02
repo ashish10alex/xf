@@ -235,7 +235,7 @@ func (p *projectState) lookLocked() {
 	busy := make(chan struct{})
 	l.busy = busy
 	l.begun++
-	v, first := p.setupViewLocked(), l.begun == 1
+	v, first := p.setupViewLocked(), l.at.IsZero()
 	l.mu.Unlock()
 	if !first { // nothing to show as being checked yet
 		p.hub.send("setup", v)
@@ -253,9 +253,17 @@ func (p *projectState) lookLocked() {
 				l.last = found
 				gitCame = l.gitCameLocked()
 			}
-			l.busy, l.at = nil, time.Now()
+			l.busy = nil
 			l.done++
 			close(busy)
+			if looked {
+				l.at = time.Now()
+			} else if !first && p.ctx.Err() == nil { // pages were told it began
+				v := p.setupViewLocked()
+				l.mu.Unlock()
+				p.hub.send("setup", v)
+				l.mu.Lock()
+			}
 		}()
 		found = l.look(ctx)
 		looked = true

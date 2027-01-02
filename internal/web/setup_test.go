@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -216,9 +217,10 @@ func TestSetupLookStopsWithItsProject(t *testing.T) {
 }
 
 // A probe that panics, which net/http recovers, ends its look: the next one
-// isn't kept waiting.
+// isn't kept waiting, nor answered from it, and pages told that the steps are
+// being checked hear that they no longer are.
 func TestSetupLookPanics(t *testing.T) {
-	broken := true
+	broken := false
 	p := bareSetup(t.Context(), func(context.Context) Setup {
 		if broken {
 			panic("broken probe")
@@ -226,16 +228,39 @@ func TestSetupLookPanics(t *testing.T) {
 		return steps(check.StepTodo, "echo node")
 	})
 	defer p.stop()
-	func() {
+	events, _ := p.hub.subscribe()
+	look := func(again bool) {
 		defer func() {
 			if recover() == nil {
 				t.Error("the panic was kept")
 			}
 		}()
-		p.lookSetup(false)
-	}()
+		p.lookSetup(again)
+	}
+	broken = true
+	look(false)
+	look(false)
+	if len(events) != 0 {
+		t.Errorf("with nothing to show yet, %d events", len(events))
+	}
 	broken = false
-	if v := p.lookSetup(true); v.Checking || !v.Unfinished {
+	p.lookSetup(false)
+	<-events // the steps
+	broken = true
+	look(true)
+	var checking []bool
+	for len(events) > 0 {
+		var v setupView
+		if err := json.Unmarshal((<-events).data, &v); err != nil {
+			t.Fatal(err)
+		}
+		checking = append(checking, v.Checking)
+	}
+	if !slices.Equal(checking, []bool{true, false}) {
+		t.Errorf("pages were told checking = %v", checking)
+	}
+	broken = false
+	if v := p.lookSetup(false); v.Checking || !v.Unfinished {
 		t.Errorf("after a panic: %+v", v)
 	}
 }

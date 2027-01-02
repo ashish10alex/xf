@@ -7,7 +7,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { S, onRedraw, branchBills, branchLine, paletteCommands } from '../assets/state.js';
 import { answerProd, checkBranch, prodBusy, closeChecks, onProgress, openChecks, openCheck, openCost, openImpact } from '../assets/checks.js';
-import { BranchCheck, ImpactReport } from '../assets/view.js';
+import { BranchCheck } from '../assets/view.js';
+import { ImpactReport } from '../assets/check-reports.js';
 import { Rail } from '../assets/tree-view.js';
 
 let asked; // the requests, each with answer(reply) and fail(message)
