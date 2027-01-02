@@ -505,7 +505,7 @@ func ledgerVerdict(r *Report, l Ledger) string {
 			SeverityLow:      "ok",
 		}[l.Verdict]
 	}
-	if (v == "ok" || v == "") && (len(UncheckedFailures(r)) > 0 || len(PartiallyChecked(r)) > 0) {
+	if (v == "ok" || v == "") && (l.NoneChecked || len(UncheckedFailures(r)) > 0 || len(PartiallyChecked(r)) > 0) {
 		v = "unknown"
 	}
 	return cmp.Or(v, "ok")

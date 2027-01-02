@@ -292,12 +292,13 @@ func dbtImpact(pw *projectWarehouse, dryRun dryRunFunc, targets *dbtTargets) eng
 			return billingProject(ctx, bq, devProj)
 		})
 		report, err := impact.Run(ctx, res, g, impact.Deps{
-			Schema:   tables.Schema,
-			DryRun:   dr.run,
-			Readers:  readers,
-			ToProd:   toProd,
-			Base:     base,
-			Compiled: compiled,
+			Schema:    tables.Schema,
+			DryRun:    dr.run,
+			Readers:   readers,
+			ToProd:    toProd,
+			Base:      base,
+			Compiled:  compiled,
+			AuthStops: true,
 			AuthAccount: func(ctx context.Context) string {
 				return gcpauth.Lookup{}.ADC(ctx).Account
 			},

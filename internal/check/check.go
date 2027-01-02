@@ -142,16 +142,29 @@ func (r *Report) Worth(o Options) bool {
 
 // Verdict is the comment's first line: the worst column change, then what
 // the branch adds to the cost of a run, and a warning when they compared
-// with the default targets.
+// with the default targets. On the default branch itself it says that there
+// was nothing to check.
 func Verdict(r *Report, o Options) string {
 	if r.Preflight.Stops() {
 		return "❌ Neither check was made: the preflight found what stops them"
+	}
+	if why := noChanges(r); why != "" {
+		return "ℹ️ " + why
 	}
 	v := impactVerdict(r) + " · " + costVerdict(r, o)
 	if key := unset(r); key != "" {
 		v += " · ⚠️ compared with the default targets, which may be dev tables (`" + key + "` isn't set)"
 	}
 	return v
+}
+
+// noChanges is why there was nothing for either check to look at, which
+// isn't a pass: the default branch itself is checked out.
+func noChanges(r *Report) string {
+	if r.Impact == nil || r.Cost == nil || r.Cost.NoChanges == "" {
+		return ""
+	}
+	return r.Impact.NoChanges
 }
 
 // unset is the setting that would pick prod's tables when a check
@@ -273,6 +286,8 @@ func impactVerdict(r *Report) string {
 		return "❔ the readers of " + count(unknown, "change") + " couldn't be looked up"
 	case len(r.Impact.Unchecked) > 0:
 		return "❔ " + count(len(r.Impact.Unchecked), "model") + " not checked"
+	case r.Impact.NoChanges != "":
+		return "ℹ️ no branch changes to check"
 	case len(impact.PartiallyChecked(r.Impact)) > 0:
 		return "❔ types of " + count(len(impact.PartiallyChecked(r.Impact)), "model") + " couldn't be checked"
 	}

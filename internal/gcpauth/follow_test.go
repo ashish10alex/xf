@@ -8,10 +8,15 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/oauth2"
 )
 
 // writeADC writes an authorized_user credential file naming quota, which
@@ -145,4 +150,80 @@ func mustPKCS8(t *testing.T, key *rsa.PrivateKey) []byte {
 		t.Fatal(err)
 	}
 	return b
+}
+
+// A credential file no token can be made from is no credentials: Google's
+// library says so in words alone, as it does when the network is down, which
+// isn't the file's fault.
+func TestCredentialsNoTokenCanBeMadeFrom(t *testing.T) {
+	status := http.StatusOK
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(`{"error":"invalid_grant",` + "\n" + `"error_description":"no such pool"}`))
+	}))
+	defer srv.Close()
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	good := string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: mustPKCS8(t, key)}))
+	serviceAccount := func(key, tokenURL string) map[string]any {
+		return map[string]any{"type": "service_account", "private_key": key, "client_email": "ci@acme.iam.gserviceaccount.com", "token_uri": tokenURL}
+	}
+	token := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(token, []byte("subject"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	federated := func(file, tokenURL string) map[string]any {
+		return map[string]any{"type": "external_account", "audience": "//iam.googleapis.com/projects/1/locations/global/workloadIdentityPools/p/providers/p",
+			"subject_token_type": "urn:ietf:params:oauth:token-type:jwt", "token_url": tokenURL, "credential_source": map[string]any{"file": file}}
+	}
+	down := "http://127.0.0.1:1/token"
+	for _, c := range []struct {
+		name   string
+		file   map[string]any
+		status int
+		none   bool // ErrNoCredentials
+		google bool // Google's own reason, as before
+		says   string
+	}{
+		{name: "a broken key", file: serviceAccount("not a key", srv.URL), none: true, says: "private key"},
+		{name: "a token file that isn't there", file: federated(filepath.Join(t.TempDir(), "gone"), srv.URL), none: true, says: "gone"},
+		{name: "an identity Google refuses", file: federated(token, srv.URL), status: http.StatusBadRequest, none: true, says: "no such pool"},
+		{name: "a deleted key", file: serviceAccount(good, srv.URL), status: http.StatusBadRequest, google: true},
+		{name: "Google failing", file: federated(token, srv.URL), status: http.StatusServiceUnavailable},
+		{name: "a key, offline", file: serviceAccount(good, down)},
+		{name: "federated, offline", file: federated(token, down)},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			status = c.status
+			if status == 0 {
+				status = http.StatusOK
+			}
+			raw, err := json.Marshal(c.file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(t.TempDir(), "adc.json")
+			if err := os.WriteFile(path, raw, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv(EnvFile, path)
+			creds, err := NewCredentials(scope)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp, err := creds.Client().Get("http://127.0.0.1:1/never")
+			if resp != nil {
+				_ = resp.Body.Close()
+			}
+			var re *oauth2.RetrieveError
+			if err == nil || errors.Is(err, ErrNoCredentials) != c.none || errors.As(err, &re) != c.google {
+				t.Fatalf("got %v; want no credentials %v, Google's reason %v", err, c.none, c.google)
+			}
+			if !strings.Contains(err.Error(), c.says) || c.none && strings.Contains(err.Error(), "\n") {
+				t.Errorf("says %q, want %q in one line", err, c.says)
+			}
+		})
+	}
 }

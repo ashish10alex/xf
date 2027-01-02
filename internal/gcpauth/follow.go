@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/oauth2"
@@ -24,8 +26,10 @@ import (
 // file (a stat, about a microsecond), and credentials are found again once
 // it has changed.
 
-// ErrNoCredentials is what a Credentials request fails with while no ADC
-// can be found: the file is gone, or unreadable for now.
+// ErrNoCredentials is what a Credentials request fails with while there is no
+// ADC to sign it with: the file is gone or unreadable, or no token can be made
+// from it (a broken service account key, a missing token file it names, or an
+// identity Google refuses). A token endpoint that can't be reached isn't one.
 var ErrNoCredentials = errors.New("no Application Default Credentials")
 
 // fileState is what Generation compares of the credential file.
@@ -104,14 +108,12 @@ func (c *Credentials) current() (oauth2.TokenSource, string, string, error) {
 	c.gen = gen
 	// The token source refreshes with this context, so it must outlive
 	// any one request.
-	creds, err := google.FindDefaultCredentials(context.Background(), c.scope)
+	asked := &tokenRequests{}
+	creds, err := google.FindDefaultCredentials(context.WithValue(context.Background(), oauth2.HTTPClient, &http.Client{Transport: asked}), c.scope)
 	if err != nil {
 		e := ErrNoCredentials
-		switch {
-		case os.Getenv(EnvFile) != "":
-			e = fmt.Errorf("%w ($%s: %s)", ErrNoCredentials, EnvFile, cmdrun.FirstLine(err.Error()))
-		case !strings.Contains(err.Error(), "could not find default credentials"):
-			e = fmt.Errorf("%w: %s", ErrNoCredentials, cmdrun.FirstLine(err.Error()))
+		if os.Getenv(EnvFile) != "" || !strings.Contains(err.Error(), "could not find default credentials") {
+			e = unusable(cmdrun.FirstLine(err.Error()))
 		}
 		c.ts, c.quota, c.project, c.err = nil, "", "", e
 		return nil, "", "", c.err
@@ -124,11 +126,70 @@ func (c *Credentials) current() (oauth2.TokenSource, string, string, error) {
 	// Keep quota strictly quota_project_id so X-Goog-User-Project is never sent
 	// with a service account's home project_id; Project() exposes the fallback
 	// for job billing alone.
-	c.ts = oauth2.ReuseTokenSource(nil, creds.TokenSource)
+	src := creds.TokenSource
+	if len(creds.JSON) > 0 {
+		src = fileTokens{src: src, asked: asked}
+	}
+	c.ts = oauth2.ReuseTokenSource(nil, src)
 	c.quota = file.QuotaProject
 	c.project = cmp.Or(file.QuotaProject, file.ProjectID, creds.ProjectID)
 	c.err = nil
 	return c.ts, c.quota, c.project, nil
+}
+
+// unusable is ErrNoCredentials with why, and where they come from when
+// $GOOGLE_APPLICATION_CREDENTIALS says.
+func unusable(why string) error {
+	if os.Getenv(EnvFile) != "" {
+		return fmt.Errorf("%w ($%s: %s)", ErrNoCredentials, EnvFile, why)
+	}
+	return fmt.Errorf("%w: %s", ErrNoCredentials, why)
+}
+
+// fileTokens are the tokens of a credential file. Google's library says in
+// words alone that the file is no good, and a failed network call the same
+// way, so the requests it sent tell them apart.
+type fileTokens struct {
+	src   oauth2.TokenSource
+	asked *tokenRequests
+}
+
+func (f fileTokens) Token() (*oauth2.Token, error) {
+	f.asked.last.Store(0)
+	tok, err := f.src.Token()
+	if err == nil {
+		return tok, nil
+	}
+	// A RetrieveError has Google's own reason, which callers show.
+	var re *oauth2.RetrieveError
+	var ne net.Error
+	if errors.As(err, &re) || errors.As(err, &ne) || !refused(int(f.asked.last.Load())) {
+		return nil, err
+	}
+	return nil, unusable(strings.Join(strings.Fields(err.Error()), " "))
+}
+
+// refused says a token failed for good when its last request was answered
+// with status, 0 when none was sent.
+func refused(status int) bool {
+	switch status {
+	case http.StatusRequestTimeout, http.StatusTooManyRequests:
+		return false
+	}
+	return status == 0 || status >= 400 && status < 500
+}
+
+// tokenRequests sends a token source's requests, and keeps the status the
+// last was answered with: 0 before any, -1 for no answer.
+type tokenRequests struct{ last atomic.Int64 }
+
+func (t *tokenRequests) RoundTrip(req *http.Request) (*http.Response, error) {
+	t.last.Store(-1)
+	resp, err := http.DefaultTransport.RoundTrip(req)
+	if err == nil {
+		t.last.Store(int64(resp.StatusCode))
+	}
+	return resp, err
 }
 
 // QuotaProject is the ADC's quota_project_id, "" when they name none or

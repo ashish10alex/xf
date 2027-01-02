@@ -114,6 +114,15 @@ func TestVerdictAndCode(t *testing.T) {
 	if got := Verdict(&Report{Impact: notChecked, Cost: &cost.Report{}}, opts); got != "❔ 1 model not checked · nothing to dry run" {
 		t.Errorf("Verdict = %q", got)
 	}
+	onMain := "You're on main, so there are no branch changes to check."
+	idle := &Report{Impact: &impact.Report{NoChanges: onMain, Unset: "prodCompilerOptions"}, Cost: &cost.Report{NoChanges: onMain}}
+	if got := Verdict(idle, opts); got != "ℹ️ "+onMain {
+		t.Errorf("on the default branch, Verdict = %q", got)
+	}
+	idle.Cost, idle.CostError = nil, "offline"
+	if got := Verdict(idle, opts); !strings.HasPrefix(got, "ℹ️ no branch changes to check · ❔ query cost couldn't be checked") {
+		t.Errorf("on the default branch with no cost, Verdict = %q", got)
+	}
 	if half.Code(opts) != OK {
 		t.Error("one half failing should exit 0")
 	}
