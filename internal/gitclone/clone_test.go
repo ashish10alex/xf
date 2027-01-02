@@ -74,8 +74,9 @@ func TestCloneOverSSH(t *testing.T) {
 // A branch the remote doesn't have leaves the one it gives.
 func TestCloneWithoutTheBranch(t *testing.T) {
 	bare := gitclonetest.Repo(t, "workflow_settings.yaml")
+	gitclonetest.Git(t, bare, "update-ref", "refs/tags/refs/remotes/origin/tagged", "refs/heads/main")
 	gitclonetest.Use(t, gitclonetest.Serve, bare)
-	for branch, want := range map[string]bool{"": true, "main": true, "gone": false, "--orphan": false, "HEAD": false, "@{-1}": false, "main~0": false, "a\x00b": false} {
+	for branch, want := range map[string]bool{"": true, "main": true, "gone": false, "--orphan": false, "HEAD": false, "@": false, "tagged": false, "@{-1}": false, "main~0": false, "a\x00b": false} {
 		dir := filepath.Join(t.TempDir(), "orders")
 		asked, err := Clone(context.Background(), Options{URL: mustURL(t, "git@git.example:acme/orders.git"), Dir: dir, Branch: branch})
 		if err != nil || asked != want {
@@ -114,6 +115,49 @@ func TestCloneBranchNames(t *testing.T) {
 				t.Errorf("%s, the remote's own %s: status %q", branch, own, got)
 			}
 		}
+	}
+}
+
+// The remote's own branch is not in the way of one that a file system where
+// case doesn't count takes for it, or for its folder.
+func TestCloneBranchesThatDifferInCase(t *testing.T) {
+	for _, branch := range []string{"Main", "MAIN/x"} {
+		bare := gitclonetest.Repo(t, "workflow_settings.yaml")
+		commit := gitclonetest.Git(t, bare, "commit-tree", "-p", "refs/heads/main", "-m", "other", "refs/heads/main^{tree}")
+		// Git won't make both here, but reads them from its one file of refs.
+		refs := gitclonetest.Git(t, bare, "for-each-ref", "--format=%(objectname) %(refname)")
+		gitclonetest.Git(t, bare, "pack-refs", "--all")
+		write(t, filepath.Join(bare, "packed-refs"), refs+"\n"+commit+" refs/heads/"+branch+"\n")
+		gitclonetest.Use(t, gitclonetest.Serve, bare)
+		dir := filepath.Join(t.TempDir(), "orders")
+		if asked, err := Clone(context.Background(), Options{URL: mustURL(t, "git@git.example:acme/orders.git"), Dir: dir, Branch: branch}); err != nil || !asked {
+			t.Errorf("%s: %v, %v %+v", branch, asked, err, err)
+			continue
+		}
+		if got := gitclonetest.Git(t, dir, "for-each-ref", "--format=%(refname) %(objectname) %(upstream)", "refs/heads"); got != "refs/heads/"+branch+" "+commit+" refs/remotes/origin/"+branch {
+			t.Errorf("%s: branches %q", branch, got)
+		}
+		if got := gitclonetest.Git(t, dir, "symbolic-ref", "HEAD"); got != "refs/heads/"+branch {
+			t.Errorf("%s: on %s", branch, got)
+		}
+		if got := gitclonetest.Git(t, dir, "status", "--porcelain"); got != "" || !exists(filepath.Join(dir, "workflow_settings.yaml")) {
+			t.Errorf("%s: status %q", branch, got)
+		}
+	}
+}
+
+// A remote whose own branch has no commits still gives the one wanted.
+func TestCloneFromAnUnbornBranch(t *testing.T) {
+	bare := gitclonetest.Repo(t, "workflow_settings.yaml")
+	gitclonetest.Git(t, bare, "symbolic-ref", "HEAD", "refs/heads/unborn")
+	gitclonetest.Use(t, gitclonetest.Serve, bare)
+	dir := filepath.Join(t.TempDir(), "orders")
+	asked, err := Clone(context.Background(), Options{URL: mustURL(t, "git@git.example:acme/orders.git"), Dir: dir, Branch: "release"})
+	if err != nil || !asked {
+		t.Fatalf("%v, %v %+v", asked, err, err)
+	}
+	if got := gitclonetest.Git(t, dir, "symbolic-ref", "HEAD"); got != "refs/heads/release" || !exists(filepath.Join(dir, "workflow_settings.yaml")) {
+		t.Errorf("on %s", got)
 	}
 }
 

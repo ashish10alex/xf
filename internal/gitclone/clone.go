@@ -74,34 +74,45 @@ func Clone(ctx context.Context, o Options) (asked bool, err error) {
 func (g git) checkout(ctx context.Context, dir, branch string, out *output) (asked bool, err error) {
 	asked = branch == ""
 	if g.branchName(ctx, dir, branch) {
-		asked, err = g.has(ctx, dir, "refs/remotes/origin/"+branch)
+		remote := "refs/remotes/origin/" + branch
+		asked, err = g.has(ctx, dir, "show-ref", "--verify", "--quiet", remote)
 		if err != nil {
 			return false, err
 		}
-		head, _ := g.command(ctx, dir, "symbolic-ref", "--quiet", "HEAD").Output() // fails on a detached HEAD
-		if asked && strings.TrimSpace(string(head)) != "refs/heads/"+branch {
-			return true, g.run(ctx, dir, out, "switch", "--progress", "--create", branch, "--track", "refs/remotes/origin/"+branch)
+		own, _ := g.command(ctx, dir, "symbolic-ref", "--quiet", "HEAD").Output() // fails on a detached HEAD
+		if head := strings.TrimSpace(string(own)); asked && head != "refs/heads/"+branch {
+			// The remote's own goes first, as git clone --branch never makes
+			// it: where case doesn't count, main is in the way of Main.
+			if head != "" {
+				if err := g.run(ctx, dir, out, "update-ref", "--no-deref", "HEAD", remote); err != nil {
+					return false, err
+				}
+				if err := g.run(ctx, dir, out, "update-ref", "-d", head); err != nil {
+					return false, err
+				}
+			}
+			return true, g.run(ctx, dir, out, "switch", "--progress", "--create", branch, "--track", remote)
 		}
 	}
-	if commits, err := g.has(ctx, dir, "HEAD"); err != nil || !commits {
+	if commits, err := g.has(ctx, dir, "rev-parse", "--verify", "--quiet", "HEAD"); err != nil || !commits {
 		return asked, err
 	}
 	return asked, g.run(ctx, dir, out, "checkout", "--progress")
 }
 
-// branchName says whether git takes name as a branch's, as it is: not HEAD, an
-// option, or one of its short ways to say another, which it would print.
+// branchName says whether git takes name as a branch's, as it is: not HEAD or
+// @, an option, or one of its short ways to say another, which it would print.
 func (g git) branchName(ctx context.Context, dir, name string) bool {
-	if name == "" || strings.ContainsFunc(name, isControl) {
+	if name == "" || name == "@" || strings.ContainsFunc(name, isControl) {
 		return false
 	}
 	out, err := g.command(ctx, dir, "check-ref-format", "--branch", name).Output()
 	return err == nil && strings.TrimRight(string(out), "\r\n") == name
 }
 
-// has says whether ref names a commit.
-func (g git) has(ctx context.Context, dir, ref string) (bool, error) {
-	err := g.command(ctx, dir, "rev-parse", "--verify", "--quiet", ref).Run()
+// has is the answer of a git command that exits with 1 for no.
+func (g git) has(ctx context.Context, dir string, args ...string) (bool, error) {
+	err := g.command(ctx, dir, args...).Run()
 	var exit *exec.ExitError
 	if ctx.Err() == nil && errors.As(err, &exit) && exit.ExitCode() == 1 {
 		return false, nil
