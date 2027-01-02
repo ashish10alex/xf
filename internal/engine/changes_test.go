@@ -259,6 +259,38 @@ func TestChangedActionsShowTheLatestRead(t *testing.T) {
 	}
 }
 
+// A check that ends while a compile has staged its graph leaves the changes
+// to that compile's end: a staged graph's SQL isn't all compiled.
+func TestChangedActionsLeaveAStagedGraph(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		for _, staged := range []bool{false, true} {
+			h := &heldChanges{asked: make(chan heldRequest, 8)}
+			e := New(Config{Changes: h})
+			e.update(func(s State) State { return s.Finish(loadGraph(t, "basic.json"), nil, 0, time.Now()) })
+			go func() {
+				_, _ = e.ChangedActions(t.Context(), changes.Request{DefaultBranch: "main", Head: changes.HeadWorktree, Compile: true})
+			}()
+			check := <-h.asked
+			e.update(func(s State) State {
+				if g := loadGraph(t, "basic.json"); staged {
+					return s.Stage(g, "")
+				} else {
+					return s.Finish(g, nil, 0, time.Now())
+				}
+			})
+			check.answer(&changes.Result{DefaultBranch: "main"}, nil)
+			synctest.Wait()
+			if looked := len(h.asked) > 0; looked == staged {
+				t.Errorf("staged %t: looked again %t", staged, looked)
+			}
+			for len(h.asked) > 0 {
+				(<-h.asked).answer(nil, nil)
+			}
+			synctest.Wait()
+		}
+	})
+}
+
 // However the runs in flight end once the base or the checkout has moved,
 // the engine follows the last base asked for without a compile, and shows
 // that one's changes on the branch checked out now, or none. A run that

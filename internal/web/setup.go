@@ -253,9 +253,17 @@ func (p *projectState) lookLocked() {
 				l.last = found
 				gitCame = l.gitCameLocked()
 			}
-			l.busy, l.at = nil, time.Now()
+			l.busy = nil
 			l.done++
 			close(busy)
+			if looked {
+				l.at = time.Now()
+			} else if !first && p.ctx.Err() == nil { // pages were told it began
+				v := p.setupViewLocked()
+				l.mu.Unlock()
+				p.hub.send("setup", v)
+				l.mu.Lock()
+			}
 		}()
 		found = l.look(ctx)
 		looked = true

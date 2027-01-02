@@ -94,7 +94,8 @@ func (g git) checkout(ctx context.Context, dir, branch string, out *output) (ask
 			return true, g.run(ctx, dir, out, "switch", "--progress", "--create", branch, "--track", remote)
 		}
 	}
-	if commits, err := g.has(ctx, dir, "rev-parse", "--verify", "--quiet", "HEAD"); err != nil || !commits {
+	// Not rev-parse: before the first commit it takes a tag named HEAD for it.
+	if commits, err := g.has(ctx, dir, "show-ref", "--verify", "--quiet", "HEAD"); err != nil || !commits {
 		return asked, err
 	}
 	return asked, g.run(ctx, dir, out, "checkout", "--progress")

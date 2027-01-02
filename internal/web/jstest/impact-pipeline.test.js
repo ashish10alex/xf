@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { defaultPipeStep, nextPipeState } from '../assets/view.js';
+import { defaultPipeStep, nextPipeState } from '../assets/check-reports.js';
 
 test('defaultPipeStep prefers readers when active, else schema, else first', () => {
   const active = [

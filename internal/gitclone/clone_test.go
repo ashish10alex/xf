@@ -161,6 +161,27 @@ func TestCloneFromAnUnbornBranch(t *testing.T) {
 	}
 }
 
+// A tag may be named HEAD, which isn't the commit of a branch with none.
+func TestCloneWithATagNamedHEAD(t *testing.T) {
+	bare := gitclonetest.Repo(t, "workflow_settings.yaml")
+	gitclonetest.Git(t, bare, "update-ref", "refs/tags/HEAD", gitclonetest.Git(t, bare, "rev-parse", "main"))
+	gitclonetest.Use(t, gitclonetest.Serve, bare)
+	for _, c := range []struct {
+		own   string
+		files bool
+	}{{"main", true}, {"unborn", false}} {
+		gitclonetest.Git(t, bare, "symbolic-ref", "HEAD", "refs/heads/"+c.own)
+		dir := filepath.Join(t.TempDir(), "orders")
+		if _, err := Clone(context.Background(), Options{URL: mustURL(t, "git@git.example:acme/orders.git"), Dir: dir, Branch: "gone"}); err != nil {
+			t.Errorf("own branch %s: %v %+v", c.own, err, err)
+			continue
+		}
+		if got := gitclonetest.Git(t, dir, "symbolic-ref", "HEAD"); got != "refs/heads/"+c.own || exists(filepath.Join(dir, "workflow_settings.yaml")) != c.files {
+			t.Errorf("own branch %s: on %s, files %v wanted", c.own, got, c.files)
+		}
+	}
+}
+
 // A remote with no branch checked out gives its commit, and one with no
 // commits an empty folder.
 func TestCloneWithoutAnyBranch(t *testing.T) {

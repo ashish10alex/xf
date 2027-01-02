@@ -673,8 +673,10 @@ func (e *Engine) changedActions(ctx context.Context, req changes.Request) (*chan
 	if !e.setChanges(st.Graph, res, req.DefaultBranch, run) && req.Compile {
 		// Too late to show, but the base it compiled is cached now, which a
 		// later run may have gone without. That run never compiles, so this
-		// happens once.
-		go e.refreshChanges(context.WithoutCancel(ctx), e.State().Graph)
+		// happens once. A staged graph's are worked out as its compile ends.
+		if cur := e.State(); !cur.Partial {
+			go e.refreshChanges(context.WithoutCancel(ctx), cur.Graph)
+		}
 	}
 	return res, st.Graph, nil
 }
