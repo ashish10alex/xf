@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/ashish10alex/xf/internal/changes"
@@ -119,25 +120,43 @@ func TestDeferralWithoutDeferrer(t *testing.T) {
 	}
 }
 
-// Changes worked out against another base, which another client named, say
-// nothing about this request's.
+// Changes worked out against another base say nothing about this request's.
+// While another client's base is the one followed, only a run works its own
+// out: nothing would keep them for the page's next request.
 func TestDeferralAgainstItsOwnBase(t *testing.T) {
-	g := project.NewGraph([]*project.Action{{ID: "d.s.t", Target: project.Target{Database: "d", Schema: "s", Name: "t"}, Kind: project.KindTable}})
-	fd := &fakeDeferrer{}
-	e := New(Config{Compile: func(context.Context) (*project.Graph, error) { return g, nil }, Defer: fd, DeferOn: true})
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	if err := e.Start(ctx); err != nil {
-		t.Fatal(err)
-	}
-	<-e.FirstCompile()
-	e.mu.Lock()
-	e.branch, e.state.Changes = "main", &changes.Result{Diff: changes.Diff{Changed: []changes.Changed{{ID: "d.s.t"}}}}
-	e.mu.Unlock()
-	for base, known := range map[string]bool{"": true, "main": true, "develop": false} {
-		res, err := e.Deferral(ctx, DeferralRequest{Actions: []project.ActionID{"d.s.t"}, DefaultBranch: base})
-		if err != nil || res.StaleKnown != known || (fd.stale != nil) != known || known && !fd.stale("d.s.t") {
-			t.Errorf("against %q: %+v, %v; want known %v", base, res, err, known)
+	synctest.Test(t, func(t *testing.T) {
+		g := project.NewGraph([]*project.Action{{ID: "d.s.t", Target: project.Target{Database: "d", Schema: "s", Name: "t"}, Kind: project.KindTable}})
+		for _, c := range []struct {
+			name, followed, shown, asks string
+			fresh                       bool
+			known                       bool
+			worked                      bool // the changes were worked out
+		}{
+			{name: "no base named", followed: "main", shown: "main", known: true},
+			{name: "its own", followed: "main", shown: "main", asks: "main", known: true},
+			{name: "another client's", followed: "main", shown: "main", asks: "develop"},
+			{name: "another client's, for a run", followed: "main", shown: "main", asks: "develop", fresh: true, known: true, worked: true},
+			{name: "just picked", followed: "develop", shown: "main", asks: "develop", worked: true},
+		} {
+			fd, fc := &fakeDeferrer{}, &fakeChanges{}
+			e := New(Config{Compile: func(context.Context) (*project.Graph, error) { return g, nil }, Defer: fd, DeferOn: true, Changes: fc})
+			ctx, cancel := context.WithCancel(t.Context())
+			if err := e.Start(ctx); err != nil {
+				t.Fatal(err)
+			}
+			<-e.FirstCompile()
+			synctest.Wait()
+			e.mu.Lock()
+			e.branch = c.followed
+			e.state.Changes = &changes.Result{DefaultBranch: c.shown, Diff: changes.Diff{Changed: []changes.Changed{{ID: "d.s.t"}}}}
+			e.mu.Unlock()
+			res, err := e.Deferral(ctx, DeferralRequest{Actions: []project.ActionID{"d.s.t"}, DefaultBranch: c.asks, Fresh: c.fresh})
+			synctest.Wait()
+			if err != nil || res.StaleKnown != c.known || (fd.stale != nil) != c.known || (len(fc.reqs) > 0) != c.worked {
+				t.Errorf("%s: %+v, %v, asked %+v", c.name, res, err, fc.reqs)
+			}
+			cancel()
+			synctest.Wait()
 		}
-	}
+	})
 }

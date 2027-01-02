@@ -265,11 +265,13 @@ func sourceFile() (path, from string) {
 // names and can't be read. ok is false for any other. It only reads the file.
 func OwnFile() (path, from string, ok bool) {
 	path, from = sourceFile()
-	if _, err := os.Stat(path); err != nil && os.Getenv(EnvFile) == "" {
-		return "", "", false // spares looking for a metadata server
+	var file struct {
+		Type string `json:"type"`
 	}
-	a := Lookup{Offline: true}.ADC(context.Background())
-	return path, from, a.OwnFile()
+	if data, err := os.ReadFile(path); err == nil {
+		_ = json.Unmarshal(data, &file) // no type, as for a file that can't be read
+	}
+	return path, from, ADC{Type: file.Type, Source: path, SourceFrom: from}.OwnFile()
 }
 
 var impersonationRE = regexp.MustCompile(`/serviceAccounts/([^/:]+):`)

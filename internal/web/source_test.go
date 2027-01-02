@@ -546,8 +546,7 @@ func TestSourceDiagnosticsDbt(t *testing.T) {
 	dry := func(ctx context.Context, project, location, sql string) (*warehouse.Check, error) {
 		return nil, &warehouse.APIError{Status: 404, Message: "Not found: Table p:d.orders was not found in location EU"}
 	}
-	s, ts, c := newTest(t, frontend.Deps{Root: root, Engine: newFakeEngine(project.NewGraph([]*project.Action{a})), DryRun: dry})
-	s.only().tool = "dbt"
+	_, ts, c := newTest(t, frontend.Deps{Backend: "dbt", Root: root, Engine: newFakeEngine(project.NewGraph([]*project.Action{a})), DryRun: dry})
 	var v struct{ Diagnostics []diagnosticView }
 	getJSON(t, c, ts.URL+"/api/source/diagnostics?file=models/m.sql", &v)
 	if len(v.Diagnostics) != 1 {

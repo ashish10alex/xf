@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -415,8 +414,8 @@ func TestErrorKindFromTheEngine(t *testing.T) {
 	}
 }
 
-// Without a setup list to say so, as in a dbt project, credentials of one's
-// own that are gone aren't mended by a login.
+// Credentials of one's own that are gone aren't mended by a login, which the
+// fix says where no setup list does: in a dbt project, and before the first look.
 func TestAuthFixForCredentialsOfOnesOwn(t *testing.T) {
 	gone := filepath.Join(t.TempDir(), "key.json")
 	t.Setenv(gcpauth.EnvFile, gone)
@@ -425,10 +424,15 @@ func TestAuthFixForCredentialsOfOnesOwn(t *testing.T) {
 	if f := p.authFixLocked(); f == nil || f.Command != "" || !f.NoRun || !strings.Contains(f.Why, gone) || !strings.Contains(f.Note, gcpauth.EnvFile) {
 		t.Errorf("fix = %+v", f)
 	}
-	if err := os.WriteFile(gone, []byte(`{"type":"authorized_user","client_id":"i","client_secret":"s","refresh_token":"r"}`), 0o600); err != nil {
-		t.Fatal(err)
+	p.setup.look = func(context.Context) Setup { return Setup{} }
+	if f := p.authFixLocked(); f == nil || f.Command != "" || !f.NoRun {
+		t.Errorf("before the first look, fix = %+v", f)
 	}
+	for _, k := range []string{"HOME", "USERPROFILE", "APPDATA"} {
+		t.Setenv(k, t.TempDir())
+	}
+	t.Setenv(gcpauth.EnvFile, "")
 	if f := p.authFixLocked(); f == nil || f.Step == "" {
-		t.Errorf("for a login, fix = %+v", f)
+		t.Errorf("without credentials, fix = %+v", f)
 	}
 }

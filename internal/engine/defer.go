@@ -122,10 +122,13 @@ func (e *Engine) Deferral(ctx context.Context, req DeferralRequest) (*DeferralRe
 	}
 	var changed func(project.ActionID) bool
 	res := s.Changes
-	if req.DefaultBranch != "" && req.DefaultBranch != base {
-		res = nil // the changes against another base, which another client named
+	if res != nil && req.DefaultBranch != "" && res.DefaultBranch != req.DefaultBranch {
+		res = nil // the changes against another base
 	}
-	if on && res == nil && req.DefaultBranch != "" && e.cfg.Changes != nil {
+	// While another client's base is the one followed, changes worked out in
+	// the background would be dropped: only a run, which waits, asks for them.
+	kept := base == "" || base == req.DefaultBranch
+	if on && res == nil && req.DefaultBranch != "" && e.cfg.Changes != nil && (req.Fresh || kept) {
 		creq := changes.Request{DefaultBranch: req.DefaultBranch, Compile: true}
 		if req.Fresh {
 			wctx, cancel := context.WithTimeout(ctx, deferStaleWait)

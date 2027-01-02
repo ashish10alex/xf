@@ -2062,7 +2062,7 @@ function CheckHeader({ which, o, verb }) {
       <${CheckSteps} o=${o} />
       ${bills && html`<div class="dim">${bills}</div>`}</div>`);
   } else if (o.err) {
-    out.push(html`<pre class="error">${o.err.message}</pre><div class="dim">${o.err.kind !== 'stale' ? 'c tries again' : S.state.errors || S.state.compiling ? 'e shows the compile errors' : 'the project compiles now: c checks again'}</div>`);
+    out.push(html`<pre class="error">${o.err.message}</pre><div class="dim">${o.err.kind !== 'stale' ? 'c tries again' : !S.state || S.state.errors || S.state.compiling ? 'e shows the compile errors' : 'the project compiles now: c checks again'}</div>`);
   } else if (o.report) {
     if (st.checkStale(o)) out.push(html`<div class="warn">⚠ the branch has changed since this was checked at ${o.report.checkedAt} · c checks again</div>`);
     else out.push(html`<div class="dim">checked at ${o.report.checkedAt}${o.report.headLabel ? ' · ' + o.report.headLabel : ''}</div>`);

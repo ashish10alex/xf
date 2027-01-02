@@ -292,8 +292,10 @@ func (l *setupList) gitCameLocked() bool {
 // branch and the changes, and watches them from then on, which the count of
 // what the branch changes needs too.
 func (p *projectState) followGit() {
-	if find := p.deps.FindDefaultBranch; find != nil && p.baseBranch() == p.deps.DefaultBranch {
-		p.applyBase(find())
+	if find := p.deps.FindDefaultBranch; find != nil {
+		if base := find(); p.baseBranch() == p.deps.DefaultBranch {
+			p.applyBase(base)
+		}
 	}
 	p.sendBranch()
 	p.sendSCM()
@@ -415,10 +417,14 @@ var errStepRunning = errors.New("a setup step is still running in the terminal")
 // end. What its profile starts first isn't taken for the command, and
 // doesn't get its keys.
 func (p *projectState) typeStep(t *terminal, command string) {
-	if !waitPrompt(p.ctx, t.atPrompt, t.isRunning, promptLimit) {
-		if p.ctx.Err() == nil && t.isRunning() {
+	prompt := func() bool {
+		ok := waitPrompt(p.ctx, t.atPrompt, t.isRunning, promptLimit)
+		if !ok && p.ctx.Err() == nil && t.isRunning() {
 			t.say("xf: the shell hasn't shown its prompt, so this didn't run: " + command)
 		}
+		return ok
+	}
+	if !prompt() {
 		return
 	}
 	line, grace := command, stepGraceBlind
@@ -427,7 +433,7 @@ func (p *projectState) typeStep(t *terminal, command string) {
 		// begun before (quote>) and vi's command mode, where the command
 		// would be taken for more of the line, or for keys. The shell drops
 		// what comes with it, so the command waits for its next prompt.
-		if t.input([]byte("\x03")) != nil || !pause(p.ctx) || !waitPrompt(p.ctx, t.atPrompt, t.isRunning, promptLimit) {
+		if t.input([]byte("\x03")) != nil || !pause(p.ctx) || !prompt() {
 			return
 		}
 		// Then ctrl+u: keys typed while the profile was read wait at the

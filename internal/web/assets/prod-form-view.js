@@ -21,9 +21,11 @@ let asked = '';
 function useProdNames() {
   useEffect(() => {
     const root = (S.boot && S.boot.root) || '';
-    if (S.mode !== 'project' || asked === root + ':' + (S.state && S.state.compiles)) return;
-    asked = root + ':' + (S.state && S.state.compiles);
-    get('/api/target').then((v) => { if (root === openRoot()) { prodNames = v; namesRoot = root; redraw(); } }).catch(() => { asked = ''; });
+    const ask = root + ':' + (S.state && S.state.compiles);
+    if (S.mode !== 'project' || asked === ask) return;
+    asked = ask;
+    const again = () => { if (asked === ask) asked = ''; };
+    get('/api/target').then((v) => { if (root === openRoot()) { prodNames = v; namesRoot = root; redraw(); } else again(); }).catch(again);
   }, []);
   return prodNames && namesRoot === openRoot() ? prodNames : null; // never another project's
 }
