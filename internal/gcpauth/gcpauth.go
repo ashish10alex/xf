@@ -273,8 +273,8 @@ func gcloudFile() string {
 }
 
 // OwnFile is the credential file a gcloud login wouldn't mend, and where its
-// path is from: one that isn't a login's, or that $GOOGLE_APPLICATION_CREDENTIALS
-// names and can't be read. ok is false for any other. It only reads the file.
+// path is from (see ADC.OwnFile); ok is false for any other. It only reads the
+// file.
 func OwnFile() (path, from string, ok bool) {
 	path, from = sourceFile()
 	var file struct {
@@ -439,7 +439,10 @@ func envNamesOwnFile() bool {
 	return path != "" && !isGcloudFile(path)
 }
 
-func isGcloudFile(path string) bool { return filepath.Clean(path) == gcloudFile() }
+func isGcloudFile(path string) bool {
+	path = filepath.Clean(path)
+	return path == gcloudFile() || runtime.GOOS == "windows" && strings.EqualFold(path, gcloudFile())
+}
 
 // Rows are a's rows in the project info and in xf config --auth: a label,
 // a value and a note each. dbt adds that dbt itself signs in its own way.
