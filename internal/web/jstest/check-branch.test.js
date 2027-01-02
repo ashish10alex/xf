@@ -1,13 +1,10 @@
-// Check this branch: one press runs both checks and opens the Checks page,
-// its line says what the branch changes and what is billed, and the rail
-// has an icon for the page.
+// Check: this branch, in the palette: one press runs both checks and opens
+// the Checks page, and the rail has an icon for the page.
 
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { S, onRedraw, branchBills, branchLine, paletteCommands } from '../assets/state.js';
+import { S, onRedraw, paletteCommands } from '../assets/state.js';
 import { answerProd, checkBranch, prodBusy, closeChecks, onProgress, openChecks, openCheck, openCost, openImpact } from '../assets/checks.js';
-import { BranchCheck } from '../assets/view.js';
 import { ImpactReport } from '../assets/check-reports.js';
 import { Rail } from '../assets/tree-view.js';
 
@@ -312,44 +309,6 @@ test('a project with one check runs that one', async () => {
   assert.equal(S.checks, 'cost');
 });
 
-test("the line counts the branch's models only when the count is the branch's", () => {
-  const line = (branchChanges, more) => { S.state = { branchChanges }; Object.assign(S, more); return branchLine(); };
-  const compared = 'feat/orders compared with main';
-  assert.deepEqual(line({ head: 'feat/orders', models: 3 }), { count: '3 models changed', compared, none: '' });
-  assert.equal(line({ head: 'feat/orders', models: 1, others: 4 }).count, '1 model changed');
-  assert.equal(line({ head: 'feat/orders', models: 0, others: 2 }).count, '2 actions changed');
-  assert.equal(line({ head: 'feat/orders', models: 0 }).count, 'no models changed');
-  // Unknown, or another branch's: what is compared, and no number.
-  assert.deepEqual(line(undefined), { count: '', compared, none: '' });
-  assert.deepEqual(line({ head: 'feat/two', models: 3 }), { count: '', compared, none: '' });
-  assert.deepEqual(line({ head: 'feat/orders', models: 3 }, { flags: { api: true } }), { count: '', compared: 'origin/feat/orders compared with main', none: '' });
-  S.flags = { api: false };
-  assert.equal(line({ head: 'abc1234', models: 2 }, { branch: [{ text: '⎇ (detached abc1234)' }] }).compared, 'abc1234 compared with main');
-  S.flags = { api: true };
-  assert.doesNotMatch(line(undefined).compared, /origin\/|compared with/);
-  S.flags = { api: false };
-  // The default branch.
-  S.branch = [{ text: '⎇ main' }];
-  assert.deepEqual(line({ head: 'main', models: 0, none: "You're on main" }), { count: '', compared: '', none: "You're on main" });
-  assert.deepEqual(line({ head: 'main', models: 2 }), { count: '2 models changed', compared: 'your edits on main', none: '' });
-  assert.deepEqual(line(undefined), { count: '', compared: 'on main', none: '' });
-});
-
-test('what is billed follows the warehouse', () => {
-  assert.match(branchBills()[0], /^dry runs are free; a drop, retype or delete adds a small billed query/);
-  S.caps = { cost: true, warehouse: 'bigquery' };
-  assert.equal(branchBills()[0], 'dry runs are free');
-  for (const warehouse of ['databricks', 'snowflake']) {
-    S.caps = { impact: true, cost: true, warehouse };
-    assert.match(branchBills()[0], /warehouse, which bills while it runs$/);
-    assert.doesNotMatch(branchBills()[0], /dry run/);
-  }
-  for (const impact of [true, false]) {
-    S.caps = { impact, cost: true, warehouse: 'databricks' };
-    assert.match(branchBills()[1], /with databricksSystemTables set, it queries system\.query\.history on the SQL warehouse/);
-  }
-});
-
 // The vnodes of a drawn tree, components left undrawn.
 function nodes(v, out = []) {
   if (Array.isArray(v)) v.forEach((c) => nodes(c, out));
@@ -358,58 +317,6 @@ function nodes(v, out = []) {
 }
 const text = (v) => (Array.isArray(v) ? v.map(text).join('') : v && v.props ? text(v.props.children) : v === 0 || v ? String(v === true ? '' : v) : '');
 const buttons = (v) => nodes(v).filter((n) => n.type === 'button');
-
-test('the button has a name, a description, and its own enter and space', async () => {
-  S.state.branchChanges = { head: 'feat/orders', models: 3 };
-  const line = BranchCheck();
-  const [button] = buttons(line);
-  assert.equal(text(button), 'Check this branch');
-  const ids = nodes(line).map((n) => n.props.id).filter(Boolean);
-  for (const id of button.props['aria-describedby'].split(' ')) assert.ok(ids.includes(id), id);
-  assert.match(text(line), /3 models changed · feat\/orders compared with main/);
-  let stopped = 0;
-  for (const key of ['Enter', ' ', 'j']) button.props.onKeyDown({ key, stopPropagation: () => { stopped++; } });
-  assert.equal(stopped, 2);
-  button.props.onClick();
-  await settle();
-  assert.equal(asked.length, 2);
-});
-
-test('the button names the checks there are, and describes itself only by what is drawn', () => {
-  const cases = [
-    [{ impact: true, cost: true, warehouse: 'bigquery' }, /^Column impact and query cost of/],
-    [{ impact: true, warehouse: 'bigquery' }, /^Column impact of/],
-    [{ cost: true, warehouse: 'bigquery' }, /^Query cost of/],
-    [{ cost: true, warehouse: 'databricks' }, /^Query cost of.*databricksSystemTables/],
-  ];
-  for (const none of ['', "You're on main"]) {
-    S.branch = [{ text: '⎇ main' }];
-    S.state.branchChanges = { head: 'main', models: none ? 0 : 1, none };
-    for (const [caps, title] of cases) {
-      S.caps = caps;
-      const line = BranchCheck();
-      const [button] = buttons(line);
-      assert.match(button.props.title, none ? /./ : title);
-      const ids = nodes(line).map((n) => n.props.id).filter(Boolean);
-      assert.deepEqual(button.props['aria-describedby'].split(' '), ids);
-      assert.equal(nodes(line).some((n) => /bc-none/.test(n.props.class)), !!none);
-    }
-  }
-  const css = readFileSync(new URL('../assets/style.css', import.meta.url), 'utf8');
-  assert.match(css, /\.bc-none \{[^}]*max-width: none;[^}]*white-space: normal;/, 'what there is to do is said whole');
-});
-
-test('no line in a plain folder, outside git or without the checks', () => {
-  assert.ok(BranchCheck());
-  S.branch = [];
-  assert.equal(BranchCheck(), null);
-  S.branch = [{ text: '⎇ feat' }];
-  S.boot.backend = 'folder';
-  assert.equal(BranchCheck(), null);
-  S.boot.backend = 'dataform';
-  S.caps = {};
-  assert.equal(BranchCheck(), null);
-});
 
 test("the rail's icon names the keys and opens the tab shown last", async () => {
   const icon = () => buttons(Rail()).find((b) => /^Checks/.test(b.props.title));

@@ -3,7 +3,7 @@
 ## Check what your branch does to columns
 
 `I` shows the column impact of the same changed actions, as the Markdown report a pull request gets; `y` copies it.
-In xf web, [**Check this branch**](xf-web.md) runs it and [query cost](#check-what-your-branch-would-cost) together.
+In xf web, [*Check: this branch*](xf-web.md) in the palette runs it and [query cost](#check-what-your-branch-would-cost) together.
 On the default branch with nothing changed there is nothing to check, and both reports say so (`You're on main, so there are no branch changes to check.`) rather than that there is nothing to fix; edits you haven't committed are checked there too.
 Every changed table, view and incremental table is dry run and compared with its table in BigQuery, and Dataplex Data Lineage is asked who reads the columns it drops or retypes, and the tables it deletes.
 Lineage doesn't record what a Dataform [property graph](https://github.com/dataform-co/dataform/blob/main/docs/property_graphs.md) reads, so xf finds those readers in the compile: a graph reads a column its keys, edge columns or property expressions name, or one its node exposes with `PROPERTIES ALL COLUMNS`, a metric reads what the properties it is made of read, and a table any of its node or edge tables come from.

@@ -204,7 +204,7 @@ export const checkNames = () => [S.caps.impact && 'column impact', S.caps.cost &
 // prod prompt or the page closes: whichever tab asks, both start again.
 let both = false;
 
-// checkBranch is Check this branch: every check the project has, side by
+// checkBranch is the palette's Check: this branch: every check the project has, side by
 // side, on the Checks page's first tab. One running or still current is
 // left as it is. Pressing it asks for a check, so one that failed or that
 // the branch has moved on from is checked afresh, on a warehouse that
@@ -216,38 +216,6 @@ export async function checkBranch() {
   if (again.some((w) => S[w].err && S[w].err.kind === 'compile')) compile();
   const [first, ...others] = tabs;
   await Promise.all([openCheck(first, again.includes(first), true), ...others.map((w) => startCheck(w, again.includes(w), true))]);
-}
-
-// branchLine is what stands beside Check this branch: how many models
-// changed, where that is known, and what is compared with what. none is
-// said in place of both on the default branch with nothing changed. The
-// server counts the working tree's changes, and its count is used only for
-// the branch the status line shows.
-export function branchLine() {
-  const base = (S.boot && S.boot.defaultBranch) || 'main';
-  const first = (S.branch && S.branch[0] && S.branch[0].text) || '';
-  const detached = /^⎇ \(detached (.*)\)$/.exec(first);
-  const branch = detached ? detached[1] : first.replace(/^⎇ /, '');
-  const c = S.state && S.state.branchChanges;
-  const known = c && !S.flags.api && c.head === branch ? c : null;
-  if (known && known.none) return { count: '', compared: '', none: known.none };
-  const n = (k, word) => `${k} ${word}${k === 1 ? '' : 's'} changed`;
-  const count = !known ? '' : known.models ? n(known.models, 'model') : known.others ? n(known.others, 'action') : 'no models changed';
-  const compared = !branch ? '' : S.flags.api && detached ? `${branch} is on no branch, so there is no pushed branch to compare` : S.flags.api ? `origin/${branch} compared with ${base}` : branch === base ? (count ? `your edits on ${base}` : `on ${base}`) : `${branch} compared with ${base}`;
-  return { count, compared, none: '' };
-}
-
-// branchBills says what Check this branch bills, in short and in full.
-export function branchBills() {
-  const wh = S.caps.warehouse;
-  if (wh === 'databricks') {
-    const cost = 'Query cost reads Query History, which starts no warehouse; with databricksSystemTables set, it queries system.query.history on the SQL warehouse instead.';
-    return S.caps.impact ? ['column impact runs on the SQL warehouse, which bills while it runs', 'Column impact starts the SQL warehouse if it is stopped. ' + cost] : ['', cost];
-  }
-  if (wh === 'snowflake') return ['runs on the virtual warehouse, which bills while it runs', 'The checks resume the virtual warehouse if it is suspended.'];
-  if (!S.caps.impact) return ['dry runs are free', 'Nothing is run: the queries are dry run, which is free.'];
-  return ['dry runs are free; a drop, retype or delete adds a small billed query for the views that read it',
-    'The queries are dry run, which is free. If the branch drops or retypes a column or deletes a table, xf also queries INFORMATION_SCHEMA.VIEWS to find the views that read it, which BigQuery bills: usually the 10 MB minimum. With queryHistoryProjects set, it queries those projects\' job history too.'];
 }
 
 // autoRefreshAllowed says whether a stale report may be rechecked without

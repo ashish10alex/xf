@@ -481,8 +481,8 @@ type stateView struct {
 	Changed    []project.ActionID `json:"changed"`
 	Comparison string             `json:"comparison,omitempty"`
 	ImpactSig  string             `json:"impactSig,omitempty"`
-	// BranchChanges is what the branch changes, which Check this branch
-	// counts; nil while that isn't known to be current.
+	// BranchChanges is how much the branch changes, nil while that isn't
+	// known to be current. No page shows it (ADR 0010).
 	BranchChanges *branchChanges `json:"branchChanges,omitempty"`
 	// Editor is the editor's active file, "" when none said.
 	Editor string `json:"editor,omitempty"`

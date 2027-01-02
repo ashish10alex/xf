@@ -384,14 +384,12 @@ It is dry run first: when it would scan more than `scratchConfirmGB`, BigQuery c
 Operations and declarations aren't previewed.
 
 **Check this branch (xf web only).**
-The button over the panes, or *Check: this branch* in the palette, runs both checks of [what your branch changes](checks.md), column impact and query cost, side by side, and opens the Checks page; switch its tabs to see how far each has got.
-Beside it is what will be checked: `3 models changed · feat/drop-coupon compared with main`.
-The number is the tables, views and incremental tables column impact compares, and shows only while xf knows it: not until the base branch has been compiled that day (any check, or `R`, does that), and not while the project compiles or has errors, or for a moment after a commit or a switch of branch.
-On the base branch with nothing changed, the line says there is nothing to check; edits there are checked as a branch's are.
+*Check: this branch* in the palette runs both checks of [what your branch changes](checks.md), column impact and query cost, side by side, and opens the Checks page; switch its tabs to see how far each has got.
+On the base branch with nothing changed, the page says there is nothing to check; edits there are checked as a branch's are.
 On BigQuery the dry runs are free.
 If the branch drops or retypes a column, or deletes a table, column impact also runs a small query, which BigQuery bills, to find the views that read it ([more](checks.md#external-and-bi-select-only-readers)).
-On Databricks and Snowflake the line says which checks run on the warehouse.
-Pressing it again leaves a check that is running or still current as it is, and runs one that failed or is out of date again, on every warehouse.
+On Databricks column impact runs on the SQL warehouse, and on Snowflake both checks run on the virtual warehouse, which bills while it runs.
+Running it again leaves a check that is running or still current as it is, and checks one that failed or is out of date afresh, on every warehouse.
 `I` and `C` still run one check each.
 
 **The rail (xf web only).**

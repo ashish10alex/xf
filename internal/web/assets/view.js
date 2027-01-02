@@ -1495,7 +1495,7 @@ function projectHelp() {
   if (c.run) run.push(['r', 'run']);
   if (c.changed) run.push(['R', 'run changed actions']);
   if (c.run) run.push(['T', 'run tags']);
-  if (c.impact || c.cost) run.push(['Check this branch', st.checkNames() + ', with one press (the button over the panes, or ' + st.commandsKey + ' Check: this branch)']);
+  if (c.impact || c.cost) run.push(['Check: this branch', st.checkNames() + ' together (in the palette, ' + st.commandsKey + ')']);
   if (c.impact) run.push(['I', 'column impact of changes']);
   if (c.cost) run.push(['C', 'query cost of changes']);
   if (c.check) run.push(['K', 'check the model on the Databricks SQL warehouse (starts it when stopped)']);
@@ -2565,26 +2565,6 @@ function RightPane({ children }) {
   </section>`;
 }
 
-// BranchCheck is the line over the panes that checks the branch: the
-// button, what changed and what is billed (ADR 0010). It takes its room
-// from the panes, so it is one line, or a few on a narrow window.
-export function BranchCheck() {
-  if (st.plainFolder() || !(S.caps.impact || S.caps.cost)) return null;
-  if (S.branch && !S.branch.length) return null; // not a git repository
-  const { count, compared, none } = st.branchLine();
-  const [bills, more] = none ? ['', ''] : st.branchBills();
-  const names = st.checkNames();
-  // A press leaves the focus where it was, so the editor has it on coming
-  // back; on the button, enter and space are its own, not the panes'.
-  return html`<section class="branch-check" aria-label="Check this branch">
-    <button type="button" class="run-btn" aria-describedby=${bills ? 'bc-what bc-bills' : 'bc-what'} title=${names[0].toUpperCase() + names.slice(1) + ' of what this branch changes' + (!bills && more ? '. ' + more : '')}
-      onMouseDown=${(e) => e.preventDefault()} onKeyDown=${(e) => { if (e.key === 'Enter' || e.key === ' ') e.stopPropagation(); }}
-      onClick=${() => { st.checkBranch(); redraw(); }}>Check this branch</button>
-    <span id="bc-what" class=${'bc-what' + (none ? ' bc-none' : '')} title=${none || [count, compared].filter(Boolean).join(' · ')}>${none || html`${count && html`<b>${count}</b>`}${count && compared ? ' · ' : ''}<span class="dim">${compared}</span>`}</span>
-    ${bills && html`<span id="bc-bills" class="bc-bills dim" title=${more}>${bills}</span>`}
-  </section>`;
-}
-
 // Project lays the panes out: when the source pane is open it takes the full
 // height on the left (1) while actions, lineage, run and the compiled SQL
 // sit inside the right-hand pane (2); the log spans the full width across the bottom.
@@ -2630,7 +2610,6 @@ function Project() {
   return html`<div class="app">
     <div class=${'compile-bar' + (compiling ? ' on' : '')}></div>
     ${st.setupShown() ? !S.zoomed && html`<${SetupHost} />` : !S.setupDismissed && html`<${AuthWarning} cls="project-setup-warn" onDismiss=${() => { S.setupDismissed = true; redraw(); }} />`}
-    ${!S.zoomed && html`<${BranchCheck} />`}
     ${body}
     <div class="loc" ref=${() => T.drawn && T.drawn()}></div>
     <${StatusLine} />

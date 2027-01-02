@@ -32,6 +32,10 @@ It counts the changed models only from what the engine already keeps, and only w
 git moves HEAD before the changed files reach a compile, so after HEAD's commit moves the count waits for a compile begun since, or two seconds when none comes.
 On the default branch with nothing changed, the page says there is nothing to check rather than that there is nothing to fix.
 
+Amended 2027-01-02: the line over the panes is gone, its button, count and billing note with it.
+It stood over the editor all the time for something pressed now and then, and on the default branch only said there was nothing to check.
+The palette's *Check: this branch* still starts both checks, and the rail's icon (ADR 0035) opens the page.
+
 The TUI keeps its `I` and `C` overlays.
 
 ## Why

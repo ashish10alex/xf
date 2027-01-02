@@ -2042,20 +2042,6 @@ body.sc-dragging { user-select: none; cursor: grabbing !important; }
    overflow-clip-margin, and cut the note in half. */
 .main-row { flex: 1; min-height: 0; display: flex; flex-direction: row; overflow: clip; padding: 0 9px 9px; margin: 0 -9px -9px; }
 .main-row > .body { flex: 1 1 0; min-width: 0; }
-/* Check this branch (ADR 0010): a line over the panes, its words cut short
-   before they wrap; up to 1320px they wrap, and what is billed gets a line
-   of its own. */
-.branch-check { flex: none; display: flex; align-items: center; gap: 10px; min-width: 0; padding: 0 2px; font-size: 12px; white-space: nowrap; }
-.branch-check .run-btn { flex: none; line-height: 18px; }
-.branch-check .run-btn:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.bc-what { flex: 0 0 auto; max-width: 60%; overflow: hidden; text-overflow: ellipsis; }
-.bc-none { flex: 1 1 0; max-width: none; white-space: normal; } /* said whole */
-.bc-bills { flex: 0 1 auto; min-width: 0; margin-left: auto; overflow: hidden; text-overflow: ellipsis; }
-@media (max-width: 1320px) {
-  .branch-check { flex-wrap: wrap; gap: 2px 10px; }
-  .bc-what { flex: 1 1 0; min-width: 0; max-width: none; white-space: normal; overflow-wrap: anywhere; }
-  .bc-bills { flex: 1 1 100%; margin-left: 0; white-space: normal; line-height: 16px; }
-}
 /* The rail (ADR 0035): the column's views, the terminal and the
    settings as icons, muted until the mouse comes near, the one showing
    lit with a bar on its left. */
