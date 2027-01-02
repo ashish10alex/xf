@@ -264,10 +264,16 @@ func LaterLine(r *Report, o Options) string {
 	return fmt.Sprintf("Each run after the first: %s%s | %s%s", bound, warehouse.FormatBytes(total), bound, FormatUSD(o.USD(total)))
 }
 
+// onDefault says the default branch itself was checked with nothing changed,
+// so there is no total, and no gate that passed.
+func (r *Report) onDefault() bool {
+	return r.NoChanges != "" && len(r.Actions) == 0 && (r.PastRuns == nil || len(r.PastRuns.Runs) == 0)
+}
+
 // GateLine says how the report compares with the enabled gates in o; "" when
-// none is set.
+// none is set, or there was nothing to check.
 func GateLine(r *Report, o Options) string {
-	if !r.HasGate(o) {
+	if !r.HasGate(o) || r.onDefault() {
 		return ""
 	}
 	onlyThreshold := o.Threshold > 0 && o.DeltaThreshold <= 0 && !o.FailOnUnfiltered && !o.FailOnUnestimated
@@ -878,7 +884,8 @@ func Markdown(r *Report, o Options) string {
 		lines = append(lines, "⚠️ "+r.ProdUnbuiltNote, "")
 	}
 	est, totalActions := r.Estimated(), len(r.Actions)
-	if totalActions > 0 && est == 0 {
+	if r.onDefault() { // said below
+	} else if totalActions > 0 && est == 0 {
 		lines = append(lines, fmt.Sprintf("**Total scanned:** unknown *(none of %s could be estimated)*", plural(totalActions, "action", "actions")))
 	} else {
 		total, bound := r.Total()

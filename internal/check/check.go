@@ -152,11 +152,15 @@ func Verdict(r *Report, o Options) string {
 		return "ℹ️ " + why
 	}
 	v := impactVerdict(r) + " · " + costVerdict(r, o)
-	if key := unset(r); key != "" {
+	if key := unset(r); key != "" && !strings.Contains(v, noBranchChanges) {
 		v += " · ⚠️ compared with the default targets, which may be dev tables (`" + key + "` isn't set)"
 	}
 	return v
 }
+
+// noBranchChanges is one check's half of the verdict on the default branch,
+// when the other couldn't be made.
+const noBranchChanges = "ℹ️ no branch changes to check"
 
 // noChanges is why there was nothing for either check to look at, which
 // isn't a pass: the default branch itself is checked out.
@@ -287,7 +291,7 @@ func impactVerdict(r *Report) string {
 	case len(r.Impact.Unchecked) > 0:
 		return "❔ " + count(len(r.Impact.Unchecked), "model") + " not checked"
 	case r.Impact.NoChanges != "":
-		return "ℹ️ no branch changes to check"
+		return noBranchChanges
 	case len(impact.PartiallyChecked(r.Impact)) > 0:
 		return "❔ types of " + count(len(impact.PartiallyChecked(r.Impact)), "model") + " couldn't be checked"
 	}
@@ -298,6 +302,9 @@ func costVerdict(r *Report, o Options) string {
 	c := r.Cost
 	if c == nil {
 		return "❔ query cost couldn't be checked"
+	}
+	if c.NoChanges != "" && len(c.Actions) == 0 {
+		return noBranchChanges
 	}
 	if p := c.PastRuns; p != nil { // Databricks/Snowflake: no estimate, the last runs (ADR 0042, ADR 0044)
 		bytes, ran := p.ReadTotal()

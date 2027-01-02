@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"golang.org/x/oauth2"
@@ -152,8 +153,14 @@ func (c *Client) post(ctx context.Context, u string, body []byte, parent string)
 			return nil, ctx.Err()
 		}
 		var re *oauth2.RetrieveError
-		if errors.As(err, &re) || errors.Is(err, gcpauth.ErrNoCredentials) {
+		if errors.As(err, &re) {
 			return nil, authError(nil)
+		}
+		if errors.Is(err, gcpauth.ErrNoCredentials) {
+			if ue, ok := errors.AsType[*url.Error](err); ok {
+				err = ue.Err // without the request it was for
+			}
+			return nil, authError(err)
 		}
 		return nil, err
 	}
