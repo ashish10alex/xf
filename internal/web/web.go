@@ -46,6 +46,7 @@ import (
 	"github.com/ashish10alex/xf/internal/engine"
 	"github.com/ashish10alex/xf/internal/frontend"
 	"github.com/ashish10alex/xf/internal/gcpauth"
+	"github.com/ashish10alex/xf/internal/lineage"
 	"github.com/ashish10alex/xf/internal/project"
 	"github.com/ashish10alex/xf/internal/session"
 	"github.com/ashish10alex/xf/internal/warehouse"
@@ -996,7 +997,9 @@ func writeError(w http.ResponseWriter, err error) {
 		v.Kind = "stale"
 	case strings.Contains(err.Error(), "could not compile"):
 		v.Kind = "compile"
-	case errors.Is(err, warehouse.ErrAuth):
+	case errors.Is(err, warehouse.ErrAuth) || errors.Is(err, lineage.ErrAuth),
+		// An error from xf serve is only text.
+		strings.Contains(err.Error(), warehouse.ErrAuth.Error()), strings.Contains(err.Error(), lineage.ErrAuth.Error()):
 		v.Kind = "auth"
 	}
 	_ = json.NewEncoder(w).Encode(v)

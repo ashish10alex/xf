@@ -260,6 +260,18 @@ func sourceFile() (path, from string) {
 	return filepath.Join(home, ".config", "gcloud", name), "gcloud's default file"
 }
 
+// OwnFile is the credential file a gcloud login wouldn't mend, and where its
+// path is from: one that isn't a login's, or that $GOOGLE_APPLICATION_CREDENTIALS
+// names and can't be read. ok is false for any other. It only reads the file.
+func OwnFile() (path, from string, ok bool) {
+	path, from = sourceFile()
+	if _, err := os.Stat(path); err != nil && os.Getenv(EnvFile) == "" {
+		return "", "", false // spares looking for a metadata server
+	}
+	a := Lookup{Offline: true}.ADC(context.Background())
+	return path, from, a.OwnFile()
+}
+
 var impersonationRE = regexp.MustCompile(`/serviceAccounts/([^/:]+):`)
 
 // impersonated is the service account an impersonation URL names.

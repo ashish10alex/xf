@@ -36,7 +36,7 @@ function onKey(e) {
 const Box = (p) => html`<div class="query">
   <span class="prompt">${p.prompt}</span>
   <input type=${p.type || 'text'} value=${p.value} placeholder=${p.placeholder} aria-label=${p.placeholder} readOnly=${!!p.busy}
-    spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" ref=${grab}
+    spellcheck=${false} autocomplete="off" autocapitalize="off" autocorrect="off" ref=${grab}
     onInput=${(e) => p.onInput(e.currentTarget.value)} onPaste=${p.onPaste} onKeyDown=${onKey} />
 </div>`;
 

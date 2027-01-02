@@ -491,6 +491,7 @@ func (s *Server) adoptWithKey(opened *Project, forcedKey string) *openProject {
 	p.runEnded = s.exit.runEnded
 	p.credsCheck = s.credsChecked
 	p.termEnv = s.cfg.TermEnv
+	p.start()
 	s.mu.Lock()
 	op.key = cmp.Or(s.keyOf(p.deps.Root, remembered, s.openRootsLocked()), "project")
 	if forcedKey != "" {

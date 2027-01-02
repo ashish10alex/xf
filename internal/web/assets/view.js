@@ -519,7 +519,7 @@ function SQLBody() {
 function SQLSearchLine() {
   const s = S.sqlSearch;
   if (!s.typing) return null;
-  return html`<div class="search-line">/<input autofocus value=${s.query} spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off"
+  return html`<div class="search-line">/<input autofocus value=${s.query} spellcheck=${false} autocomplete="off" autocapitalize="off" autocorrect="off"
     ref=${(e) => e && document.activeElement !== e && !st.pageFindHasKeys() && e.focus()}
     onInput=${(e) => st.setSQLSearchQuery(e.currentTarget.value)}
     onKeyDown=${(e) => {
@@ -539,7 +539,7 @@ function ColumnsBody() {
     ${total > 0 && html`<div class="col-search-bar">
       <div class=${'col-search-box' + (c.name ? ' active' : '')}>
         <span class="col-search-icon" aria-hidden="true">⌕</span>
-        <input class="col-search-input" value=${c.name} placeholder="Search columns by name or description… (/)" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off"
+        <input class="col-search-input" value=${c.name} placeholder="Search columns by name or description… (/)" spellcheck=${false} autocomplete="off" autocapitalize="off" autocorrect="off"
           ref=${(e) => e && c.typing && c.focusType !== true && document.activeElement !== e && !st.pageFindHasKeys() && e.focus()}
           onInput=${(e) => { c.name = e.currentTarget.value; c.cursor = 0; redraw(); }}
           onFocus=${() => { c.typing = true; c.focusType = false; st.setFocus('sql'); }}
@@ -548,7 +548,7 @@ function ColumnsBody() {
         ${c.name && html`<button class="col-search-clear" aria-label="Clear search" onMouseDown=${(e) => { e.preventDefault(); c.name = ''; c.cursor = 0; redraw(); }}>×</button>`}
       </div>
       <div class=${'col-search-box type-box' + (c.type ? ' active' : '')}>
-        <input class="col-search-input" value=${c.type} placeholder="Type, e.g. INT64…" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off"
+        <input class="col-search-input" value=${c.type} placeholder="Type, e.g. INT64…" spellcheck=${false} autocomplete="off" autocapitalize="off" autocorrect="off"
           ref=${(e) => e && c.typing && c.focusType === true && document.activeElement !== e && !st.pageFindHasKeys() && e.focus()}
           onInput=${(e) => { c.type = e.currentTarget.value; c.cursor = 0; redraw(); }}
           onFocus=${() => { c.typing = true; c.focusType = true; st.setFocus('sql'); }}
@@ -895,7 +895,7 @@ function JobsBar({ jobs, shown }) {
   return html`<div class="col-search-bar jobs-bar">
     <div class=${'col-search-box' + (S.jobsQuery ? ' active' : '')}>
       <span class="col-search-icon" aria-hidden="true">⌕</span>
-      <input class="col-search-input" value=${S.jobsQuery} placeholder="Search jobs… (/)" title="Search by target, state or failure" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off"
+      <input class="col-search-input" value=${S.jobsQuery} placeholder="Search jobs… (/)" title="Search by target, state or failure" spellcheck=${false} autocomplete="off" autocapitalize="off" autocorrect="off"
         ref=${(e) => e && typing && document.activeElement !== e && !st.pageFindHasKeys() && e.focus()}
         onInput=${(e) => { st.setJobsQuery(e.currentTarget.value); redraw(); }}
         onFocus=${() => { if (!S.jobsTyping) { S.jobsTyping = true; st.setFocus('log'); redraw(); } }}
@@ -1390,7 +1390,7 @@ export function Palette() {
   return html`<${Modal} title=${title} cls="palette">
     <div class="query">
       <span class="prompt">${(commands || symbols || projects) ? '' : '>'}</span>
-      <input value=${p.query} placeholder=${projects ? 'find open project' : symbols ? 'find symbol, table or :line' : commands ? 'find command' : files ? (st.plainFolder() ? 'find file · > command · @ symbol' : 'find file · # action · > command · @ symbol') : 'find action'} spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off"
+      <input value=${p.query} placeholder=${projects ? 'find open project' : symbols ? 'find symbol, table or :line' : commands ? 'find command' : files ? (st.plainFolder() ? 'find file · > command · @ symbol' : 'find file · # action · > command · @ symbol') : 'find action'} spellcheck=${false} autocomplete="off" autocapitalize="off" autocorrect="off"
         ref=${(e) => e && document.activeElement !== e && !st.pageFindHasKeys() && e.focus()}
         onInput=${(e) => st.setPaletteQuery(e.currentTarget.value)}
         onKeyDown=${(e) => {
@@ -1552,7 +1552,7 @@ function projectHelp() {
 
 function SearchBox({ o, matches }) {
   if (!o.typing && !o.query) return null;
-  return html`<div class="search-line">/<input value=${o.query} spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" readOnly=${!o.typing}
+  return html`<div class="search-line">/<input value=${o.query} spellcheck=${false} autocomplete="off" autocapitalize="off" autocorrect="off" readOnly=${!o.typing}
     ref=${(e) => e && o.typing && document.activeElement !== e && !st.pageFindHasKeys() && e.focus()}
     onInput=${(e) => { o.query = e.currentTarget.value; o.cur = 0; const m = matches(); if (m.length) st.scrollToMatch(m[0]); redraw(); }}
     onKeyDown=${(e) => {
@@ -1707,7 +1707,7 @@ function BranchesOverlay() {
   return html`<${Modal} title=${title} onClose=${() => { S.overlay = null; S.branches = null; }}>
     <div class="query">
       <span class="prompt">></span>
-      <input value=${b.query} placeholder=${wt ? 'find a branch to open in a worktree, or name a new one' : 'find a branch, or name a new one'} spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off"
+      <input value=${b.query} placeholder=${wt ? 'find a branch to open in a worktree, or name a new one' : 'find a branch, or name a new one'} spellcheck=${false} autocomplete="off" autocapitalize="off" autocorrect="off"
         ref=${(e) => e && document.activeElement !== e && !st.pageFindHasKeys() && e.focus()}
         onInput=${(e) => st.setBranchesQuery(e.currentTarget.value)}
         onKeyDown=${(e) => {
@@ -1761,7 +1761,7 @@ function WorktreeName({ b, title }) {
   return html`<${Modal} title=${title} onClose=${() => { S.overlay = null; S.branches = null; }}>
     <div class="query">
       <span class="prompt">name</span>
-      <input class="worktree-name" value=${n.name} placeholder=${n.placeholder} spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off"
+      <input class="worktree-name" value=${n.name} placeholder=${n.placeholder} spellcheck=${false} autocomplete="off" autocapitalize="off" autocorrect="off"
         ref=${(e) => { if (e && document.activeElement !== e && !st.pageFindHasKeys()) { e.focus(); e.select(); } }}
         onInput=${(e) => st.setWorktreeName(e.currentTarget.value)}
         onKeyDown=${(e) => {
@@ -1789,7 +1789,7 @@ function BaseOverlay() {
   return html`<${Modal} title="compare with branch" onClose=${() => { st.closeBase(); redraw(); }}>
     <div class="query">
       <span class="prompt">></span>
-      <input value=${b.query} placeholder="find branch" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off"
+      <input value=${b.query} placeholder="find branch" spellcheck=${false} autocomplete="off" autocapitalize="off" autocorrect="off"
         ref=${(e) => e && document.activeElement !== e && !st.pageFindHasKeys() && e.focus()}
         onInput=${(e) => st.setBaseQuery(e.currentTarget.value)}
         onKeyDown=${(e) => {
@@ -1834,7 +1834,7 @@ function MergeOverlay() {
   return html`<${Modal} title=${title} onClose=${() => { st.closeMerge(); redraw(); }}>
     <div class="query">
       <span class="prompt">></span>
-      <input value=${m.query} placeholder=${into ? 'find branch to merge into ' + into : 'find branch to merge'} spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off"
+      <input value=${m.query} placeholder=${into ? 'find branch to merge into ' + into : 'find branch to merge'} spellcheck=${false} autocomplete="off" autocapitalize="off" autocorrect="off"
         ref=${(e) => e && document.activeElement !== e && !st.pageFindHasKeys() && e.focus()}
         onInput=${(e) => st.setMergeQuery(e.currentTarget.value)}
         onKeyDown=${(e) => {
@@ -1977,7 +1977,7 @@ function TagsOverlay() {
   return html`<${Modal} title="run tags" api=${S.flags.api}>
     <div class="query">
       <span class="prompt">></span>
-      <input value=${t.query} placeholder="find tag" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" readOnly=${t.options}
+      <input value=${t.query} placeholder="find tag" spellcheck=${false} autocomplete="off" autocapitalize="off" autocorrect="off" readOnly=${t.options}
         ref=${(e) => e && !t.options && document.activeElement !== e && !st.pageFindHasKeys() && e.focus()}
         onInput=${(e) => st.setTagsQuery(e.currentTarget.value)}
         onKeyDown=${(e) => {
@@ -2062,7 +2062,7 @@ function CheckHeader({ which, o, verb }) {
       <${CheckSteps} o=${o} />
       ${bills && html`<div class="dim">${bills}</div>`}</div>`);
   } else if (o.err) {
-    out.push(html`<pre class="error">${o.err.message}</pre><div class="dim">${o.err.kind === 'stale' ? 'e shows the compile errors' : 'c tries again'}</div>`);
+    out.push(html`<pre class="error">${o.err.message}</pre><div class="dim">${o.err.kind !== 'stale' ? 'c tries again' : S.state.errors || S.state.compiling ? 'e shows the compile errors' : 'the project compiles now: c checks again'}</div>`);
   } else if (o.report) {
     if (st.checkStale(o)) out.push(html`<div class="warn">⚠ the branch has changed since this was checked at ${o.report.checkedAt} · c checks again</div>`);
     else out.push(html`<div class="dim">checked at ${o.report.checkedAt}${o.report.headLabel ? ' · ' + o.report.headLabel : ''}</div>`);
@@ -2534,7 +2534,7 @@ function WatchPrompt() {
       <p class="dim">Paste the ID of a workflow, or the URL of its page in the Cloud console. xf adds it to the history as external and shows what each action's BigQuery job cost; if it is still running, xf follows it until it ends.</p>
       <label class="opt on">
         <span class="prompt">></span>
-        <input class="text" value=${w.input} placeholder="1700000000-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" disabled=${w.busy}
+        <input class="text" value=${w.input} placeholder="1700000000-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" spellcheck=${false} autocomplete="off" autocapitalize="off" autocorrect="off" disabled=${w.busy}
           ref=${(e) => e && !w.busy && document.activeElement !== e && !st.pageFindHasKeys() && e.focus()}
           onInput=${(e) => { w.input = e.currentTarget.value; w.err = ''; }} /></label>
       <p class="dim small">An ID alone is looked for in this project's Dataform repository; the URL says which repository, location and project.</p>
@@ -2569,7 +2569,7 @@ function EditorPicker() {
             <span class="lead">${i === e.cursor ? '▸' : ''}</span>
             ${r.custom
               ? html`<span class="ed-name">another command</span>
-                  <input class="text" value=${e.custom} placeholder="e.g. code --reuse-window" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off"
+                  <input class="text" value=${e.custom} placeholder="e.g. code --reuse-window" spellcheck=${false} autocomplete="off" autocapitalize="off" autocorrect="off"
                     ref=${(el) => el && custom && document.activeElement !== el && !st.pageFindHasKeys() && el.focus()}
                     onFocus=${() => { e.cursor = i; redraw(); }}
                     onInput=${(ev) => { e.custom = ev.currentTarget.value; e.err = ''; }}
@@ -2983,7 +2983,7 @@ function Picker({ overlay }) {
         <div class="query">
           <span class="prompt">></span>
           <input value=${S.pickerQuery} placeholder=${S.pickerTotal ? 'search projects by name, path or tool, or type a path: ~/…' : S.canFind ? 'type a folder to find the projects in it, or a project\'s path: ~/…' : 'type a path to a project: ~/…'}
-            spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off"
+            spellcheck=${false} autocomplete="off" autocapitalize="off" autocorrect="off"
             ref=${(e) => e && document.activeElement !== e && !st.pageFindHasKeys() && e.focus()}
             onInput=${(e) => st.setPickerQuery(e.currentTarget.value)}
             onBlur=${(e) => { const el = e.currentTarget; setTimeout(() => (S.mode === 'picker' || S.overlay === 'projects') && !T.pick && !st.pageFindHasKeys() && el.focus(), 0); }}
@@ -3156,7 +3156,8 @@ function openWord(p) {
 
 // AuthWarning is the banner for a Google sign-in that needs attention
 // (shown on the picker and, dismissibly, at the top of a BigQuery project).
-// In a Dataform project with a terminal tab it runs the command too.
+// In a project with a terminal tab it runs the command too: as a step of the
+// setup list, or where there is none, xf's own sign-in alone.
 function AuthWarning({ cls = '', onDismiss = null } = {}) {
   const [copiedCmd, setCopiedCmd] = useState('');
   const alerts = S.pickerAuth;
@@ -3168,7 +3169,7 @@ function AuthWarning({ cls = '', onDismiss = null } = {}) {
     setCopiedCmd(cmd);
     setTimeout(() => setCopiedCmd(''), 1800);
   };
-  const canRun = (a) => S.mode === 'project' && S.caps.setup && S.caps.terminal && a.step && a.command;
+  const canRun = (a) => S.mode === 'project' && S.caps.terminal && a.step && a.command && (S.caps.setup || a.step !== 'gcloud-login');
   const running = S.setup && S.setup.running;
   return html`<div class=${'auth-warn' + (cls ? ' ' + cls : '')} role="alert">
     ${alerts.map((a) => {
@@ -3179,7 +3180,7 @@ function AuthWarning({ cls = '', onDismiss = null } = {}) {
           onClick=${() => doCopy(a.command)}
           onKeyDown=${(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); doCopy(a.command); } }}><code>${isCopied ? '✓ copied' : a.command}</code></span></span>`}
         ${canRun(a) && html`<button type="button" class="fix-run" aria-label=${'Run in the terminal: ' + a.command} aria-disabled=${running ? 'true' : 'false'}
-          onKeyDown=${ownKeys} onClick=${() => st.runStep(a.step)}>${running === a.step ? 'running…' : '▸ run in terminal'}</button>`}
+          onKeyDown=${ownKeys} onClick=${() => (S.caps.setup ? st.runStep(a.step) : st.runAuthFix())}>${running === a.step ? 'running…' : '▸ run in terminal'}</button>`}
         ${a.note && html`<span class="dim auth-note">${a.note}</span>`}
       </div>`;
     })}

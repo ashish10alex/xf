@@ -45,7 +45,7 @@ export function ThemePicker() {
       <div class="pane-body">
         <div class="query">
           <span class="prompt">></span>
-          <input value=${p.query} placeholder="find theme" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off"
+          <input value=${p.query} placeholder="find theme" spellcheck=${false} autocomplete="off" autocapitalize="off" autocorrect="off"
             ref=${(e) => e && document.activeElement !== e && !pageFindHasKeys() && e.focus()}
             onInput=${(e) => { th.setThemeQuery(e.currentTarget.value); redraw(); }}
             onKeyDown=${(e) => {

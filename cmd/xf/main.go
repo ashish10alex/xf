@@ -313,7 +313,8 @@ func saveProdOptions(ctx context.Context, bin, root, options string) error {
 func addChangesDeps(deps *frontend.Deps, root string, settings config.Loaded, client *remote.Client) {
 	deps.ChangedActions = client.ChangedActions
 	deps.QueryCost = client.QueryCost
-	deps.DefaultBranch = defaultBranch(context.Background(), root, settings)
+	deps.FindDefaultBranch = func() string { return defaultBranch(context.Background(), root, settings) }
+	deps.DefaultBranch = deps.FindDefaultBranch()
 	// Saved only where it would be read back: not with --config.
 	if readsProjectFile(settings, root) {
 		deps.SaveBranch = func(branch string) error {

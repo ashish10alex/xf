@@ -15,6 +15,7 @@ const html = htm.bind(h);
 // workflow and dev names, a dbt project's profile and target; null until
 // asked, and asked again each time a form opens.
 let prodNames = null;
+let namesRoot = '';
 let asked = '';
 
 function useProdNames() {
@@ -22,9 +23,9 @@ function useProdNames() {
     const root = (S.boot && S.boot.root) || '';
     if (S.mode !== 'project' || asked === root + ':' + (S.state && S.state.compiles)) return;
     asked = root + ':' + (S.state && S.state.compiles);
-    get('/api/target').then((v) => { prodNames = v; redraw(); }).catch(() => { asked = ''; });
+    get('/api/target').then((v) => { if (root === openRoot()) { prodNames = v; namesRoot = root; redraw(); } }).catch(() => { asked = ''; });
   }, []);
-  return prodNames;
+  return prodNames && namesRoot === openRoot() ? prodNames : null; // never another project's
 }
 
 // prodReleases are the release configurations of the Dataform repository of
@@ -119,7 +120,7 @@ export function ProdForm({ holder, options, disabled, focus, unset, suggest, onI
   const leave = (e) => { if (onDone && !(e.relatedTarget && e.currentTarget.contains(e.relatedTarget))) onDone(false); };
   const box = (name, label) => html`<label class="pf-row">
     <span class="pf-label">${label}</span>
-    <input class="set-input" value=${f[name]} placeholder=${boxHint(name, names)} spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" disabled=${disabled}
+    <input class="set-input" value=${f[name]} placeholder=${boxHint(name, names)} spellcheck=${false} autocomplete="off" autocapitalize="off" autocorrect="off" disabled=${disabled}
       ref=${(e) => { if (e && name === 'project' && (holder.focusProject || (focus && !holder.focused))) { holder.focused = true; holder.focusProject = false; e.focus(); } }}
       onInput=${set(name)} onKeyDown=${key} />
   </label>`;
@@ -132,7 +133,7 @@ export function ProdForm({ holder, options, disabled, focus, unset, suggest, onI
     ${holder.more
       ? html`<label class="pf-row">
           <span class="pf-label">More flags</span>
-          <input class="set-input" value=${f.more} placeholder="e.g. --vars=env=prod" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" disabled=${disabled}
+          <input class="set-input" value=${f.more} placeholder="e.g. --vars=env=prod" spellcheck=${false} autocomplete="off" autocapitalize="off" autocorrect="off" disabled=${disabled}
             ref=${(e) => { if (e && holder.focusMore) { holder.focusMore = false; e.focus(); } }}
             onInput=${set('more')} onKeyDown=${key} />
         </label>`

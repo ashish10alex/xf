@@ -6,17 +6,19 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ashish10alex/xf/internal/changes"
 	"github.com/ashish10alex/xf/internal/deferral"
 	"github.com/ashish10alex/xf/internal/project"
 )
 
 type fakeDeferrer struct {
+	stale   func(project.ActionID) bool // the last request's
 	ons     []bool
 	forgets int
 }
 
 func (f *fakeDeferrer) Deferral(_ context.Context, req DeferralRequest, g *project.Graph, changed func(project.ActionID) bool, on bool) (*DeferralResult, error) {
-	f.ons = append(f.ons, on)
+	f.ons, f.stale = append(f.ons, on), changed
 	if !on {
 		return &DeferralResult{Proxies: []project.Target{{Database: "d", Schema: "s", Name: "t"}}}, nil
 	}
@@ -114,5 +116,28 @@ func TestDeferralWithoutDeferrer(t *testing.T) {
 	e.SetDefer(true)
 	if e.State().Defer {
 		t.Error("an engine that can't defer stays off")
+	}
+}
+
+// Changes worked out against another base, which another client named, say
+// nothing about this request's.
+func TestDeferralAgainstItsOwnBase(t *testing.T) {
+	g := project.NewGraph([]*project.Action{{ID: "d.s.t", Target: project.Target{Database: "d", Schema: "s", Name: "t"}, Kind: project.KindTable}})
+	fd := &fakeDeferrer{}
+	e := New(Config{Compile: func(context.Context) (*project.Graph, error) { return g, nil }, Defer: fd, DeferOn: true})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := e.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	<-e.FirstCompile()
+	e.mu.Lock()
+	e.branch, e.state.Changes = "main", &changes.Result{Diff: changes.Diff{Changed: []changes.Changed{{ID: "d.s.t"}}}}
+	e.mu.Unlock()
+	for base, known := range map[string]bool{"": true, "main": true, "develop": false} {
+		res, err := e.Deferral(ctx, DeferralRequest{Actions: []project.ActionID{"d.s.t"}, DefaultBranch: base})
+		if err != nil || res.StaleKnown != known || (fd.stale != nil) != known || known && !fd.stale("d.s.t") {
+			t.Errorf("against %q: %+v, %v; want known %v", base, res, err, known)
+		}
 	}
 }

@@ -176,8 +176,16 @@ export async function runFix(kind = false) {
     copy(cmd, 'copied the command: run it in a terminal' + (isRun || isAuth ? '' : ', then compile'));
     return;
   }
-  try { showStepTerm(await post('/api/term/fix', { run: isRun, auth: isAuth, term: activeTerm() })); } catch (e) { say(e.message); }
+  await postFix(isRun, isAuth);
 }
+
+async function postFix(run, auth) {
+  try { showStepTerm(await post('/api/term/fix', { run, auth, term: activeTerm() })); } catch (e) { say(e.message); }
+}
+
+// runAuthFix runs what the sign-in banner says in the terminal tab, in a
+// project with no setup list to name a step of.
+export const runAuthFix = () => postFix(false, true);
 
 export function errorsTabKey(k) {
   const n = errorRows().length;

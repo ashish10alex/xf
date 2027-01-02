@@ -108,7 +108,7 @@ func (e *Engine) Deferral(ctx context.Context, req DeferralRequest) (*DeferralRe
 		return nil, ErrNoDefer
 	}
 	e.mu.Lock()
-	s := e.state
+	s, base := e.state, e.branch
 	e.mu.Unlock()
 	if s.Graph == nil {
 		return nil, errors.New("no compile yet")
@@ -122,6 +122,9 @@ func (e *Engine) Deferral(ctx context.Context, req DeferralRequest) (*DeferralRe
 	}
 	var changed func(project.ActionID) bool
 	res := s.Changes
+	if req.DefaultBranch != "" && req.DefaultBranch != base {
+		res = nil // the changes against another base, which another client named
+	}
 	if on && res == nil && req.DefaultBranch != "" && e.cfg.Changes != nil {
 		creq := changes.Request{DefaultBranch: req.DefaultBranch, Compile: true}
 		if req.Fresh {

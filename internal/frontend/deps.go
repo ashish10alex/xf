@@ -142,6 +142,9 @@ type Deps struct {
 	// DefaultBranch is the branch R, I and C compare against
 	// (defaultBranch): the base, which b changes.
 	DefaultBranch string
+	// FindDefaultBranch is DefaultBranch looked for again, for a project
+	// opened before git was installed. Nil when there is nothing to look in.
+	FindDefaultBranch func() string
 	// SaveBranch makes branch the project's defaultBranch in its config
 	// file (config.SetProjectBranch). Nil when that file isn't the one
 	// read (--config): b then changes the base for the session only.

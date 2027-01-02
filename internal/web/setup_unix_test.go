@@ -268,3 +268,38 @@ func TestSetupLooksAfterATypedCommand(t *testing.T) {
 	waitForTerm(t, ch, &seen, "typed-2")
 	waitFor(t, func() bool { return looks.Load() == 2 })
 }
+
+// A line begun before the step, or vi's command mode, doesn't swallow its
+// command.
+func TestSetupStepAfterALineBegun(t *testing.T) {
+	for _, c := range []struct{ name, shell, profile, typed string }{
+		{"bash quote", "bash", "", "echo 'begun\r"}, {"zsh quote", "zsh", "", "echo 'begun\r"},
+		{"bash vi", "bash", "set -o vi\n", "echo begun\x1b"}, {"zsh vi", "zsh", "bindkey -v\n", "echo begun\x1b"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			useShell(t, c.shell, c.profile)
+			dir := t.TempDir()
+			script := writeScript(t, dir, "install", "echo run >> "+dir+"/order\n")
+			look := func(context.Context) Setup { return steps(check.StepTodo, script) }
+			s, ts, client := newTestProject(t, &Project{Deps: frontend.Deps{Engine: newFakeEngine(testGraph()), Root: dir}, Setup: look})
+			p := s.only()
+			getJSON(t, client, ts.URL+"/api/setup", new(setupView))
+			term := p.terminal()
+			if err := term.start(); err != nil {
+				t.Fatal(err)
+			}
+			waitFor(t, term.atPrompt)
+			if err := term.input([]byte(c.typed)); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(700 * time.Millisecond) // vi waits for more of an escape
+			if code, text := postStep(t, client, ts.URL, check.StepNode); code != http.StatusOK {
+				t.Fatalf("run: %d %s", code, text)
+			}
+			waitFor(t, func() bool { return p.setupNow().Running == "" })
+			if b, _ := os.ReadFile(filepath.Join(dir, "order")); string(b) != "run\n" {
+				t.Errorf("order = %q, want one run", b)
+			}
+		})
+	}
+}
