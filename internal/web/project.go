@@ -58,6 +58,9 @@ type projectState struct {
 	// credsCheck looks for a new Google login before the project answers
 	// from its cached dry runs (credentials.go); nil never looks.
 	credsCheck func()
+	// projectsPage is the projects page's own terminal and setup list, with
+	// no project and so no checkout (fromgcp.go).
+	projectsPage bool
 	// reopening is set while a reopen opens the project again (reopen.go).
 	reopening atomic.Bool
 
@@ -784,14 +787,26 @@ func (s *Server) projectRoutes(mux *http.ServeMux) {
 	route("POST /api/run", (*projectState).startRun)
 	route("POST /api/run/cancel", (*projectState).cancelRun)
 	route("POST /api/watch", (*projectState).watchWorkflow)
-	route("POST /api/term/input", (*projectState).termInput)
-	route("GET /api/term/list", (*projectState).termList)
-	route("POST /api/term/new", (*projectState).termNew)
-	route("POST /api/term/close", (*projectState).termClose)
-	route("POST /api/term/fix", (*projectState).termFix)
-	route("GET /api/setup", (*projectState).setupSteps)
-	route("POST /api/term/resize", (*projectState).termResize)
-	route("GET /api/term/state", (*projectState).termState)
+	// The terminal and the setup list, which the projects page has too.
+	setupRoute := func(pattern string, h func(p *projectState, w http.ResponseWriter, r *http.Request)) {
+		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+			p := s.gcpHost(r, requestKey(r))
+			if p == nil {
+				p = s.project(w, r)
+			}
+			if p != nil {
+				h(p, w, r)
+			}
+		})
+	}
+	setupRoute("POST /api/term/input", (*projectState).termInput)
+	setupRoute("GET /api/term/list", (*projectState).termList)
+	setupRoute("POST /api/term/new", (*projectState).termNew)
+	setupRoute("POST /api/term/close", (*projectState).termClose)
+	setupRoute("POST /api/term/fix", (*projectState).termFix)
+	setupRoute("GET /api/setup", (*projectState).setupSteps)
+	setupRoute("POST /api/term/resize", (*projectState).termResize)
+	setupRoute("GET /api/term/state", (*projectState).termState)
 	route("GET /api/git", (*projectState).git)
 	route("GET /api/branch", (*projectState).branch)
 	route("GET /api/branches", (*projectState).branches)
@@ -820,6 +835,7 @@ func (s *Server) projectRoutes(mux *http.ServeMux) {
 	route("GET /api/tags", (*projectState).tags)
 	route("POST /api/impact", (*projectState).impact)
 	route("POST /api/cost", (*projectState).cost)
+	route("GET /api/prod", (*projectState).prodAsk)
 	route("POST /api/prod", (*projectState).prod)
 	route("POST /api/defer", (*projectState).setDefer)
 	route("POST /api/defer/proxies/remove", (*projectState).removeProxies)

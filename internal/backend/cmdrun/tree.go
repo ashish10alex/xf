@@ -45,6 +45,11 @@ func Command(ctx context.Context, name string, args ...string) *Cmd {
 	return c
 }
 
+// Detach keeps the command, and what it starts, from asking anything on the
+// terminal xf runs in: ssh and git read a password from there even with their
+// standard input closed. Call it before Start.
+func (c *Cmd) Detach() { detach(c.Cmd) }
+
 func (c *Cmd) kill() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()

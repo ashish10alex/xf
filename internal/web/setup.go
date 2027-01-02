@@ -93,13 +93,17 @@ type setupRun struct {
 	in *projectState
 }
 
-// openStates are the projects open now.
+// openStates are the projects open now, and the projects page's own state
+// once it has looked at the setup (fromgcp.go).
 func (s *Server) openStates() []*projectState {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := make([]*projectState, 0, len(s.open))
 	for _, op := range s.open {
 		out = append(out, op.p)
+	}
+	if s.gcp != nil && s.gcp.host.setup.looked() {
+		out = append(out, s.gcp.host)
 	}
 	return out
 }
@@ -264,7 +268,7 @@ func (p *projectState) lookLocked() {
 		// What was missing may be there now: compile, and dry run, again.
 		p.recompileOnceFound()
 		p.checkCreds()
-		if gitCame {
+		if gitCame && !p.projectsPage {
 			go p.followGit()
 		}
 	}

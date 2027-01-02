@@ -23,6 +23,7 @@ xf web     # open the project in your browser
 xf doctor  # check your setup, and how to fix what is missing
 ```
 
+If you have only used Dataform in the Google Cloud console, run `xf web` and choose *From Google Cloud*: it sets up what is missing and downloads your repository.
 [Installing xf](docs/install.md) has the requirements and other options.
 
 ## Use

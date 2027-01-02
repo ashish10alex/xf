@@ -241,7 +241,7 @@ function connect(s) {
     // Back after a second while the project is still this page's and
     // the shell still open.
     s.retry = setTimeout(() => {
-      if (S.mode === 'project' && s.wsKey === S.key && sessions.get(s.id) === s && s.host && s.host.isConnected) connect(s);
+      if ((S.mode === 'project' || S.gcp) && s.wsKey === S.key && sessions.get(s.id) === s && s.host && s.host.isConnected) connect(s);
     }, 1000);
   };
 }

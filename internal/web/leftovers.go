@@ -198,6 +198,9 @@ func (s *Server) leftoversNow() []leftoverView {
 // url opens f's page on w: its project, with the shell it runs in.
 func (f instanceFile) url(w instanceWork) string {
 	q := url.Values{"project": {w.Key}}
+	if w.Key == "" { // the projects page's own (fromgcp.go)
+		q = url.Values{"from": {"google-cloud"}}
+	}
 	if w.Term != 0 {
 		q.Set("term", strconv.Itoa(w.Term))
 	}
@@ -321,6 +324,9 @@ func (s *Server) work() []instanceWork {
 		if inspecting {
 			add("dependency queries", 0, time.Time{})
 		}
+	}
+	if s.gcp != nil {
+		out = append(out, s.gcp.work()...)
 	}
 	return out
 }

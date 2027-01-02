@@ -7,6 +7,7 @@ import { S, arrangePicker, closeListed, copy, get, getLines, goToProject, hooks,
 // moves with ↑/↓ and ctrl+n/ctrl+p, ctrl+y copies the row's full path,
 // del forgets, shift+del removes a worktree (ADR 0032) and ctrl+c quits. While the search is a path, tab completes it.
 export function pickerKey(k) {
+  if (S.gcp) return k === 'esc' && !!hooks.gcpBack && (hooks.gcpBack(), true);
   // del on an open project, and shift+del on a worktree, ask first: y
   // closes or removes it, any other key keeps it.
   if (S.pickerConfirm) {
@@ -18,7 +19,7 @@ export function pickerKey(k) {
   if (S.find) return findKey(k);
   if (S.scratchPick) return scratchPickKey(k);
   if (S.leftPick !== null) return leftKey(k);
-  const n = (S.paths || S.picker).length;
+  const n = (S.paths || S.picker).length || choices().length;
   if (S.paths) {
     S.flash = '';
     if (k === 'tab') { completePath(); return true; }
@@ -28,12 +29,13 @@ export function pickerKey(k) {
     case 'ctrl+s':
       if (S.scratchWarehouses && S.scratchWarehouses.length) { openScratchPicker(); return true; }
       return false;
+    case 'ctrl+g': if (S.fromGCP !== 'here') return false; openGCP(); return true;
     case 'ctrl+o': if (!S.leftovers.length) return false; S.leftPick = 0; return true;
     case 'down': S.pickerCursor = Math.min(S.pickerCursor + 1, Math.max(n - 1, 0)); return true;
     case 'up': S.pickerCursor = Math.max(S.pickerCursor - 1, 0); return true;
     case 'pgdown': S.pickerCursor = Math.min(S.pickerCursor + 10, Math.max(n - 1, 0)); return true;
     case 'pgup': S.pickerCursor = Math.max(S.pickerCursor - 10, 0); return true;
-    case 'enter': pickProject(S.pickerCursor); return true;
+    case 'enter': if (choices().length) choose(S.pickerCursor); else pickProject(S.pickerCursor); return true;
     case 'shift+enter': pickProject(S.pickerCursor, false, true); return true;
     case 'ctrl+y': copyRowPath(S.pickerCursor); return true;
     case 'Delete': forgetProject(S.pickerCursor); return true;
@@ -45,6 +47,35 @@ export function pickerKey(k) {
     case 'ctrl+c': if (S.overlay === 'projects') S.overlay = null; else quit(); return true;
   }
   return false;
+}
+
+// choices are the two ways to a first project, which the empty picker shows.
+const ways = [
+  { id: 'gcp', name: 'From Google Cloud', what: 'Download a Dataform repository you use in the Google Cloud console.' },
+  { id: 'folder', name: 'From a folder', what: 'Find the Dataform and dbt projects already on this computer.' },
+];
+export const choices = () => (S.fromGCP && S.canFind && !S.pickerTotal && !S.pickerQuery && !S.paths ? ways : []);
+export function choose(i) {
+  const c = choices()[i];
+  if (!c) return;
+  if (c.id === 'folder') { setPickerQuery('~/'); return; }
+  if (S.fromGCP === 'here') openGCP();
+  else say('From Google Cloud works only in a browser on the computer xf runs on, as it downloads to it');
+}
+
+// openGCP opens From Google Cloud (from-gcp.js) in place of the projects;
+// over a project, on a page of its own.
+export async function openGCP() {
+  if (S.mode === 'project') {
+    if (hooks.sourceFlush) await hooks.sourceFlush();
+    if (hooks.scratchFlush) await hooks.scratchFlush();
+    S.switching = true;
+    location.href = '/?from=google-cloud';
+    return;
+  }
+  S.gcp = { step: 'loading' };
+  redraw();
+  try { await (await import('./from-gcp.js')).begin(); } catch (e) { S.gcp = null; say(e.message); }
 }
 
 // setPickerQuery lists the projects that every word of q matches.

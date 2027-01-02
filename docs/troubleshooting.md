@@ -15,6 +15,10 @@
   With user credentials, the quota project in your ADC file (`gcloud auth application-default set-quota-project`) needs the API enabled too.
 - **No `xf` client in `:checkhealth vim.lsp`**: check that `xf` is on the `PATH` neovim sees (`:!which xf`; on Windows, `Get-Command xf` in PowerShell), and that the buffer is inside a directory with `workflow_settings.yaml` (or `dbt_project.yml`).
 - **"the xf on PATH is older than this plugin"**: update xf as you installed it ([Update](install.md#update)), then run `:lsp restart`.
+- ***From Google Cloud* finds no repositories, or can't list them**: check the project's ID, which is not always its name, and ask an admin of that project for *Dataform Viewer* (`roles/dataform.viewer`).
+  If it says the Dataform API isn't enabled, follow its link to enable it.
+- **A download says the Git host wants you to sign in**: Google Cloud's connection to Git is its own, and your computer needs one too.
+  Follow the steps it shows for that host, then *Try again*; for an organization with single sign-on, the token or key may need to be authorized for it.
 - **Copying (`y`) does nothing on Linux**: install `xclip`, `xsel` or `wl-clipboard`.
 - **The engine misbehaves**: it logs to `xf-<hash>-<tool>-<variant>-v<n>.log` in `$TMPDIR` (or `/tmp`), next to its socket; on Windows, in `%TEMP%` (`Get-ChildItem $env:TEMP\xf-*.log`).
   `xf stop` stops every engine you run, and the next `xf` starts a fresh one.

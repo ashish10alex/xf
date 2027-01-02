@@ -167,6 +167,7 @@ func startWeb(pf projectFlags, sf *settingFlags, o webStart) error {
 		},
 		Auth:        webAuthAlerts,
 		Credentials: gcpauth.Generation,
+		GCP:         webGCP(),
 	}
 	cfg.Theme, cfg.SetTheme = webTheme(sf)
 	cfg.Settings = webSettings(sf)

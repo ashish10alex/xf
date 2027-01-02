@@ -459,6 +459,9 @@ func (s *Server) adoptWithKey(opened *Project, forcedKey string) *openProject {
 			s.projectsChanged()
 		}
 	}
+	if s.gcp != nil {
+		s.gcp.suggestFrom(&opened.Deps)
+	}
 	_, noGit := toolpath.LookPath("git")
 	p := newProjectState(opened.Deps, h, opened.SaveSession)
 	p.mu.Lock()

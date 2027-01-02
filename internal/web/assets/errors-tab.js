@@ -143,12 +143,12 @@ export async function runStep(step) {
 
 // showStepTerm shows the shell a step or a fix runs in, which is a new one
 // when the one shown is older than a tool the command needs.
-function showStepTerm(res) {
+export function showStepTerm(res) {
   if (res && res.term) {
     if (!S.terms.includes(res.term)) S.terms = [...S.terms, res.term]; // its event may come later
     S.termId = res.term;
   }
-  showTerm();
+  if (S.gcp) S.gcp.term = true; else showTerm();
   redraw();
   // On a phone the panes stack, with the terminal under the setup list.
   setTimeout(() => {

@@ -8,10 +8,10 @@ import { diagSetup, drew, drawFailed, note, requestStart } from './diag.js';
 import { T, applyTheme, themeHooks, openThemePicker, themeName } from './theme.js';
 import { part, setWorkspaceRoot, saveWorkspace, workspaceOf, restoreParts, unsavedNow, clearSessionWorkspace } from './workspace.js';
 import { baseKey, branchesKey, closeBase, closeMerge, mergeKey, onBase, onBranch, openBase, openBranches, openMerge, openNewWorktree, readBranch } from './branches.js';
-import { answerProd, askDefer, changedKey, checkBranch, checkKey, checkNames, closeChecks, closeChecksPopout, deferAskKey, deferOn, dockChecks, onProgress, openChanged, openCheck, openChecksPopout, openCost, openImpact, openTags, popoutChecks, recheckShowing, removeProxies, requestChanged, runTags, scrollOverlay, toggleDefer, toggleTag } from './checks.js';
+import { answerProd, askDefer, askProdOnce, changedKey, checkBranch, checkKey, checkNames, closeChecks, closeChecksPopout, deferAskKey, deferOn, dockChecks, onProgress, openChanged, openCheck, openChecksPopout, openCost, openImpact, openTags, popoutChecks, recheckShowing, removeProxies, requestChanged, runTags, scrollOverlay, toggleDefer, toggleTag } from './checks.js';
 import { errorsTabKey, errorsTabShown, nextSQLTab, pickSQLTab, readErrors, showErrorsTab, sqlTabOn } from './errors-tab.js';
 import { clearHistory, closeTerm, closeWatch, hasTabs, jobsTableKey, loadTerms, logKey, logTabs, newTerm, nextTab, nextTerm, nextTermId, openKept, openURL, openWatch, setTerms, termLabel, togglePageTerm, togglePageTermZoom } from './log-tabs.js';
-import { askRemoveWorktreeHere, closeScratchPicker, cycleProject, nextOpenProject, openByName, openScratchPicker, readLeftovers, openScratchWarehouse, pickScratchWarehouse, pickerKey, readOpenWorktrees, setPickerQuery, stopFind, switchProject } from './picker.js';
+import { askRemoveWorktreeHere, openGCP, closeScratchPicker, cycleProject, nextOpenProject, openByName, openScratchPicker, readLeftovers, openScratchWarehouse, pickScratchWarehouse, pickerKey, readOpenWorktrees, setPickerQuery, stopFind, switchProject } from './picker.js';
 import { columnsKey, copySQL, searchSQLFromPalette, sqlKey } from './sql-pane.js';
 import { unsavedIn, noteVimMode, vimOn } from './vim-mode.js';
 
@@ -29,6 +29,11 @@ export const S = {
   // find is the picker's folder search (picker.js), null when none shows;
   // canFind says this xf web can add the projects it finds.
   find: null, canFind: false,
+  // fromGCP says this xf web can open a repository from Google Cloud: 'here',
+  // 'local' only in a browser on its own computer, '' not. gcp is that while
+  // it is on (from-gcp.js), and askProd a project opened from it, which has
+  // yet to ask where prod lives.
+  fromGCP: '', gcp: null, askProd: false,
   // pickerNew are the roots the picker just added, marked new until its
   // query changes.
   pickerNew: null,
@@ -663,6 +668,8 @@ export async function start() {
     applyTheme(b.theme, b.themes, b.themeOwn);
     S.openIn = b.openIn || 'same-tab';
     S.canFind = !!b.find;
+    S.fromGCP = b.fromGCP || '';
+    const fromGCP = params.get('from') === 'google-cloud';
     S.localClipboard = !!b.localClipboard;
     if (hooks.localClipboard) hooks.localClipboard(S.localClipboard);
     S.scratchWarehouses = b.scratchWarehouses || [];
@@ -694,7 +701,8 @@ export async function start() {
         startProject(b.project, null, true);
         await import('./graph.js').then((m) => { m.openDepGraphPopout(handoff, ws && ws.parts.depGraph, { id: graphAction, whole: graphView === 'whole' }); });
       } else {
-        if (b.key !== want) history.replaceState(null, '', projectURL(b.key));
+        S.askProd = fromGCP;
+        if (b.key !== want || fromGCP) history.replaceState(null, '', projectURL(b.key));
         noteShown(b.key);
         setWorkspaceRoot(b.project.root);
         const ws = workspaceOf(b.project.root);
@@ -723,6 +731,7 @@ export async function start() {
       readPickerWorktrees();
       checkPickerAuth();
       readLeftovers();
+      if (fromGCP && S.fromGCP === 'here') openGCP();
     }
   } catch (e) {
     S.mode = 'error';
@@ -777,6 +786,7 @@ window.addEventListener('focus', () => {
     post('/api/credentials').catch(() => {});
     if ((S.pickerAuth && S.pickerAuth.length) || (S.setup && S.setup.unfinished)) checkPickerAuth();
   }
+  if (S.gcp && hooks.gcpFocus) hooks.gcpFocus();
   if (S.mode === 'picker' && S.pickerAuth && S.pickerAuth.length) checkPickerAuth();
   if (S.mode === 'picker' || S.overlay === 'projects' || S.leftovers.length) readLeftovers();
   if (hooks.settingsOpen && hooks.settingsOpen() && hooks.refreshSettingsInfo) hooks.refreshSettingsInfo();
@@ -888,7 +898,7 @@ export function unsavedHere() {
 function openEvents() {
   closeEvents();
   const q = new URLSearchParams({ tab: tabID });
-  if (S.key) q.set('project', S.key);
+  if (S.key && !S.gcp) q.set('project', S.key);
   const ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/api/events?' + q);
   events = ws;
   const handlers = {};
@@ -918,6 +928,7 @@ function openEvents() {
     S.lost = '';
     if (!eventsFirst) unsavedSent = ''; // xf web may have started again
     if (!eventsFirst && S.mode === 'project') resync();
+    if (!eventsFirst && hooks.gcpResync) hooks.gcpResync();
     eventsFirst = false;
   });
   on('state', (st) => S.mode === 'project' && setState(st, false));
@@ -930,7 +941,8 @@ function openEvents() {
   });
   on('inspector', (ev) => S.mode === 'project' && hooks.inspectorEvent && hooks.inspectorEvent(ev));
   on('credentials', (m) => S.mode === 'project' && say(m.text));
-  on('setup', (v) => S.mode === 'project' && takeSetup(v));
+  on('setup', (v) => (S.mode === 'project' || S.gcp) && takeSetup(v));
+  on('clone', (v) => hooks.gcpClone && hooks.gcpClone(v));
   on('run', onRun);
   on('log', onLog);
   on('history', (h) => { S.history = h; if (S.historyCursor >= h.rows.length) S.historyCursor = Math.max(h.rows.length - 1, 0); });
@@ -940,7 +952,7 @@ function openEvents() {
     if (hooks.sourceFiles) hooks.sourceFiles();
   });
   on('scm', (ev) => hooks.scmEvent && hooks.scmEvent(ev));
-  on('terms', (v) => { if (S.mode === 'project') setTerms(v); });
+  on('terms', (v) => { if (S.mode === 'project' || S.gcp) setTerms(v); });
   on('forge', (v) => S.mode === 'project' && hooks.forgeEvent && hooks.forgeEvent(v));
   on('python', (ev) => hooks.pythonEvent && hooks.pythonEvent(ev));
   on('progress', onProgress);
@@ -1076,6 +1088,7 @@ export function setState(st, first) {
     if (prev && hooks.filesChanged) hooks.filesChanged();
     if (prev && hooks.depGraphCompiled) hooks.depGraphCompiled();
   }
+  if (S.askProd) askProdOnce(st);
   if (st.hasGraph && (first || !hadGraph) && !S.sel) {
     // A file shown while there was no graph stays, with its action if it
     // has one.
@@ -1088,7 +1101,7 @@ export function setState(st, first) {
     if (resume) { selectAction(resume, { ...openedOn(st), file: S.openingFile || S.boot.resume.selectedFile || '' }); return; }
     if (st.focus) { selectAction(st.focus); return; }
     if (S.following && S.pendingEditor) { showEditorFile(S.pendingEditor); return; }
-    if (S.overlay !== 'errors' && !scratchShowing() && !toTerm && !setupShown()) openPalette();
+    if (S.overlay !== 'errors' && !scratchShowing() && !toTerm && !setupShown() && !S.askProd && S.overlay !== 'prod') openPalette();
   }
   if (st.hasGraph && S.following && S.pendingEditor) showEditorFile(S.pendingEditor);
 }
@@ -3715,5 +3728,5 @@ export { answerDefer, deferGroups, deferOn, toggleDefer } from './checks.js';
 export { answerProd, prodBusy, checkNames, branchBills, branchLine, changedCursorRows, changedListed, changedPreview, checkBranch, checkStale, checksKey, checksTabs, closeChecks, closeChecksPopout, dockChecks, openChanged, openChecks, openCost, openImpact, openTags, popoutChecks, requestChanged, runTags, scrollOverlay, setTagsQuery, tagsRun, toggleTag } from './checks.js';
 export { actOnErrorRow, errorGroups, errorKinds, errorRows, errorsTabShown, fixHere, pickSQLTab, runFix, runLogFix, runStep, showErrorsTab, sqlTabOn } from './errors-tab.js';
 export { activeTerm, termLabel, clearHistory, closeTerm, closeWatch, JOB_COLS, loadTerms, newTerm, nextTerm, nextTermId, jobsRows, jobsShown, logTabs, nextJobsSort, openURL, scrollLog, setJobsQuery, shownJobs, sortJobsBy, submitWatch, takePageTermFocus, termPage, togglePageTerm, togglePageTermZoom } from './log-tabs.js';
-export { addFound, askStopLeftover, leftWords, openLeftover, closeScratchPicker, leaveFind, openScratchPicker, openScratchWarehouse, pickProject, pickScratchWarehouse, pickerKey, setPickerQuery, toggleFound } from './picker.js';
+export { addFound, choices, choose, openGCP, askStopLeftover, leftWords, openLeftover, closeScratchPicker, leaveFind, openScratchPicker, openScratchWarehouse, pickProject, pickScratchWarehouse, pickerKey, setPickerQuery, toggleFound } from './picker.js';
 export { endSQLSearch, setSQLSearchQuery } from './sql-pane.js';

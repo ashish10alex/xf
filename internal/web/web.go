@@ -152,6 +152,10 @@ type Config struct {
 	// restarts xf app onto the new binary (update.go). Ignored when Hosts
 	// are set (--allow-host) or behind a proxy.
 	Updater *Updater
+	// GCP opens a Dataform repository from Google Cloud (fromgcp.go); nil
+	// leaves it out. Ignored when Hosts are set (--allow-host) or behind a
+	// proxy.
+	GCP *GCP
 	// Instances is the folder where each xf web keeps a file while it
 	// serves, for the others to find it by (leftovers.go); "" keeps none.
 	Instances string
@@ -320,6 +324,8 @@ type Server struct {
 	picked webtheme.Choice
 	// setupRun is the setup step that runs, in any project (setup.go).
 	setupRun setupRun
+	// gcp is From Google Cloud, nil without Config.GCP (fromgcp.go).
+	gcp *gcpFlow
 	// pageLog keeps what the pages note for debugging (pagelog.go).
 	pageLog pageLog
 	// credsGen is the credentials' generation last seen (credentials.go).
@@ -345,6 +351,9 @@ func New(cfg Config) (*Server, error) {
 	s := &Server{cfg: cfg, token: token, id: id, hub: newHub(), open: map[string]*openProject{}, pageLog: pageLog{path: cfg.PageLog}, startScratchPicker: cfg.StartScratchPicker}
 	s.exit = newAutoExit(cfg.AutoExit, s.busy, cfg.Quit, cfg.Log)
 	s.setupRun.projects = s.openStates
+	if cfg.GCP != nil {
+		s.gcp = newGCPFlow(s, cfg.GCP)
+	}
 	if cfg.Credentials != nil {
 		s.credsGen = cfg.Credentials()
 	}
@@ -367,6 +376,9 @@ func (s *Server) Close() {
 	s.mu.Unlock()
 	for _, op := range open {
 		s.drop(op)
+	}
+	if s.gcp != nil {
+		s.gcp.close()
 	}
 	s.exit.stop()
 	s.hub.close()
@@ -413,6 +425,9 @@ func (s *Server) busy() string {
 		if inspecting {
 			return "the dependency inspector's queries"
 		}
+	}
+	if s.gcp != nil {
+		return s.gcp.busy()
 	}
 	return ""
 }
@@ -526,6 +541,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/update/apply", s.updateApply)
 	mux.HandleFunc("POST /api/update/restart", s.updateRestart)
 	s.forgeRoutes(mux)
+	s.gcpRoutes(mux)
 	s.worktreeRoutes(mux)
 	s.projectRoutes(mux)
 	return s.guard(mux)
@@ -682,6 +698,10 @@ type bootView struct {
 	// LocalClipboard says the server can read and write this machine's
 	// clipboard directly over /api/clipboard (local browsers only).
 	LocalClipboard bool `json:"localClipboard,omitempty"`
+	// FromGCP is "here" when the page can open a repository from Google
+	// Cloud, "local" when only a browser on xf's computer could, and ""
+	// without one (fromgcp.go).
+	FromGCP string `json:"fromGCP,omitempty"`
 }
 
 // ScratchWarehouse is a warehouse standalone scratch queries can run against.
@@ -728,7 +748,7 @@ func (s *Server) boot(w http.ResponseWriter, r *http.Request) {
 		if err == nil {
 			s.touch(op)
 			includeSource := r.URL.Query().Get("source") != "0"
-			writeJSON(w, bootView{Project: op.p.bootWithSource(includeSource), Key: op.key, Theme: s.theme(op.p.deps.Root), ThemeOwn: themeOwn(op.p.deps.Root), Themes: webtheme.All(), OpenIn: openIn, Open: s.summaries(), Find: s.cfg.Add != nil, ScratchWarehouses: sw, LocalClipboard: localClip})
+			writeJSON(w, bootView{Project: op.p.bootWithSource(includeSource), Key: op.key, Theme: s.theme(op.p.deps.Root), ThemeOwn: themeOwn(op.p.deps.Root), Themes: webtheme.All(), OpenIn: openIn, Open: s.summaries(), Find: s.cfg.Add != nil, ScratchWarehouses: sw, LocalClipboard: localClip, FromGCP: s.fromGCP(r)})
 			return
 		}
 		missing = err.Error()
@@ -748,7 +768,7 @@ func (s *Server) boot(w http.ResponseWriter, r *http.Request) {
 	now := time.Now()
 	home, _ := os.UserHomeDir()
 	if frontend.IsPathQuery(q) {
-		writeJSON(w, bootView{Picker: out, Paths: frontend.PathRows(home, q, projects), Total: len(projects), Missing: missing, Theme: theme, Themes: webtheme.All(), OpenIn: openIn, Open: s.summaries(), Find: s.cfg.Add != nil, ScratchWarehouses: sw, LocalClipboard: localClip})
+		writeJSON(w, bootView{Picker: out, Paths: frontend.PathRows(home, q, projects), Total: len(projects), Missing: missing, Theme: theme, Themes: webtheme.All(), OpenIn: openIn, Open: s.summaries(), Find: s.cfg.Add != nil, ScratchWarehouses: sw, LocalClipboard: localClip, FromGCP: s.fromGCP(r)})
 		return
 	}
 	pp := newPickerPaths(home, projects, open)
@@ -767,7 +787,7 @@ func (s *Server) boot(w http.ResponseWriter, r *http.Request) {
 			When: frontend.RelTime(now, pr.LastVisited), Key: pp.keyOf(pr.Root), Open: opened,
 			Unsaved: s.unsavedOf(pr.Root, ""), worktreeOf: wv})
 	}
-	writeJSON(w, bootView{Picker: out, Total: len(projects), Missing: missing, Theme: theme, Themes: webtheme.All(), OpenIn: openIn, Open: s.summaries(), Find: s.cfg.Add != nil, ScratchWarehouses: sw, StartScratchPicker: startPick && q == "", LocalClipboard: localClip})
+	writeJSON(w, bootView{Picker: out, Total: len(projects), Missing: missing, Theme: theme, Themes: webtheme.All(), OpenIn: openIn, Open: s.summaries(), Find: s.cfg.Add != nil, ScratchWarehouses: sw, StartScratchPicker: startPick && q == "", LocalClipboard: localClip, FromGCP: s.fromGCP(r)})
 }
 
 // openIn is where a project picked from a project's page opens:
