@@ -46,7 +46,7 @@ func TestCloneOverSSH(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "repos", "my orders")
 	var mu sync.Mutex
 	var phases []string
-	err := Clone(context.Background(), Options{URL: mustURL(t, "ssh://git@git.example:2222/acme/orders.git"), Dir: dir, Branch: "release",
+	_, err := Clone(context.Background(), Options{URL: mustURL(t, "ssh://git@git.example:2222/acme/orders.git"), Dir: dir, Branch: "release",
 		Progress: func(p Progress) { mu.Lock(); defer mu.Unlock(); phases = append(phases, p.Phase) }})
 	if err != nil {
 		t.Fatalf("%v\n%+v", err, err)
@@ -75,13 +75,44 @@ func TestCloneOverSSH(t *testing.T) {
 func TestCloneWithoutTheBranch(t *testing.T) {
 	bare := gitclonetest.Repo(t, "workflow_settings.yaml")
 	gitclonetest.Use(t, gitclonetest.Serve, bare)
-	for _, branch := range []string{"", "gone", "--orphan", "main"} {
+	for branch, want := range map[string]bool{"": true, "main": true, "gone": false, "--orphan": false, "HEAD": false, "@{-1}": false, "main~0": false, "a\x00b": false} {
 		dir := filepath.Join(t.TempDir(), "orders")
-		if err := Clone(context.Background(), Options{URL: mustURL(t, "git@git.example:acme/orders.git"), Dir: dir, Branch: branch}); err != nil {
-			t.Fatal(err)
+		asked, err := Clone(context.Background(), Options{URL: mustURL(t, "git@git.example:acme/orders.git"), Dir: dir, Branch: branch})
+		if err != nil || asked != want {
+			t.Fatalf("branch %q: %v, %v", branch, asked, err)
 		}
 		if got := gitclonetest.Git(t, dir, "symbolic-ref", "--short", "HEAD"); got != "main" {
 			t.Errorf("branch %q: on %s", branch, got)
+		}
+	}
+}
+
+// Any name git takes is a branch's, the remote's own or not, and a tag of the
+// same name is another thing.
+func TestCloneBranchNames(t *testing.T) {
+	for _, branch := range []string{"trunk", "développement", "feat(1)", "a/b"} {
+		bare := gitclonetest.Repo(t, "workflow_settings.yaml")
+		gitclonetest.Git(t, bare, "branch", branch, "main")
+		for _, tag := range []string{"main", branch, "origin/main", "origin/" + branch} {
+			gitclonetest.Git(t, bare, "update-ref", "refs/tags/"+tag, "refs/heads/main")
+		}
+		gitclonetest.Use(t, gitclonetest.Serve, bare)
+		for _, own := range []string{"main", branch} {
+			gitclonetest.Git(t, bare, "symbolic-ref", "HEAD", "refs/heads/"+own)
+			dir := filepath.Join(t.TempDir(), "orders")
+			if asked, err := Clone(context.Background(), Options{URL: mustURL(t, "git@git.example:acme/orders.git"), Dir: dir, Branch: branch}); err != nil || !asked {
+				t.Errorf("%s, the remote's own %s: %v, %v %+v", branch, own, asked, err, err)
+				continue
+			}
+			if got := gitclonetest.Git(t, dir, "symbolic-ref", "HEAD"); got != "refs/heads/"+branch {
+				t.Errorf("%s, the remote's own %s: on %s", branch, own, got)
+			}
+			if got := gitclonetest.Git(t, dir, "for-each-ref", "--format=%(upstream)", "refs/heads/"+branch); got != "refs/remotes/origin/"+branch {
+				t.Errorf("%s, the remote's own %s: tracks %q", branch, own, got)
+			}
+			if got := gitclonetest.Git(t, dir, "status", "--porcelain"); got != "" || !exists(filepath.Join(dir, "workflow_settings.yaml")) {
+				t.Errorf("%s, the remote's own %s: status %q", branch, own, got)
+			}
 		}
 	}
 }
@@ -96,7 +127,7 @@ func TestCloneWithoutAnyBranch(t *testing.T) {
 	for repo, files := range map[string]bool{bare: true, empty: false} {
 		gitclonetest.Use(t, gitclonetest.Serve, repo)
 		dir := filepath.Join(t.TempDir(), "orders")
-		if err := Clone(context.Background(), Options{URL: mustURL(t, "git@git.example:acme/orders.git"), Dir: dir, Branch: "gone"}); err != nil {
+		if _, err := Clone(context.Background(), Options{URL: mustURL(t, "git@git.example:acme/orders.git"), Dir: dir, Branch: "gone"}); err != nil {
 			t.Fatal(err)
 		}
 		if exists(filepath.Join(dir, "workflow_settings.yaml")) != files || gitclonetest.Git(t, dir, "status", "--porcelain") != "" {
@@ -135,7 +166,7 @@ func TestCloneThatCantWriteItsFiles(t *testing.T) {
 			home := t.TempDir()
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			err := Clone(ctx, Options{URL: mustURL(t, "git@git.example:acme/orders.git"), Dir: filepath.Join(home, "repos", "orders"), Branch: "release",
+			_, err := Clone(ctx, Options{URL: mustURL(t, "git@git.example:acme/orders.git"), Dir: filepath.Join(home, "repos", "orders"), Branch: "release",
 				Progress: func(p Progress) {
 					if mode == gitclonetest.Filter && p.Phase == "Writing files" {
 						cancel()
@@ -162,7 +193,7 @@ func TestCloneNeverTouchesAFolderThatIsThere(t *testing.T) {
 	}
 	for _, path := range []string{filepath.Join(dir, "orders"), empty, filepath.Join(dir, "orders", "mine")} {
 		var taken *TakenError
-		if err := Clone(context.Background(), Options{URL: mustURL(t, "git@git.example:acme/orders.git"), Dir: path}); !errors.As(err, &taken) {
+		if _, err := Clone(context.Background(), Options{URL: mustURL(t, "git@git.example:acme/orders.git"), Dir: path}); !errors.As(err, &taken) {
 			t.Errorf("clone to %s = %v", path, err)
 		}
 	}
@@ -183,7 +214,7 @@ func TestCloneFailureCleansUp(t *testing.T) {
 		t.Run(string(want), func(t *testing.T) {
 			gitclonetest.Use(t, out, "")
 			home := t.TempDir()
-			err := Clone(context.Background(), Options{URL: mustURL(t, "git@git.example:acme/orders.git"), Dir: filepath.Join(home, "repos", "orders")})
+			_, err := Clone(context.Background(), Options{URL: mustURL(t, "git@git.example:acme/orders.git"), Dir: filepath.Join(home, "repos", "orders")})
 			var f *Failure
 			if !errors.As(err, &f) || f.Kind != want || !f.SSH || !strings.Contains(f.Message, "git.example") || f.Left != "" {
 				t.Errorf("%q: %+v, %v, want %s", out, f, err, want)
@@ -201,7 +232,7 @@ func TestCloneCancelled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	// The fake ssh never answers: only the cancel ends this.
-	err := Clone(ctx, Options{URL: mustURL(t, "git@git.example:acme/orders.git"), Dir: filepath.Join(home, "repos", "orders"),
+	_, err := Clone(ctx, Options{URL: mustURL(t, "git@git.example:acme/orders.git"), Dir: filepath.Join(home, "repos", "orders"),
 		Progress: func(Progress) { cancel() }})
 	var f *Failure
 	if !errors.As(err, &f) || f.Kind != Cancelled {
@@ -233,7 +264,7 @@ func TestCloneOverHTTPSNeverAsks(t *testing.T) {
 			t.Setenv(gitclonetest.LogEnv, asked)
 			t.Setenv(gitclonetest.Env, "a password")
 			home := t.TempDir()
-			err = Clone(context.Background(), Options{URL: mustURL(t, srv.URL+"/acme/orders.git"), Dir: filepath.Join(home, "orders")})
+			_, err = Clone(context.Background(), Options{URL: mustURL(t, srv.URL+"/acme/orders.git"), Dir: filepath.Join(home, "orders")})
 			var f *Failure
 			if !errors.As(err, &f) || f.Kind != want || f.SSH {
 				t.Errorf("clone = %+v, %v, want %s", f, err, want)
@@ -256,7 +287,7 @@ func TestCloneKeepsToItsProtocols(t *testing.T) {
 	write(t, cfg, "[url \"file://"+filepath.ToSlash(filepath.Dir(bare))+"/\"]\n\tinsteadOf = https://git.example/acme/\n")
 	t.Setenv("GIT_CONFIG_GLOBAL", cfg)
 	dir := filepath.Join(t.TempDir(), "orders")
-	err := Clone(context.Background(), Options{URL: mustURL(t, "https://git.example/acme/orders.git"), Dir: dir})
+	_, err := Clone(context.Background(), Options{URL: mustURL(t, "https://git.example/acme/orders.git"), Dir: dir})
 	var f *Failure
 	if !errors.As(err, &f) || !strings.Contains(f.Output, "not allowed") || exists(dir) {
 		t.Errorf("clone = %+v, %v", f, err)
@@ -374,6 +405,34 @@ func TestUserConfigIsNoRepositorys(t *testing.T) {
 	t.Setenv("GIT_CONFIG_GLOBAL", cfg)
 	if got := sshCommand(context.Background()); !strings.HasPrefix(got, "mine -v ") {
 		t.Errorf("the user's own ssh command = %s", got)
+	}
+}
+
+// Nor are those of one somebody left in the temporary folder, or made of it.
+func TestUserConfigIgnoresTheTemporaryFolder(t *testing.T) {
+	tmp := t.TempDir()
+	cfg := filepath.Join(t.TempDir(), "config")
+	write(t, cfg, "[user]\n\tname = me\n")
+	for _, dir := range []string{tmp, filepath.Join(tmp, "xf-no-repository")} {
+		gitclonetest.Git(t, filepath.Dir(tmp), "init", "-q", "--bare", dir)
+		gitclonetest.Git(t, dir, "config", "core.sshCommand", "planted")
+		gitclonetest.Git(t, dir, "config", "credential.helper", "planted")
+	}
+	for _, name := range []string{"TMPDIR", "TMP", "TEMP"} {
+		t.Setenv(name, tmp)
+	}
+	t.Setenv("GIT_SSH_COMMAND", "")
+	t.Setenv("GIT_CONFIG_GLOBAL", cfg)
+	if os.TempDir() != tmp {
+		t.Fatalf("the temporary folder is %s", os.TempDir())
+	}
+	for _, args := range [][]string{{"--get", "core.sshCommand"}, {"--get-urlmatch", "credential.helper", "https://git.example/a/b"}} {
+		if got := userConfig(context.Background(), args...); got != "" {
+			t.Errorf("%v = %q", args, got)
+		}
+	}
+	if got := userConfig(context.Background(), "--get", "user.name"); got != "me" {
+		t.Errorf("the user's own = %q", got)
 	}
 }
 

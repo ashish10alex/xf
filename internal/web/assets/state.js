@@ -449,7 +449,11 @@ function setShown(l) {
 }
 const noteShown = (key) => setShown([key, ...shownOrder().filter((k) => k !== key)]);
 
-// carried is the word the page before left for this one, once.
+// carry leaves a word for the page this tab goes to, and carried is the one
+// the page before left, once.
+export function carry(text) {
+  try { sessionStorage.setItem(CARRY_KEY, text); } catch { /* said nowhere */ }
+}
 function carried() {
   try { const v = sessionStorage.getItem(CARRY_KEY) || ''; sessionStorage.removeItem(CARRY_KEY); return v; } catch { return ''; }
 }
@@ -474,7 +478,7 @@ function goAfterClose(closedKey, open, flash) {
   const order = shownOrder().filter((k) => k !== closedKey);
   setShown(order);
   const to = order.find((k) => still.includes(k)) || still[0] || '';
-  try { sessionStorage.setItem(CARRY_KEY, flash); } catch { /* said nowhere */ }
+  carry(flash);
   S.switching = true;
   location.href = to ? projectURL(to) : '/';
 }

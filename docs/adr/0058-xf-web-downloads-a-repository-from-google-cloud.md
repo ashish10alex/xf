@@ -32,7 +32,7 @@ No command has to be typed.
 - **The whole history is downloaded.**
   The branch checks compare with an older commit, and a shallow clone has none.
 - **The files are written once, for one branch.**
-  Git clones without them, then checks out the branch Dataform reads the repository from, or the remote's own when that one is gone.
+  Git clones without them, then checks out the branch Dataform reads the repository from, or the remote's own when that one is gone, which the page then says.
   Cloning one branch and switching to the other could stop halfway and leave a mix of both; now that step counts as part of the download, and one that fails or is cancelled there is removed too.
 - **One download runs at a time, and it belongs to xf web, not to the tab.**
   It goes on when the tab closes, any other tab shows it, and quitting xf web cancels it and cleans up.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -188,7 +189,7 @@ func TestFromGoogleCloud(t *testing.T) {
 	}
 	done := g.ended()
 	root := filepath.Join(g.home, "repos", "Orders-Mart")
-	if done.State != "done" || len(done.Found) != 1 || done.Found[0].Root != root || done.Found[0].Rel != "." {
+	if done.State != "done" || len(done.Found) != 1 || done.Found[0].Root != root || done.Found[0].Rel != "." || done.NoBranch != "" {
 		t.Fatalf("done = %+v", done)
 	}
 	if got := gitclonetest.Git(t, root, "symbolic-ref", "--short", "HEAD"); got != "release" {
@@ -236,9 +237,13 @@ func TestDownloadWithSeveralOrNoProjects(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			gitclonetest.Use(t, gitclonetest.Serve, gitclonetest.Repo(t, c.files...))
 			g := newGCPTest(t, nil)
+			g.repos[0].Branch = "gone"
 			g.list()
 			g.start("orders", "~/orders", "SSH")
 			v := g.ended()
+			if v.NoBranch != "gone" {
+				t.Errorf("the branch it doesn't have = %q", v.NoBranch)
+			}
 			var rel []string
 			for _, f := range v.Found {
 				rel = append(rel, f.Rel)
@@ -407,7 +412,11 @@ func TestDownloadNeedsSignIn(t *testing.T) {
 		t.Errorf("refused = %+v", v)
 	}
 	// A step is run by its place in the list; there is no other command.
-	for _, body := range []string{`{"id":1,"step":7}`, `{"id":1,"step":-1}`, `{"id":2,"step":0}`, `{"id":1,"step":1,"command":"rm"}`} {
+	if v.Steps[1].Command != "" {
+		t.Errorf("step 1 has a command: %+v", v.Steps[1])
+	}
+	for _, body := range []string{fmt.Sprintf(`{"id":%d,"step":%d}`, v.ID, len(v.Steps)), fmt.Sprintf(`{"id":%d,"step":-1}`, v.ID),
+		fmt.Sprintf(`{"id":%d,"step":0}`, v.ID+1), fmt.Sprintf(`{"id":%d,"step":1,"command":"echo no"}`, v.ID)} {
 		if code, _ := g.status("POST", "/api/gcp/signin", body); code != refused() {
 			t.Errorf("sign-in %s: %d", body, code)
 		}

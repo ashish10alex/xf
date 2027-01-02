@@ -3,7 +3,7 @@
 // a Google Cloud project, then the download, which the server does
 // (fromgcp.go). S.gcp is its state, null while the projects show.
 
-import { S, get, goToProject, hooks, post, projectURL, redraw, say, takeSetup } from './state.js';
+import { S, carry, get, goToProject, hooks, post, projectURL, redraw, say, takeSetup } from './state.js';
 import { showStepTerm } from './errors-tab.js';
 
 // setupKey names the projects page's own setup list and terminal to the
@@ -223,7 +223,7 @@ export function takeClone(v) {
   if (was && v.state && (v.id < was.id || v.id === was.id && v.seq <= was.seq)) return;
   g.clone = v.state ? v : null;
   if (!g.clone) return;
-  if (v.state === 'failed' && v.kind === 'cancelled') { clearClone(); say('download cancelled: what it had written is removed'); return; }
+  if (v.state === 'failed' && v.kind === 'cancelled' && !v.left) { clearClone(); say('download cancelled: what it had written is removed'); return; }
   if (v.state === 'done' && v.id === g.mine && v.found && v.found.length === 1 && !g.opening) openProject(v.found[0].root);
 }
 
@@ -255,6 +255,9 @@ export async function signIn(i) {
   try { showStepTerm(await post('/api/gcp/signin', { id: S.gcp.clone.id, step: i, term: S.termId })); } catch (e) { say(e.message); }
 }
 
+// branchNote says that the branch Dataform reads wasn't there to check out.
+export const branchNote = (c) => `the Git repository has no branch ${c.noBranch}, which Dataform reads: this is its default branch`;
+
 // openProject opens the project at root, downloaded or here already; plain
 // opens a download with no Dataform project as a folder.
 export async function openProject(root, plain) {
@@ -267,6 +270,7 @@ export async function openProject(root, plain) {
   try {
     const { key } = await post('/api/gcp/open', { root, plain: !!plain, project: c ? c.project : g.list.project, location: r.location, name: r.name });
     if (c) await post('/api/gcp/clone/clear', { id: c.id }).catch(() => {});
+    if (c && c.noBranch) carry(branchNote(c));
     if (plain) goToProject(key);
     else location.href = projectURL(key) + '&from=google-cloud';
   } catch (e) { g.opening = ''; g.err = e.message; redraw(); }

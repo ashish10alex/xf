@@ -48,9 +48,9 @@ Started outside any project with none opened yet, xf web starts on that list, wi
 It first shows the setup steps left that it needs: Git, the Google Cloud CLI and a Google sign-in.
 Then type or accept the Google Cloud project, and it lists the project's Dataform repositories, for which your account needs `dataform.repositories.list` (in *Dataform Viewer*).
 Pick one, check the folder it will be saved to (`~/repos/<name>`, or type another), and *Download and open*.
-xf web downloads it with `git clone` and the Git sign-in your computer has, and checks out the branch Dataform reads.
+xf web downloads it with `git clone` and the Git sign-in your computer has, and checks out the branch Dataform reads, or the default one, saying so, when the Git repository doesn't have it.
 If the Git host refuses, it says how to sign in to that one, over HTTPS or SSH, then *Try again*.
-A folder that exists is never written to, and a download that fails or is cancelled leaves nothing behind.
+A folder that exists is never written to, and a download that fails or is cancelled is removed; if that can't be done, the page says where it is.
 A repository already among xf's projects opens from where it is, and one that isn't connected to Git can't be downloaded: the page links to it in the console.
 When the project has compiled, xf web asks once where its prod is, suggesting the repository's release configurations.
 It works only in a browser on the computer xf web runs on ([why](adr/0058-xf-web-downloads-a-repository-from-google-cloud.md)).

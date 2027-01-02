@@ -71,7 +71,9 @@ var signs = []struct {
 		`invalid username or (?:password|token)|http basic: access denied`)},
 	{NoAccess, anyOf(`returned error: 40[34]|repository not found|^fatal: repository '.*' not found|does not appear to be a git repository|` +
 		`project you were looking for could not be found|don't have permission to view|permission to \S+ denied|` +
-		`repository does not exist|does not exist or you do not have (?:access|permission)|may not have access to this repository|enforced saml sso`)},
+		`repository does not exist|does not exist or you do not have (?:access|permission)|may not have access to this repository|enforced saml sso|` +
+		`not allowed to download code from this project|not permitted to access this repository|you need the git '\w+' permission|` +
+		`^(?:remote: )?unauthorized\.?$`)},
 	{Certificate, anyOf(`ssl certificate|certificate verif|certificate subject name|unable to get local issuer|sec_e_untrusted_root|sec_e_wrong_principal|cert_e_|crypt_e_`)},
 	{Offline, anyOf(`could not resolve|name resolution|failed to connect|couldn't connect|connect to host|connection (?:timed out|refused|reset|closed|aborted)|` +
 		`timed out|operation too slow|network is unreachable|no route to host|kex_exchange_identification|closed by remote host|` +

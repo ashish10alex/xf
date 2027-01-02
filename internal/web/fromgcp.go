@@ -443,11 +443,15 @@ type cloneView struct {
 	// folder, absolute.
 	Found []foundProject `json:"found,omitempty"`
 	Root  string         `json:"root,omitempty"`
+	// NoBranch is the branch Dataform reads when the Git repository doesn't
+	// have it, and its default one was checked out.
+	NoBranch string `json:"noBranch,omitempty"`
 	// Kind is why it failed (gitclone.Kind, or "folder"), Text says so, and
-	// Output is git's own words.
+	// Output is git's own words. Left says some of it couldn't be removed.
 	Kind   string `json:"kind,omitempty"`
 	Text   string `json:"text,omitempty"`
 	Output string `json:"output,omitempty"`
+	Left   bool   `json:"left,omitempty"`
 	// Steps sign Git in to the host, which Host is.
 	Host  string          `json:"host,omitempty"`
 	Steps []gitclone.Step `json:"steps,omitempty"`
@@ -648,12 +652,12 @@ func (g *gcpFlow) goingLocked(repo dataformapi.RepositoryGit) *cloneStart {
 // download runs c to its end.
 func (g *gcpFlow) download(ctx context.Context, c *gcpClone, home string) {
 	defer c.cancel()
-	err := gitclone.Clone(ctx, gitclone.Options{URL: c.url, Dir: c.dir, Branch: c.repo.Branch,
+	asked, err := gitclone.Clone(ctx, gitclone.Options{URL: c.url, Dir: c.dir, Branch: c.repo.Branch,
 		Progress: func(p gitclone.Progress) { g.update(c, func(v *cloneView) { v.Progress = p }) }})
 	if err != nil {
 		f := g.failure(err, c, home)
 		g.update(c, func(v *cloneView) {
-			v.State, v.Kind, v.Text, v.Output, v.Steps, v.Other = "failed", f.Kind, f.Text, f.Output, f.Steps, f.Other
+			v.State, v.Kind, v.Text, v.Output, v.Left, v.Steps, v.Other = "failed", f.Kind, f.Text, f.Output, f.Left, f.Steps, f.Other
 		})
 	} else {
 		found := g.projectsIn(c.dir, home)
@@ -664,7 +668,12 @@ func (g *gcpFlow) download(ctx context.Context, c *gcpClone, home string) {
 				_, _ = g.s.cfg.Add(f.Root, backend.Dataform)
 			}
 		}
-		g.update(c, func(v *cloneView) { v.State, v.Found, v.Root = "done", found, c.dir })
+		g.update(c, func(v *cloneView) {
+			v.State, v.Found, v.Root = "done", found, c.dir
+			if !asked {
+				v.NoBranch = c.repo.Branch
+			}
+		})
 	}
 	close(c.done)
 	g.s.exit.runEnded() // nothing of c's holds auto-exit off now
@@ -697,7 +706,7 @@ func (g *gcpFlow) failure(err error, c *gcpClone, home string) cloneView {
 		return cloneView{Kind: "folder", Text: err.Error()}
 	}
 	v := cloneView{Kind: string(f.Kind), Text: f.Message, Output: f.Output}
-	if f.Left != "" {
+	if v.Left = f.Left != ""; v.Left {
 		v.Text += " xf couldn't remove all of what it had written: look in " + frontend.ShortPath(home, f.Left) + "."
 	}
 	switch f.Kind {

@@ -36,11 +36,12 @@ type Options struct {
 // Clone downloads a repository into a folder it makes, with one branch checked
 // out. It fails with a *TakenError or an error about the folder before git
 // runs, or with a *Failure, having removed what it wrote and nothing else. It
-// never asks for anything: git and ssh fail where they would.
-func Clone(ctx context.Context, o Options) error {
+// never asks for anything: git and ssh fail where they would. asked is false
+// when Branch names one the remote doesn't have, and its own was taken.
+func Clone(ctx context.Context, o Options) (asked bool, err error) {
 	dir, err := claimFolder(o.Dir)
 	if err != nil {
-		return err
+		return false, err
 	}
 	g := newGit(ctx)
 	out := &output{progress: o.Progress}
@@ -51,7 +52,7 @@ func Clone(ctx context.Context, o Options) error {
 		"clone", "--no-checkout", "--progress", "--origin", "origin", "--", o.URL.String(), o.Dir)
 	downloaded := err == nil
 	if downloaded {
-		err = g.checkout(ctx, o.Dir, o.Branch, out)
+		asked, err = g.checkout(ctx, o.Dir, o.Branch, out)
 	}
 	if err != nil {
 		f := explain(ctx, o.URL, out.text(), err)
@@ -61,28 +62,41 @@ func Clone(ctx context.Context, o Options) error {
 		if dir.remove() != nil {
 			f.Left = o.Dir
 		}
-		return f
+		return false, f
 	}
-	return nil
+	return asked, nil
 }
 
 // checkout writes out the files of branch when the remote has it, else of the
-// remote's own. A repository with no commits has none.
-func (g git) checkout(ctx context.Context, dir, branch string, out *output) error {
-	if branchRE.MatchString(branch) {
-		there, err := g.has(ctx, dir, "refs/remotes/origin/"+branch)
+// remote's own, when asked is false unless branch is "". A repository with no
+// commits has no files. Refs are named in full, as a tag may have a branch's
+// name.
+func (g git) checkout(ctx context.Context, dir, branch string, out *output) (asked bool, err error) {
+	asked = branch == ""
+	if g.branchName(ctx, dir, branch) {
+		asked, err = g.has(ctx, dir, "refs/remotes/origin/"+branch)
 		if err != nil {
-			return err
+			return false, err
 		}
-		head, _ := g.command(ctx, dir, "symbolic-ref", "--quiet", "--short", "HEAD").Output() // fails on a detached HEAD
-		if there && strings.TrimSpace(string(head)) != branch {
-			return g.run(ctx, dir, out, "switch", "--progress", "--track", "origin/"+branch)
+		head, _ := g.command(ctx, dir, "symbolic-ref", "--quiet", "HEAD").Output() // fails on a detached HEAD
+		if asked && strings.TrimSpace(string(head)) != "refs/heads/"+branch {
+			return true, g.run(ctx, dir, out, "switch", "--progress", "--create", branch, "--track", "refs/remotes/origin/"+branch)
 		}
 	}
 	if commits, err := g.has(ctx, dir, "HEAD"); err != nil || !commits {
-		return err
+		return asked, err
 	}
-	return g.run(ctx, dir, out, "checkout", "--progress")
+	return asked, g.run(ctx, dir, out, "checkout", "--progress")
+}
+
+// branchName says whether git takes name as a branch's, as it is: not HEAD, an
+// option, or one of its short ways to say another, which it would print.
+func (g git) branchName(ctx context.Context, dir, name string) bool {
+	if name == "" || strings.ContainsFunc(name, isControl) {
+		return false
+	}
+	out, err := g.command(ctx, dir, "check-ref-format", "--branch", name).Output()
+	return err == nil && strings.TrimRight(string(out), "\r\n") == name
 }
 
 // has says whether ref names a commit.
@@ -94,8 +108,6 @@ func (g git) has(ctx context.Context, dir, ref string) (bool, error) {
 	}
 	return err == nil, err
 }
-
-var branchRE = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._/+@#=-]*$`)
 
 // dropped are the variables that would have git work in another repository,
 // ask in a window, or print the headers it signs in with.
@@ -145,13 +157,12 @@ func scrubbed() []string {
 }
 
 // userConfig is a setting of the user's own Git, "" when unset. It is read in
-// no repository, whose settings are for that one alone: xf may have been
-// started in one, and the temporary folder may be in one, so GIT_DIR names one
-// that isn't there.
+// no repository, whose settings are for that one alone, and may be another
+// user's in a shared temporary folder: GIT_DIR is a place where none can be.
 func userConfig(ctx context.Context, args ...string) string {
 	cmd := cmdrun.Command(ctx, "git", append([]string{"config"}, args...)...)
 	cmd.Dir = os.TempDir()
-	cmd.Env = append(scrubbed(), "GIT_DIR=xf-no-repository")
+	cmd.Env = append(scrubbed(), "GIT_DIR="+os.DevNull)
 	out, err := cmd.Output()
 	if err != nil {
 		return ""

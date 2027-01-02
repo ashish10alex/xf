@@ -25,6 +25,11 @@ func TestExplain(t *testing.T) {
 		{true, "ERROR: Repository not found." + lost, NoAccess},
 		{true, "remote: \nremote: ========\nremote: \nremote: ERROR: The project you were looking for could not be found or you don't have permission to view it.\nremote: \nremote: ========\nremote: " + lost, NoAccess},
 		{true, "ERROR: The 'acme' organization has enabled or enforced SAML SSO. To access this repository, you must use the HTTPS remote with a personal access token or SSH with an SSH key and passphrase that has been authorized for this organization." + lost, NoAccess},
+		{true, "remote: \nremote: ERROR: You are not allowed to download code from this project.\nremote: " + lost, NoAccess},
+		{true, "Unauthorized" + lost, NoAccess},
+		{true, "remote: Unauthorized" + lost, NoAccess},
+		{false, "remote: You are not permitted to access this repository.\nfatal: the remote end hung up unexpectedly", NoAccess},
+		{true, "remote: TF401027: You need the Git 'GenericRead' permission to perform this action. Details: identity 'x', scope 'repository'." + lost, NoAccess},
 		{true, "fatal: '/srv/b.git' does not appear to be a git repository" + lost, NoAccess},
 		// A host that hangs up without a word may have meant that too.
 		{true, "Cloning into '/x/disk full'..." + lost, NoAccess},
@@ -32,6 +37,8 @@ func TestExplain(t *testing.T) {
 		{false, "fatal: could not read Username for 'https://github.com': terminal prompts disabled", SignIn},
 		{false, "remote: HTTP Basic: Access denied. If a password was provided for Git authentication, the password was incorrect.\nfatal: Authentication failed for 'https://gitlab.com/a/b.git/'", SignIn},
 		{false, "git-credential-x get: git-credential-x: command not found\nfatal: could not read Username for 'https://git.example': terminal prompts disabled", SignIn},
+		{false, "remote: Unauthorized\nfatal: Authentication failed for 'https://git.example/a/b/'", SignIn},
+		{false, "fatal: unable to access 'https://git.example/a/b/': The requested URL returned error: 401 Unauthorized", SignIn},
 		{true, "git@github.com: Permission denied (publickey)." + lost, SignIn},
 		{true, "Load key \"/home/x/.ssh/id_rsa\": Permission denied\ngit@github.com: Permission denied (publickey)." + lost, SignIn},
 		{true, "Received disconnect from 192.0.2.1 port 22:2: Too many authentication failures\nDisconnected from 192.0.2.1 port 22" + lost, SignIn},
@@ -70,6 +77,7 @@ func TestExplain(t *testing.T) {
 		{false, "error: unable to create file a: Permission denied", Permission},
 		{false, "error: invalid path 'aux.sql'", FileName},
 		{false, "error: unable to create file a/b: Filename too long", FileName},
+		{false, "remote: Unauthorized use of this host is logged.\nfatal: bad object", Other},
 		{false, "git: 'remote-https' is not a git command. See 'git --help'.", Other},
 	} {
 		raw := "https://git.example/a/b"

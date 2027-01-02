@@ -130,9 +130,11 @@ function Clone({ g, c }) {
   if (!found.length) {
     return html`<div class="gcp-box" role="status"><p><b>${c.name} is downloaded, but it has no Dataform project.</b></p>
       <p>xf found no workflow_settings.yaml or dataform.json in it. It may be on another branch. The download stays in <code>${c.folder}</code>.</p>
+      ${c.noBranch && html`<p>Note: ${gcp.branchNote(c)}.</p>`}
       <button type="button" class="run-btn" ref=${main} disabled=${!!g.opening} onClick=${() => gcp.openProject(c.root, true)}>Open it as a folder</button></div>`;
   }
   return html`<div class="gcp-box"><p role="status"><b>${c.name} is downloaded</b> <span class="dim">to ${c.folder}</span></p>
+    ${c.noBranch && html`<p>Note: ${gcp.branchNote(c)}.</p>`}
     ${found.length > 1 && html`<p>It has ${found.length} Dataform projects. Which one do you want to open?</p>`}
     ${found.map((f, i) => html`<div class="gcp-row" key=${f.root}><code>${f.rel === '.' ? f.path : f.rel}</code>
       <button type="button" class="run-btn" ref=${i === 0 ? main : undefined} disabled=${!!g.opening} onClick=${() => gcp.openProject(f.root)}>${g.opening === f.root ? 'opening…' : 'Open'}</button></div>`)}</div>`;

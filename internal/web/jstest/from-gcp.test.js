@@ -202,6 +202,34 @@ test('a cancelled download goes back to the list', () => {
   assert.match(S.flash, /cancelled/);
 });
 
+test('a cancelled download that left files behind says where', () => {
+  S.setup = { unfinished: false, steps: [], seq: 1 };
+  S.gcp = flow({ clone: clone(), list: list([repo('orders')]) });
+  gcp.takeClone(clone({ seq: 2, state: 'failed', kind: 'cancelled', left: true, text: 'look in ~/repos/orders' }));
+  assert.equal(gcp.shown(), 'clone');
+  assert.match(S.gcp.clone.text, /look in/);
+  assert.equal(S.flash, '');
+});
+
+test('the page a download opens on says that Dataform\'s branch was missing', async () => {
+  const kept = {}, origSession = globalThis.sessionStorage, origLocation = globalThis.location;
+  globalThis.sessionStorage = { getItem: (k) => kept[k] || null, setItem: (k, v) => { kept[k] = v; }, removeItem: (k) => { delete kept[k]; } };
+  globalThis.location = { href: '', search: '' };
+  try {
+    answers['/api/gcp/open'] = { key: 'orders' };
+    const done = { seq: 2, state: 'done', found: [{ root: 'r', rel: '.' }] };
+    S.gcp = flow({ clone: clone(), mine: 1 });
+    gcp.takeClone(clone(done));
+    await settle();
+    assert.match(location.href, /orders/);
+    assert.deepEqual(Object.values(kept), []);
+    S.gcp = flow({ clone: clone(), mine: 1 });
+    gcp.takeClone(clone({ ...done, noBranch: 'dev' }));
+    await settle();
+    assert.match(Object.values(kept).join(), /no branch dev/);
+  } finally { globalThis.sessionStorage = origSession; globalThis.location = origLocation; }
+});
+
 test('a project opened from it is asked where prod lives, once it compiles cleanly', async () => {
   S.mode = 'project';
   S.askProd = true;
