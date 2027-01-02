@@ -156,9 +156,9 @@ func xfRun(ctx context.Context, ra runArgs) (int, error) {
 	if ra.deferOn {
 		switch {
 		case name == backend.Dataform && !settings.IsSet(config.KeyProdCompilerOptions):
-			return 0, fmt.Errorf("--defer needs %s, the compile flags that name prod's tables (e.g. --default-database=acme-prod): xf config --set %s=…, or \"\" when the default targets are prod", config.KeyProdCompilerOptions, config.KeyProdCompilerOptions)
+			return 0, fmt.Errorf("--defer needs %s, the compile flags that name prod's tables (e.g. --default-database=acme-prod): run xf init, or set it in .xf/config.json (\"\" when the default targets are prod)", config.KeyProdCompilerOptions)
 		case name == backend.DBT && settings.DbtProdTarget == "":
-			return 0, fmt.Errorf("--defer needs %s, the profile target that builds prod (e.g. prod): xf config --set %s=prod", config.KeyDbtProdTarget, config.KeyDbtProdTarget)
+			return 0, fmt.Errorf("--defer needs %s, the profile target that builds prod (e.g. prod): set it in .xf/config.json", config.KeyDbtProdTarget)
 		}
 	}
 	b, err := openBackend(name, root, settings)

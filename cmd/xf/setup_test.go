@@ -279,3 +279,24 @@ func TestImpactWithAnExpiredLogin(t *testing.T) {
 		t.Errorf("the checklist doesn't say how to sign in:\n%s", text)
 	}
 }
+
+// An expired login stops a dbt project's check on BigQuery too.
+func TestDbtImpactWithAnExpiredLogin(t *testing.T) {
+	root := dbtProject(t, "bigquery")
+	adc := filepath.Join(t.TempDir(), "adc.json")
+	if err := os.WriteFile(adc, []byte(`{"type":"authorized_user","client_id":"id","client_secret":"secret","refresh_token":"expired"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(gcpauth.EnvFile, adc)
+	target := project.Target{Database: "p", Schema: "shop", Name: "orders"}
+	g := project.NewGraph([]*project.Action{{ID: target.ID(), Target: target, Kind: project.KindTable, Query: "select 1 as id"}})
+	res := &changes.Result{BaseRef: "origin/master", MergeBase: "abc1234", HeadRef: "feat",
+		Diff: changes.Diff{Changed: []changes.Changed{{ID: target.ID(), Type: "table", Reasons: []changes.Reason{changes.ReasonSQL}}}}}
+	pw := newProjectWarehouse(root, "", nil)
+	pw.bq = func(context.Context) (warehouse.Warehouse, error) { return expiredBQ{}, nil }
+	refused := func(context.Context, string, string, string) (*warehouse.Check, error) { return nil, errExpired }
+	report, err := dbtImpact(pw, refused, newDbtTargets(dbtBackendForTest(""), root, nil))(t.Context(), engine.ImpactRequest{}, res, g, func(impact.Progress) {})
+	if report != nil || !errors.Is(err, warehouse.ErrAuth) || !strings.Contains(err.Error(), gcpauth.AuthHint()) {
+		t.Fatalf("got %+v, %v", report, err)
+	}
+}

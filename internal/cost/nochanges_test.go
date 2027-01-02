@@ -44,6 +44,15 @@ func TestNothingChangedOnTheDefaultBranchIsNotAPass(t *testing.T) {
 	if err := json.Unmarshal(raw, &out); err != nil || out.NoChanges != onMain || out.Actions == nil || len(out.Actions) != 0 {
 		t.Errorf("JSON %s, %v", raw, err)
 	}
+	gate := Options{Threshold: 1 << 40}
+	if !r.HasGate(gate) {
+		t.Fatal("no gate")
+	}
+	for name, out := range map[string]string{"gate": GateLine(r, gate), "text": Text(r, gate), "markdown": Markdown(r, gate)} {
+		if strings.Contains(out, "passed") || strings.Contains(out, "Total scanned") {
+			t.Errorf("%s:\n%s", name, out)
+		}
+	}
 
 	// A branch that changes nothing with a query says what it did.
 	if line, verdict := Summary(run(false), Options{}); !strings.HasPrefix(line, "Nothing to estimate") || verdict != VerdictOK {
