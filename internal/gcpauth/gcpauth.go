@@ -134,8 +134,15 @@ func AuthHintFor(gcloudInstalled bool) string {
 }
 
 // AuthHint returns sign-in guidance for the current environment (CI vs local,
-// and whether gcloud is on PATH).
-func AuthHint() string { return AuthHintForEnv(InCI(os.Getenv), GcloudFound()) }
+// and whether gcloud is on PATH). While $GOOGLE_APPLICATION_CREDENTIALS names
+// a file of the user's own, a gcloud login writes one that nothing reads.
+func AuthHint() string {
+	inCI := InCI(os.Getenv)
+	if !inCI && envNamesOwnFile() {
+		return "check $" + EnvFile
+	}
+	return AuthHintForEnv(inCI, GcloudFound())
+}
 
 // reauthText is the value that says an account must sign in again.
 const reauthText = "(reauthentication required)"
@@ -252,12 +259,17 @@ func sourceFile() (path, from string) {
 	if f := os.Getenv(EnvFile); f != "" {
 		return f, "$" + EnvFile
 	}
+	return gcloudFile(), "gcloud's default file"
+}
+
+// gcloudFile is the file a gcloud login writes.
+func gcloudFile() string {
 	const name = "application_default_credentials.json"
 	if runtime.GOOS == "windows" {
-		return filepath.Join(os.Getenv("APPDATA"), "gcloud", name), "gcloud's default file"
+		return filepath.Join(os.Getenv("APPDATA"), "gcloud", name)
 	}
 	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".config", "gcloud", name), "gcloud's default file"
+	return filepath.Join(home, ".config", "gcloud", name)
 }
 
 // OwnFile is the credential file a gcloud login wouldn't mend, and where its
@@ -414,11 +426,20 @@ func (a ADC) IsUserCredential() bool {
 
 // OwnFile reports whether a comes from a file that a gcloud login doesn't
 // write or wouldn't replace, so one that fails is mended there: a key or a
-// federation file, or one $GOOGLE_APPLICATION_CREDENTIALS names that can't
-// be read.
+// federation file, or any that $GOOGLE_APPLICATION_CREDENTIALS names other
+// than gcloud's own.
 func (a ADC) OwnFile() bool {
-	return !a.IsUserCredential() || a.Type == "" && a.SourceFrom == "$"+EnvFile
+	return !a.IsUserCredential() || a.SourceFrom == "$"+EnvFile && !isGcloudFile(a.Source)
 }
+
+// envNamesOwnFile reports whether $GOOGLE_APPLICATION_CREDENTIALS names a
+// file that a gcloud login doesn't write.
+func envNamesOwnFile() bool {
+	path := os.Getenv(EnvFile)
+	return path != "" && !isGcloudFile(path)
+}
+
+func isGcloudFile(path string) bool { return filepath.Clean(path) == gcloudFile() }
 
 // Rows are a's rows in the project info and in xf config --auth: a label,
 // a value and a note each. dbt adds that dbt itself signs in its own way.

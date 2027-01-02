@@ -449,7 +449,11 @@ func BuildPipeline(r *Report, l Ledger) []PipelineStep {
 		}
 	}
 	if len(verdictStatParts) == 0 {
-		verdictStatParts = append(verdictStatParts, "all clear")
+		stat := "all clear"
+		if r.NoChanges != "" {
+			stat = "nothing to check"
+		}
+		verdictStatParts = append(verdictStatParts, stat)
 	}
 	verdictStat := strings.Join(verdictStatParts[:min(len(verdictStatParts), 3)], " · ")
 
@@ -468,6 +472,10 @@ func BuildPipeline(r *Report, l Ledger) []PipelineStep {
 		verdictBadge = "Incomplete check"
 		verdictTone = "warn"
 		verdictBody = "Marked **Unknown** because at least one model or its downstream readers could not be fully checked."
+	case "none":
+		verdictBadge = "Nothing to check"
+		verdictTone = "muted"
+		verdictBody = r.NoChanges
 	default:
 		verdictBadge = "All clear"
 		verdictTone = "ok"
@@ -505,7 +513,7 @@ func ledgerVerdict(r *Report, l Ledger) string {
 			SeverityLow:      "ok",
 		}[l.Verdict]
 	}
-	if (v == "ok" || v == "") && (len(UncheckedFailures(r)) > 0 || len(PartiallyChecked(r)) > 0) {
+	if (v == "ok" || v == "") && (l.NoneChecked || len(UncheckedFailures(r)) > 0 || len(PartiallyChecked(r)) > 0) {
 		v = "unknown"
 	}
 	return cmp.Or(v, "ok")

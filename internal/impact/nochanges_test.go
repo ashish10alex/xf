@@ -3,6 +3,7 @@ package impact
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -49,6 +50,11 @@ func TestNothingChangedOnTheDefaultBranchIsNotAPass(t *testing.T) {
 	}
 	if d := pageData(r); d.Verdict != "none" || d.Summary == "" || len(d.Rows) != 0 {
 		t.Errorf("page %+v", d)
+	}
+	steps := BuildPipeline(r, BuildLedger(r))
+	if last := fmt.Sprintf("%+v", steps[len(steps)-1]); !strings.Contains(last, "Nothing to check") || !strings.Contains(last, onMain) ||
+		strings.Contains(last, "lear") || strings.Contains(last, "OK") {
+		t.Errorf("pipeline ends %s", last)
 	}
 }
 

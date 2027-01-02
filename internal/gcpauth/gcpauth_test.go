@@ -50,8 +50,25 @@ func fakeGoogle(t *testing.T, email string) *httptest.Server {
 // writeCreds makes file the Application Default Credentials.
 func writeCreds(t *testing.T, file map[string]string) string {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "creds.json")
+	return writeCredsAt(t, filepath.Join(t.TempDir(), "creds.json"), file)
+}
+
+// writeLogin is writeCreds with the file where gcloud's login writes it.
+func writeLogin(t *testing.T, file map[string]string) string {
+	t.Helper()
+	home := t.TempDir()
+	for _, k := range []string{"HOME", "USERPROFILE", "APPDATA"} {
+		t.Setenv(k, home)
+	}
+	return writeCredsAt(t, gcloudFile(), file)
+}
+
+func writeCredsAt(t *testing.T, path string, file map[string]string) string {
+	t.Helper()
 	data, _ := json.Marshal(file)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +101,7 @@ func TestADCUserLogin(t *testing.T) {
 
 func TestADCExpiredLogin(t *testing.T) {
 	srv := fakeGoogle(t, "")
-	path := writeCreds(t, map[string]string{
+	path := writeLogin(t, map[string]string{
 		"type": "authorized_user", "client_id": "id", "client_secret": "secret", "refresh_token": "stale",
 		"token_uri": srv.URL + "/token",
 	})
@@ -165,7 +182,7 @@ func TestGcloud(t *testing.T) {
 
 func TestADCNeedsReauthentication(t *testing.T) {
 	srv := fakeGoogle(t, "")
-	writeCreds(t, map[string]string{
+	writeLogin(t, map[string]string{
 		"type": "authorized_user", "client_id": "id", "client_secret": "secret", "refresh_token": "rapt",
 		"token_uri": srv.URL + "/token",
 	})
@@ -391,7 +408,28 @@ func TestMissingCredentialsFile(t *testing.T) {
 			t.Errorf("row %q", row)
 		}
 	}
-	if (ADC{Error: "no Application Default Credentials"}).OwnFile() || (ADC{Type: "authorized_user", SourceFrom: "$" + EnvFile}).OwnFile() {
-		t.Error("a user's login counts as a file of their own")
+	if (ADC{Error: "no Application Default Credentials"}).OwnFile() || (ADC{Type: "authorized_user", Source: gcloudFile(), SourceFrom: "$" + EnvFile}).OwnFile() {
+		t.Error("gcloud's login counts as a file of the user's own")
+	}
+	if !(ADC{Type: "authorized_user", Source: filepath.Join(t.TempDir(), "login.json"), SourceFrom: "$" + EnvFile}).OwnFile() {
+		t.Error("a login kept elsewhere counts as gcloud's")
+	}
+}
+
+// A login is only offered when it writes the file that is read.
+func TestAuthHintFollowsTheCredentialsFile(t *testing.T) {
+	for _, k := range []string{"CI", "GITHUB_ACTIONS", "GITLAB_CI"} {
+		t.Setenv(k, "")
+	}
+	login := AuthHintForEnv(false, GcloudFound())
+	for path, want := range map[string]string{
+		"":                                     login,
+		gcloudFile():                           login,
+		filepath.Join(t.TempDir(), "key.json"): "check $" + EnvFile,
+	} {
+		t.Setenv(EnvFile, path)
+		if got := AuthHint(); got != want {
+			t.Errorf("with %q: %q, want %q", path, got, want)
+		}
 	}
 }

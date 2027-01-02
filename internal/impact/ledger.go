@@ -102,6 +102,8 @@ type Ledger struct {
 	ReadersTotal int
 	// Hidden is how many rows Attention left out.
 	Hidden int
+	// NoneChecked says there are rows, and none of them was checked.
+	NoneChecked bool
 
 	every []LedgerReader // Readers before the cap
 }
@@ -926,6 +928,7 @@ func BuildLedger(r *Report) Ledger {
 	failedUnchecked := len(UncheckedFailures(r))
 	partial := len(PartiallyChecked(r))
 	compared := len(rows) - unchecked
+	l.NoneChecked = unchecked > 0 && compared == 0
 	switch {
 	case r.NoChanges != "" && len(rows) == 0:
 		l.Summary = r.NoChanges
@@ -941,6 +944,8 @@ func BuildLedger(r *Report) Ledger {
 		l.Summary = fmt.Sprintf("Couldn't check %s.", plural(failedUnchecked, "changed model"))
 	case failedUnchecked > 0:
 		l.Summary = fmt.Sprintf("Nothing to fix in %s; %d couldn't be checked.", plural(compared, "checked model"), failedUnchecked)
+	case l.NoneChecked: // none can be, so none failed, but none passed either
+		l.Summary = fmt.Sprintf("Nothing was checked: %s can't be compared with a table.", plural(unchecked, "changed model"))
 	case partial > 0:
 		l.Summary = fmt.Sprintf("Nothing to fix in checked columns; types of %s couldn't be checked.", plural(partial, "model"))
 	default:

@@ -1,5 +1,7 @@
 bin/
 dist/
+/xf
+/xf.exe
 node_modules/
 *.vsix
 __pycache__/

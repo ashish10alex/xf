@@ -573,13 +573,24 @@ func TestLedgerSummaryForUncheckedFailuresAndPermanentReasons(t *testing.T) {
 			wantVerdict: "unknown",
 		},
 		{
-			name: "only permanent unchecked keeps Nothing to fix",
+			name: "only models that can't be checked is no pass",
 			report: &Report{
 				Against:   []string{"prod"},
 				Unchecked: []Unchecked{{Table: "prod.marts.ops", Reason: "operation: a dry run of a script has no schema"}},
 			},
-			wantSummary: "Nothing to fix.",
+			wantSummary: "Nothing was checked: 1 changed model can't be compared with a table.",
 			wantContext: "1 model not checked",
+			wantVerdict: "unknown",
+		},
+		{
+			name: "a model that can't be checked next to a checked one",
+			report: &Report{
+				Against:   []string{"prod"},
+				Safe:      []Table{{Table: "prod.marts.a", Type: "table"}},
+				Unchecked: []Unchecked{{Table: "prod.marts.ops", Reason: "operation: a dry run of a script has no schema"}},
+			},
+			wantSummary: "Nothing to fix.",
+			wantContext: "1 model compared with prod tables in `prod` · 1 not checked",
 			wantVerdict: "ok",
 		},
 		{
