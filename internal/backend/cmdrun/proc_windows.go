@@ -23,6 +23,9 @@ func isolate(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW | windows.CREATE_SUSPENDED}
 }
 
+// detach has nothing to add: isolate's hidden console isn't xf's.
+func detach(*exec.Cmd) {}
+
 // processTree is a Job Object holding a process and every process it
 // starts, which is killed when the job is.
 type processTree struct {

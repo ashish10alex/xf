@@ -414,6 +414,16 @@ func (p *projectState) cost(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, costViewOf(rep, req.API, usdPerTiB))
 }
 
+// prodAsk says whether the project has yet to say where prod lives, for a
+// page on one just opened from Google Cloud (fromgcp.go).
+func (p *projectState) prodAsk(w http.ResponseWriter, _ *http.Request) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	writeJSON(w, struct {
+		Ask bool `json:"ask"`
+	}{p.askProdLocked()})
+}
+
 // prod answers the prodCompilerOptions prompt: options to compile with
 // and save, Default to save that the default targets are prod, or Dismiss
 // to check against the defaults this time.

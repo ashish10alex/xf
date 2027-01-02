@@ -14,6 +14,12 @@ func isolate(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 }
 
+// detach also takes the run off xf's terminal: in a session of its own it has
+// none to ask on. Its process group is its own too, as isolate's is.
+func detach(cmd *exec.Cmd) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+}
+
 // processTree is a run's process group.
 type processTree struct{ pgid int }
 

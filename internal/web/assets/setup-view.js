@@ -56,14 +56,16 @@ function Step({ s, v }) {
   </li>`;
 }
 
-export function SetupList() {
+// SetupList lists the steps, under title. With keep it can't be hidden: it is
+// what the page is on (from-gcp-view.js).
+export function SetupList({ title = 'Finish setting up', keep }) {
   const v = S.setup;
-  return html`<section class="setup" aria-label="Finish setting up" onKeyDown=${ownKeys}>
+  return html`<section class="setup" aria-label=${title} onKeyDown=${keep ? undefined : ownKeys}>
     <header class="setup-head">
-      <b>Finish setting up</b>
+      <b>${title}</b>
       <span class="dim" role="status">${setupCount(v)}</span>
-      <button type="button" class="link auth-dismiss" aria-label="Hide the setup steps" title=${'Hide the steps: Setup: finish setting up, in the command palette, shows them again'}
-        onClick=${() => { S.setupDismissed = true; redraw(); }}>✕</button>
+      ${!keep && html`<button type="button" class="link auth-dismiss" aria-label="Hide the setup steps" title=${'Hide the steps: Setup: finish setting up, in the command palette, shows them again'}
+        onClick=${() => { S.setupDismissed = true; redraw(); }}>✕</button>`}
     </header>
     <ol class="setup-steps">${v.steps.map((s) => html`<${Step} key=${s.id} s=${s} v=${v} />`)}</ol>
   </section>`;

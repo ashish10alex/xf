@@ -117,8 +117,8 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer s.hub.unsubscribe(ch)
-	// pch is the project's events; nil, for a page on the projects,
-	// never sends.
+	// pch is the project's events, or the projects page's own; nil never
+	// sends.
 	var pch chan event
 	if op != nil {
 		if pch, ok = op.p.hub.subscribe(); !ok {
@@ -126,6 +126,11 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer op.p.hub.unsubscribe(pch)
+	} else if s.fromGCP(r) == "here" {
+		// The projects page's own: its setup list, terminal and download.
+		if pch, ok = s.gcp.host.hub.subscribe(); ok {
+			defer s.gcp.host.hub.unsubscribe(pch)
+		}
 	}
 	ws := upgradeWS(w, r)
 	if ws == nil {

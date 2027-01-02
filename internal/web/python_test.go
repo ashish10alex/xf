@@ -14,6 +14,7 @@ import (
 
 	"github.com/ashish10alex/xf/internal/config"
 	"github.com/ashish10alex/xf/internal/frontend"
+	"github.com/ashish10alex/xf/internal/gitclone/gitclonetest"
 	"github.com/ashish10alex/xf/internal/pyrefly"
 	"github.com/ashish10alex/xf/internal/pyrefly/pyreflytest"
 )
@@ -22,6 +23,7 @@ import (
 // for the whole binary: a test that sets them with t.Setenv can't be parallel.
 func TestMain(m *testing.M) {
 	pyreflytest.Main()
+	gitclonetest.Main()
 	for k, v := range map[string]string{"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
 		"GIT_COMMITTER_EMAIL": "t@t", "GIT_CONFIG_GLOBAL": os.DevNull, "GIT_CONFIG_NOSYSTEM": "1"} {
 		if err := os.Setenv(k, v); err != nil {

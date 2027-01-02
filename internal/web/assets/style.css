@@ -1272,6 +1272,43 @@ mark.cur { background: var(--amber); color: var(--bg); }
 .find-row.known .find-tick { border-style: dashed; opacity: 0.6; }
 .find-actions { position: sticky; bottom: -6px; display: flex; align-items: center; gap: 10px; padding: 8px 12px; margin-top: 6px;
   border-top: 1px solid var(--rule); background: var(--panel); }
+.ways { display: flex; flex-direction: column; padding: 4px 0 0; }
+.ways p { margin: 8px 14px 4px; }
+.way { display: grid; grid-template-columns: 2ch minmax(20ch, auto) minmax(0, 1fr); gap: 10px; padding: 7px 10px; font: inherit; color: var(--fg); text-align: left; background: none; border: 0; cursor: pointer; }
+.way.sel { background: var(--sel); }
+/* From Google Cloud (from-gcp-view.js) */
+.picker.gcp { gap: 10px; overflow: auto; }
+.gcp p { margin: 0; overflow-wrap: anywhere; }
+.gcp > .setup { max-height: none; }
+.gcp-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; }
+.gcp-row > .spacer { flex: 1; }
+.gcp-row .set-input { flex: 1 1 24ch; min-width: 0; }
+.gcp-row code { overflow-wrap: anywhere; min-width: 0; }
+.gcp-from > span + span::before { content: '· '; }
+.gcp-from { display: flex; flex-wrap: wrap; gap: 0 1ch; }
+.gcp-form, .gcp-box { display: flex; flex-direction: column; gap: 6px; }
+.gcp-box { padding: 10px 12px; border: 1px solid var(--rule); border-radius: 6px; background: var(--panel); }
+.gcp-box > button { align-self: flex-start; }
+.gcp-box progress { width: 100%; accent-color: var(--focus); }
+.gcp-box pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 6px 0 0; }
+.gcp .picker-list.gcp-list { flex: none; max-height: 38vh; padding: 4px 0; box-shadow: none; border-color: var(--rule); }
+.gcp .picker-list.gcp-list:focus { outline: none; border-color: var(--focus); box-shadow: 0 0 0 3px var(--focus-glow); }
+.gcp-list { display: grid; grid-template-columns: 2ch minmax(12ch, auto) auto minmax(0, 1fr); gap: 0 10px; }
+.gcp-list > .pad { grid-column: 1 / -1; }
+.gcp-repo { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; padding: 2px 10px; cursor: pointer; }
+.gcp-repo > * { overflow-wrap: anywhere; min-width: 0; }
+.gcp-repo.sel { background: var(--sel); }
+.gcp-steps { margin: 0; padding-left: 3ch; display: flex; flex-direction: column; gap: 8px; }
+.gcp-steps .gcp-row { margin-top: 4px; }
+.gcp-term .term-box { height: 34vh; }
+.gcp button:focus-visible, .gcp a:focus-visible, .gcp summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+@media (max-width: 560px) {
+  .way { grid-template-columns: 2ch minmax(0, 1fr); gap: 2px 10px; }
+  .way .dim { grid-column: 2; }
+  .gcp-list { grid-template-columns: 2ch minmax(0, 1fr) auto; }
+  .gcp-repo > :nth-child(4) { grid-column: 2 / -1; }
+  .picker.gcp { max-height: none; }
+}
 @media (max-width: 560px) {
   .find-row { grid-template-columns: 2ch 3ch minmax(0, 1fr) auto !important; }
   .find-row > .pick-root, .find-row > .pick-when { display: none; }

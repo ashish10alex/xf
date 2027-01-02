@@ -559,7 +559,12 @@ func (s *Server) termStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var p *projectState
-	if key := r.URL.Query().Get("project"); key != "" {
+	if key := r.URL.Query().Get("project"); key == gcpSetupKey {
+		if p = s.gcpHost(r, key); p == nil {
+			http.Error(w, errNotOpen.Error(), http.StatusForbidden)
+			return
+		}
+	} else if key != "" {
 		s.mu.Lock()
 		if op := s.openByKeyLocked(key); op != nil {
 			p = op.p

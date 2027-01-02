@@ -43,7 +43,9 @@ Make sure the folder xf is in is on your `PATH`, since neovim starts `xf lsp` fr
 
 ## Next step
 
-Go to your Dataform or dbt project and run either:
+If you have only used Dataform in the Google Cloud console, run `xf web` anywhere and choose *From Google Cloud*: it sets up what is missing, downloads your repository and opens it ([more](xf-web.md)).
+
+With a Dataform or dbt project on your computer, go to it and run either:
 
 ```bash
 xf web     # open the project in your browser

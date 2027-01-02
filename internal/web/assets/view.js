@@ -959,7 +959,7 @@ function HistoryList() {
 // TermBody is the terminal tab's box, which terminal.js fills with the
 // shell shown: it loads the first time the tab shows, once the list of
 // shells has come.
-function TermBody({ focused }) {
+export function TermBody({ focused }) {
   const box = useRef(null);
   useEffect(() => {
     const el = box.current;
@@ -2503,7 +2503,7 @@ function ProdPrompt() {
   };
   const errLines = p.err ? p.err.trim().split('\n').slice(0, 2).join('\n') : '';
   const empty = !prodOptionsOf(p);
-  return html`<${Modal} title="compare with prod" onClose=${() => st.answerProd(true)}>
+  return html`<${Modal} title=${p.after === 'open' ? 'where does prod live?' : 'compare with prod'} onClose=${() => st.answerProd(true)}>
     <div class="prod" tabindex="-1" onKeyDown=${key}>
       <p class="dim">The checks compare the branch with the tables this project's prod runs build. Left empty, they use its default targets: if those are dev tables, a run of the branch there hides what it drops.</p>
       <p>Where this project's prod runs build:</p>
@@ -2977,6 +2977,8 @@ function Picker({ overlay }) {
   // webOpenProjectIn says, on this page here.
   const newTab = overlay && S.openIn === 'new-tab';
   const where = (n) => (n ? 'open in a new tab' : 'open here');
+  const ways = st.choices();
+  const canGCP = S.fromGCP === 'here' && S.pickerTotal > 0;
   const list = html`<div class="picker-list">
         <div class="query">
           <span class="prompt">></span>
@@ -2999,7 +3001,7 @@ function Picker({ overlay }) {
         ${S.paths ? html`<${PathRows} />` : html`
         ${!S.picker.length && (S.pickerTotal || !S.canFind
           ? html`<div class="dim pad">${S.pickerTotal ? 'no project matches' + (S.pickerQuery ? ' · esc clears the search' : '') : 'no projects yet · type a path, e.g. ~/repos/…'}</div>`
-          : html`<div class="find-empty"><p>No projects yet.</p><${FindButton} /><p class="dim">or type the path to a Dataform or dbt project above</p></div>`)}
+          : ways.length ? html`<${Choices} ways=${ways} />` : html`<div class="find-empty"><p>No projects yet.</p><${FindButton} /><p class="dim">or type the path to a Dataform or dbt project above</p></div>`)}
         ${S.picker.map((p, i) => html`<div class=${'pick-row' + (i === S.pickerCursor ? ' sel' : '') + (afterOpen(i) ? ' after-open' : '')} style=${cols}
           ref=${(e) => { if (e && i === S.pickerCursor) scrollNearest(e); }}
           onMouseMove=${() => { if (S.pickerCursor !== i) { S.pickerCursor = i; redraw(); } }}
@@ -3047,7 +3049,7 @@ function Picker({ overlay }) {
   if (overlay) {
     return html`<div class="overlay-back" onMouseDown=${(e) => { if (e.target === e.currentTarget) { S.scratchPick = null; S.overlay = null; redraw(); } }}>
       <div class="picker picker-over">
-        <h1>switch or add a project<span class="dim">${'\u00a0· ' + (newTab ? 'in a new tab' : 'in this tab')}</span><span class="spacer"></span>${scratchBtn}</h1>
+        <h1>switch or add a project<span class="dim">${'\u00a0· ' + (newTab ? 'in a new tab' : 'in this tab')}</span><span class="spacer"></span>${canGCP && !f && !sp && html`<button class="tool" onMouseDown=${(e) => { e.preventDefault(); st.openGCP(); }}>From Google Cloud <kbd>ctrl+g</kbd></button>`}${scratchBtn}</h1>
         ${body}${footer}
       </div>
     </div>`;
@@ -3060,9 +3062,11 @@ function Picker({ overlay }) {
         : sp
         ? html`Run ad-hoc SQL outside any project. Pick a warehouse below, or press <kbd>esc</kbd> to go back to projects.`
         : S.pickerTotal && S.canFind
-        ? html`These are the projects xf has opened or found. Type a path (<code>~/…</code> or <code>/…</code>) to open another, or <${FindButton} link=${true} />.`
+        ? html`These are the projects xf has opened or found. Type a path (<code>~/…</code> or <code>/…</code>) to open another, ${canGCP ? '' : 'or '}<${FindButton} link=${true} />${canGCP && html`, or <button class="link find-link" title="ctrl+g" onMouseDown=${(e) => { e.preventDefault(); st.openGCP(); }}>download one from Google Cloud</button>`}.`
         : S.pickerTotal
         ? html`These are the projects xf has opened or <code>xf search</code> found; type a path (<code>~/…</code> or <code>/…</code>) to open another.`
+        : ways.length
+        ? html`xf hasn't opened a project yet. Where is yours?`
         : S.canFind
         ? html`xf hasn't opened a project yet. Type a folder, such as <code>~/repos</code>, to find the Dataform and dbt projects in it.`
         : html`xf hasn't opened a project yet. Type the path to a Dataform or dbt project: <code>~/…</code> or <code>/…</code>.`}</p>
@@ -3211,6 +3215,14 @@ function PathRows() {
 // FindButton starts finding projects: it types ~/ in the picker, which
 // lists the home folder's folders to pick one from, the home folder
 // itself first.
+// Choices are the ways to a first project, on the empty picker.
+function Choices({ ways }) {
+  return html`<div class="ways">${ways.map((w, i) => html`<button type="button" class=${'way' + (i === S.pickerCursor ? ' sel' : '')} tabindex="-1" key=${w.id}
+      onMouseMove=${() => { if (S.pickerCursor !== i) { S.pickerCursor = i; redraw(); } }} onMouseDown=${(e) => e.preventDefault()} onClick=${() => { st.choose(i); redraw(); }}>
+      <span class="lead">${i === S.pickerCursor ? '▸' : ''}</span><b>${w.name}</b><span class="dim">${w.what}</span></button>`)}
+    <p class="dim">Just looking? <a href="https://xf.dataformtools.com/#web" target="_blank" rel="noopener" onMouseDown=${(e) => e.preventDefault()}>See xf on a sample project ↗</a></p></div>`;
+}
+
 function FindButton({ link }) {
   const go = (e) => { e.preventDefault(); st.setPickerQuery('~/'); };
   return link
@@ -3329,7 +3341,7 @@ function Page() {
       : html`<div class="app center gone"><p><span class="badge">XF</span> xf web has quit.</p><p class="dim">Start it again with <code>xf web</code>.</p></div>`;
   }
   if (SET.open) return html`<${SettingsHost} />`;
-  if (S.mode === 'picker') return html`<${Picker} />`;
+  if (S.mode === 'picker') return S.gcp ? html`<${GCPHost} />` : html`<${Picker} />`;
   if (S.checks && S[S.checks]) return html`<${ChecksPage} />`;
   if (S.scratch && S.scratch.open) return html`<${ScratchPage} />`;
   if (S.inspector) return html`<${InspectorHost} />`;
@@ -3338,8 +3350,18 @@ function Page() {
 }
 
 const gearIcon = html`<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path fill="currentColor" d="M19.4 13a7.6 7.6 0 0 0 0-2l2.1-1.6a.5.5 0 0 0 .1-.6l-2-3.5a.5.5 0 0 0-.6-.2l-2.5 1a7.3 7.3 0 0 0-1.7-1l-.4-2.6a.5.5 0 0 0-.5-.5h-4a.5.5 0 0 0-.5.4l-.4 2.7a7.3 7.3 0 0 0-1.7 1l-2.5-1a.5.5 0 0 0-.6.2l-2 3.5a.5.5 0 0 0 .1.6L4.6 11a7.6 7.6 0 0 0 0 2l-2.1 1.6a.5.5 0 0 0-.1.6l2 3.5c.1.2.4.3.6.2l2.5-1c.5.4 1.1.7 1.7 1l.4 2.6c0 .3.2.5.5.5h4c.3 0 .5-.2.5-.4l.4-2.7c.6-.3 1.2-.6 1.7-1l2.5 1c.2.1.5 0 .6-.2l2-3.5a.5.5 0 0 0-.1-.6L19.4 13ZM12 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7Z"/></svg>`;
-function GearButton({ cls }) {
+export function GearButton({ cls }) {
   return html`<button class=${'gear ' + (cls || '')} title="Settings (ctrl+,)" aria-label="Settings" onClick=${() => openSettings()}>${gearIcon}</button>`;
+}
+
+// GCPHost draws From Google Cloud, whose modules load when it is opened.
+let gcpPage = null, gcpLoading = null;
+function GCPHost() {
+  if (gcpPage && S.gcp.step !== 'loading') return html`<${gcpPage} />`;
+  if (!gcpLoading) {
+    gcpLoading = import('./from-gcp-view.js').then((m) => { gcpPage = m.FromGCP; redraw(); }, (e) => { gcpLoading = null; S.gcp = null; st.say(e.message); });
+  }
+  return html`<div class="app center"><div class="ramp wide"></div></div>`;
 }
 
 let settingsPage = null, settingsLoading = null;

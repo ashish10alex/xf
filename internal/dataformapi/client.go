@@ -393,14 +393,27 @@ func (c *Client) call(ctx context.Context, method, path string, req, out any) er
 type APIError struct {
 	Status  int
 	Message string
+	// Reason is Google's word for why, such as SERVICE_DISABLED, "" when it
+	// gives none, and Consumer the project it is about (projects/<number or
+	// ID>).
+	Reason, Consumer string
 }
+
+// Reasons of an APIError that say what to do about it.
+const (
+	ReasonServiceDisabled  = "SERVICE_DISABLED"
+	ReasonUserProject      = "USER_PROJECT_DENIED"
+	ReasonConsumerInvalid  = "CONSUMER_INVALID"
+	ReasonPermissionDenied = "IAM_PERMISSION_DENIED"
+)
 
 func (e *APIError) Error() string { return fmt.Sprintf("%s (HTTP %d)", e.Message, e.Status) }
 
 func apiError(status int, body []byte) error {
 	var e struct {
 		Error struct {
-			Message string `json:"message"`
+			Message string            `json:"message"`
+			Details []json.RawMessage `json:"details"`
 		} `json:"error"`
 	}
 	msg := http.StatusText(status)
@@ -410,7 +423,20 @@ func apiError(status int, body []byte) error {
 	if status == http.StatusUnauthorized {
 		return fmt.Errorf("%w: %s", ErrAuth, msg)
 	}
-	return &APIError{Status: status, Message: msg}
+	out := &APIError{Status: status, Message: msg}
+	for _, raw := range e.Error.Details {
+		var info struct {
+			Reason   string `json:"reason"`
+			Metadata struct {
+				Consumer string `json:"consumer"`
+			} `json:"metadata"`
+		}
+		if json.Unmarshal(raw, &info) == nil && info.Reason != "" {
+			out.Reason, out.Consumer = info.Reason, info.Metadata.Consumer
+			break
+		}
+	}
+	return out
 }
 
 func retrieveReason(re *oauth2.RetrieveError) string {

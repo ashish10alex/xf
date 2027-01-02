@@ -42,7 +42,18 @@ In the lineage tab `enter` does nothing; a double-click jumps.
 To open one xf hasn't opened before, type its path in the list's search (`~/…` or `/…`): the folders it completes to are listed (tab completes, or tap a folder to go into it), each one that is the root of a Dataform or dbt project labelled with its tool, and enter opens it.
 Enter on a folder that is no project finds the projects in it instead, as `xf search` does (the list's *find the projects in a folder* link starts at `~/`, and so does the button when xf knows no projects yet): they list as the search finds them, each ticked unless xf lists it already; `space` (or a click) ticks and unticks one, `ctrl+a` ticks all or none, and enter (or *Add*) adds the ticked ones to the list, not opened yet, marked new.
 `esc` stops a search still going, keeping what it found, and again goes back to the folder.
-Started outside any project with none opened yet, xf web starts on that list.
+Started outside any project with none opened yet, xf web starts on that list, with two choices: *From Google Cloud*, below, and *From a folder*, to find the projects already on your computer.
+
+*From Google Cloud* (`ctrl+g` in the list of projects, at any time) opens a Dataform repository you use in the Google Cloud console.
+It first shows the setup steps left that it needs: Git, the Google Cloud CLI and a Google sign-in.
+Then type or accept the Google Cloud project, and it lists the project's Dataform repositories, for which your account needs `dataform.repositories.list` (in *Dataform Viewer*).
+Pick one, check the folder it will be saved to (`~/repos/<name>`, or type another), and *Download and open*.
+xf web downloads it with `git clone` and the Git sign-in your computer has, and checks out the branch Dataform reads, or the default one, saying so, when the Git repository doesn't have it.
+If the Git host refuses, it says how to sign in to that one, over HTTPS or SSH, then *Try again*.
+A folder that exists is never written to, and a download that fails or is cancelled is removed; if that can't be done, the page says where it is.
+A repository already among xf's projects opens from where it is, and one that isn't connected to Git can't be downloaded: the page links to it in the console.
+When the project has compiled, xf web asks once where its prod is, suggesting the repository's release configurations.
+It works only in a browser on the computer xf web runs on ([why](adr/0058-xf-web-downloads-a-repository-from-google-cloud.md)).
 
 `xf web <folder>` opens a folder that is no project, to edit its files: the file tree, editor, search, source control and terminal, with no actions, and pane 2 only beside a Markdown file.
 `xf web <file>` opens the file in the Dataform or dbt project it is in, or else in its folder.

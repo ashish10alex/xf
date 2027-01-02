@@ -4,7 +4,7 @@
 import { openBase } from './branches.js';
 import { showErrorsTab } from './errors-tab.js';
 import { joinOptions } from './prod-options.js';
-import { S, checksPopoutURL, compile, copy, get, hasErrors, hooks, launch, popoutFeatures, post, projectURL, redraw, refreshView, running, say, termFocused, toggles } from './state.js';
+import { S, checksPopoutURL, compile, copy, get, hasErrors, hooks, launch, openPalette, popoutFeatures, post, projectURL, redraw, refreshView, running, say, termFocused, toggles } from './state.js';
 
 export { popoutFeatures };
 
@@ -614,6 +614,22 @@ export function closeChecksPopout() {
   return true;
 }
 
+// askProdOnce asks where prod lives on a project just opened from Google
+// Cloud (from-gcp.js), once it has compiled cleanly, when its settings don't
+// say. With compile errors to see first, the checks ask later.
+export async function askProdOnce(st) {
+  if (S.askProd !== true || st.compiling || !st.hasGraph) return;
+  if (st.errors) { S.askProd = false; return; }
+  S.askProd = 'asked';
+  const ask = await get('/api/prod').then((r) => r.ask, () => false);
+  S.askProd = false;
+  if (ask && !S.overlay) {
+    S.prod = { after: 'open', saving: false, err: '' };
+    S.overlay = 'prod';
+  } else if (!S.sel && !S.overlay) openPalette();
+  redraw();
+}
+
 // The prodCompilerOptions prompt. One answer is taken: while it is on its
 // way (saving, or leaving without) another is dropped, and when the prompt
 // has gone meanwhile, with its page, nothing starts.
@@ -627,6 +643,7 @@ export async function answerProd(dismiss) {
   const next = () => {
     S.overlay = S.prod = null;
     if (p.after === 'defer') { setDefer(true); return; }
+    if (p.after === 'open') { if (!S.sel) openPalette(); return; }
     both = false;
     openCheck(p.after);
     if (!p.both) return;
