@@ -259,29 +259,40 @@ func TestChangedActionsShowTheLatestRead(t *testing.T) {
 	}
 }
 
-// A check that ends while a compile has staged its graph leaves the changes
-// to that compile's end: a staged graph's SQL isn't all compiled.
+// A check that ends while a compile has staged its graph, or has failed and
+// left it on show, leaves the changes to the next good compile: a staged
+// graph's SQL isn't all compiled.
 func TestChangedActionsLeaveAStagedGraph(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		for _, staged := range []bool{false, true} {
+		good := func(s State) State { return s.Finish(loadGraph(t, "basic.json"), nil, 0, time.Now()) }
+		staged := func(s State) State { return s.Stage(loadGraph(t, "basic.json"), "") }
+		for _, c := range []struct {
+			name  string
+			next  []func(State) State
+			looks bool
+		}{
+			{"compiled", []func(State) State{good}, true},
+			{"staged", []func(State) State{staged}, false},
+			{"staged, then failed", []func(State) State{staged, func(s State) State { return s.Finish(nil, errors.New("dbt failed"), 0, time.Now()) }}, false},
+			{"staged, then with errors", []func(State) State{staged, func(s State) State {
+				return s.Finish(loadGraph(t, "compile_error.json"), nil, 0, time.Now())
+			}}, false},
+			{"staged, then compiled", []func(State) State{staged, good}, true},
+		} {
 			h := &heldChanges{asked: make(chan heldRequest, 8)}
 			e := New(Config{Changes: h})
-			e.update(func(s State) State { return s.Finish(loadGraph(t, "basic.json"), nil, 0, time.Now()) })
+			e.update(good)
 			go func() {
 				_, _ = e.ChangedActions(t.Context(), changes.Request{DefaultBranch: "main", Head: changes.HeadWorktree, Compile: true})
 			}()
 			check := <-h.asked
-			e.update(func(s State) State {
-				if g := loadGraph(t, "basic.json"); staged {
-					return s.Stage(g, "")
-				} else {
-					return s.Finish(g, nil, 0, time.Now())
-				}
-			})
+			for _, next := range c.next {
+				e.update(next)
+			}
 			check.answer(&changes.Result{DefaultBranch: "main"}, nil)
 			synctest.Wait()
-			if looked := len(h.asked) > 0; looked == staged {
-				t.Errorf("staged %t: looked again %t", staged, looked)
+			if looked := len(h.asked) > 0; looked != c.looks {
+				t.Errorf("%s: looked again %t", c.name, looked)
 			}
 			for len(h.asked) > 0 {
 				(<-h.asked).answer(nil, nil)

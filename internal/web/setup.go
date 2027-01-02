@@ -235,7 +235,7 @@ func (p *projectState) lookLocked() {
 	busy := make(chan struct{})
 	l.busy = busy
 	l.begun++
-	v, first := p.setupViewLocked(), l.begun == 1
+	v, first := p.setupViewLocked(), l.at.IsZero()
 	l.mu.Unlock()
 	if !first { // nothing to show as being checked yet
 		p.hub.send("setup", v)

@@ -2072,11 +2072,14 @@ function CheckHeader({ which, o, verb }) {
 
 // ReportHost draws a check's report. Its module loads as the Checks page
 // opens, outside the first load, so it is there when the check ends.
-let reports = null, reportsLoading = null;
+let reports = null, reportsLoading = null, reportsErr = '';
 function ReportHost({ which, o }) {
+  if (!reports && reportsErr) {
+    return o.report && html`<p class="warn">Couldn't load the report: ${reportsErr} <button class="link" onClick=${() => { reportsErr = ''; reportsLoading = null; redraw(); }}>try again</button></p>`;
+  }
   if (!reports) {
     if (!reportsLoading) {
-      reportsLoading = import('./check-reports.js').then((m) => { reports = m; redraw(); }, () => { reportsLoading = null; });
+      reportsLoading = import('./check-reports.js').then((m) => { reports = m; redraw(); }, (e) => { reportsErr = e.message; redraw(); });
     }
     return o.report && html`<div class="dim">loading the report…</div>`;
   }

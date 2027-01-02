@@ -220,7 +220,7 @@ func TestSetupLookStopsWithItsProject(t *testing.T) {
 // isn't kept waiting, nor answered from it, and pages told that the steps are
 // being checked hear that they no longer are.
 func TestSetupLookPanics(t *testing.T) {
-	broken := true
+	broken := false
 	p := bareSetup(t.Context(), func(context.Context) Setup {
 		if broken {
 			panic("broken probe")
@@ -237,10 +237,16 @@ func TestSetupLookPanics(t *testing.T) {
 		}()
 		p.lookSetup(again)
 	}
+	broken = true
+	look(false)
 	look(false)
 	if len(events) != 0 {
-		t.Errorf("the first look sent %d events", len(events))
+		t.Errorf("with nothing to show yet, %d events", len(events))
 	}
+	broken = false
+	p.lookSetup(false)
+	<-events // the steps
+	broken = true
 	look(true)
 	var checking []bool
 	for len(events) > 0 {

@@ -673,8 +673,9 @@ func (e *Engine) changedActions(ctx context.Context, req changes.Request) (*chan
 	if !e.setChanges(st.Graph, res, req.DefaultBranch, run) && req.Compile {
 		// Too late to show, but the base it compiled is cached now, which a
 		// later run may have gone without. That run never compiles, so this
-		// happens once. A staged graph's are worked out as its compile ends.
-		if cur := e.State(); !cur.Partial {
+		// happens once. Not for a staged graph, whose SQL isn't all compiled:
+		// its compile's end does it, or leaves it on show, stale, by failing.
+		if cur := e.State(); !cur.Partial && !cur.Stale {
 			go e.refreshChanges(context.WithoutCancel(ctx), cur.Graph)
 		}
 	}
