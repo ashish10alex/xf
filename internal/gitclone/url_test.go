@@ -34,7 +34,7 @@ func TestParseURLRefuses(t *testing.T) {
 		// Programs, this computer, and protocols with no encryption.
 		"ext::sh -c touch% x", "ext::https://github.com/a/b", "fd::17", "a@b::c", "file:///etc", "file://host/x", "FILE:///etc",
 		"/etc/repo", "../repo", "./repo", "~/repo", `C:\repo`, "C:/repo", `\\server\share`, "c:repo",
-		"http://github.com/acme/orders", "git://github.com/acme/orders", "git+ssh://git@github.com/a/b", "ftp://h/a", "HTTPS2://h/a",
+		"https://h:0/a", "https://h:65536/a", "ssh://git@h:99999/a", "https://h:/a", "https://h/a//b", "git@h:a//b", "https://h/a//", "http://github.com/acme/orders", "git://github.com/acme/orders", "git+ssh://git@github.com/a/b", "ftp://h/a", "HTTPS2://h/a",
 		// Options for git or ssh.
 		"-uhttps://github.com/a/b", "--upload-pack=touch x", "-oProxyCommand=x@h:p", "git@-oProxyCommand=x:p", "ssh://-oProxyCommand=x/p",
 		"ssh://-oX@h/p", "git@h:-p", "ssh://git@h/-p", "https://-h/p", "https://h/-p",

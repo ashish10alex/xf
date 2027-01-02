@@ -18,6 +18,7 @@ import (
 	"github.com/ashish10alex/xf/internal/backend"
 	"github.com/ashish10alex/xf/internal/config"
 	"github.com/ashish10alex/xf/internal/dataformapi"
+	"github.com/ashish10alex/xf/internal/forge"
 	"github.com/ashish10alex/xf/internal/frontend"
 	"github.com/ashish10alex/xf/internal/gitclone"
 	"github.com/ashish10alex/xf/internal/gitclone/gitclonetest"
@@ -323,6 +324,14 @@ func TestDownloadCancelled(t *testing.T) {
 	if v := g.start("other", "~/c", ""); v.Clone == nil || v.Clone.ID != first.Clone.ID || !v.Busy {
 		t.Errorf("another repository meanwhile: %+v", v)
 	}
+	// Two windows that both looked before either began: the one that comes
+	// second is told whose download it got.
+	for name, busy := range map[string]bool{"orders": false, "other": true} {
+		v, mine := g.s.gcp.take(&gcpClone{repo: gcpRepoAt(name, "", "")})
+		if mine || v.Clone == nil || v.Clone.ID != first.Clone.ID || v.Busy != busy {
+			t.Errorf("%s came second: %+v, %v", name, v, mine)
+		}
+	}
 	if got := g.s.busy(); got != "the download" {
 		t.Errorf("busy = %q", got)
 	}
@@ -330,14 +339,14 @@ func TestDownloadCancelled(t *testing.T) {
 		t.Errorf("work = %+v", work)
 	}
 	var v cloneView
-	postJSON(t, g.c, g.url+"/api/gcp/clone/cancel", map[string]int{"id": first.Clone.ID}, &v)
+	postJSON(t, g.c, g.url+"/api/gcp/clone/cancel", map[string]int64{"id": first.Clone.ID}, &v)
 	if left, _ := os.ReadDir(g.home); v.State != "failed" || v.Kind != string(gitclone.Cancelled) || len(left) != 0 || g.s.busy() != "" {
 		t.Errorf("cancelled = %+v, home has %v", v, left)
 	}
 	if code, _ := g.status("POST", "/api/gcp/clone/cancel", `{"id":99}`); code != http.StatusConflict {
 		t.Errorf("another's cancel: %d", code)
 	}
-	if postJSON(t, g.c, g.url+"/api/gcp/clone/clear", map[string]int{"id": first.Clone.ID}, &v); v.State != "" {
+	if postJSON(t, g.c, g.url+"/api/gcp/clone/clear", map[string]int64{"id": first.Clone.ID}, &v); v.State != "" {
 		t.Errorf("cleared = %+v", v)
 	}
 
@@ -347,6 +356,40 @@ func TestDownloadCancelled(t *testing.T) {
 	g.s.Close()
 	if left, _ := os.ReadDir(g.home); len(left) != 0 {
 		t.Errorf("closing left %v", left)
+	}
+}
+
+// A page that stays open while xf web starts again has the first run's
+// download IDs, which must not be the second's.
+func TestDownloadIDsDontRepeat(t *testing.T) {
+	a, b := newGCPTest(t, nil).s.gcp, newGCPTest(t, nil).s.gcp
+	va, _ := a.take(&gcpClone{})
+	vb, _ := b.take(&gcpClone{})
+	if va.Clone.ID == vb.Clone.ID || va.Clone.ID >= 1<<53 || vb.Clone.ID >= 1<<53 {
+		t.Errorf("IDs %d and %d", va.Clone.ID, vb.Clone.ID)
+	}
+	a.clone, b.clone = nil, nil // never ran
+}
+
+// A host is asked what it runs where its web pages are, port and all.
+func TestHostKindAsksOnItsPort(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v4/version" {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = io.WriteString(w, `{"message":"401 Unauthorized"}`)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+	g := newGCPTest(t, func(cfg *Config) { cfg.Forge = &Forge{HTTP: srv.Client()} })
+	u, err := gitclone.ParseURL(srv.URL + "/acme/orders")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if kind := g.s.gcp.hostKind(context.Background(), u); kind != forge.GitLab {
+		t.Errorf("kind = %q", kind)
 	}
 }
 

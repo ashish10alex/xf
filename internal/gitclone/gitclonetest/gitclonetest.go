@@ -21,6 +21,9 @@ const (
 	Serve = "serve"
 	// Block says a download has begun, and never goes on.
 	Block = "block"
+	// Filter is a Git filter rather than an ssh: it says it writes a file,
+	// and never goes on.
+	Filter = "filter"
 	// Terminal fails, saying whether it has a terminal to ask on.
 	Terminal = "terminal"
 )
@@ -51,6 +54,9 @@ func Main() {
 	case Block:
 		fmt.Fprintln(os.Stderr, "Receiving objects:  10% (1/10)")
 		_, _ = io.Copy(io.Discard, os.Stdin)
+		select {}
+	case Filter:
+		fmt.Fprintln(os.Stderr, "Filtering content:  10% (1/10)")
 		select {}
 	case Terminal:
 		if f, err := os.OpenFile("/dev/tty", os.O_RDWR, 0); err == nil {

@@ -23,7 +23,6 @@ export async function begin() {
   if (location.search !== '?from=google-cloud') history.replaceState(null, '', '/?from=google-cloud');
   document.title = 'xf · From Google Cloud';
   redraw();
-  get('/api/gcp/projects').then((r) => suggest(r.projects)).catch(() => {});
   try {
     const s = await get('/api/gcp/clone');
     if (S.gcp !== g) return;
@@ -74,7 +73,7 @@ export async function checkSetup() {
 
 export function toRepos() {
   const g = S.gcp;
-  g.step = 'repos';
+  openRepos(g);
   g.term = false;
   g.err = '';
   redraw();
@@ -82,13 +81,20 @@ export function toRepos() {
 
 // ---- the repositories ----
 
+// openRepos shows them, and asks which projects to suggest: only now, as there
+// are none before the sign-in that the setup steps may have just made.
+function openRepos(g) {
+  g.step = 'repos';
+  get('/api/gcp/projects').then((r) => { if (S.gcp === g) suggest(r.projects); }).catch(() => {});
+}
+
 // suggest takes the projects to suggest: the first goes in the box, which
-// says where it is from, unless something was typed.
+// says where it is from, unless something is there or was typed.
 export function suggest(projects) {
   const g = S.gcp;
   if (!g) return;
   g.suggested = projects || [];
-  if (!g.typed && g.suggested[0]) g.input = g.suggested[0].id;
+  if (!g.typed && !g.input && g.suggested[0]) g.input = g.suggested[0].id;
   redraw();
 }
 
@@ -235,10 +241,10 @@ export async function cancel() {
 function clearClone() {
   const g = S.gcp, c = g.clone;
   g.clone = null;
-  g.step = ready() ? 'repos' : 'setup';
+  if (c && !g.input) g.input = c.project;
+  if (ready()) openRepos(g); else g.step = 'setup';
   if (!c) return;
   g.left = c.id;
-  if (!g.input) g.input = c.project;
   post('/api/gcp/clone/clear', { id: c.id }).catch(() => {}).then(() => { if (S.gcp === g && g.step === 'repos' && !g.listing && (g.list || g.typed || c.project)) listRepos(g.list ? g.list.project : c.project); });
 }
 

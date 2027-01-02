@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os/exec"
+	"regexp"
 	"strings"
 )
 
@@ -27,8 +28,10 @@ const (
 	Permission     Kind = "permission"
 	NoGit          Kind = "nogit"
 	NoSSH          Kind = "nossh"
-	Cancelled      Kind = "cancelled"
-	Other          Kind = "other"
+	// NoLFS is a repository that keeps files in Git LFS, which isn't here.
+	NoLFS     Kind = "nolfs"
+	Cancelled Kind = "cancelled"
+	Other     Kind = "other"
 )
 
 // Failure is a download that failed.
@@ -46,56 +49,63 @@ type Failure struct {
 
 func (f *Failure) Error() string { return f.Message }
 
-// signs are words of git, ssh, curl, GitHub and GitLab that tell each kind, in
-// the order to look for them. All are as LC_ALL=C has them.
+// signs tell each kind by the words of git, ssh, curl and the hosts, in the
+// order to look for them: what one says for certain, before what several do.
+// All are as LC_ALL=C has them, in any case; ^ and $ are a line's.
+//
+// Git ends most failures over SSH with "Could not read from remote
+// repository", and many programs say "not found", so neither says anything by
+// itself: a host without the repository has words of its own.
 var signs = []struct {
 	kind Kind
-	ssh  bool
-	any  []string
+	said *regexp.Regexp
 }{
-	{NoSpace, false, []string{"no space left on device", "not enough space", "disk quota exceeded", "disk full"}},
-	{HostKeyChanged, true, []string{"remote host identification has changed"}},
-	{HostKey, true, []string{"host key verification failed", "host key is not cached", "host key does not match"}},
-	{NoSSH, true, []string{"cannot run ssh", "ssh: not found", "ssh: command not found"}},
-	{SignIn, true, []string{"permission denied (", "too many authentication failures", "no supported authentication methods"}},
-	{SignIn, false, []string{"could not read username", "could not read password", "terminal prompts disabled", "authentication failed",
-		"returned error: 401", "invalid username or password", "invalid username or token", "access denied"}},
-	{NoAccess, false, []string{"returned error: 403", "returned error: 404", "repository not found", "could not be found", "not found",
-		"does not appear to be a git repository", "permission to ", "could not read from remote repository", "don't have permission"}},
-	{Certificate, false, []string{"ssl certificate", "certificate verification failed", "certificate verify failed", "schannel", "unable to get local issuer"}},
-	{Offline, false, []string{"could not resolve", "failed to connect", "couldn't connect", "connection timed out", "operation timed out", "network is unreachable",
-		"no route to host", "connection refused", "connection reset", "connection closed", "operation too slow", "timed out"}},
-	{FileName, false, []string{"invalid path", "filename too long", "file name too long", "unable to create file", "illegal byte sequence"}},
-	{Permission, false, []string{"permission denied", "read-only file system", "operation not permitted"}},
+	{NoSpace, anyOf(`no space left on device|not enough space|disk quota exceeded|disk full`)},
+	{NoLFS, anyOf(`git-lfs.*(?:not found|no such file)|'lfs' is not a git command`)},
+	{HostKeyChanged, anyOf(`remote host identification has changed`)},
+	{HostKey, anyOf(`host key verification failed|host key is not cached|host key does not match`)},
+	// The shell git starts ssh with names the whole command first (sshCommand).
+	{NoSSH, anyOf(`cannot run ssh|(?:-oConnectTimeout=30| -batch): .*(?:not found|no such file or directory|permission denied|cannot execute.*)$`)},
+	{SignIn, anyOf(`permission denied \(|too many authentication failures|no supported authentication methods`)},
+	{SignIn, anyOf(`could not read (?:username|password)|terminal prompts disabled|authentication failed|returned error: 401|` +
+		`invalid username or (?:password|token)|http basic: access denied`)},
+	{NoAccess, anyOf(`returned error: 40[34]|repository not found|^fatal: repository '.*' not found|does not appear to be a git repository|` +
+		`project you were looking for could not be found|don't have permission to view|permission to \S+ denied|` +
+		`repository does not exist|does not exist or you do not have (?:access|permission)|may not have access to this repository|enforced saml sso`)},
+	{Certificate, anyOf(`ssl certificate|certificate verif|certificate subject name|unable to get local issuer|sec_e_untrusted_root|sec_e_wrong_principal|cert_e_|crypt_e_`)},
+	{Offline, anyOf(`could not resolve|name resolution|failed to connect|couldn't connect|connect to host|connection (?:timed out|refused|reset|closed|aborted)|` +
+		`timed out|operation too slow|network is unreachable|no route to host|kex_exchange_identification|closed by remote host|` +
+		`from proxy after connect|connect tunnel failed|proxy connect aborted|empty reply from server|rpc failed|early eof`)},
+	{FileName, anyOf(`invalid path '|file ?name too long|illegal byte sequence|unable to create file .*: invalid argument`)},
+	{Permission, anyOf(`^(?:error|fatal): .*(?:permission denied|read-only file system|operation not permitted|insufficient permission)`)},
 }
 
-// unreachable are the words of a host ssh didn't reach, which git follows with
-// "Could not read from remote repository" whatever went wrong.
-var unreachable = []string{"could not resolve hostname", "connect to host", "connection closed by", "connection reset by", "kex_exchange_identification"}
+func anyOf(words string) *regexp.Regexp { return regexp.MustCompile("(?im)" + words) }
+
+var (
+	// overSSH is git's word for a host it lost over SSH, whatever went wrong.
+	overSSH = regexp.MustCompile(`(?im)^fatal: could not read from remote repository`)
+	// silent are git's own lines when the host closed without a word.
+	silent = regexp.MustCompile(`(?im)^(?:cloning into .*|fatal: could not read from remote repository\.|` +
+		`please make sure you have the correct access rights|and the repository exists\.|warning: permanently added .*)$`)
+)
 
 // explain is why git failed to download u, from what it said.
 func explain(ctx context.Context, u URL, out string, err error) *Failure {
-	f := &Failure{Kind: Other, SSH: u.SSH, Output: out}
-	low := strings.ToLower(out)
-	has := func(words []string) bool {
-		for _, w := range words {
-			if strings.Contains(low, w) {
-				return true
-			}
-		}
-		return false
-	}
+	f := &Failure{Kind: Other, SSH: u.SSH || overSSH.MatchString(out), Output: out}
 	switch {
 	case ctx.Err() != nil:
 		f.Kind = Cancelled
 	case errors.Is(err, exec.ErrNotFound):
 		f.Kind = NoGit
-	case has(unreachable) && !strings.Contains(low, "host key verification failed"):
-		f.Kind = Offline
 	default:
+		said := strings.TrimSpace(silent.ReplaceAllString(out, ""))
+		if said == "" && overSSH.MatchString(out) {
+			f.Kind = NoAccess
+		}
 		for _, s := range signs {
-			if has(s.any) {
-				f.Kind, f.SSH = s.kind, f.SSH || s.ssh
+			if s.said.MatchString(said) {
+				f.Kind = s.kind
 				break
 			}
 		}
@@ -115,7 +125,7 @@ func explain(ctx context.Context, u URL, out string, err error) *Failure {
 	case HostKeyChanged:
 		f.Message = host + " isn't showing the SSH key it showed this computer before. Its owner may have changed it, or something between you and it is pretending to be it. Ask whoever runs " + host + " before you go on."
 	case Offline:
-		f.Message = "Git couldn't reach " + host + ". Check your connection, and your VPN if " + host + " needs one."
+		f.Message = "Git couldn't reach " + host + ", or lost the connection. Check your connection, and your VPN or proxy if " + host + " needs one."
 	case Certificate:
 		f.Message = "Git doesn't trust " + host + "'s certificate. A company's own host often needs its certificate added to Git: ask whoever runs it."
 	case NoSpace:
@@ -127,7 +137,9 @@ func explain(ctx context.Context, u URL, out string, err error) *Failure {
 	case NoGit:
 		f.Message = "Git isn't installed on this computer."
 	case NoSSH:
-		f.Message = "SSH isn't installed on this computer, and " + host + "'s address uses it."
+		f.Message = "Git couldn't start SSH, which it uses for " + host + ". Install SSH, or check core.sshCommand in your Git settings."
+	case NoLFS:
+		f.Message = "The repository keeps files in Git LFS, which isn't on this computer. Install it from git-lfs.com, then try again."
 	case Cancelled:
 		f.Message = "Download cancelled."
 	default:

@@ -57,8 +57,8 @@ func TestCloneOverSSH(t *testing.T) {
 	if got := gitclonetest.Git(t, dir, "remote", "get-url", "origin"); got != "ssh://git@git.example:2222/acme/orders.git" {
 		t.Errorf("origin = %s", got)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "workflow_settings.yaml")); err != nil {
-		t.Error(err)
+	if got := gitclonetest.Git(t, dir, "status", "--porcelain"); got != "" || !exists(filepath.Join(dir, "workflow_settings.yaml")) {
+		t.Errorf("status = %q", got)
 	}
 	if !slices.Contains(phases, "Downloading") {
 		t.Errorf("progress = %q", phases)
@@ -83,6 +83,72 @@ func TestCloneWithoutTheBranch(t *testing.T) {
 		if got := gitclonetest.Git(t, dir, "symbolic-ref", "--short", "HEAD"); got != "main" {
 			t.Errorf("branch %q: on %s", branch, got)
 		}
+	}
+}
+
+// A remote with no branch checked out gives its commit, and one with no
+// commits an empty folder.
+func TestCloneWithoutAnyBranch(t *testing.T) {
+	bare := gitclonetest.Repo(t, "workflow_settings.yaml")
+	gitclonetest.Git(t, bare, "update-ref", "--no-deref", "HEAD", gitclonetest.Git(t, bare, "rev-parse", "main"))
+	empty := filepath.Join(t.TempDir(), "empty.git")
+	gitclonetest.Git(t, t.TempDir(), "init", "-q", "--bare", empty)
+	for repo, files := range map[string]bool{bare: true, empty: false} {
+		gitclonetest.Use(t, gitclonetest.Serve, repo)
+		dir := filepath.Join(t.TempDir(), "orders")
+		if err := Clone(context.Background(), Options{URL: mustURL(t, "git@git.example:acme/orders.git"), Dir: dir, Branch: "gone"}); err != nil {
+			t.Fatal(err)
+		}
+		if exists(filepath.Join(dir, "workflow_settings.yaml")) != files || gitclonetest.Git(t, dir, "status", "--porcelain") != "" {
+			t.Errorf("%s: files %v wanted", filepath.Base(repo), files)
+		}
+	}
+}
+
+// filtered is a bare repository whose branch release has files that go
+// through a filter of the user's Git: this test binary, doing mode.
+func filtered(t *testing.T, mode string) string {
+	t.Helper()
+	bare := gitclonetest.Repo(t, "workflow_settings.yaml")
+	work := filepath.Join(t.TempDir(), "work")
+	gitclonetest.Git(t, filepath.Dir(work), "clone", "-q", "-b", "release", bare, work)
+	write(t, filepath.Join(work, ".gitattributes"), "*.yaml filter=test\n")
+	gitclonetest.Git(t, work, "add", ".")
+	gitclonetest.Git(t, work, "commit", "-q", "-m", "filter")
+	gitclonetest.Git(t, work, "push", "-q")
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := filepath.Join(t.TempDir(), "config")
+	write(t, cfg, "[filter \"test\"]\n\trequired = true\n\tsmudge = \""+gitclonetest.Env+"='"+mode+"' '"+filepath.ToSlash(exe)+"'\"\n")
+	t.Setenv("GIT_CONFIG_GLOBAL", cfg)
+	return bare
+}
+
+// Stopped or failing as it writes the files out, a download is no more there
+// than one that never came.
+func TestCloneThatCantWriteItsFiles(t *testing.T) {
+	for mode, want := range map[string]Kind{gitclonetest.Filter: Cancelled, "it broke": Other, "git-lfs smudge: git-lfs: command not found": NoLFS} {
+		t.Run(string(want), func(t *testing.T) {
+			gitclonetest.Use(t, gitclonetest.Serve, filtered(t, mode))
+			home := t.TempDir()
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			err := Clone(ctx, Options{URL: mustURL(t, "git@git.example:acme/orders.git"), Dir: filepath.Join(home, "repos", "orders"), Branch: "release",
+				Progress: func(p Progress) {
+					if mode == gitclonetest.Filter && p.Phase == "Writing files" {
+						cancel()
+					}
+				}})
+			var f *Failure
+			if !errors.As(err, &f) || f.Kind != want || f.Left != "" || want == Other && !strings.Contains(f.Message, "write out its files") {
+				t.Errorf("clone = %+v, %v", f, err)
+			}
+			if left, _ := os.ReadDir(home); len(left) != 0 {
+				t.Errorf("left %v", left)
+			}
+		})
 	}
 }
 
@@ -202,7 +268,7 @@ func TestOutputIsCleaned(t *testing.T) {
 	o := &output{progress: func(p Progress) { got = append(got, p) }}
 	r := bufio.NewReader(strings.NewReader("Cloning into 'x'...\nremote: Counting objects: 50% (1/2)\rremote: Counting objects: 100% (2/2), done.\n" +
 		"Receiving objects:  12% (1/8)\rReceiving objects:  12% (1/8), 1.2 MiB | 3.00 MiB/s\rReceiving objects: 100% (8/8), done.\n" +
-		"remote: \x1b[31mno\x07\x1b[0m\nfatal: unable to access 'https://me:s3cret@h/a': no\nlast"))
+		"remote: \x1b[31mno\x07\x1b[0m\nfatal: unable to access 'https://me:s3c@r@et@h/a@b': no\nlast"))
 	for { // in pieces, as a pipe gives them
 		b := make([]byte, 7)
 		n, err := r.Read(b)
@@ -216,7 +282,7 @@ func TestOutputIsCleaned(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Errorf("progress = %v", got)
 	}
-	if text := o.text(); text != "Cloning into 'x'...\nremote: no\nfatal: unable to access 'https://h/a': no\nlast" {
+	if text := o.text(); text != "Cloning into 'x'...\nremote: no\nfatal: unable to access 'https://h/a@b': no\nlast" {
 		t.Errorf("text = %q", text)
 	}
 }
@@ -286,6 +352,28 @@ func TestReadComputer(t *testing.T) {
 	}
 	if c := (Computer{}).ReadComputer(context.Background(), home, mustURL(t, "https://git.example/a/b")); c.Keeps {
 		t.Error("another host's helper was counted")
+	}
+}
+
+// The settings of the repository xf runs in are that one's alone.
+func TestUserConfigIsNoRepositorys(t *testing.T) {
+	bare := gitclonetest.Repo(t, "a")
+	gitclonetest.Git(t, bare, "config", "core.sshCommand", "the repository's")
+	gitclonetest.Git(t, bare, "config", "credential.helper", "the repository's")
+	t.Setenv("GIT_SSH_COMMAND", "")
+	t.Setenv("GIT_DIR", bare)
+	t.Chdir(bare)
+	if got := sshCommand(context.Background()); !strings.HasPrefix(got, "ssh ") {
+		t.Errorf("ssh command = %s", got)
+	}
+	if c := (Computer{}).ReadComputer(context.Background(), t.TempDir(), mustURL(t, "https://git.example/a/b")); c.Keeps {
+		t.Error("the repository's credential helper was counted")
+	}
+	cfg := filepath.Join(t.TempDir(), "config")
+	write(t, cfg, "[core]\n\tsshCommand = mine -v\n")
+	t.Setenv("GIT_CONFIG_GLOBAL", cfg)
+	if got := sshCommand(context.Background()); !strings.HasPrefix(got, "mine -v ") {
+		t.Errorf("the user's own ssh command = %s", got)
 	}
 }
 

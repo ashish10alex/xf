@@ -22,11 +22,31 @@ func write(t *testing.T, path, text string) {
 func TestFolderName(t *testing.T) {
 	for name, want := range map[string]string{
 		"orders": "orders", "Orders Mart": "Orders Mart", "a/b": "a-b", `a\b:c`: "a-b-c", "..": "dataform", "": "dataform", "-x": "x",
-		"con": "con-repo", "NUL.txt": "NUL.txt-repo", "com1": "com1-repo", "company": "company", "x. ": "x", ".hidden": "hidden", "a\nb": "a-b",
+		"con": "con-repo", "NUL.txt": "NUL-repo.txt", "aux .sql": "aux-repo.sql", "COM¹": "COM¹-repo", "-. x": "x", "..-a": "a", "com1": "com1-repo", "company": "company", "x. ": "x", ".hidden": "hidden", "a\nb": "a-b",
 		strings.Repeat("é", 80): strings.Repeat("é", 50),
 	} {
 		if got := FolderName(name); got != want {
 			t.Errorf("FolderName(%q) = %q, want %q", name, got, want)
+		}
+	}
+}
+
+// Whatever the name, every system takes the folder's, and naming a folder
+// after it gives the same one.
+func TestFolderNameIsAlwaysTaken(t *testing.T) {
+	parts := []string{"", ".", " ", "-", "con", "NUL", "lpt1", "com²", "a", "é", ":", "\n", ".txt", "\xff", strings.Repeat("x", 97), strings.Repeat(" ", 99)}
+	for _, a := range parts {
+		for _, b := range parts {
+			for _, c := range parts {
+				name := a + b + c
+				got := FolderName(name)
+				if err := windowsNames(got); err != nil || got == "" || len(got) > maxName {
+					t.Fatalf("FolderName(%q) = %q: %v", name, got, err)
+				}
+				if again := FolderName(got); again != got {
+					t.Fatalf("FolderName(%q) = %q, and of that %q", name, got, again)
+				}
+			}
 		}
 	}
 }
@@ -124,6 +144,33 @@ func TestClaimRemovesOnlyWhatItMade(t *testing.T) {
 	write(t, filepath.Join(target, "mine"), "keep")
 	if err := c.remove(); err != nil || !exists(filepath.Join(target, "mine")) {
 		t.Errorf("another folder was removed (%v)", err)
+	}
+}
+
+// A folder made between the check and the download isn't taken over, even an
+// empty one.
+func TestClaimAfterTheCheck(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "orders")
+	if err := os.Mkdir(target, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var taken *TakenError
+	if c, err := makeFolder(target); !errors.As(err, &taken) || !exists(target) {
+		t.Errorf("claim = %+v, %v", c, err)
+	}
+}
+
+// A folder that can't be told from another is left, and said to be.
+func TestClaimThatCantBeToldApart(t *testing.T) {
+	target := filepath.Join(t.TempDir(), "orders")
+	c, err := claimFolder(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.made[0].info = nil
+	if err := c.remove(); err == nil || !exists(target) {
+		t.Errorf("remove = %v", err)
 	}
 }
 

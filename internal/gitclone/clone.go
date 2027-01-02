@@ -11,7 +11,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/ashish10alex/xf/internal/backend/cmdrun"
 )
@@ -34,58 +33,66 @@ type Options struct {
 	Progress func(Progress)
 }
 
-// switchLimit bounds the switch to Branch.
-const switchLimit = 2 * time.Minute
-
-// Clone downloads a repository into a folder it makes. It fails with a
-// *TakenError or an error about the folder before git runs, or with a
-// *Failure, having removed what it wrote and nothing else. It never asks for
-// anything: git and ssh fail where they would.
+// Clone downloads a repository into a folder it makes, with one branch checked
+// out. It fails with a *TakenError or an error about the folder before git
+// runs, or with a *Failure, having removed what it wrote and nothing else. It
+// never asks for anything: git and ssh fail where they would.
 func Clone(ctx context.Context, o Options) error {
 	dir, err := claimFolder(o.Dir)
 	if err != nil {
 		return err
 	}
-	// The address goes after --, so it can't be an option.
-	cmd := command(ctx, filepath.Dir(o.Dir), "-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=120",
-		"clone", "--progress", "--origin", "origin", "--", o.URL.String(), o.Dir)
+	g := newGit(ctx)
 	out := &output{progress: o.Progress}
-	cmd.Stderr = out
-	err = cmd.Run()
-	out.flush()
-	if errors.Is(err, exec.ErrWaitDelay) { // git's own monitor holds its output
-		err = nil
-	}
-	if err == nil && ctx.Err() != nil {
-		err = ctx.Err()
+	// The address goes after --, so it can't be an option. The files come
+	// after, once, from the branch wanted: a switch from one to the other
+	// could stop halfway.
+	err = g.run(ctx, filepath.Dir(o.Dir), out, "-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=120",
+		"clone", "--no-checkout", "--progress", "--origin", "origin", "--", o.URL.String(), o.Dir)
+	downloaded := err == nil
+	if downloaded {
+		err = g.checkout(ctx, o.Dir, o.Branch, out)
 	}
 	if err != nil {
 		f := explain(ctx, o.URL, out.text(), err)
+		if downloaded && f.Kind == Other {
+			f.Message = "Git downloaded it, but couldn't write out its files, so the download was removed."
+		}
 		if dir.remove() != nil {
 			f.Left = o.Dir
 		}
 		return f
 	}
-	checkout(ctx, o.Dir, o.Branch)
 	return nil
 }
 
-// checkout switches to branch when the remote has it. The remote's own branch
-// does when it can't.
-func checkout(ctx context.Context, dir, branch string) {
-	ref := "refs/remotes/origin/" + branch
-	if branch == "" || !branchRE.MatchString(branch) {
-		return
+// checkout writes out the files of branch when the remote has it, else of the
+// remote's own. A repository with no commits has none.
+func (g git) checkout(ctx context.Context, dir, branch string, out *output) error {
+	if branchRE.MatchString(branch) {
+		there, err := g.has(ctx, dir, "refs/remotes/origin/"+branch)
+		if err != nil {
+			return err
+		}
+		head, _ := g.command(ctx, dir, "symbolic-ref", "--quiet", "--short", "HEAD").Output() // fails on a detached HEAD
+		if there && strings.TrimSpace(string(head)) != branch {
+			return g.run(ctx, dir, out, "switch", "--progress", "--track", "origin/"+branch)
+		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, switchLimit)
-	defer cancel()
-	if head, err := command(ctx, dir, "symbolic-ref", "--quiet", "--short", "HEAD").Output(); err == nil && strings.TrimSpace(string(head)) == branch {
-		return
+	if commits, err := g.has(ctx, dir, "HEAD"); err != nil || !commits {
+		return err
 	}
-	if command(ctx, dir, "rev-parse", "--verify", "--quiet", ref).Run() != nil {
-		return
+	return g.run(ctx, dir, out, "checkout", "--progress")
+}
+
+// has says whether ref names a commit.
+func (g git) has(ctx context.Context, dir, ref string) (bool, error) {
+	err := g.command(ctx, dir, "rev-parse", "--verify", "--quiet", ref).Run()
+	var exit *exec.ExitError
+	if ctx.Err() == nil && errors.As(err, &exit) && exit.ExitCode() == 1 {
+		return false, nil
 	}
-	_ = command(ctx, dir, "switch", "--track", "origin/"+branch).Run()
+	return err == nil, err
 }
 
 var branchRE = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._/+@#=-]*$`)
@@ -93,22 +100,63 @@ var branchRE = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._/+@#=-]*$`)
 // dropped are the variables that would have git work in another repository,
 // ask in a window, or print the headers it signs in with.
 var dropped = []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-	"GIT_NAMESPACE", "GIT_PREFIX", "GIT_CEILING_DIRECTORIES", "GIT_CURL_VERBOSE", "SSH_ASKPASS", "DISPLAY_ASKPASS",
+	"GIT_NAMESPACE", "GIT_CONFIG", "GIT_PREFIX", "GIT_CEILING_DIRECTORIES", "GIT_CURL_VERBOSE", "SSH_ASKPASS", "DISPLAY_ASKPASS",
 	"GIT_ASKPASS", "GIT_TERMINAL_PROMPT", "GIT_ALLOW_PROTOCOL", "GIT_SSH_COMMAND", "GCM_INTERACTIVE", "SSH_ASKPASS_REQUIRE", "LC_ALL", "LANGUAGE"}
 
-// command is git in dir, with no way to ask for anything, or to fetch over
-// anything but https and SSH whatever the user's own rules make of the
-// address (url.<base>.insteadOf).
-func command(ctx context.Context, dir string, args ...string) *cmdrun.Cmd {
+// git runs git with no way to ask for anything, or to fetch over anything but
+// https and SSH whatever the user's own rules make of the address
+// (url.<base>.insteadOf).
+type git struct{ env []string }
+
+func newGit(ctx context.Context) git {
+	return git{env: append(scrubbed(), "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=", "SSH_ASKPASS_REQUIRE=never", "GCM_INTERACTIVE=never",
+		"GIT_ALLOW_PROTOCOL=https:ssh", "GIT_SSH_COMMAND="+sshCommand(ctx))}
+}
+
+func (g git) command(ctx context.Context, dir string, args ...string) *cmdrun.Cmd {
 	cmd := cmdrun.Git(ctx, dir, append([]string{"-c", "core.askPass="}, args...)...)
+	cmd.Env = g.env
+	cmd.Detach()
+	return cmd
+}
+
+// run is a command whose words go to out. It fails when ctx ended, too.
+func (g git) run(ctx context.Context, dir string, out *output, args ...string) error {
+	cmd := g.command(ctx, dir, args...)
+	cmd.Stderr = out
+	err := cmd.Run()
+	out.flush()
+	if errors.Is(err, exec.ErrWaitDelay) { // git's own monitor holds its output
+		err = nil
+	}
+	if err == nil {
+		err = ctx.Err()
+	}
+	return err
+}
+
+// scrubbed is xf's environment without the dropped variables.
+func scrubbed() []string {
 	env := slices.DeleteFunc(os.Environ(), func(kv string) bool {
 		name, _, _ := strings.Cut(kv, "=")
 		return slices.Contains(dropped, strings.ToUpper(name)) || strings.HasPrefix(strings.ToUpper(name), "GIT_TRACE")
 	})
-	cmd.Env = append(env, "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=", "SSH_ASKPASS_REQUIRE=never", "GCM_INTERACTIVE=never",
-		"GIT_ALLOW_PROTOCOL=https:ssh", "LC_ALL=C", "GIT_SSH_COMMAND="+sshCommand(ctx))
-	cmd.Detach()
-	return cmd
+	return append(env, "LC_ALL=C")
+}
+
+// userConfig is a setting of the user's own Git, "" when unset. It is read in
+// no repository, whose settings are for that one alone: xf may have been
+// started in one, and the temporary folder may be in one, so GIT_DIR names one
+// that isn't there.
+func userConfig(ctx context.Context, args ...string) string {
+	cmd := cmdrun.Command(ctx, "git", append([]string{"config"}, args...)...)
+	cmd.Dir = os.TempDir()
+	cmd.Env = append(scrubbed(), "GIT_DIR=xf-no-repository")
+	out, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
 }
 
 // sshCommand is the ssh git would run, told never to ask: one that needs a
@@ -116,9 +164,7 @@ func command(ctx context.Context, dir string, args ...string) *cmdrun.Cmd {
 func sshCommand(ctx context.Context) string {
 	ssh := os.Getenv("GIT_SSH_COMMAND")
 	if ssh == "" {
-		if out, err := cmdrun.Command(ctx, "git", "config", "--get", "core.sshCommand").Output(); err == nil {
-			ssh = strings.TrimSpace(string(out))
-		}
+		ssh = userConfig(ctx, "--get", "core.sshCommand")
 	}
 	if path := os.Getenv("GIT_SSH"); ssh == "" && path != "" {
 		ssh = "'" + strings.ReplaceAll(filepath.ToSlash(path), "'", `'\''`) + "'"
@@ -187,7 +233,7 @@ func (o *output) text() string { return strings.Join(o.kept, "\n") }
 
 var (
 	progressRE = regexp.MustCompile(`^(?:remote: )?([A-Z][a-z]+(?: [a-z]+)*): +(?:(\d{1,3})% |\d+[, ])`)
-	secretRE   = regexp.MustCompile(`(://)[^/@\s]+@`)
+	secretRE   = regexp.MustCompile(`(://)[^/\s]*@`)
 	escapeRE   = regexp.MustCompile("\x1b\\[[0-9;?]*[A-Za-z]")
 )
 

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/url"
@@ -90,9 +91,11 @@ type gcpFlow struct {
 	mu sync.Mutex
 	// listed are the repositories listed so far, by project.
 	listed map[string][]dataformapi.RepositoryGit
-	// clone is the last download, nil for none, and lastID its number.
+	// clone is the last download, nil for none, and lastID its number. The
+	// numbers of each run of xf web begin at a random one: a page that stays
+	// open over a restart must not take a new download for one it has seen.
 	clone  *gcpClone
-	lastID int
+	lastID int64
 	// chosen are the repositories the folders opened here are of, by their
 	// real path.
 	chosen map[string]dataformapi.Repository
@@ -100,7 +103,8 @@ type gcpFlow struct {
 
 func newGCPFlow(s *Server, cfg *GCP) *gcpFlow {
 	home, _ := os.UserHomeDir()
-	g := &gcpFlow{s: s, cfg: cfg, listed: map[string][]dataformapi.RepositoryGit{}, chosen: map[string]dataformapi.Repository{}}
+	g := &gcpFlow{s: s, cfg: cfg, listed: map[string][]dataformapi.RepositoryGit{}, chosen: map[string]dataformapi.Repository{},
+		lastID: int64(rand.Uint32()) << 20} // within what JavaScript counts exactly
 	g.ctx, g.stop = context.WithCancel(context.Background())
 	p := &projectState{hub: newHub(), name: "the projects page", projectsPage: true, termEnv: s.cfg.TermEnv, runEnded: s.exit.runEnded, credsCheck: s.credsChecked}
 	p.deps.Root = home
@@ -408,7 +412,7 @@ func (g *gcpFlow) known(ctx context.Context, repos []dataformapi.RepositoryGit) 
 
 // gcpClone is one download.
 type gcpClone struct {
-	id   int
+	id   int64
 	repo dataformapi.RepositoryGit
 	url  gitclone.URL
 	dir  string
@@ -423,7 +427,7 @@ type gcpClone struct {
 // cloneView is a download as the pages show it: GET /api/gcp/clone's answer
 // and the "clone" event.
 type cloneView struct {
-	ID int `json:"id"`
+	ID int64 `json:"id"`
 	// State is running, done or failed, "" when there is none.
 	State string `json:"state"`
 	// Project, Location and Name are the repository's, Git its Git
@@ -553,8 +557,8 @@ func (g *gcpFlow) start(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if v, busy := g.running(); busy {
-		writeJSON(w, cloneStart{Clone: &v, Busy: v.Project != repo.Project || v.Location != repo.Location || v.Name != repo.Name})
+	if going := g.going(repo); going != nil {
+		writeJSON(w, going)
 		return
 	}
 	if known := g.known(r.Context(), []dataformapi.RepositoryGit{repo})[0]; len(known) > 0 {
@@ -580,24 +584,35 @@ func (g *gcpFlow) start(w http.ResponseWriter, r *http.Request) {
 
 	ctx, cancel := context.WithCancel(g.ctx)
 	c := &gcpClone{repo: repo, url: u, dir: dir, cancel: cancel, done: make(chan struct{})}
-	g.mu.Lock()
-	if g.clone != nil && g.clone.v.State == "running" || g.ctx.Err() != nil { // another press got here first
-		v := g.viewLocked()
-		g.mu.Unlock()
+	c.v = cloneView{State: "running", Project: repo.Project, Location: repo.Location, Name: repo.Name, Git: u.Short(), Protocol: u.Protocol(),
+		Host: u.HostName(), Folder: frontend.ShortPath(home, dir), Progress: gitclone.Progress{Phase: "Connecting", Percent: -1}}
+	answer, mine := g.take(c)
+	if !mine {
 		cancel()
-		writeJSON(w, cloneStart{Clone: &v})
+		writeJSON(w, answer)
 		return
 	}
+	g.host.hub.send("clone", *answer.Clone)
+	go g.download(ctx, c, home)
+	writeJSON(w, answer)
+}
+
+// take makes c the download that goes now. Another press may have got there
+// since start looked: then the answer is that one's.
+func (g *gcpFlow) take(c *gcpClone) (cloneStart, bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if going := g.goingLocked(c.repo); going != nil {
+		return *going, false
+	}
+	if g.ctx.Err() != nil { // nobody would wait for it, or clean up
+		return cloneStart{Error: "xf web is quitting"}, false
+	}
 	g.lastID++
-	c.id = g.lastID
-	c.v = cloneView{ID: c.id, State: "running", Project: repo.Project, Location: repo.Location, Name: repo.Name, Git: u.Short(), Protocol: u.Protocol(),
-		Host: u.HostName(), Folder: frontend.ShortPath(home, dir), Progress: gitclone.Progress{Phase: "Connecting", Percent: -1}}
+	c.id, c.v.ID = g.lastID, g.lastID
 	g.clone = c
 	v := g.viewLocked()
-	g.mu.Unlock()
-	g.host.hub.send("clone", v)
-	go g.download(ctx, c, home)
-	writeJSON(w, cloneStart{Clone: &v})
+	return cloneStart{Clone: &v}, true
 }
 
 func takenText(home, dir string) string {
@@ -612,6 +627,22 @@ func (g *gcpFlow) running() (cloneView, bool) {
 		return cloneView{}, false
 	}
 	return g.viewLocked(), true
+}
+
+// going is the answer to a press for repo while a download runs, nil when
+// none does: busy unless it is repo's own.
+func (g *gcpFlow) going(repo dataformapi.RepositoryGit) *cloneStart {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.goingLocked(repo)
+}
+
+func (g *gcpFlow) goingLocked(repo dataformapi.RepositoryGit) *cloneStart {
+	if g.clone == nil || g.clone.v.State != "running" {
+		return nil
+	}
+	v := g.viewLocked()
+	return &cloneStart{Clone: &v, Busy: g.clone.repo.Repository != repo.Repository}
 }
 
 // download runs c to its end.
@@ -699,7 +730,11 @@ func (g *gcpFlow) hostKind(ctx context.Context, u gitclone.URL) forge.Kind {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	kind, err := forge.Detect(ctx, u.HostName(), f.HTTP)
+	host := u.Host // the web server's port with it
+	if u.SSH {
+		host = u.HostName() // ssh's port is another
+	}
+	kind, err := forge.Detect(ctx, host, f.HTTP)
 	if err != nil {
 		return ""
 	}
@@ -709,7 +744,7 @@ func (g *gcpFlow) hostKind(ctx context.Context, u gitclone.URL) forge.Kind {
 // cloneByID is the download the page means, nil when it isn't the last.
 func (g *gcpFlow) cloneByID(w http.ResponseWriter, r *http.Request) *gcpClone {
 	var req struct {
-		ID int `json:"id"`
+		ID int64 `json:"id"`
 	}
 	if !readJSON(w, r, &req) {
 		return nil
@@ -762,9 +797,9 @@ func (g *gcpFlow) clear(w http.ResponseWriter, r *http.Request) {
 // terminal. The page names the step, never the command.
 func (g *gcpFlow) signIn(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		ID   int `json:"id"`
-		Step int `json:"step"`
-		Term int `json:"term"`
+		ID   int64 `json:"id"`
+		Step int   `json:"step"`
+		Term int   `json:"term"`
 	}
 	if !readJSON(w, r, &req) {
 		return

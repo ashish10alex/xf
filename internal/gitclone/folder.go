@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/ashish10alex/xf/internal/project"
 )
@@ -22,7 +23,7 @@ func (e *TakenError) Error() string { return e.Path + " is there already" }
 const maxName = 100
 
 // FolderName is a folder's name for the repository name, one every file
-// system takes.
+// system takes. Given its own answer it gives the same.
 func FolderName(name string) string {
 	name = strings.Map(func(r rune) rune {
 		if isControl(r) || strings.ContainsRune(`<>:"/\|?*`, r) {
@@ -30,17 +31,28 @@ func FolderName(name string) string {
 		}
 		return r
 	}, strings.ToValidUTF8(name, "-"))
-	if len(name) > maxName {
-		name = strings.ToValidUTF8(name[:maxName], "")
-	}
-	name = strings.TrimLeft(strings.Trim(name, " ."), "-")
+	name = strings.TrimLeft(shorten(name), " .-")
 	if name == "" {
 		return "dataform"
 	}
-	if reserved(name) {
-		name += "-repo"
+	if reserved(name) { // con.txt is con to Windows, con-repo.txt isn't
+		base, ext, dot := strings.Cut(name, ".")
+		name = strings.TrimRight(base, " ") + "-repo"
+		if dot {
+			name += "." + ext
+		}
+		name = shorten(name)
 	}
 	return name
+}
+
+// shorten is name within maxName bytes, without the dots and spaces at the
+// end that Windows drops.
+func shorten(name string) string {
+	if len(name) > maxName {
+		name = strings.ToValidUTF8(name[:maxName], "")
+	}
+	return strings.TrimRight(name, " .")
 }
 
 // reserved says name is a device's on Windows, whatever its extension.
@@ -51,7 +63,11 @@ func reserved(name string) bool {
 	case "con", "prn", "aux", "nul", "conin$", "conout$":
 		return true
 	}
-	return len(base) == 4 && (strings.HasPrefix(base, "com") || strings.HasPrefix(base, "lpt")) && base[3] >= '0' && base[3] <= '9'
+	port, com := strings.CutPrefix(base, "com")
+	if !com {
+		port, com = strings.CutPrefix(base, "lpt")
+	}
+	return com && utf8.RuneCountInString(port) == 1 && strings.Contains("0123456789¹²³", port)
 }
 
 // Suggest is a folder in parent for the repository name that nothing has the
@@ -155,35 +171,59 @@ type claim struct {
 
 type madeDir struct {
 	path string
+	// info says which folder it is, nil when that can't be told.
 	info fs.FileInfo
 }
 
-// claimFolder makes path, and any parent that isn't there. Mkdir fails on
-// anything that has the name, so what it made is the download's alone.
+// identify is what tells the folder at path from another put in its place. On
+// Windows a FileInfo reads the folder's ID only when it is first compared, by
+// its path, and so would take the other folder's: comparing it with itself
+// reads the ID now and keeps it. nil is a folder that can't be told apart,
+// which is then never removed.
+func identify(path string) (fs.FileInfo, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !os.SameFile(info, info) {
+		return nil, nil
+	}
+	return info, nil
+}
+
+// claimFolder makes path, and any parent that isn't there.
 func claimFolder(path string) (*claim, error) {
 	if err := CheckFolder(path); err != nil {
 		return nil, err
 	}
-	var missing []string
-	for dir := path; !exists(dir) && filepath.Dir(dir) != dir; dir = filepath.Dir(dir) {
-		missing = append(missing, dir)
+	return makeFolder(path)
+}
+
+// makeFolder does so after the check. Something may have taken the name since,
+// so path itself is always made here: Mkdir fails on anything that has the
+// name, and what it made is the download's alone.
+func makeFolder(path string) (*claim, error) {
+	dirs := []string{path}
+	for dir := filepath.Dir(path); !exists(dir) && filepath.Dir(dir) != dir; dir = filepath.Dir(dir) {
+		dirs = append(dirs, dir)
 	}
 	c := &claim{path: path}
-	for i := len(missing) - 1; i >= 0; i-- {
-		dir := missing[i]
+	for i := len(dirs) - 1; i >= 0; i-- {
+		dir := dirs[i]
 		err := os.Mkdir(dir, 0o777)
-		if errors.Is(err, fs.ErrExist) && dir != path {
-			continue // made by someone else meanwhile: not ours to remove
+		if errors.Is(err, fs.ErrExist) {
+			if dir != path {
+				continue // made by someone else meanwhile: not ours to remove
+			}
+			_ = c.remove()
+			return nil, &TakenError{Path: path}
 		}
 		var info fs.FileInfo
 		if err == nil {
-			info, err = os.Lstat(dir)
+			info, err = identify(dir)
 		}
 		if err != nil {
 			_ = c.remove()
-			if errors.Is(err, fs.ErrExist) {
-				return nil, &TakenError{Path: path}
-			}
 			return nil, fmt.Errorf("can't make the folder %s: %w", dir, errors.New(reason(err)))
 		}
 		c.made = append(c.made, madeDir{dir, info})
@@ -199,7 +239,16 @@ func (c *claim) remove() error {
 	for i := len(c.made) - 1; i >= 0; i-- {
 		d := c.made[i]
 		now, err := os.Lstat(d.path)
-		if err != nil || !os.SameFile(now, d.info) {
+		if err != nil {
+			continue
+		}
+		if d.info == nil {
+			if d.path == c.path {
+				failed = errors.New("xf can't tell whether the folder is the one it made")
+			}
+			continue
+		}
+		if !os.SameFile(now, d.info) {
 			continue
 		}
 		if d.path != c.path {

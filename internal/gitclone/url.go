@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -32,7 +33,7 @@ var ErrURL = errors.New("its Git address is neither an https:// nor an SSH one")
 
 var (
 	hostRE = regexp.MustCompile(`^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$`)
-	portRE = regexp.MustCompile(`^[0-9]{1,5}$`)
+	portRE = regexp.MustCompile(`^[1-9][0-9]{0,4}$`)
 	userRE = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]*$`)
 	// pathRE has nothing a shell reads, as the sign-in help's commands hold
 	// the path, and no colon or backslash.
@@ -92,16 +93,17 @@ func parseSCP(raw string) (URL, error) {
 
 func (u URL) check() (URL, error) {
 	host, port, hasPort := strings.Cut(u.Host, ":")
-	u.Path = strings.TrimRight(u.Path, "/")
+	u.Path = strings.TrimSuffix(u.Path, "/")
+	number, _ := strconv.Atoi(port)
 	switch {
 	case !hostRE.MatchString(host), strings.Contains(host, ".."):
-	case hasPort && !portRE.MatchString(port):
+	case hasPort && (!portRE.MatchString(port) || number > 65535):
 	case u.SSH && !userRE.MatchString(u.User):
 	case !pathRE.MatchString(u.Path), strings.HasPrefix(u.Path, "-"), strings.HasPrefix(u.Path, "/"):
 	case u.Name() == "":
 	default:
 		for part := range strings.SplitSeq(u.Path, "/") {
-			if p, err := url.PathUnescape(part); err != nil || p == ".." || p == "." || strings.ContainsFunc(p, isControl) {
+			if p, err := url.PathUnescape(part); err != nil || p == "" || p == ".." || p == "." || strings.ContainsFunc(p, isControl) {
 				return URL{}, ErrURL
 			}
 		}

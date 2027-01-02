@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/ashish10alex/xf/internal/backend/cmdrun"
 	"github.com/ashish10alex/xf/internal/forge"
 )
 
@@ -49,8 +48,7 @@ func (c Computer) ReadComputer(ctx context.Context, home string, u URL) Computer
 		}
 	}
 	if !u.SSH {
-		out, err := cmdrun.Command(ctx, "git", "config", "--get-urlmatch", "credential.helper", u.String()).Output()
-		c.Keeps = err == nil && strings.TrimSpace(string(out)) != ""
+		c.Keeps = userConfig(ctx, "--get-urlmatch", "credential.helper", u.String()) != ""
 	}
 	return c
 }

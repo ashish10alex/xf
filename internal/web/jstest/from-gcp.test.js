@@ -62,6 +62,7 @@ test('a computer that is ready goes straight to the repositories, and one that i
   answers['/api/setup'] = { steps: [], alerts: [], unfinished: false, seq: 1 };
   await gcp.begin();
   assert.equal(gcp.shown(), 'repos');
+  await settle();
   assert.equal(S.gcp.input, 'acme-data-dev');
   assert.equal(gcp.projectNote(S.gcp), "gcloud's current project");
   assert.equal(calls.find((c) => c.url === '/api/setup').key, gcp.setupKey);
@@ -76,8 +77,13 @@ test('a computer that is ready goes straight to the repositories, and one that i
   await settle();
   assert.equal(gcp.ready(), true);
   assert.equal(gcp.shown(), 'setup');
+  // gcloud had no project until the sign-in, which was one of the steps.
+  assert.equal(S.gcp.input, '');
+  answers['/api/gcp/projects'] = { projects: [{ id: 'signed-in-dev', from: "gcloud's current project" }] };
   gcp.toRepos();
   assert.equal(gcp.shown(), 'repos');
+  await settle();
+  assert.equal(S.gcp.input, 'signed-in-dev');
 });
 
 test('a suggestion never replaces what was typed', () => {
@@ -86,6 +92,12 @@ test('a suggestion never replaces what was typed', () => {
   gcp.suggest([{ id: 'other', from: 'gcloud' }]);
   assert.equal(S.gcp.input, 'my-own');
   assert.equal(gcp.projectNote(S.gcp), '');
+  gcp.typeProject(''); // emptied to type another
+  gcp.suggest([{ id: 'other', from: 'gcloud' }]);
+  assert.equal(S.gcp.input, '');
+  S.gcp = flow({ input: 'listed-before' });
+  gcp.suggest([{ id: 'other', from: 'gcloud' }]);
+  assert.equal(S.gcp.input, 'listed-before');
 });
 
 test('the cursor starts on the first repository that can be downloaded', async () => {
