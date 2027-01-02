@@ -2,9 +2,12 @@ package web
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -14,6 +17,8 @@ import (
 	"github.com/ashish10alex/xf/internal/check"
 	"github.com/ashish10alex/xf/internal/frontend"
 	"github.com/ashish10alex/xf/internal/gcpauth"
+	"github.com/ashish10alex/xf/internal/lineage"
+	"github.com/ashish10alex/xf/internal/warehouse"
 )
 
 // steps is a setup with Node.js in state node, and the Dataform CLI waiting
@@ -289,6 +294,22 @@ func TestSetupFollowsGitOnceInstalled(t *testing.T) {
 	}
 }
 
+// The base is looked for again with git there, unless one was picked.
+func TestSetupFindsTheBaseOnceGitIsInstalled(t *testing.T) {
+	for picked, want := range map[string]string{"": "develop", "release": "release"} {
+		p, _, _ := followed(t)
+		p.deps.Branches = &lateBranches{}
+		p.deps.DefaultBranch, p.deps.FindDefaultBranch = p.baseBranch(), func() string { return "develop" }
+		if picked != "" {
+			p.applyBase(picked)
+		}
+		p.followGit()
+		if got := p.baseBranch(); got != want {
+			t.Errorf("picked %q: compares with %s, want %s", picked, got, want)
+		}
+	}
+}
+
 // One step runs at a time in all the open projects, and the others' pages
 // say where.
 func TestSetupStepRunsInOneProject(t *testing.T) {
@@ -373,5 +394,45 @@ func TestWaitCommand(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+// A sign-in that fails through xf serve, which passes on only the text, is
+// still told apart.
+func TestErrorKindFromTheEngine(t *testing.T) {
+	for text, want := range map[string]string{
+		warehouse.ErrAuth.Error() + ": Token has been expired or revoked.": "auth",
+		"column impact: " + lineage.ErrAuth.Error() + ": sign in":          "auth",
+		"Access Denied": "",
+	} {
+		w := httptest.NewRecorder()
+		writeError(w, errors.New(text))
+		var v errorView
+		if err := json.Unmarshal(w.Body.Bytes(), &v); err != nil || v.Kind != want {
+			t.Errorf("%q: kind %q, %v; want %q", text, v.Kind, err, want)
+		}
+	}
+}
+
+// Credentials of one's own that are gone aren't mended by a login, which the
+// fix says where no setup list does: in a dbt project, and before the first look.
+func TestAuthFixForCredentialsOfOnesOwn(t *testing.T) {
+	gone := filepath.Join(t.TempDir(), "key.json")
+	t.Setenv(gcpauth.EnvFile, gone)
+	p := bareSetup(t.Context(), nil)
+	defer p.stop()
+	if f := p.authFixLocked(); f == nil || f.Command != "" || !f.NoRun || !strings.Contains(f.Why, gone) || !strings.Contains(f.Note, gcpauth.EnvFile) {
+		t.Errorf("fix = %+v", f)
+	}
+	p.setup.look = func(context.Context) Setup { return Setup{} }
+	if f := p.authFixLocked(); f == nil || f.Command != "" || !f.NoRun {
+		t.Errorf("before the first look, fix = %+v", f)
+	}
+	for _, k := range []string{"HOME", "USERPROFILE", "APPDATA"} {
+		t.Setenv(k, t.TempDir())
+	}
+	t.Setenv(gcpauth.EnvFile, "")
+	if f := p.authFixLocked(); f == nil || f.Step == "" {
+		t.Errorf("without credentials, fix = %+v", f)
 	}
 }

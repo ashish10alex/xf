@@ -23,7 +23,7 @@ export function BuffersOverlay() {
   return html`<${Modal} title="buffers" onClose=${closeBuffers}>
     <div class="query">
       <span class="prompt">></span>
-      <input value=${BP.query} placeholder="find buffer" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off"
+      <input value=${BP.query} placeholder="find buffer" spellcheck=${false} autocomplete="off" autocapitalize="off" autocorrect="off"
         ref=${(e) => e && document.activeElement !== e && !pageFindHasKeys() && e.focus()}
         onInput=${(e) => setBuffersQuery(e.currentTarget.value)}
         onKeyDown=${(e) => {

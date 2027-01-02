@@ -64,6 +64,13 @@ func (f *fakeBQ) dryRun(_ context.Context, proj, _ string, sql string) (*warehou
 	return nil, errors.New("unexpected dry run of " + sql)
 }
 
+// sql is asked so far: Run can answer while a dry run it began ahead goes on.
+func (f *fakeBQ) sql() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.asked)
+}
+
 func (f *fakeBQ) partition(_ context.Context, t warehouse.TableRef) (*warehouse.Partition, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -214,7 +221,7 @@ func TestRunEstimatesEveryChangedActionAndItsMergeBase(t *testing.T) {
 	if got := strings.Join(phases, " | "); got != "Dry running | Compiling the merge-base | Dry running the merge-base" {
 		t.Errorf("phases %s", got)
 	}
-	for _, sql := range bq.asked {
+	for _, sql := range bq.sql() {
 		if !strings.HasPrefix(sql, "acme: ") {
 			t.Errorf("dry run in %s", sql)
 		}
@@ -337,8 +344,8 @@ func TestRunDryRunsAnotherCompileOfTheProject(t *testing.T) {
 	if d, ok := o.Delta(); o.Estimate == nil || o.Estimate.Bytes != 8*gib || !ok || d != 7*gib || o.DryRunAs != "acme-prod.marts.orders" {
 		t.Errorf("orders %+v", o)
 	}
-	if bq.asked[0] != "acme-prod: select * from prod.raw" {
-		t.Errorf("asked %v", bq.asked)
+	if bq.sql()[0] != "acme-prod: select * from prod.raw" {
+		t.Errorf("asked %v", bq.sql())
 	}
 	if l := find(t, r, "lost"); l.Estimate != nil || l.Reason != "nothing in the compile with prodCompilerOptions matches it" {
 		t.Errorf("lost %+v", l)
@@ -1209,7 +1216,7 @@ func TestRunMatchesDbtBigQueryQuotingAndDeduplicatesIsBuilt(t *testing.T) {
 		}
 	}
 	probes := 0
-	for _, s := range bq.asked {
+	for _, s := range bq.sql() {
 		if strings.Contains(s, "SELECT 1 FROM `acme.marts.other_upstream`") {
 			probes++
 		}
@@ -1665,7 +1672,7 @@ func TestRunDisablePreOps(t *testing.T) {
 	if got.Estimate == nil || got.Estimate.Bytes != 2*gib || got.Full == nil || got.Full.Bytes != 10*gib || got.Base == nil || got.Base.Bytes != 1*gib {
 		t.Fatalf("snap = %+v, want inc=2GiB full=10GiB base=1GiB", got)
 	}
-	for _, sql := range bq.asked {
+	for _, sql := range bq.sql() {
 		if strings.Contains(sql, "DELETE FROM") {
 			t.Errorf("DisablePreOps dry run unexpectedly sent pre_operations: %q", sql)
 		}

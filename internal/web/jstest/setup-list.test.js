@@ -3,7 +3,7 @@
 
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { S, checkPickerAuth, fixHere, runStep, setupShown, takeSetup } from '../assets/state.js';
+import { S, checkPickerAuth, openPalette, runAuthFix, fixHere, runStep, setupShown, takeSetup } from '../assets/state.js';
 import { setupCount, stepRow } from '../assets/setup-view.js';
 
 const step = (id, state, over = {}) => ({ id, name: id, for: 'x', state, command: 'install ' + id, ...over });
@@ -129,4 +129,26 @@ test('a fix that is a step shows in the list alone while the list does', () => {
   assert.equal(fixHere(fix), false);
   assert.equal(fixHere({ command: 'dataform install' }), true, 'one that is no step');
   assert.equal(fixHere(null), false);
+});
+
+test('the palette that opened by itself makes way for the list, one in use stays', () => {
+  const opened = (over) => {
+    S.setup = null;
+    S.overlay = null;
+    openPalette();
+    Object.assign(S.palette, { auto: true, ...over });
+    takeSetup(setup(over.done ? { unfinished: false } : {}));
+    return S.overlay;
+  };
+  assert.equal(opened({}), null);
+  assert.equal(opened({ query: 'ord' }), 'palette');
+  assert.equal(opened({ auto: false }), 'palette');
+  assert.equal(opened({ done: true }), 'palette');
+  S.overlay = null;
+});
+
+test('without a setup list the banner has the server pick the sign-in to run', async () => {
+  S.caps = { warehouse: 'bigquery', terminal: true };
+  await runAuthFix();
+  assert.deepEqual(calls.filter((c) => c.url === '/api/term/fix').map((c) => c.body), [{ run: false, auth: true, term: 1 }]);
 });

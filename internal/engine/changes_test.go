@@ -39,7 +39,7 @@ func (f *fakeChanges) Changes(_ context.Context, req changes.Request, head []byt
 	if !f.compiled {
 		return nil, nil
 	}
-	return &changes.Result{BaseRef: "origin/" + req.DefaultBranch, Head: req.Head,
+	return &changes.Result{BaseRef: "origin/" + req.DefaultBranch, DefaultBranch: req.DefaultBranch, Head: req.Head,
 		Diff: changes.Diff{Changed: []changes.Changed{{ID: project.ActionID("n" + string(rune('0'+len(f.reqs))))}}}}, nil
 }
 

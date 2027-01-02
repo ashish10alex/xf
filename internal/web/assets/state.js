@@ -765,8 +765,12 @@ export function checkPickerAuth() {
 // running step a press has just set. The banner has their sign-in problems.
 export function takeSetup(v) {
   if (S.setup && v.seq <= S.setup.seq) return;
+  const first = !S.setup;
   S.setup = v;
   S.pickerAuth = v.alerts;
+  // The palette that opened by itself makes way for the list, unless it is
+  // in use.
+  if (first && setupShown() && S.overlay === 'palette' && S.palette.auto && !S.palette.query && !S.palette.cursor) cancelPalette();
 }
 
 // setupShown is whether the setup list shows, over the panes: while a step
@@ -1105,7 +1109,7 @@ export function setState(st, first) {
     if (resume) { selectAction(resume, { ...openedOn(st), file: S.openingFile || S.boot.resume.selectedFile || '' }); return; }
     if (st.focus) { selectAction(st.focus); return; }
     if (S.following && S.pendingEditor) { showEditorFile(S.pendingEditor); return; }
-    if (S.overlay !== 'errors' && !scratchShowing() && !toTerm && !setupShown() && !S.askProd && S.overlay !== 'prod') openPalette();
+    if (S.overlay !== 'errors' && !scratchShowing() && !toTerm && !setupShown() && !S.askProd && S.overlay !== 'prod') { openPalette(); S.palette.auto = true; }
   }
   if (st.hasGraph && S.following && S.pendingEditor) showEditorFile(S.pendingEditor);
 }
@@ -2158,7 +2162,7 @@ export function openPalette(query = '') {
   const keptZoom = termZoomed();
   if (!keptZoom) S.zoomed = false;
   S.overlay = 'palette';
-  S.palette = { ...S.palette, scratch: false, checks: false, depGraph: false, keptZoom, query, cursor: 0, first, firstFiles: firstFiles(), commands: byRecent(commands()), symbols: null, symKind: '', items: [], found: 0, fromEditor: editingSource() };
+  S.palette = { ...S.palette, auto: false, scratch: false, checks: false, depGraph: false, keptZoom, query, cursor: 0, first, firstFiles: firstFiles(), commands: byRecent(commands()), symbols: null, symKind: '', items: [], found: 0, fromEditor: editingSource() };
   if (actionQuery() !== null) findAsked = findActions(true);
   else if (fileQuery() !== null) { startOnPrevious(); fetchFiles(); }
 }
@@ -3730,7 +3734,7 @@ export { vim, toggleColumns, toggleIncremental, toggleFlag, startRun, toggleLine
 export { backToMergeList, canConfirmMerge, cancelWorktreeName, closeBase, closeMerge, confirmMerge, fetchBases, fetchBranches, fetchMerge, moveBase, moveBranches, moveMerge, nameWorktree, newBranchName, openBase, openBranches, openMerge, openNewWorktree, openSCMFromMerge, openWorktree, pickBase, selectMergeBranch, setBaseQuery, setBranchesQuery, setMergeQuery, setWorktreeName, switchBranch, toggleMergeRef, worktreeFolder } from './branches.js';
 export { answerDefer, deferGroups, deferOn, toggleDefer } from './checks.js';
 export { answerProd, prodBusy, checkNames, branchBills, branchLine, changedCursorRows, changedListed, changedPreview, checkBranch, checkStale, checksKey, checksTabs, closeChecks, closeChecksPopout, dockChecks, openChanged, openChecks, openCost, openImpact, openTags, popoutChecks, requestChanged, runTags, scrollOverlay, setTagsQuery, tagsRun, toggleTag } from './checks.js';
-export { actOnErrorRow, errorGroups, errorKinds, errorRows, errorsTabShown, fixHere, pickSQLTab, runFix, runLogFix, runStep, showErrorsTab, sqlTabOn } from './errors-tab.js';
+export { actOnErrorRow, runAuthFix, errorGroups, errorKinds, errorRows, errorsTabShown, fixHere, pickSQLTab, runFix, runLogFix, runStep, showErrorsTab, sqlTabOn } from './errors-tab.js';
 export { activeTerm, termLabel, clearHistory, closeTerm, closeWatch, JOB_COLS, loadTerms, newTerm, nextTerm, nextTermId, jobsRows, jobsShown, logTabs, nextJobsSort, openURL, scrollLog, setJobsQuery, shownJobs, sortJobsBy, submitWatch, takePageTermFocus, termPage, togglePageTerm, togglePageTermZoom } from './log-tabs.js';
 export { addFound, choices, choose, openGCP, askStopLeftover, leftWords, openLeftover, closeScratchPicker, leaveFind, openScratchPicker, openScratchWarehouse, pickProject, pickScratchWarehouse, pickerKey, setPickerQuery, toggleFound } from './picker.js';
 export { endSQLSearch, setSQLSearchQuery } from './sql-pane.js';

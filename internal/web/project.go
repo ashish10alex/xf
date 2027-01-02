@@ -234,6 +234,8 @@ type tableEntry struct {
 	err           error
 }
 
+// newProjectState is the project of deps, which start sets going once the
+// rest of it is filled in.
 func newProjectState(deps frontend.Deps, h *hub, save func(session.Session)) *projectState {
 	if deps.Now == nil {
 		deps.Now = time.Now
@@ -246,9 +248,14 @@ func newProjectState(deps frontend.Deps, h *hub, save func(session.Session)) *pr
 	p.deferResetLocked()
 	p.sess.Root = deps.Root
 	p.st.Compiling, p.st.Started = true, deps.Now()
-	ctx, cancel := context.WithCancel(context.Background())
-	p.ctx, p.stop = ctx, cancel
-	states, unsubscribe := deps.Engine.Subscribe()
+	p.ctx, p.stop = context.WithCancel(context.Background())
+	return p
+}
+
+// start follows the engine, the files and git, until p closes.
+func (p *projectState) start() {
+	ctx := p.ctx
+	states, unsubscribe := p.deps.Engine.Subscribe()
 	go func() {
 		defer unsubscribe()
 		for {
@@ -263,7 +270,7 @@ func newProjectState(deps frontend.Deps, h *hub, save func(session.Session)) *pr
 			}
 		}
 	}()
-	if deps.Editor != nil {
+	if p.deps.Editor != nil {
 		go p.followEditor(ctx)
 	}
 	go p.watchFiles(ctx)
@@ -271,7 +278,6 @@ func newProjectState(deps frontend.Deps, h *hub, save func(session.Session)) *pr
 	go p.loadHistory()
 	go p.watchHead(ctx)
 	go p.watchSCM(ctx)
-	return p
 }
 
 func (p *projectState) close() {

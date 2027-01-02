@@ -67,6 +67,10 @@ func (p *projectState) authFixLocked() *fix {
 		// A credentials file that doesn't work, which a login won't mend.
 		return &fix{Why: "dry runs need Google credentials: " + s.Detail, Note: s.Note, NoRun: true, Step: s.ID}
 	}
+	// The list hasn't looked yet, or is a dbt project's, which has none.
+	if path, from, ok := gcpauth.OwnFile(); ok {
+		return &fix{Why: "dry runs need Google credentials, and the ones in " + path + " don't work", Note: "Check " + from + ".", NoRun: true}
+	}
 	if gcpauth.GcloudFound() {
 		return &fix{
 			Why:     "dry runs need Google credentials",

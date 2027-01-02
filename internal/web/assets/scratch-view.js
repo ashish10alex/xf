@@ -476,7 +476,7 @@ function Grid({ ctx = SC }) {
     const f = schema[c], struct = !!leaves[i].sub;
     heads.push(html`<span class=${'sc-cell sc-hcell' + (sc.isNumeric(f) ? ' num' : '')} style=${two ? `grid-column:${i + 2} / span ${j - i};grid-row:${struct ? '1' : '1 / span 2'}` : ''} title=${f.name + ' · ' + sc.typeLabel(f) + (f.description ? '\n' + f.description : '')}>
       <span class=${'sc-hname' + (sc.isSortable(f) ? ' sortable' : '')} onClick=${() => sc.setSort(c, ctx)} title=${sc.isSortable(f) ? 'Click to sort: ascending, descending, off' : "BigQuery can't order by this column"}><b>${f.name}</b> <span class="dim t">${shortType(f)}</span>${ctx.sort && ctx.sort.c === c ? html` <span class="sc-sort">${ctx.sort.desc ? '▼' : '▲'}</span>` : ''}</span>
-      <input class=${'sc-filter' + (ctx.filters[c] ? ' on' : '')} placeholder="filter" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" value=${ctx.filters[c] || ''}
+      <input class=${'sc-filter' + (ctx.filters[c] ? ' on' : '')} placeholder="filter" spellcheck=${false} autocomplete="off" autocapitalize="off" autocorrect="off" value=${ctx.filters[c] || ''}
         onInput=${(e) => sc.setFilter(c, e.currentTarget.value, ctx)}
         onKeyDown=${(e) => {
           if (e.key === 'Escape') { e.stopPropagation(); sc.setFilter(c, '', ctx); e.currentTarget.blur(); }
@@ -774,14 +774,14 @@ function EditMetaBox() {
         <label class="sc-meta-field">
           <span class="sc-meta-label">Description</span>
           <input ref=${descRef} type="text" class="sc-meta-in" value=${desc} placeholder="Optional label for list & tab" maxlength="500"
-            autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
+            autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck=${false}
             disabled=${m.busy} onInput=${(e) => setDesc(e.currentTarget.value)} />
         </label>
         <label class="sc-meta-field">
           <span class="sc-meta-label">Group tag</span>
           <div class="sc-meta-tag-row">
             <input type="text" class="sc-meta-in" value=${tag} placeholder="Optional group tag (e.g. billing, debug)" maxlength="80"
-              autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
+              autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck=${false}
               disabled=${m.busy} onInput=${(e) => setTag(e.currentTarget.value)} />
             ${tag && html`<button type="button" class="plain sc-meta-clear" disabled=${m.busy} onClick=${() => setTag('')}>clear</button>`}
           </div>
@@ -905,12 +905,12 @@ export function ScratchPage() {
               <button class=${'tool sc-dbx-chip' + (!SC.dbx.warehouse ? ' warn' : '')} onClick=${() => openWarehousePicker(() => {})} title=${SC.dbx.warehouse ? (sc.onSf() ? 'Virtual warehouse ' : 'SQL warehouse ') + SC.dbx.warehouse + ' — click to switch' : (sc.onSf() ? 'Pick a Snowflake virtual warehouse' : 'Pick a Databricks SQL warehouse')}>${SC.dbx.warehouse ? 'wh:' + SC.dbx.warehouse : 'pick warehouse'}</button>
             </span>`}
             ${SC.cur && sc.onDemand() && html`<span key=${SC.activeTab} class="sc-target" title=${sc.onSf() ? "The database the query's unqualified names are in, kept in the scratch's first line; it runs on the chosen virtual warehouse" : "The catalog the query's unqualified names are in, kept in the scratch's first line; it runs on the chosen SQL warehouse"}>
-              <input class="sc-target-in" list="sc-projects" value=${SC.cur.project || ''} placeholder=${sc.onSf() ? 'database' : 'catalog'} size=${fieldSize(SC.cur.project, sc.onSf() ? 'database' : 'catalog')} spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" onFocus=${() => sc.loadProjects()} onInput=${growField} onChange=${(e) => sc.setTarget(e.currentTarget.value.trim(), '')} onKeyDown=${(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }} />
+              <input class="sc-target-in" list="sc-projects" value=${SC.cur.project || ''} placeholder=${sc.onSf() ? 'database' : 'catalog'} size=${fieldSize(SC.cur.project, sc.onSf() ? 'database' : 'catalog')} spellcheck=${false} autocomplete="off" autocapitalize="off" autocorrect="off" onFocus=${() => sc.loadProjects()} onInput=${growField} onChange=${(e) => sc.setTarget(e.currentTarget.value.trim(), '')} onKeyDown=${(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }} />
             </span>`}
             ${SC.cur && !sc.onDemand() && html`<span key=${SC.activeTab} class="sc-target" title="The project the query is billed to and the location it runs in, kept in the scratch's first line">
-              <input class="sc-target-in" list="sc-projects" value=${SC.cur.project || ''} placeholder="project" size=${fieldSize(SC.cur.project, 'project')} spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" onFocus=${() => sc.loadProjects()} onInput=${growField} onChange=${(e) => sc.setTarget(e.currentTarget.value.trim(), SC.cur.location || '')} onKeyDown=${(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }} />
+              <input class="sc-target-in" list="sc-projects" value=${SC.cur.project || ''} placeholder="project" size=${fieldSize(SC.cur.project, 'project')} spellcheck=${false} autocomplete="off" autocapitalize="off" autocorrect="off" onFocus=${() => sc.loadProjects()} onInput=${growField} onChange=${(e) => sc.setTarget(e.currentTarget.value.trim(), SC.cur.location || '')} onKeyDown=${(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }} />
               <span class="dim">·</span>
-              <input class="sc-target-in" value=${SC.cur.location || ''} placeholder="location" size=${fieldSize(SC.cur.location, 'location')} spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" onInput=${growField} onChange=${(e) => sc.setTarget(SC.cur.project || '', e.currentTarget.value.trim())} onKeyDown=${(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }} />
+              <input class="sc-target-in" value=${SC.cur.location || ''} placeholder="location" size=${fieldSize(SC.cur.location, 'location')} spellcheck=${false} autocomplete="off" autocapitalize="off" autocorrect="off" onInput=${growField} onChange=${(e) => sc.setTarget(SC.cur.project || '', e.currentTarget.value.trim())} onKeyDown=${(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }} />
             </span>`}
             ${SC.projects && SC.projects.length > 0 && html`<datalist id="sc-projects">${SC.projects.map((p) => html`<option value=${p} />`)}</datalist>`}
             <span class="sc-tools">

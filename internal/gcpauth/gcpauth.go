@@ -272,6 +272,20 @@ func gcloudFile() string {
 	return filepath.Join(home, ".config", "gcloud", name)
 }
 
+// OwnFile is the credential file a gcloud login wouldn't mend, and where its
+// path is from (see ADC.OwnFile); ok is false for any other. It only reads the
+// file.
+func OwnFile() (path, from string, ok bool) {
+	path, from = sourceFile()
+	var file struct {
+		Type string `json:"type"`
+	}
+	if data, err := os.ReadFile(path); err == nil {
+		_ = json.Unmarshal(data, &file) // no type, as for a file that can't be read
+	}
+	return path, from, ADC{Type: file.Type, Source: path, SourceFrom: from}.OwnFile()
+}
+
 var impersonationRE = regexp.MustCompile(`/serviceAccounts/([^/:]+):`)
 
 // impersonated is the service account an impersonation URL names.
@@ -425,7 +439,10 @@ func envNamesOwnFile() bool {
 	return path != "" && !isGcloudFile(path)
 }
 
-func isGcloudFile(path string) bool { return filepath.Clean(path) == gcloudFile() }
+func isGcloudFile(path string) bool {
+	path = filepath.Clean(path)
+	return path == gcloudFile() || runtime.GOOS == "windows" && strings.EqualFold(path, gcloudFile())
+}
 
 // Rows are a's rows in the project info and in xf config --auth: a label,
 // a value and a note each. dbt adds that dbt itself signs in its own way.

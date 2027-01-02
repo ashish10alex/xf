@@ -146,7 +146,7 @@ function ConnectBox() {
   const go = () => { const t = typed.trim(); typed = ''; fg.connect(t ? { typed: t } : undefined); redraw(); };
   return html`<div class="forge-add">
     <input class="set-input" placeholder="repository URL or host, e.g. gitlab.example.com" aria-label="Repository URL or host" value=${typed}
-      spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off"
+      spellcheck=${false} autocomplete="off" autocapitalize="off" autocorrect="off"
       onInput=${(e) => { typed = e.currentTarget.value; }}
       onKeyDown=${(e) => {
         if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); e.currentTarget.blur(); go(); }
